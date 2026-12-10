@@ -34,12 +34,15 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     private int _runIndex;
     private ulong _runRemaining;
     private uint _runNext;
+    private readonly Action _progress;
     private string _hash;
     private ulong _hashWords = ulong.MaxValue;
 
-    internal FuzzInputRandom(int seed, string outputPath, string replayPath)
+    /// <param name="progress">Called while a long recording is hashed, so a watchdog sees progress.</param>
+    internal FuzzInputRandom(int seed, string outputPath, string replayPath, Action progress = null)
     {
         OutputPath = outputPath;
+        _progress = progress;
         _state = unchecked((uint)seed);
         if (_state == 0) _state = NonZeroSeed;
         if (replayPath == null)
@@ -86,7 +89,7 @@ internal sealed class FuzzInputRandom : Random, IDisposable
         {
             // A replay hashes its whole input file, which does not change; a recording hashes what it drew.
             if (_hash != null && (!_recording || _hashWords == words)) return _hash;
-            _hash = FuzzInputFormat.Hash(ReplayPath ?? OutputPath);
+            _hash = FuzzInputFormat.Hash(ReplayPath ?? OutputPath, _progress);
             _hashWords = words;
             return _hash;
         }

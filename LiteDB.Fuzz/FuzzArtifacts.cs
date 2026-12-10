@@ -13,6 +13,11 @@ internal sealed record FuzzReplay(string Target, int Seed, int Count, bool Durat
 
 internal static class FuzzArtifacts
 {
+    /// <summary>Step start offsets in the decoded input stream: entry <c>i</c> (a u64) is where step <c>i + 1</c> starts.</summary>
+    internal const string InputOffsetsFile = "input-offsets.bin";
+    /// <summary>The JSON-lines offsets of recordings made before #3032, still read for their artifacts.</summary>
+    internal const string LegacyInputOffsetsFile = "input-offsets.jsonl";
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 #if NET10_0_OR_GREATER
     private const string TargetFramework = "net10.0";
@@ -98,7 +103,7 @@ internal static class FuzzArtifacts
         // coverage.xml has been folded into coverage-signatures.txt/coverage-novelty.json by now, and
         // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both.
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) is "input.bin" or "input-offsets.jsonl" or "coverage.xml" or "trace.jsonl" ||
+            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" ||
                 path.EndsWith(".db", StringComparison.OrdinalIgnoreCase)))
         {
             removedBytes += new FileInfo(path).Length;
@@ -271,7 +276,18 @@ internal static class FuzzArtifacts
     {
         // Offsets and lengths are in the decoded word stream, whatever the file's encoding.
         var length = FuzzInputFormat.LogicalLength(Path.Combine(directory, "input.bin"));
-        var offsets = Path.Combine(directory, "input-offsets.jsonl");
+        var binary = Path.Combine(directory, InputOffsetsFile);
+        if (File.Exists(binary))
+        {
+            using var stream = new FileStream(binary, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // Step count + 1 starts at entry count; a run that ended at step count has no entry and keeps everything.
+            var entry = (long)count * sizeof(long);
+            if (stream.Length < entry + sizeof(long)) return length;
+            stream.Position = entry;
+            using var reader = new BinaryReader(stream);
+            return reader.ReadInt64();
+        }
+        var offsets = Path.Combine(directory, LegacyInputOffsetsFile);
         if (!File.Exists(offsets)) return length;
         foreach (var line in File.ReadLines(offsets))
         {

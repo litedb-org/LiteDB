@@ -90,8 +90,11 @@ internal static class FuzzInputFormat
         return checked((long)words * sizeof(uint));
     }
 
-    /// <summary>SHA-256 of the logical stream; for a version 1 file, exactly the file's SHA-256.</summary>
-    internal static string Hash(string path)
+    /// <summary>
+    /// SHA-256 of the logical stream; for a version 1 file, exactly the file's SHA-256. A compact file can
+    /// decode to gigabytes, so <paramref name="progress"/> is called every few megabytes for the hang watchdog.
+    /// </summary>
+    internal static string Hash(string path, Action progress = null)
     {
         using var stream = OpenRead(path);
         if (!IsCompact(stream)) return Convert.ToHexString(SHA256.HashData(stream));
@@ -111,6 +114,7 @@ internal static class FuzzInputFormat
                     word = Next(word);
                 }
                 hash.AppendData(buffer, 0, length);
+                if ((produced & 0xFFFFF) == 0) progress?.Invoke();
             }
         }
         return Convert.ToHexString(hash.GetHashAndReset());

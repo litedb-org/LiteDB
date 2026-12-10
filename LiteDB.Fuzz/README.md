@@ -16,7 +16,7 @@ dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build -- \
 ```
 
 Every run writes `run.json`, `summary.md`, `trace.jsonl`, `input.bin`,
-`input-offsets.jsonl`, `replay.json` and `markers.json`; targets that apply the
+`input-offsets.bin`, `replay.json` and `markers.json`; targets that apply the
 invariant oracles also write `outcomes.jsonl`, `connection-clean.jsonl`,
 `quiescent.jsonl` and `faults.jsonl` (see
 [Invariant oracles](#invariant-oracles) and [Reachability markers](#reachability-markers)).
@@ -34,12 +34,16 @@ Targets that create a database per step use `FuzzContext.StepFile`: the previous
 step's database and its `-log`/`-tmp`/`-backup` companions are deleted when the next
 step starts, so a failing step keeps its own files while a long run holds one step's.
 
-`--max-artifact-mb` (default 512, `0` disables) bounds the artifact root. Before each
-epoch the runner stops scheduling further epochs for that target/worker once the root
-exceeds the budget (`ARTIFACT BUDGET ... reached`). A single run whose own directory
-exceeds the budget is stopped, its databases are dropped, and it fails as
-`ARTIFACT_BUDGET_<TARGET>` with its seed replay, so an artifact regression is fixed
-rather than silently filling the disk. Replays and corpus cases are not budgeted.
+`--max-artifact-mb` (default 512, `0` disables) bounds the whole artifact root,
+including every run that is still writing (#3032). Before each epoch the runner stops
+scheduling further epochs for that target/worker once the root holds the budget
+(`ARTIFACT BUDGET ... reached`). While runs execute, a root over budget stops the
+largest active run first, one at a time. If that run holds more than its share (the
+budget divided by the process slots), its databases are dropped and it fails as
+`ARTIFACT_BUDGET_<TARGET>` with its replay input, so an artifact regression is fixed
+rather than silently filling the disk; otherwise retained evidence filled the root, and
+the run is discarded and reported as budget-stopped. Replays and corpus cases are not
+budgeted, but their bytes count toward the root.
 Novel state signatures and their replayable seeds are retained in
 `interesting.jsonl`; the parent runner deduplicates them across isolated target
 processes into `interesting-corpus.jsonl`. Existing entries are preserved and
@@ -66,9 +70,18 @@ Workers are deterministic seed shards (`seed + worker * 1,000,003`).
 Long shards are split into fresh-process epochs (30 seconds by default, configurable
 with `--epoch-duration`) whose seeds include the epoch. This bounds replay time and
 varies configuration inside one campaign. Every epoch resets LiteDB's static caches.
-Fuzz-owned randomness is persisted as raw little-endian words in `input.bin`;
-replay consumes that data instead of regenerating it. Operation offsets make the
-stream usable by deletion/mutation reducers and external engines such as SharpFuzz.
+Fuzz-owned randomness is recorded in `input.bin` as a stream of little-endian 32-bit
+words, one per draw (`NextBytes` draws one word per byte); replay consumes that data
+instead of regenerating it. New recordings use the compact version 2 encoding of
+`FuzzInputFormat`: a magic header and xorshift32 run records (first word, word count),
+so a generated run's file stays a few bytes however much bulk data it drew. Version 1
+files (raw words, no header) remain readable. Offsets in `input-offsets.jsonl` and the
+input SHA-256 are defined on the decoded word stream, so they equal the values a
+version 1 recording of the same draws has, and existing corpus pins still apply.
+`input-offsets.bin` holds one little-endian 64-bit offset per step (entry `i` is where
+step `i + 1` starts); older artifacts have the same data as `input-offsets.jsonl`, which
+is still read. Operation offsets make the stream usable by deletion/mutation reducers
+and external engines such as SharpFuzz.
 Permanent corpus entries pin both input and trace SHA-256 hashes, so generator
 changes cannot silently change a regression.
 Duration failures store their actual executed prefix and duration-mode metadata,

@@ -156,6 +156,7 @@ jobs:
           run_dir=$(find artifacts/retention -name retention.json -printf '%h\n' | head -1)
           test -n "$run_dir"
           test ! -e "$run_dir/input.bin"
+          test ! -e "$run_dir/input-offsets.bin"
           test ! -e "$run_dir/input-offsets.jsonl"
           test -z "$(find "$run_dir" -name '*.db' -print -quit)"
           jq -e '.InputFile == null' "$run_dir/replay.json"

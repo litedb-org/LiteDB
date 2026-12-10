@@ -152,6 +152,41 @@ public sealed class FuzzInputFormat_Tests
         Assert.Throws<InvalidDataException>(() => new FuzzInputRandom(1, Path.Combine(directory.Path, "r.bin"), path));
     }
 
+    [Fact]
+    public void Legacy_run_directories_still_yield_exact_corpus_prefixes()
+    {
+        // A run directory as written before #3032: raw-word input.bin and JSON-lines step offsets.
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        Directory.CreateDirectory(run);
+        using (var legacy = new LegacyRecorder(71, Path.Combine(run, "input.bin")))
+        {
+            legacy.Next(); legacy.Next(); legacy.Next();
+            legacy.NextBytes(new byte[5]);
+            legacy.NextBytes(new byte[9]);
+        }
+        File.WriteAllLines(Path.Combine(run, "input-offsets.jsonl"), new[]
+        {
+            "{\"step\":1,\"byteOffset\":0}", "{\"step\":2,\"byteOffset\":12}", "{\"step\":3,\"byteOffset\":32}"
+        });
+        File.WriteAllLines(Path.Combine(run, "trace.jsonl"), new[]
+        {
+            "{\"step\":1,\"operation\":\"a\"}", "{\"step\":2,\"operation\":\"b\"}", "{\"step\":3,\"operation\":\"c\"}"
+        });
+        File.WriteAllText(Path.Combine(run, "interesting.jsonl"),
+            "{\"Target\":\"legacy-probe\",\"Seed\":71,\"step\":2,\"category\":\"c\",\"signature\":\"SIG\",\"features\":[]}\n");
+        File.WriteAllText(Path.Combine(run, "replay.json"), System.Text.Json.JsonSerializer.Serialize(
+            new FuzzReplay("legacy-probe", 71, 3, true, 30, InputFile: "input.bin")));
+
+        FuzzArtifacts.MergeInterestingCorpus(new[] { new RunResult("legacy-probe", 71, run, true) }, root.Path);
+
+        var retained = Assert.Single(FuzzCorpus.LoadInteresting(root.Path));
+        Assert.Equal(2, retained.Count);
+        var expected = File.ReadAllBytes(Path.Combine(run, "input.bin")).AsSpan(0, 32).ToArray();
+        Assert.Equal(expected, File.ReadAllBytes(Path.Combine(root.Path, retained.InputFile)));
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(expected)), retained.InputHash);
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]

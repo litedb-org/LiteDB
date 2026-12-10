@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace LiteDB.Fuzz;
 
 internal enum FuzzBudgetVerdict
@@ -20,6 +22,9 @@ internal enum FuzzBudgetVerdict
 /// </summary>
 internal sealed class FuzzArtifactBudget
 {
+    // One budget per artifact root, shared by every worker and epoch of this invocation.
+    private static readonly ConcurrentDictionary<string, FuzzArtifactBudget> Budgets = new(StringComparer.Ordinal);
+
     private readonly object _sync = new();
     private readonly Dictionary<string, FuzzBudgetVerdict> _active = new(StringComparer.Ordinal);
     private readonly Func<string, long> _size;
@@ -38,6 +43,11 @@ internal sealed class FuzzArtifactBudget
         _size = size ?? FuzzArtifacts.DirectorySize;
         _refresh = refresh ?? TimeSpan.FromSeconds(1);
     }
+
+    /// <summary>The invocation's budget for <paramref name="options"/>' artifact root; null when disabled.</summary>
+    internal static FuzzArtifactBudget For(FuzzOptions options, int slots) => options.MaxArtifactBytes <= 0 ? null :
+        Budgets.GetOrAdd(Path.GetFullPath(options.ArtifactDirectory),
+            root => new FuzzArtifactBudget(root, options.MaxArtifactBytes, slots));
 
     internal string Root { get; }
     internal long MaxBytes { get; }

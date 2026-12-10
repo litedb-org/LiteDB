@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -13,8 +12,6 @@ internal static class FuzzProcessRunner
     private static readonly SemaphoreSlim ProcessSlots = new(MaxParallelism);
     // Workers merge into the shared corpus files under the artifact root one at a time.
     private static readonly object CorpusLock = new();
-    // One budget per artifact root, shared by every worker and epoch of this invocation.
-    private static readonly ConcurrentDictionary<string, FuzzArtifactBudget> Budgets = new(StringComparer.Ordinal);
 
     internal static async Task<IReadOnlyList<RunResult>> RunEpochsAsync(
         IFuzzTarget target, FuzzOptions options, int worker, TimeSpan? allocatedDuration = null)
@@ -81,13 +78,9 @@ internal static class FuzzProcessRunner
     private static RunResult BudgetStop(IFuzzTarget target, FuzzOptions options) =>
         new(target.Name, options.Seed, options.ArtifactDirectory, Passed: false, BudgetStopped: true);
 
-    internal static FuzzArtifactBudget Budget(FuzzOptions options) => options.MaxArtifactBytes <= 0 ? null :
-        Budgets.GetOrAdd(Path.GetFullPath(options.ArtifactDirectory),
-            root => new FuzzArtifactBudget(root, options.MaxArtifactBytes, MaxParallelism));
-
     private static bool BudgetReached(FuzzOptions options, IFuzzTarget target, int worker)
     {
-        var budget = Budget(options);
+        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
         if (budget == null || !budget.Exhausted()) return false;
         var used = budget.Used;
         lock (ConsoleLock)
@@ -144,7 +137,7 @@ internal static class FuzzProcessRunner
         Add("--minimization-timeout", options.MinimizationTimeout.ToString("c", CultureInfo.InvariantCulture));
         if (options.DurationReplay) start.ArgumentList.Add("--duration-mode");
 
-        var budget = Budget(options);
+        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
         budget?.Register(directory);
         try
         {
