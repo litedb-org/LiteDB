@@ -240,6 +240,41 @@ namespace LiteDB.Tests.Regressions
             reopened.GetCollection("unrelated").FindById(7)["value"].AsString.Should().Be("preserve me");
         }
 
+        public static IEnumerable<object[]> DiagnosticCases()
+        {
+            foreach (var kind in new[] { "slot", "dimension", "metric", "duplicated" })
+            foreach (var damaged in new[] { "embedding", "sibling" })
+                yield return new object[] { kind, damaged };
+        }
+
+        [Theory]
+        [MemberData(nameof(DiagnosticCases))]
+        public void Refusal_names_the_damaged_index_page_and_failed_check(string kind, string damaged)
+        {
+            using var file = new TempFile();
+            CreateWithSibling(file.Filename, null, "current");
+            var healthy = damaged == "embedding" ? "sibling" : "embedding";
+            var page = DamageEntry(file.Filename, null, damaged, kind);
+
+            using var db = new LiteDatabase(Connection(file.Filename, null));
+            Action insert = () => db.GetCollection("docs").Insert(VectorDocument(3, 1f, 2f));
+            var error = insert.Should().Throw<LiteException>().Which;
+            error.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
+            error.Message.Should().Contain("'docs'").And.Contain($"collection page {page}").And.Contain("Rebuild");
+            switch (kind)
+            {
+                case "duplicated":
+                    // The whole section is unusable; the cause names the repeated entry.
+                    error.Message.Should().Contain($"lists '{damaged}' more than once");
+                    break;
+                default:
+                    error.Message.Should().Contain($"Vector index '{damaged}' in collection 'docs' has no usable metadata")
+                        .And.NotContain($"'{healthy}'")
+                        .And.Contain(kind == "slot" ? "stores slot 255" : kind == "dimension" ? "stores 0 dimensions" : "stores undefined metric 255");
+                    break;
+            }
+        }
+
         // Euclidean "embedding" selects row 2 for [1,0]; cosine "sibling" selects row 1 for [1,0,0].
         private static int NearestOf(LiteDatabase db, string index)
         {

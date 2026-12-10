@@ -28,7 +28,6 @@ namespace LiteDB.Engine
         /// </summary>
         private readonly Dictionary<string, CollectionIndex> _indexes = new Dictionary<string, CollectionIndex>();
         private readonly Dictionary<string, VectorIndexMetadata> _vectorIndexes = new Dictionary<string, VectorIndexMetadata>();
-        private string _damagedVectorMetadataIndex;
 
         public CollectionPage(PageBuffer buffer, uint pageID)
             : base(buffer, pageID, PageType.Collection)
@@ -79,82 +78,6 @@ namespace LiteDB.Engine
                 // writer of a vector index (IndexType 1) stores its section right after the list.
                 if (_indexes.Values.Any(x => x.IndexType == 1)) this.ReadVectorSection(r);
             }
-        }
-
-        /// <summary>
-        /// Keep the vector section only when it names exactly this page's vector indexes. A release
-        /// without vector support (5.0.21) that rewrote the index list of a file a vector prerelease
-        /// wrote left the old bytes after the new list: they may not even decode. Without their
-        /// section, the vector indexes have no metadata, which a writable open reports as damage
-        /// (a rebuild then drops only them) instead of every open failing.
-        /// </summary>
-        private void ReadVectorSection(BufferReader r)
-        {
-            var section = new Dictionary<string, VectorIndexMetadata>(StringComparer.Ordinal);
-            var vectorIndexes = _indexes.Values.Where(x => x.IndexType == 1).ToArray();
-            try
-            {
-                var count = r.ReadByte();
-                for (var i = 0; i < count; i++)
-                {
-                    var name = r.ReadCString();
-                    if (section.ContainsKey(name))
-                    {
-                        this.MarkDamagedVectorMetadata(vectorIndexes);
-                        return;
-                    }
-                    section.Add(name, new VectorIndexMetadata(r));
-                }
-            }
-            catch (Exception ex) when (!(ex is OutOfMemoryException))
-            {
-                this.MarkDamagedVectorMetadata(vectorIndexes);
-                return;
-            }
-
-            var names = vectorIndexes.Select(x => x.Name);
-            if (!section.Keys.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names.OrderBy(x => x, StringComparer.Ordinal)))
-            {
-                this.MarkDamagedVectorMetadata(vectorIndexes.FirstOrDefault(x => !section.ContainsKey(x.Name)) ?? vectorIndexes[0]);
-                return;
-            }
-
-            // The section decoded completely and names exactly these indexes, so each entry can be
-            // checked on its own: keep every entry that passes for recovery (a rebuild recreates it),
-            // while the recorded damage still refuses vector queries and writes on this collection.
-            foreach (var index in vectorIndexes)
-            {
-                var metadata = section[index.Name];
-                if (metadata.Slot != index.Slot || metadata.Dimensions == 0 ||
-                    !Enum.IsDefined(typeof(VectorDistanceMetric), metadata.Metric))
-                {
-                    if (_damagedVectorMetadataIndex == null) this.MarkDamagedVectorMetadata(index);
-                    continue;
-                }
-
-                _vectorIndexes[index.Name] = metadata;
-            }
-        }
-
-        private void MarkDamagedVectorMetadata(IEnumerable<CollectionIndex> indexes)
-        {
-            _damagedVectorMetadataIndex = indexes.FirstOrDefault()?.Name ?? "unknown";
-        }
-
-        private void MarkDamagedVectorMetadata(CollectionIndex index)
-        {
-            _damagedVectorMetadataIndex = index?.Name ?? "unknown";
-        }
-
-        internal bool HasDamagedVectorMetadata => _damagedVectorMetadataIndex != null;
-
-        internal void ThrowIfDamagedVectorMetadata(string collectionName)
-        {
-            if (!this.HasDamagedVectorMetadata) return;
-
-            throw LiteException.InvalidVectorMetadata(
-                $"Vector index '{_damagedVectorMetadataIndex}' in collection '{collectionName}' has no usable metadata. " +
-                "Rebuild the database before querying or writing.");
         }
 
         public override PageBuffer UpdateBuffer()
