@@ -132,6 +132,15 @@ internal static class SharedOneFileHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "one-file-linger-read")
+        {
+            // A cold writable attach that only reads: content words stay unchanged.
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 0 }))
+                Console.WriteLine(db.GetCollection("docs").FindById(1)?["value"].AsString ?? "missing");
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "one-file-linger-idle")
         {
             using (var db = new LiteDatabase(new ConnectionString
@@ -141,6 +150,11 @@ internal static class SharedOneFileHarness
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
                 db.GetCollection("docs").EnsureIndex("value");
             }
+            // A write request closes synchronously (only a clean participant lingers);
+            // a read request leaves the participant idle until exit.
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
+                db.GetCollection("docs").FindById(1);
             SharedMemoryFinalClose.FinalCloseStage = stage =>
             {
                 if (stage == "checkpointed") File.WriteAllText(filename + ".exit-checkpoint", "checkpointed");

@@ -56,6 +56,11 @@ namespace LiteDB.Client.Shared
                             {
                                 if (table.ReleaseIdle()) continue;
                             }
+                            // Never reuse anything retained across the interval unless the
+                            // files at the path are still the stamped ones (design v2 4.2).
+                            var mismatch = admission.Identity != table.Admission.Identity
+                                ? SharedIdleMismatch.Foreign : table.ValidateIdle();
+                            if (mismatch != SharedIdleMismatch.None && table.ReleaseIdle(known: mismatch)) continue;
                         }
                         if (!table.TryRetain()) { Retire(identity, entry); continue; }
                         try

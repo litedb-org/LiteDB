@@ -1,0 +1,219 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>Clean-idle entry, stamp failures and same-process exclusive opens (linger slice S1).</summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerContainment_Tests : IDisposable
+    {
+        private readonly string _directory = Path.Combine(SharedMappedDirectory.Root, "litedb-linger-s1-" + Guid.NewGuid().ToString("N"));
+        private string Filename => Path.Combine(_directory, "test.db");
+        public SharedLingerContainment_Tests() => Directory.CreateDirectory(_directory);
+
+        private static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
+            .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
+
+        private ConnectionString Connection(int linger) => new ConnectionString
+        { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = linger };
+
+        private static string[] Docs(LiteDatabase db) => db.GetCollection("docs").FindAll()
+            .Select(doc => doc["_id"].AsInt32 + "=" + doc["value"].AsString).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+        private void Seed()
+        {
+            using var db = new LiteDatabase(Connection(0));
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
+        }
+
+        private SharedMemoryReaderTable ReadAndLinger(int linger)
+        {
+            using var db = new LiteDatabase(Connection(linger));
+            Docs(db).Should().Equal("1=saved");
+            return Engine(db).MappedReaderTable;
+        }
+
+        [OneFileFact]
+        public void Failed_probe_at_idle_entry_closes_synchronously()
+        {
+            Seed();
+            SharedIdleStamp.IdleStampStage = stage => { if (stage == "capture") throw new IOException("injected header read failure"); };
+            SharedMemoryReaderTable table;
+            try { table = ReadAndLinger(60000); }
+            finally { SharedIdleStamp.IdleStampStage = null; }
+            table.Closed.Should().BeTrue("a stamp that cannot be read never lets the participant linger");
+            using var direct = new LiteDatabase(Filename);
+            Docs(direct).Should().Equal("1=saved");
+        }
+
+        [OneFileFact]
+        public void Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage()
+        {
+            Seed();
+            var table = ReadAndLinger(60000);
+            table.Closed.Should().BeFalse();
+            var storage = 0;
+            SharedMemoryFinalClose.FinalCloseStage = stage => { if (stage == "exclusive") Interlocked.Increment(ref storage); };
+            SharedIdleStamp.IdleStampStage = stage => { if (stage == "validate") throw new IOException("injected header read failure"); };
+            try
+            {
+                using var db = new LiteDatabase(Connection(60000));
+                Engine(db).MappedReaderTable.Should().NotBeSameAs(table, "an unreadable stamp is never reused");
+                table.Closed.Should().BeTrue();
+                storage.Should().Be(0, "a foreign drain does not reach the final close");
+                Docs(db).Should().Equal("1=saved");
+            }
+            finally
+            {
+                SharedIdleStamp.IdleStampStage = null;
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+        }
+
+        [OneFileFact]
+        public async Task Remote_writer_while_idle_retires_the_participant_and_its_change_is_seen()
+        {
+            Seed();
+            var table = ReadAndLinger(60000);
+            await MvccProcess.Run("one-file-linger-change", Filename, null);
+            using var db = new LiteDatabase(Connection(60000));
+            Engine(db).MappedReaderTable.Should().NotBeSameAs(table, "a coordinated writer moved the tenure epoch");
+            table.Closed.Should().BeTrue();
+            Docs(db).Should().Equal("1=changed");
+        }
+
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Absent_or_empty_log_counts_as_clean(bool emptyLog)
+        {
+            Seed();
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
+            if (emptyLog) File.WriteAllBytes(FileHelper.GetLogFile(Filename), Array.Empty<byte>());
+            var table = ReadAndLinger(60000);
+            table.Closed.Should().BeFalse();
+            using (var db = new LiteDatabase(Connection(60000)))
+            {
+                Engine(db).MappedReaderTable.Should().BeSameAs(table);
+                Docs(db).Should().Equal("1=saved");
+            }
+        }
+
+        [OneFileFact]
+        public async Task Cold_writable_attach_elsewhere_that_only_reads_does_not_retire_the_idle_participant()
+        {
+            Seed();
+            var table = ReadAndLinger(60000);
+            // Its writable attach moves the writer-tenure epoch and fence, not the content words.
+            using (var child = new MvccProcess("one-file-linger-read", Filename, null))
+            {
+                (await child.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("saved");
+                await child.Expect("done");
+                await child.Finish();
+            }
+            using var db = new LiteDatabase(Connection(60000));
+            Engine(db).MappedReaderTable.Should().BeSameAs(table);
+            Docs(db).Should().Equal("1=saved");
+        }
+
+        [OneFileFact]
+        public void Unchanged_files_reuse_the_idle_participant()
+        {
+            Seed();
+            var table = ReadAndLinger(60000);
+            using (var db = new LiteDatabase(Connection(60000)))
+            {
+                Engine(db).MappedReaderTable.Should().BeSameAs(table);
+                Docs(db).Should().Equal("1=saved");
+            }
+            table.Closed.Should().BeFalse();
+            LiteDatabase.ReleaseIdle(Filename);
+            table.Closed.Should().BeTrue();
+        }
+
+        [OneFileFact]
+        public async Task Direct_open_waits_for_an_idle_close_already_in_progress()
+        {
+            Seed();
+            var table = ReadAndLinger(100);
+            table.Closed.Should().BeFalse();
+            using var reached = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "exclusive" || reached.IsSet) return;
+                reached.Set();
+                if (!resume.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Idle close was not resumed.");
+            };
+            Task<string[]> direct = null;
+            try
+            {
+                reached.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the interval expires and its close starts");
+                direct = Task.Run(() =>
+                {
+                    using var db = new LiteDatabase(Filename);
+                    return Docs(db);
+                });
+                await Task.Delay(100);
+                direct.IsCompleted.Should().BeFalse("the Direct open waits for the close that started from idle");
+            }
+            finally
+            {
+                resume.Set();
+                try { if (direct != null) (await direct).Should().Equal("1=saved"); }
+                finally { SharedMemoryFinalClose.FinalCloseStage = null; }
+            }
+            table.Closed.Should().BeTrue();
+        }
+
+        [OneFileFact]
+        public void Direct_open_is_still_refused_during_an_ordinary_close()
+        {
+            Seed();
+            using var reached = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            var db = new LiteDatabase(Connection(60000));
+            // A write leaves WAL content: this participant closes synchronously, not from idle.
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "exclusive" || reached.IsSet) return;
+                reached.Set();
+                if (!resume.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Close was not resumed.");
+            };
+            var closer = new Thread(db.Dispose) { IsBackground = true };
+            try
+            {
+                closer.Start();
+                reached.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+                Action direct = () => new LiteDatabase(Filename).Dispose();
+                direct.Should().Throw<IOException>("only a close that began from idle is waited for");
+            }
+            finally
+            {
+                resume.Set();
+                closer.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            using var reopened = new LiteDatabase(Filename);
+            Docs(reopened).Should().Equal("1=saved", "2=newer");
+        }
+
+        public void Dispose()
+        {
+            SharedIdleStamp.IdleStampStage = null;
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            LiteDatabase.ReleaseAllIdle();
+            WindowsFileRelease.DeleteDirectory(_directory);
+        }
+    }
+}
+#endif

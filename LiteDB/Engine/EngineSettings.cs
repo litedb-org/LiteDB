@@ -21,9 +21,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         internal Action<string> CheckpointStage { get; set; }
 #endif
-        private int _sharedLinger = 1000;
+        private int _sharedLinger = 0;
         /// <summary>Idle retention in milliseconds for qualified one-file Shared connections.
-        /// Defaults to 1000; zero closes synchronously. Legacy Shared ignores this setting.
+        /// Defaults to 0, which closes synchronously; only a clean participant lingers. Legacy Shared ignores this setting.
         /// Files can remain open after Dispose; use LiteDatabase.ReleaseIdle before deleting them.</summary>
         public int SharedLinger
         {

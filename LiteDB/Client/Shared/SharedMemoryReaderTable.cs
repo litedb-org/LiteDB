@@ -11,7 +11,7 @@ namespace LiteDB.Client.Shared
 {
     // Lifetime references are facade/result edges, never per call or per row.
     // Equal versions share one record. All distinct versions must remain visible.
-    internal sealed class SharedMemoryReaderTable : IWriteAdmissionSignals
+    internal sealed partial class SharedMemoryReaderTable : IWriteAdmissionSignals
     {
         private readonly object _gate = new object();
         private readonly Dictionary<int, Generation> _versions = new Dictionary<int, Generation>();
@@ -29,51 +29,6 @@ namespace LiteDB.Client.Shared
         internal Action ClosedCallback;
         private int _references = 1;
         private bool _closing;
-        private Timer _lingerTimer;
-        private bool _idle;
-        private Thread _closeThread;
-        internal bool Idle { get { lock (_gate) return _idle; } }
-
-        internal bool ReleaseIdle(bool waitForClose = true)
-        {
-            lock (_gate)
-            {
-                while (_closing)
-                {
-                    if (!waitForClose) return false;
-                    if (_closeThread == Thread.CurrentThread)
-                        throw new InvalidOperationException("Recursive Shared participant release is unsupported.");
-                    Monitor.Wait(_gate);
-                }
-                if (!_idle) return false;
-                _idle = false;
-                _lingerTimer?.Dispose();
-                _lingerTimer = null;
-                _references = 0;
-                _closing = true;
-            }
-            CloseResources();
-            return true;
-        }
-
-        private void ExpireIdle(object timer)
-        {
-            try
-            {
-                lock (_gate)
-                {
-                    // Identity fences a queued callback from a cancelled interval.
-                    if (!_idle || !ReferenceEquals(_lingerTimer, timer)) return;
-                    _idle = false;
-                    _lingerTimer.Dispose();
-                    _lingerTimer = null;
-                    _references = 0;
-                    _closing = true;
-                }
-                CloseResources();
-            }
-            catch (Exception) { /* Preserve existing final-close fences; never escape a timer. */ }
-        }
         private int _facades;
         private int _maintenanceDepth;
         internal void AttachFacade()
@@ -221,6 +176,7 @@ namespace LiteDB.Client.Shared
                 if (_idle)
                 {
                     _idle = false;
+                    _stamp = null;
                     _lingerTimer?.Dispose();
                     _lingerTimer = null;
                     Interlocked.Exchange(ref ReadCache.LingerDeadline, 0);
@@ -234,31 +190,21 @@ namespace LiteDB.Client.Shared
 
         internal void Release()
         {
+            // Only a clean participant lingers. The stamp reads files, so take it
+            // before the gate; a racing retain or writer voids it below.
+            var stamp = Settings.SharedLingerMilliseconds > 0 && ClosedCallback != null && Volatile.Read(ref _references) == 1
+                ? SharedIdleStamp.TryCapture(this) : null;
             lock (_gate)
             {
                 if (--_references != 0) return;
-                if (Settings.SharedLingerMilliseconds > 0 && ClosedCallback != null)
-                {
-                    Timer timer = null;
-                    try
-                    {
-                        timer = SharedBackground.CreateTimer(_ => ExpireIdle(timer), null,
-                            Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                        _lingerTimer = timer;
-                        timer.Change(Settings.SharedLingerMilliseconds, Timeout.Infinite);
-                        _references = 1;
-                        Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
-                        _idle = true;
-                        return;
-                    }
-                    catch { timer?.Dispose(); _lingerTimer = null; }
-                }
+                if (this.TryEnterIdle(stamp)) return;
                 _closing = true;
+                _closeFromIdle = false;
             }
-            CloseResources();
+            CloseResources(storage: true);
         }
 
-        private void CloseResources()
+        private void CloseResources(bool storage)
         {
             lock (_gate) _closeThread = Thread.CurrentThread;
             // No table gate while taking the cache gate: admission takes them in
@@ -269,7 +215,10 @@ namespace LiteDB.Client.Shared
                 {
                     try { ProtectedSnapshot.Dispose(); }
                     finally { ReadCache.Dispose(); }
-                    SharedMemoryFinalClose.Run(this);
+                    // A foreign drain leaves the authority Ready with no participant,
+                    // as a crash does: the next opener validates DB and WAL itself.
+                    if (storage) SharedMemoryFinalClose.Run(this);
+                    else Reachability.Sometimes("situation:linger-foreign-drain");
                 }
                 finally
                 {
@@ -283,6 +232,7 @@ namespace LiteDB.Client.Shared
                 {
                     _closeThread = null;
                     _closing = false;
+                    _closeFromIdle = false;
                     Monitor.PulseAll(_gate);
                 }
             }

@@ -19,16 +19,21 @@ namespace LiteDB.Internals
         public SharedLingerCore_Tests() => Directory.CreateDirectory(_directory);
         private static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
             .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
-        private ConnectionString Connection => new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true };
+        private ConnectionString Connection => new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 1000 };
 
         [OneFileFact]
         public void Public_configuration_roundtrips_and_validates_duration()
         {
-            new EngineSettings().SharedLinger.Should().Be(1000);
-            new ConnectionString().SharedLinger.Should().Be(1000);
-            var parsed = new ConnectionString("filename=test.db;connection=shared;shared linger=0");
-            parsed.SharedLinger.Should().Be(0);
-            new ConnectionString(parsed.ToString()).SharedLinger.Should().Be(0);
+            // Opt-in until the final linger slice (design v2 S8).
+            new EngineSettings().SharedLinger.Should().Be(0);
+            new ConnectionString().SharedLinger.Should().Be(0);
+            new ConnectionString("filename=test.db").ToString().Should().NotContain("Shared Linger");
+            var parsed = new ConnectionString("filename=test.db;connection=shared;shared linger=250");
+            parsed.SharedLinger.Should().Be(250);
+            new ConnectionString(parsed.ToString()).SharedLinger.Should().Be(250);
+            var zero = new ConnectionString("filename=test.db;connection=shared;shared linger=0");
+            zero.SharedLinger.Should().Be(0);
+            new ConnectionString(zero.ToString()).SharedLinger.Should().Be(0);
             Action badSetting = () => new EngineSettings { SharedLinger = -1 };
             badSetting.Should().Throw<ArgumentOutOfRangeException>();
             Action badConnection = () => new ConnectionString("shared linger=-1");
@@ -79,7 +84,7 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Default_retains_wal_until_expiry_then_runs_final_checkpoint()
+        public void Write_request_with_wal_content_closes_synchronously_with_final_checkpoint()
         {
             SharedMemoryReaderTable table;
             using (var db = new LiteDatabase(Connection))
@@ -88,10 +93,12 @@ namespace LiteDB.Internals
                 db.CheckpointSize = 1000;
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
                 db.GetCollection("docs").EnsureIndex("value");
+                File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
             }
-            table.Closed.Should().BeFalse();
-            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
-            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(5)).Should().BeTrue();
+            // Only a clean participant lingers; until the idle checkpoint exists a write
+            // request closes as with shared linger=0.
+            table.Closed.Should().BeTrue();
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
             using var reopened = new LiteDatabase(Filename);
             reopened.GetCollection("docs").FindOne(Query.EQ("value", "saved"))["_id"].AsInt32.Should().Be(1);
             reopened.GetCollection("docs").Count().Should().Be(1);
@@ -205,6 +212,9 @@ namespace LiteDB.Internals
                 seed.GetCollection("docs").EnsureIndex("value");
                 seed.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             }
+            // A write request does not linger (S1); a read request leaves the participant idle.
+            using (var idle = new LiteDatabase(connection))
+                idle.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             using (var child = new MvccProcess("one-file-publication-hold", Filename, null, cut))
             {
                 await child.Expect("ready");
@@ -290,6 +300,9 @@ namespace LiteDB.Internals
             connection.SharedLinger = 60000;
             using (var db = new LiteDatabase(connection))
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
+            // A write request does not linger (S1); a read request leaves the participant idle.
+            using (var idle = new LiteDatabase(connection))
+                idle.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             var replacement = Path.Combine(_directory, "replacement.db");
             byte[] expected = null;
             if (replace)

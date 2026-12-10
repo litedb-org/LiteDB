@@ -54,6 +54,14 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["key"] = "saved", ["payload"] = new string('x', 2048) });
                 db.GetCollection("docs").EnsureIndex("key");
             }
+            // A write leaves WAL content, so that participant closed synchronously (S1).
+            table.Closed.Should().BeTrue();
+            using (var engine = new SharedEngine(Settings(100)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                table = engine.MappedReaderTable;
+                db.GetCollection("docs").FindOne(Query.EQ("key", "saved"))["payload"].AsString.Should().Be(new string('x', 2048));
+            }
             table.Closed.Should().BeFalse();
             SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(5)).Should().BeTrue();
             for (var repeat = 0; repeat < 2; repeat++)

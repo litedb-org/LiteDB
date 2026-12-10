@@ -22,8 +22,9 @@ namespace LiteDB
             get => SharedOneFileOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.OneFile;
             set => SharedOneFileOverride = value;
         }
-        private int _sharedLinger = 1000;
-        /// <summary>Idle retention in milliseconds for qualified one-file Shared; default 1000.
+        private int _sharedLinger = 0;
+        /// <summary>Idle retention in milliseconds for qualified one-file Shared; default 0 (off).
+        /// Only a participant whose database is clean (empty WAL, no writer) lingers.
         /// The connection-string key is "shared linger". Zero disables retention.
         /// Legacy Shared ignores it. Call LiteDatabase.ReleaseIdle before immediate file deletion.</summary>
         public int SharedLinger

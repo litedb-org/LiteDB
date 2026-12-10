@@ -2,11 +2,33 @@
 
 ## Design (P5-SHARED-LINGER)
 
-The owner chose default-on linger on 2026-11-09. P5-LINGER-CORE uses a
-1000 ms default on qualified one-file Shared connections, configurable through
-`SharedLinger` on `EngineSettings` or `ConnectionString`, or `shared linger=0`
-to disable it. This WIP is not integration-qualified; exclusive handoff is the
-next step. No performance measurement or performance qualification is claimed.
+The owner chose default-on linger on 2026-11-09. Until the final slice of the
+linger design (v2, slice S8) `SharedLinger` defaults to `0` (off) on
+`EngineSettings` and `ConnectionString`; a positive value in milliseconds, or
+`shared linger=<ms>`, opts in. This WIP is not integration-qualified; exclusive
+handoff is a later slice. No performance measurement or qualification is claimed.
+
+## Containment (slice S1)
+
+A participant lingers only while its database is clean: the WAL is empty or
+absent, no writer tenure or recovery owner is set and the fence is even, and the
+data file carries the checksummed header marker. A write request therefore closes
+synchronously, as with `shared linger=0`, until the idle checkpoint (S2) exists.
+
+Entering idle records a stamp: data-file identity, length, modification time and
+the 8 KiB header page (which holds the WAL salt every truncation rotates),
+`-shm` identity, and the writer-tenure and fence words. Every reuse of an idle
+participant and its drain compare the files at the path with the stamp. A moved
+tenure or fence is a coordinated mismatch: the participant drains through the
+existing final close and the opener bootstraps fresh. Any other difference, a
+non-empty WAL, or a probe that fails is a foreign mismatch: the drain disposes
+caches and releases mapping and admission without opening storage or retiring
+the authority, and the opener bootstraps from the files as they are now.
+Encrypted files (no plain header marker) never linger.
+
+A same-process Direct or legacy-family open waits up to 5 s for a close that
+began from idle; a close that began from an ordinary last release is still
+refused at once, as before linger.
 
 The process participant moves from active to idle after its last facade and
 escaping result release, then to closing when the timer expires, then closed.
