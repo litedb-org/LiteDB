@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -41,6 +42,10 @@ namespace LiteDB
         /// Type name binder to control how type names are serialized to BSON documents
         /// </summary>
         private readonly ITypeNameBinder _typeNameBinder;
+
+        private Func<string, string> _configuredFieldNameResolver;
+
+        private Func<string, string> _legacyFieldNameResolver;
 
         /// <summary>
         /// Global mapper whose configuration is cloned when no mapper is supplied to LiteDatabase.
@@ -200,7 +205,12 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseCamelCase()
         {
-            this.ResolveFieldName = (s) => char.ToLower(s[0]) + s.Substring(1);
+            var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var resolver = new Func<string, string>(s => char.ToLowerInvariant(s[0]) + s.Substring(1));
+
+            this.ResolveFieldName = resolver;
+            _configuredFieldNameResolver = resolver;
+            _legacyFieldNameResolver = s => char.ToLower(s[0], turkishCulture) + s.Substring(1);
 
             return this;
         }
@@ -212,9 +222,26 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseLowerCaseDelimiter(char delimiter = '_')
         {
-            this.ResolveFieldName = (s) => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLower();
+            var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var resolver = new Func<string, string>(s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLowerInvariant());
+
+            this.ResolveFieldName = resolver;
+            _configuredFieldNameResolver = resolver;
+            _legacyFieldNameResolver = s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLower(turkishCulture);
 
             return this;
+        }
+
+        private bool TryGetLegacyFieldName(string memberName, out string fieldName)
+        {
+            if (_legacyFieldNameResolver == null || this.ResolveFieldName != _configuredFieldNameResolver)
+            {
+                fieldName = null;
+                return false;
+            }
+
+            fieldName = _legacyFieldNameResolver(memberName);
+            return true;
         }
 
         #endregion
