@@ -200,11 +200,12 @@ namespace LiteDB.Tests.Engine
             db.BeginTrans().Should().BeTrue();
             db.GetCollection("docs").Insert(Row(2000));
             db.Commit().Should().BeTrue();
-            using (var child = new LiteDB.Internals.MvccProcess("insert-progress", Filename, Password(encrypted), "3000"))
+            var child = new LiteDB.Internals.MvccProcess("insert-progress", Filename, Password(encrypted), "3000");
+            LiteDB.Internals.RetryWriteWatchdog.Run(child, async () =>
             {
-                LiteDB.Internals.RetryWriteWatchdog.Wait(child, 3000, 20).GetAwaiter().GetResult();
-                child.Finish().GetAwaiter().GetResult();
-            }
+                await LiteDB.Internals.RetryWriteWatchdog.Wait(child, 3000, 20);
+                await child.Finish();
+            });
             anchor?.Dispose();
             engine.Dispose();
             Verify(encrypted, Enumerable.Range(1, 150).Concat(new[] { 2000 }).Concat(Enumerable.Range(3000, 20)).ToArray());
