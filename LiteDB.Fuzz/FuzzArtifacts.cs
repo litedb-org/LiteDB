@@ -129,7 +129,7 @@ internal static class FuzzArtifacts
         var replayInput = "input.bin";
         var localInput = Path.Combine(directory, replayInput);
         if (input != null && File.Exists(input) && !File.Exists(localInput)) File.Copy(input, localInput, true);
-        var inputHash = File.Exists(localInput) ? Hash(localInput) : null;
+        var inputHash = File.Exists(localInput) ? FuzzInputFormat.Hash(localInput) : null;
         var tracePath = Path.Combine(directory, "trace.jsonl");
         var traceHash = File.Exists(tracePath) ? Hash(tracePath) : null;
         var result = new
@@ -151,7 +151,8 @@ internal static class FuzzArtifacts
     }
 
     internal static async Task WriteArtifactBudgetFailureAsync(string directory, string target, int seed, int count,
-        DateTimeOffset started, long size, long budget, string output, string error, string input)
+        DateTimeOffset started, long size, long rootUsed, long budget, long runShare, string output, string error,
+        string input)
     {
         long removedBytes = 0;
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
@@ -162,8 +163,9 @@ internal static class FuzzArtifacts
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        var note = $"ARTIFACT BUDGET: run directory reached {size} bytes (budget {budget}); " +
-            $"removed {removedBytes} bytes of databases/coverage. The seed replay reproduces the run.";
+        var note = $"ARTIFACT BUDGET: the artifact root reached {rootUsed} bytes (budget {budget}) while this run " +
+            $"directory held {size} bytes (share {runShare}); removed {removedBytes} bytes of databases/coverage. " +
+            "input.bin replays the run.";
         await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
             output + Environment.NewLine + note + Environment.NewLine, error, input,
             $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}");
@@ -221,8 +223,8 @@ internal static class FuzzArtifacts
             if (candidate.SourceInput == null || candidate.Case.InputFile == null || !candidate.InputLength.HasValue) continue;
             var destination = Path.Combine(root, candidate.Case.InputFile);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            CopyPrefix(candidate.SourceInput, destination, candidate.InputLength.Value);
-            candidate.Case = candidate.Case with { InputHash = Hash(destination) };
+            FuzzInputFormat.CopyPrefix(candidate.SourceInput, destination, candidate.InputLength.Value);
+            candidate.Case = candidate.Case with { InputHash = FuzzInputFormat.Hash(destination) };
         }
         File.WriteAllLines(retained, kept.Select(candidate => System.Text.Json.JsonSerializer.Serialize(candidate.Case)));
         DeleteUnreferencedInputs(root, kept.Select(candidate => candidate.Case.InputFile));
@@ -267,8 +269,8 @@ internal static class FuzzArtifacts
 
     private static long InputLengthForStep(string directory, int count)
     {
-        var input = Path.Combine(directory, "input.bin");
-        var length = new FileInfo(input).Length;
+        // Offsets and lengths are in the decoded word stream, whatever the file's encoding.
+        var length = FuzzInputFormat.LogicalLength(Path.Combine(directory, "input.bin"));
         var offsets = Path.Combine(directory, "input-offsets.jsonl");
         if (!File.Exists(offsets)) return length;
         foreach (var line in File.ReadLines(offsets))
@@ -292,21 +294,6 @@ internal static class FuzzArtifacts
             hash.AppendData(Encoding.UTF8.GetBytes(line + "\n"));
         }
         return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
-    private static void CopyPrefix(string source, string destination, long length)
-    {
-        using var input = File.OpenRead(source);
-        using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
-        var buffer = new byte[81920];
-        var remaining = Math.Min(length, input.Length);
-        while (remaining > 0)
-        {
-            var read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-            if (read == 0) throw new EndOfStreamException("Fuzz input ended before the retained prefix.");
-            output.Write(buffer, 0, read);
-            remaining -= read;
-        }
     }
 
     private static int CorpusFidelity(FuzzCorpusCase item) =>
