@@ -28,7 +28,7 @@ internal sealed class FuzzOptions
     internal bool DeterminismCheck { get; private set; }
     internal string ExpectedInputHash { get; private set; }
     internal string ExpectedTraceHash { get; private set; }
-    /// <summary>Artifact-root budget; 0 disables it. Checked before each epoch and while a run executes.</summary>
+    /// <summary>Artifact-root budget; 0 disables it. Checked before each epoch and, for the whole root including every active run, while runs execute.</summary>
     internal long MaxArtifactBytes { get; private set; } = 512L * 1024 * 1024;
 
     internal static FuzzOptions Parse(string[] args)

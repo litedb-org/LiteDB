@@ -12,7 +12,7 @@ internal sealed class FuzzContext : IDisposable
     private int _steps;
     private readonly HashSet<string> _novelty = new(StringComparer.Ordinal);
     private readonly StreamWriter _interesting;
-    private readonly StreamWriter _inputOffsets;
+    private readonly BinaryWriter _inputOffsets;
 
     private readonly string _heartbeatPath;
     private DateTimeOffset _lastHeartbeat;
@@ -28,15 +28,19 @@ internal sealed class FuzzContext : IDisposable
         Count = count;
         DirectoryPath = directory;
         Directory.CreateDirectory(directory);
-        Input = new FuzzInputRandom(seed, Path.Combine(directory, "input.bin"), inputPath);
+        _heartbeatPath = heartbeatPath;
+        Input = new FuzzInputRandom(seed, Path.Combine(directory, "input.bin"), inputPath,
+            () => TouchHeartbeat(false));
         Random = Input;
         _trace = CreateJsonLinesWriter(Path.Combine(directory, "trace.jsonl"));
         _interesting = CreateJsonLinesWriter(Path.Combine(directory, "interesting.jsonl"));
-        _inputOffsets = CreateJsonLinesWriter(Path.Combine(directory, "input-offsets.jsonl"));
+        // One little-endian u64 per step: the input offset where that step starts (#3032). The JSON
+        // lines this replaced cost ~40 bytes and a write call per step, 120 MB a minute for page.
+        _inputOffsets = new BinaryWriter(new FileStream(Path.Combine(directory, FuzzArtifacts.InputOffsetsFile),
+            FileMode.Create, FileAccess.Write, FileShare.Read));
         _deadline = duration.HasValue ? DateTimeOffset.UtcNow + duration.Value : DateTimeOffset.MaxValue;
         DurationBound = duration.HasValue || durationBoundReplay;
         RequestedDuration = duration;
-        _heartbeatPath = heartbeatPath;
         TouchHeartbeat(true);
     }
 
@@ -92,8 +96,7 @@ internal sealed class FuzzContext : IDisposable
         // The previous step passed, so its scratch databases are no longer evidence.
         DeleteStepFiles();
         _steps++;
-        _inputOffsets.WriteLine(System.Text.Json.JsonSerializer.Serialize(
-            new { step = _steps, byteOffset = Input.Position }));
+        _inputOffsets.Write(Input.Position);
         TouchHeartbeat(false);
         return true;
     }

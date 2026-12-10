@@ -1,0 +1,68 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Xunit;
+
+namespace LiteDB.Fuzz.Tests;
+
+/// <summary>
+/// Negative control for #3032: a deliberately failing target whose failure depends on bulk random bytes
+/// leaves a compact input.bin, and replaying the written replay.json reproduces the same failure at the
+/// same step with the same trace.
+/// </summary>
+public sealed class CompactFailureReplay_Tests
+{
+    private const string Target = "bulk-negative-control";
+
+    [Fact]
+    public async Task A_compactly_recorded_failure_replays_to_the_same_failure()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        int failedAt;
+        string failureId;
+        using (var context = new FuzzContext(Target, 3032, 100_000, null, run))
+        {
+            var error = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(context));
+            failedAt = context.Steps;
+            failureId = error.FailureId;
+            await FuzzArtifacts.WriteResultAsync(context, DateTimeOffset.UtcNow, error);
+        }
+
+        // The failure is many steps deep, so a decoding error would move or lose it.
+        Assert.True(failedAt > 10, $"failed at step {failedAt}");
+        var input = Path.Combine(run, "input.bin");
+        Assert.True(FuzzInputFormat.LogicalLength(input) > 64L * 1024 * failedAt);
+        Assert.Equal(FuzzInputFormat.HeaderSize + FuzzInputFormat.RecordSize, new FileInfo(input).Length);
+
+        using var runJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(run, "run.json")));
+        var replayPath = Path.Combine(run, "replay.json");
+        var replay = FuzzArtifacts.ReadReplay(replayPath);
+        Assert.Equal(failureId, replay.FailureId);
+        var options = FuzzOptions.FromReplay(replay, Path.Combine(root.Path, "replays"), replayPath,
+            TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30));
+        Assert.Equal(Path.GetFullPath(input), options.InputFile);
+
+        // A different seed proves the replay consumes input.bin rather than regenerating from the seed.
+        using var replayed = new FuzzContext(Target, options.Seed + 1, options.Count, null,
+            Path.Combine(root.Path, "replayed"), options.DurationReplay, options.InputFile);
+        var again = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(replayed));
+        Assert.Equal(failureId, again.FailureId);
+        Assert.Equal(failedAt, replayed.Steps);
+        Assert.Equal(runJson.RootElement.GetProperty("traceHash").GetString(), replayed.TraceHash());
+        Assert.Equal(replay.InputHash, replayed.Input.Hash());
+    }
+
+    /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
+    private static Task FailOnBulkBytes(FuzzContext context)
+    {
+        var bytes = new byte[64 * 1024];
+        while (context.Next())
+        {
+            context.Random.NextBytes(bytes);
+            var digest = SHA256.HashData(bytes);
+            context.Trace("bulk", Convert.ToHexString(digest));
+            context.Check(digest[0] >= 8 || context.Steps <= 10, "Bulk bytes reached the failure condition.");
+        }
+        return Task.CompletedTask;
+    }
+}
