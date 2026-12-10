@@ -58,6 +58,26 @@ namespace LiteDB.Tests.Mapper
             }
         }
 
+        // Computed (non-repeatable) lifted operands inside conjunctions, disjunctions and negations,
+        // in both operand orders: the optimizer splits AND into separate WHERE terms.
+        public static IEnumerable<object[]> ComputedPredicates()
+        {
+            foreach (Expression<Func<Row, bool>> predicate in new Expression<Func<Row, bool>>[]
+            {
+                x => x.Id > 0 && x.N + 1 < 5, x => x.N + 1 < 5 && x.Id > 0, x => x.Id > 0 && 5 > x.N + 1,
+                x => x.Id > 0 && x.N + x.Other >= 5, x => x.Id > 0 && (x.N + 1) * 2 <= 10 && x.Other != null,
+                x => x.Id > 0 && -x.N < 0, x => x.Id > 0 && !(x.N + 1 < 5), x => !(x.N + 1 < 5) && x.Id > 0,
+                x => x.Id > 0 && (x.N + 1 < 5 || x.Other - 1 > 4), x => x.Id < 0 || x.N + 1 < 5,
+                x => (x.N + 1 < 5 && x.Other - 1 > 0) || x.Id == 1, x => x.N < 5 && x.N + 1 > 0,
+                x => x.N + 1 == x.Other && x.Id > 0, x => x.Id > 0 && x.N + 1 != 6
+            }) yield return new object[] { predicate };
+        }
+
+        [Theory]
+        [MemberData(nameof(ComputedPredicates))]
+        public void Computed_lifted_comparisons_compose_inside_logical_predicates(Expression<Func<Row, bool>> predicate) =>
+            this.Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution(predicate);
+
         [Fact]
         public void Captured_nullable_bounds_rebind_null_value_null_on_cache_hits()
         {

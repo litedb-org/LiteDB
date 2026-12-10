@@ -18,8 +18,15 @@ namespace LiteDB
             // Arithmetic and calls must evaluate both operands exactly once, even when
             // one is null. A short-circuit guard could suppress an error or repeat NOW().
             if (!CanRepeat(left) || !CanRepeat(right))
-                return Call("LIFTED_COMPARE", new[] { left, right, Constant(operation, parameters),
+            {
+                var call = Call("LIFTED_COMPARE", new[] { left, right, Constant(operation, parameters),
                     Constant(node.IsLiftedToNull, parameters) }, context, parameters);
+                // The query optimizer splits AND into WHERE terms, which must be predicates. A
+                // non-null-lifted result is always a Boolean, so "= true" keeps its meaning and
+                // still evaluates each operand once; liftToNull projections must keep null.
+                return node.IsLiftedToNull ? call
+                    : Group(Binary("=", call, Constant(true, parameters), context, parameters));
+            }
 
             // Plain paths and bound values are safe to guard and retain the ordinary
             // relation as an index-planning term. Equality/inequality already have CLR

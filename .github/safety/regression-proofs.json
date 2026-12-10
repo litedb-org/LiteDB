@@ -243,7 +243,8 @@
         "version": "5.0.21"
       },
       "permanentGuard": [
-        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution"
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution",
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Computed_lifted_comparisons_compose_inside_logical_predicates"
       ]
     },
     {
@@ -260,7 +261,10 @@
         "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Legacy_corrupt_metadata_still_allows_read_only_document_inspection",
         "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Collection_with_an_index_dropped_by_5_0_21_stays_writable",
         "LiteDB.Tests/Regressions/PrereleaseVectorFile_Tests.cs#Prerelease_vector_indexes_stay_usable_after_the_writable_open",
-        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents"
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_keeps_a_healthy_sibling_vector_index",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Refusal_names_the_damaged_index_page_and_failed_check",
+        "LiteDB.Tests/Regressions/VectorMetadataLegacyRead_Tests.cs#Read_only_legacy_vector_query_refuses_damaged_metadata"
       ]
     },
     {
