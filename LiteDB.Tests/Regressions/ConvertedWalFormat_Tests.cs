@@ -129,6 +129,42 @@ namespace LiteDB.Tests.Regressions
             AssertRefusedTwice(files, data, wal, false);
         }
 
+        // A peer process may checkpoint and delete the log between the length check and the
+        // inspection open. Dev never opened a log this short there: the open proceeded as if
+        // the log were absent. Inspection must not turn that into a raw file-system error.
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(null, true)]
+        [InlineData("migration-power-loss", false)]
+        [InlineData("migration-power-loss", true)]
+        public void Short_wal_deleted_before_inspection_opens_as_a_missing_wal(string password, bool readOnly)
+        {
+            using var files = new ConvertedWalFiles(password);
+            var tail = password == null
+                ? new byte[96]
+                : ConvertedWalFiles.Rewrite(files.Wal, password, bytes => Array.Clear(bytes, 0, bytes.Length))
+                    .Take(Constants.PAGE_SIZE + 96).ToArray();
+            File.WriteAllBytes(files.Filename, files.Legacy);
+            File.Delete(files.LogName);
+            var expected = ReadRows(files);
+            expected.Should().NotBeEmpty();
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                files.Install(files.Legacy, tail);
+                var removed = 0;
+                var settings = new EngineSettings
+                {
+                    Filename = files.Filename, Password = password, ReadOnly = readOnly, LegacyIndexScan = readOnly,
+                    BeforeLogValidationOpen = () => { removed++; File.Delete(files.LogName); }
+                };
+                using (var db = new LiteDatabase(new LiteEngine(settings)))
+                    db.GetCollection("rows").FindAll().OrderBy(x => x["_id"]).Select(x => x.ToString())
+                        .Should().Equal(expected);
+                removed.Should().Be(1, "the short log reaches format inspection exactly once");
+                if (readOnly) File.ReadAllBytes(files.Filename).Should().Equal(files.Legacy);
+            }
+        }
+
         private static string[] ReadRows(ConvertedWalFiles files)
         {
             using var db = files.Open();

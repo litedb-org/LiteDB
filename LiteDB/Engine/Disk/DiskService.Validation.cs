@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using static LiteDB.Constants;
 
@@ -73,8 +74,18 @@ namespace LiteDB.Engine
             // A short WAL was never opened by journal recovery. Inspect it without
             // introducing AES initialization barriers into the recovery protocol.
             var validationOnly = existingReader == null && length < PAGE_SIZE;
-            var reader = existingReader ?? (ChecksummedWalStream)(validationOnly
-                ? _logFactory.GetStream(false, false, validationOnly: true) : _logPool.Rent());
+            ChecksummedWalStream reader;
+            try
+            {
+                reader = existingReader ?? (ChecksummedWalStream)(validationOnly
+                    ? _logFactory.GetStream(false, false, validationOnly: true) : _logPool.Rent());
+            }
+            catch (Exception ex) when (validationOnly && IsMissingFile(ex) && !_logFactory.Exists())
+            {
+                // A peer removed the log after the length check. Dev never opened a log this
+                // short here and proceeded as if it were absent; nothing remains to replay.
+                return;
+            }
             try
             {
                 var log = reader.RawStream;
@@ -142,6 +153,10 @@ namespace LiteDB.Engine
                 if (IsWalPagePrefix(page)) EnsureLegacyWalPageFormat(page, position);
             }
         }
+
+        private static bool IsMissingFile(Exception ex) =>
+            ex is FileNotFoundException || ex is DirectoryNotFoundException ||
+            (ex is LiteException lite && lite.ErrorCode == LiteException.FILE_NOT_FOUND);
 
         private static bool IsWalPagePrefix(BufferSlice page)
         {

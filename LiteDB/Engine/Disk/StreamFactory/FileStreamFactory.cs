@@ -23,6 +23,7 @@ namespace LiteDB.Engine
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
+        internal Action BeforeValidationOpen;
 #endif
 
         public FileStreamFactory(
@@ -67,6 +68,9 @@ namespace LiteDB.Engine
             var fileOptions = sequencial ? FileOptions.SequentialScan : FileOptions.RandomAccess;
 
             var isNewFile = write && this.Exists() == false;
+#if DEBUG || TESTING
+            if (validationOnly) BeforeValidationOpen?.Invoke();
+#endif
 
             FileStream stream;
             try
