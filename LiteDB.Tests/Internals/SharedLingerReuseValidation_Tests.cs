@@ -260,7 +260,12 @@ namespace LiteDB.Internals
             SeedOlderCopy();
             var other = ForeignDatabase();
             var table = Linger(next);
-            if (!Change(() => Directory.Delete(_directory, recursive: true))) { Refused(next, table, "1=saved", "2=newer"); return; }
+            // The mapped -shm goes first: where Windows refuses it, nothing else was removed.
+            if (!Change(() =>
+            {
+                File.Delete(Shm);
+                Directory.Delete(_directory, recursive: true);
+            })) { Refused(next, table, "1=saved", "2=newer"); return; }
             Directory.CreateDirectory(_directory);
             File.WriteAllBytes(Filename, other);
             // The child bootstraps a new -shm next to the new file and changes row 1.
