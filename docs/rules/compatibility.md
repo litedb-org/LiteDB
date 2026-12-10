@@ -88,7 +88,8 @@ If a declared vector section is CRC-valid but cannot be decoded or fails its
 index-slot/metric checks, retain that damaged state. Current ordered files must
 refuse vector queries and writes with rebuild guidance while leaving
 the files unchanged; legacy or unmigrated files keep the 5.0.21 stale-tail
-tolerance and use the migration/rebuild path.
+tolerance and use the migration/rebuild path, and their read-only opens refuse
+vector queries the same way.
 Read-only legacy opens requiring ordering migration reject without changing bytes. `Upgrade=true`
 continues to rebuild v7 files before applying read-only access. Data checksums use
 bytes 14..17 (the unused persisted transaction ID); WAL frames append 64 plaintext

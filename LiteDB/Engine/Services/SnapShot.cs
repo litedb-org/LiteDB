@@ -45,12 +45,14 @@ namespace LiteDB.Engine
         internal Action Safepoint => _safepoint;
         internal int Epoch => _epoch;
 
+        /// <summary>
+        /// Explicit vector reads (a vector-index query, a read-only EnsureIndex) refuse recorded damage
+        /// on every file. A legacy file opened read-only never reaches the migration that reports it,
+        /// and without metadata its vector query would fall back to a scalar cosine scan.
+        /// </summary>
         internal void ThrowIfDamagedVectorMetadata()
         {
-            if (_header.Pragmas.IndexesOrdered)
-            {
-                _collectionPage?.ThrowIfDamagedVectorMetadata(_collectionName);
-            }
+            _collectionPage?.ThrowIfDamagedVectorMetadata(_collectionName);
         }
 
         /// <summary>Maximum chain traversal count for this snapshot's engine.</summary>
