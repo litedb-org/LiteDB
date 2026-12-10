@@ -116,6 +116,10 @@
     "offline-complete": {
       "gate": "advisory",
       "reason": "Process-death offline transition tests cover this coordination stage; generic fuzz does not create ABI-1 remnants."
+    },
+    "IdleStampStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only probe injector: SharedLingerContainment_Tests forces capture and validate failures. PR fuzz smoke does not enable Shared linger (default 0)."
     }
   },
   "markers": [
@@ -947,6 +951,109 @@
         "integrity"
       ],
       "reason": "The raw integrity oracle rejected a deliberately corrupted copy of a valid database."
+    },
+    {
+      "name": "situation:linger-stamp-captured",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleStamp.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Unchanged_files_reuse_the_idle_participant"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A participant whose database is clean records its idle stamp and lingers."
+    },
+    {
+      "name": "refusal:linger-not-clean",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleStamp.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_with_wal_content_closes_synchronously_with_final_checkpoint",
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A participant with WAL content, a writer, a non-checksummed header, a caller stream or an unreadable probe does not linger."
+    },
+    {
+      "name": "situation:linger-stamp-valid",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleStamp.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Unchanged_files_reuse_the_idle_participant",
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Cold_writable_attach_elsewhere_that_only_reads_does_not_retire_the_idle_participant"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Reuse of an idle participant after the files at the path were compared equal to its stamp."
+    },
+    {
+      "name": "refusal:linger-coordinated-mismatch",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleStamp.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Remote_writer_while_idle_retires_the_participant_and_its_change_is_seen"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A content word moved or a writer is present: the idle participant drains through final close and the opener bootstraps fresh."
+    },
+    {
+      "name": "refusal:linger-foreign-mismatch",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleStamp.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it",
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Shm_deleted_or_replaced_while_idle_is_not_reused",
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The files at the path differ from the stamp or cannot be read: never reused."
+    },
+    {
+      "name": "situation:linger-foreign-drain",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it",
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An idle participant whose files changed drains without opening storage or retiring the authority."
+    },
+    {
+      "name": "situation:linger-idle-close-waited",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Direct_open_waits_for_an_idle_close_already_in_progress"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A same-process Direct or legacy-family open waits, bounded, for a close that began from idle."
     }
   ]
 }

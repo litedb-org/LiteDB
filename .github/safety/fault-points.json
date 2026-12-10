@@ -2300,6 +2300,22 @@
         }
       ],
       "gap": "Linux x64 modern runtimes; no device reset or whole-path modeled power-loss claim."
+    },
+    {
+      "name": "IdleStampStage",
+      "protocol": "Shared linger idle stamp: file probe at idle entry (capture) and before reuse or drain (validate)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously",
+          "model": "exception",
+          "proves": "An unreadable header at idle entry never lets the participant linger; it closes synchronously and a Direct reopen reads the committed row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage",
+          "model": "exception",
+          "proves": "An unreadable header at reuse is a foreign mismatch: a fresh participant is bootstrapped, the old drain never reaches final close, and the data is intact."
+        }
+      ]
     }
   ],
   "observers": {

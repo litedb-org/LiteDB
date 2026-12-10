@@ -953,6 +953,21 @@
         "LiteDB.Tests/Utils/WindowsFileRelease_Tests.cs",
         "LiteDB.Tests/Internals/SharedWriterTenureProcess_Tests.cs"
       ]
+    },
+    {
+      "id": "p5-linger-s1-write-request-closes-synchronously",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCore_Tests.Default_retains_wal_until_expiry_then_runs_final_checkpoint"
+      ],
+      "disposition": "replaced",
+      "invariant": "Committed indexed data written through a linger-enabled connection reaches the data file through the final checkpoint and is found by a cold reopen.",
+      "reason": "Linger slice S1 (design v2 4.6, orchestrator instruction) lets only a clean participant linger. Retaining WAL content across the idle interval is the defect D1 (resurrection over a restored copy, loss after -log deletion), so the old expectation that WAL stays until expiry is removed. The renamed test asserts the synchronous final checkpoint, an absent WAL and the indexed row; the replay and loss cases are pinned by the reuse-validation tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_with_wal_content_closes_synchronously_with_final_checkpoint",
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it",
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Log_deleted_while_idle_loses_no_acknowledged_commit"
+      ]
     }
   ]
 }
