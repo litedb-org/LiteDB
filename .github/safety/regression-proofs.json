@@ -243,7 +243,8 @@
         "version": "5.0.21"
       },
       "permanentGuard": [
-        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution"
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution",
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Computed_lifted_comparisons_compose_inside_logical_predicates"
       ]
     },
     {
