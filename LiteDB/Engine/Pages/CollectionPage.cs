@@ -119,18 +119,21 @@ namespace LiteDB.Engine
                 return;
             }
 
+            // The section decoded completely and names exactly these indexes, so each entry can be
+            // checked on its own: keep every entry that passes for recovery (a rebuild recreates it),
+            // while the recorded damage still refuses vector queries and writes on this collection.
             foreach (var index in vectorIndexes)
             {
                 var metadata = section[index.Name];
                 if (metadata.Slot != index.Slot || metadata.Dimensions == 0 ||
                     !Enum.IsDefined(typeof(VectorDistanceMetric), metadata.Metric))
                 {
-                    this.MarkDamagedVectorMetadata(index);
-                    return;
+                    if (_damagedVectorMetadataIndex == null) this.MarkDamagedVectorMetadata(index);
+                    continue;
                 }
-            }
 
-            foreach (var pair in section) _vectorIndexes[pair.Key] = pair.Value;
+                _vectorIndexes[index.Name] = metadata;
+            }
         }
 
         private void MarkDamagedVectorMetadata(IEnumerable<CollectionIndex> indexes)

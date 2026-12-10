@@ -194,6 +194,62 @@ namespace LiteDB.Tests.Regressions
             }
         }
 
+        public static IEnumerable<object[]> SiblingCases()
+        {
+            foreach (var kind in new[] { "slot", "dimension", "metric" })
+            foreach (var damaged in new[] { "embedding", "sibling" })
+            foreach (var password in new[] { null, "vector-secret" })
+            foreach (var state in new[] { "current", "migrated" })
+                yield return new object[] { kind, damaged, password, state };
+        }
+
+        [Theory]
+        [MemberData(nameof(SiblingCases))]
+        public void Rebuild_keeps_a_healthy_sibling_vector_index(string kind, string damaged, string password, string state)
+        {
+            using var file = new TempFile();
+            CreateWithSibling(file.Filename, password, state);
+            var healthy = damaged == "embedding" ? "sibling" : "embedding";
+            DamageEntry(file.Filename, password, damaged, kind);
+            var data = File.ReadAllBytes(file.Filename);
+            var log = LogBytes(file.Filename);
+
+            using (var db = new LiteDatabase(Connection(file.Filename, password)))
+            {
+                // Recovery keeps the healthy entry, but the collection still refuses vector access.
+                Action query = () => NearestOf(db, healthy);
+                query.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
+            }
+            File.ReadAllBytes(file.Filename).Should().Equal(data);
+            LogBytes(file.Filename).Should().Equal(log);
+
+            using (var db = new LiteDatabase(Connection(file.Filename, password)))
+            {
+                db.Rebuild();
+                db.GetCollection("$indexes").Find(Query.EQ("collection", "docs")).Select(x => x["name"].AsString)
+                    .Should().BeEquivalentTo(state == "current" ? new[] { "_id", healthy } : new[] { "_id", "name", healthy });
+                db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString)
+                    .Should().ContainSingle().Which.Should().Contain($"'{damaged}'").And.NotContain($"'{healthy}'");
+                NearestOf(db, healthy).Should().Be(healthy == "embedding" ? 2 : 1, "the rebuilt index keeps its declared metric");
+            }
+            using var reopened = new LiteDatabase(Connection(file.Filename, password));
+            NearestOf(reopened, healthy).Should().Be(healthy == "embedding" ? 2 : 1);
+            reopened.GetCollection("docs").Insert(VectorDocument(3, 0f, 10f));
+            reopened.GetCollection("docs").Count().Should().Be(3);
+            NearestOf(reopened, healthy).Should().Be(healthy == "embedding" ? 2 : 1);
+            reopened.GetCollection("unrelated").FindById(7)["value"].AsString.Should().Be("preserve me");
+        }
+
+        // Euclidean "embedding" selects row 2 for [1,0]; cosine "sibling" selects row 1 for [1,0,0].
+        private static int NearestOf(LiteDatabase db, string index)
+        {
+            var query = index == "embedding"
+                ? db.GetCollection("docs").Query().TopKNear("Embedding", new[] { 1f, 0f }, 1)
+                : db.GetCollection("docs").Query().TopKNear("Other", new[] { 1f, 0f, 0f }, 1);
+            query.GetPlan()["index"]["name"].AsString.Should().Be(index);
+            return query.ToArray().Single()["_id"].AsInt32;
+        }
+
         private static void Operate(ILiteCollection<BsonDocument> docs, string operation)
         {
             switch (operation)
