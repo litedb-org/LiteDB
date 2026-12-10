@@ -50,7 +50,7 @@ namespace LiteDB.Client.Shared
                 var settings = table.Settings;
                 // Caller streams are not the files at the path: never linger on them.
                 if (!NativeAdmission.IsFile(settings)) return Refuse();
-                var files = Files.Read(settings.Filename, settings.Password != null, "capture");
+                var files = Files.Read(settings.Filename, "capture");
                 if (files == null) return Refuse();
                 if (files.Data != table.Admission.Identity || files.Shm != table.Authority.Locks.Identity)
                     return Refuse();
@@ -66,16 +66,19 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        /// <summary>Under the participant gate: no coordinated writer acted since the stamp.</summary>
+        /// <summary>Idle entry, under the participant gate: no writer now and no content change since the stamp.</summary>
         internal bool StillQuiet(SharedMemoryMap map) => Quiet(map, out var words) && words.Equals(_words);
+
+        // Reuse: content unchanged. A peer that only holds tenure (or attaches) changes no content.
+        private bool SameContent(SharedMemoryMap map) => new Words(map).Equals(_words);
 
         /// <summary>Compare the files at the path with the stamp. No caller gate is held.</summary>
         internal SharedIdleMismatch Validate(SharedMemoryReaderTable table)
         {
             try
             {
-                if (!this.StillQuiet(table.Authority.Map)) return Coordinated();
-                var files = Files.Read(table.Settings.Filename, table.Settings.Password != null, "validate");
+                if (!this.SameContent(table.Authority.Map)) return Coordinated();
+                var files = Files.Read(table.Settings.Filename, "validate");
                 if (files == null) return Foreign();
                 if (files.Data != _data) return Foreign();
                 if (files.Shm != _shm) return Foreign();
@@ -122,6 +125,7 @@ namespace LiteDB.Client.Shared
         private static bool Checksummed(EngineSettings settings, Files files)
         {
             var header = files.Header;
+            if (header.Length < PAGE_SIZE) return false;
             if (settings.Password != null)
             {
                 header = new byte[PAGE_SIZE];
@@ -130,7 +134,6 @@ namespace LiteDB.Client.Shared
                 aes.Position = 0;
                 aes.ReadRequired(header, 0, PAGE_SIZE);
             }
-            else if (header.Length != PAGE_SIZE) return false;
             return BitConverter.ToUInt32(header, WalChecksum.MarkerPosition) == WalChecksum.HeaderMarker;
         }
 
@@ -165,7 +168,7 @@ namespace LiteDB.Client.Shared
             internal byte[] Header;
 
             /// <summary>Null when the WAL has content.</summary>
-            internal static Files Read(string filename, bool encrypted, string stage)
+            internal static Files Read(string filename, string stage)
             {
                 Stage(stage);
                 var log = new FileInfo(FileHelper.GetLogFile(filename));
@@ -176,9 +179,10 @@ namespace LiteDB.Client.Shared
                     files.Data = DatabaseFileIdentity.Read(data);
                     files.Length = RandomAccess.GetLength(data);
                     files.Modified = File.GetLastWriteTimeUtc(data);
-                    // Encrypted: the preamble (salt, password check) and the encrypted logical
-                    // header page. ECB under the preamble's key: equal ciphertext, equal page.
-                    var header = new byte[encrypted ? 2 * PAGE_SIZE : PAGE_SIZE];
+                    // The first two physical pages: a plain header page, or an encrypted file's
+                    // fixed preamble and its encrypted header page. AES-ECB under the preamble's
+                    // key is deterministic per block: equal ciphertext means an equal page.
+                    var header = new byte[2 * PAGE_SIZE];
                     var read = 0;
                     while (read < header.Length)
                     {

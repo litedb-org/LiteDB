@@ -15,16 +15,20 @@ absent, no writer tenure or recovery owner is set and the fence is even, and the
 data file carries the checksummed header marker. A write request therefore closes
 synchronously, as with `shared linger=0`, until the idle checkpoint (S2) exists.
 
-Entering idle records a stamp: data-file identity, length, modification time and
-the 8 KiB header page (which holds the WAL salt every truncation rotates),
-`-shm` identity, and the writer-tenure and fence words. Every reuse of an idle
-participant and its drain compare the files at the path with the stamp. A moved
-tenure or fence is a coordinated mismatch: the participant drains through the
-existing final close and the opener bootstraps fresh. Any other difference, a
+Entering idle records a stamp: data-file identity, length, modification time,
+the first 16 KiB of the file (the plain header page, or an encrypted file's
+preamble and encrypted header page; the header holds the WAL salt every
+truncation rotates), `-shm` identity, and the content words (committed version,
+structural, reuse and reset epochs). The checksum marker is read from the
+logical header, through the decrypting stream for encrypted files. Every reuse
+of an idle participant and its drain compare the files at the path with the
+stamp. A moved content word is a coordinated mismatch: the participant drains
+through the existing final close and the opener bootstraps fresh. The writer
+epoch and fence are not compared, so another process attaching or holding
+tenure without committing does not end the idle state. Any other difference, a
 non-empty WAL, or a probe that fails is a foreign mismatch: the drain disposes
 caches and releases mapping and admission without opening storage or retiring
 the authority, and the opener bootstraps from the files as they are now.
-Encrypted files (no plain header marker) never linger.
 
 A same-process Direct or legacy-family open waits up to 5 s for a close that
 began from idle; a close that began from an ordinary last release is still
