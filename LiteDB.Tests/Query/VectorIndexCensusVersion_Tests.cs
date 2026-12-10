@@ -31,7 +31,7 @@ namespace LiteDB.Tests.QueryTest
                         return true;
                     })
                 });
-                Task.Run(() => db.GetCollection("foreign").Insert(new BsonDocument
+                CensusPeer(() => db.GetCollection("foreign").Insert(new BsonDocument
                     { ["_id"] = 1, ["payload"] = new string('x', 40000) })).GetAwaiter().GetResult();
                 Action delete = () => db.GetCollection<VectorDocument>("docs").Delete(2).Should().BeTrue();
                 delete.Should().NotThrow("a commit to another collection must not invalidate vector deletion");
@@ -73,7 +73,7 @@ namespace LiteDB.Tests.QueryTest
                 var retiredPages = reuse ? CensusCollectionPages(db, "retired") : new uint[0];
                 db.BeginTrans().Should().BeTrue();
                 CensusSnapshot(db, LockMode.Write, snapshot => snapshot.ReadVersion);
-                Task.Run(() =>
+                CensusPeer(() =>
                 {
                     if (reuse) db.DropCollection("retired").Should().BeTrue();
                     db.BeginTrans().Should().BeTrue();
@@ -124,7 +124,7 @@ namespace LiteDB.Tests.QueryTest
                 original.Should().NotBeEmpty();
                 using var ready = new ManualResetEventSlim();
                 using var release = new ManualResetEventSlim();
-                var peer = Task.Run(() =>
+                var peer = CensusPeer(() =>
                 {
                     if (reuse) db.GetCollection<VectorDocument>("docs").DropIndex("embedding_idx").Should().BeTrue();
                     db.BeginTrans().Should().BeTrue();
@@ -191,6 +191,26 @@ namespace LiteDB.Tests.QueryTest
             }
             using (var db = new LiteDatabase(file.Filename)) AssertCensusOutcome(db, operation, false, false);
         }
+
+        // A synchronous Task wait may inline queued work on the waiting CLR
+        // thread. These peers must own a different thread's transaction, even
+        // when the caller immediately waits for their result (.NET Framework).
+        private static Task<T> CensusPeer<T>(Func<T> action)
+        {
+            var caller = Thread.CurrentThread;
+            return Task.Factory.StartNew(() =>
+            {
+                Thread.CurrentThread.Should().NotBeSameAs(caller,
+                    "the peer must use an independent thread-owned transaction");
+                return action();
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        private static Task CensusPeer(Action action) => CensusPeer(() =>
+        {
+            action();
+            return true;
+        });
 
         private static void PersistCensusPrivatePages(LiteDatabase db) =>
             AutoTransactionMethod.MakeGenericMethod(typeof(int)).Invoke(EngineField.GetValue(db), new object[]

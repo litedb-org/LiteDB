@@ -29,10 +29,10 @@ namespace LiteDB.Tests.QueryTest
                 db.BeginTrans().Should().BeTrue();
                 // Pin the writer's read version before the foreign commit.
                 CensusSnapshot(db, LockMode.Write, snapshot => snapshot.ReadVersion);
-                Task.Run(() => db.GetCollection("foreign").Insert(new BsonDocument
+                CensusPeer(() => db.GetCollection("foreign").Insert(new BsonDocument
                     { ["_id"] = 1, ["payload"] = new string('x', 40000) })).GetAwaiter().GetResult();
                 // Newest frames of the foreign data pages: committed after the pin.
-                var positions = Task.Run(() =>
+                var positions = CensusPeer(() =>
                 {
                     var walIndex = engine.GetWalIndex();
                     return new HashSet<long>(db.Execute("SELECT $ FROM $dump WHERE $.collection = 'foreign' AND $.pageType = 'Data'")
@@ -47,7 +47,7 @@ namespace LiteDB.Tests.QueryTest
                         !positions.Contains(position) || Interlocked.Exchange(ref reached, 1) != 0) return;
                     try
                     {
-                        Task.Run(() =>
+                        CensusPeer(() =>
                         {
                             db.GetCollection("foreign").Update(new BsonDocument
                                 { ["_id"] = 1, ["payload"] = new string('y', 40000) }).Should().BeTrue();
@@ -93,8 +93,8 @@ namespace LiteDB.Tests.QueryTest
                 var wal = engine.GetWalIndex();
                 db.BeginTrans().Should().BeTrue();
                 CensusSnapshot(db, LockMode.Write, snapshot => snapshot.ReadVersion);
-                Task.Run(() => InsertCensusForeign(db, "foreign")).GetAwaiter().GetResult();
-                var positions = Task.Run(() => new HashSet<long>(CensusCollectionPages(db, "foreign")
+                CensusPeer(() => InsertCensusForeign(db, "foreign")).GetAwaiter().GetResult();
+                var positions = CensusPeer(() => new HashSet<long>(CensusCollectionPages(db, "foreign")
                     .Select(id => wal.GetPageIndex(id, int.MaxValue, out _)).Where(x => x != long.MaxValue)))
                     .GetAwaiter().GetResult();
                 positions.Should().NotBeEmpty();
@@ -107,7 +107,7 @@ namespace LiteDB.Tests.QueryTest
                         !positions.Contains(position) || Interlocked.Exchange(ref reached, 1) != 0) return;
                     wal.SnapshotCount.Should().Be(pins + 1, "the selected page needs its own live floor");
                     var selectedVersion = wal.CurrentReadVersion;
-                    Task.Run(() =>
+                    CensusPeer(() =>
                     {
                         db.GetCollection("foreign").Update(new BsonDocument
                             { ["_id"] = 1, ["payload"] = new string('y', 40000) }).Should().BeTrue();
