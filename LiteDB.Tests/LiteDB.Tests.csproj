@@ -84,10 +84,10 @@
   </ItemGroup>
   <Target Name="CopyMvccProbe" AfterTargets="Build" Condition="'$(TargetFramework)' == 'net8.0' or '$(TargetFramework)' == 'net10.0'">
     <ItemGroup>
-      <MvccProbeFiles Include="$(MSBuildProjectDirectory)/../LiteDB.Tests.SharedMutexHarness/bin/$(Configuration)/net8.0/*" />
+      <MvccProbeFiles Include="$(MSBuildProjectDirectory)/../LiteDB.Tests.SharedMutexHarness/bin/$(Configuration)/testing/net8.0/*" />
     </ItemGroup>
     <Error Condition="'@(MvccProbeFiles)' == ''"
-           Text="MVCC probe output not found. Build LiteDB.Tests.SharedMutexHarness before LiteDB.Tests." />
+           Text="MVCC testing probe output not found. Build LiteDB.Tests.SharedMutexHarness with TestingEnabled=true before LiteDB.Tests." />
     <Copy SourceFiles="@(MvccProbeFiles)" DestinationFolder="$(OutDir)mvcc-probe" SkipUnchangedFiles="true" />
   </Target>
 </Project>
