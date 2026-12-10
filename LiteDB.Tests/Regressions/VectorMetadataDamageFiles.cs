@@ -123,6 +123,76 @@ namespace LiteDB.Tests.Regressions
             throw new InvalidOperationException("No collection page lists embedding.");
         }
 
+        // Adds a cosine index "sibling" over $.Other next to the Euclidean "embedding" index.
+        // Cosine selects row 1 for [1,0,0]; Euclidean would select row 2.
+        internal static void CreateWithSibling(string filename, string password, string state)
+        {
+            Create(filename, password, state, VectorDistanceMetric.Euclidean);
+            using var db = new LiteDatabase(Connection(filename, password));
+            var docs = db.GetCollection("docs");
+            docs.EnsureIndex("sibling", "$.Other", new VectorIndexOptions(3, VectorDistanceMetric.Cosine));
+            foreach (var (id, other) in new[] { (1, new[] { 100f, 0f, 0f }), (2, new[] { 1f, 1f, 0f }) })
+            {
+                var document = docs.FindById(id);
+                document["Other"] = new BsonVector(other);
+                docs.Update(document).Should().BeTrue();
+            }
+            db.Checkpoint();
+        }
+
+        /// <summary>
+        /// Damages the entry of <paramref name="indexName"/> in a vector section holding any number of
+        /// entries and returns the collection page id. "duplicated" appends a second copy of the entry.
+        /// </summary>
+        internal static uint DamageEntry(string filename, string password, string indexName, string kind)
+        {
+            var bytes = Read(filename, password);
+            for (var start = PAGE_SIZE; start < bytes.Length; start += PAGE_SIZE)
+            {
+                if (bytes[start + BasePage.P_PAGE_TYPE] != (byte)PageType.Collection) continue;
+                var page = new CollectionPage(new PageBuffer(bytes, start, 0));
+                if (page.GetCollectionIndex(indexName) == null) continue;
+                page.GetVectorIndexMetadata(indexName).Should().NotBeNull("the source image must contain healthy vector metadata");
+                using var reader = new BufferReader(new BufferSlice(bytes,
+                    start + CollectionPage.P_INDEXES, PAGE_SIZE - CollectionPage.P_INDEXES));
+                var count = reader.ReadByte();
+                for (var i = 0; i < count; i++) _ = new CollectionIndex(reader);
+                var section = start + CollectionPage.P_INDEXES + reader.Position;
+                var entries = reader.ReadByte();
+                int entry = -1, body = -1;
+                for (var i = 0; i < entries; i++)
+                {
+                    var entryStart = start + CollectionPage.P_INDEXES + reader.Position;
+                    var name = reader.ReadCString();
+                    var entryBody = start + CollectionPage.P_INDEXES + reader.Position;
+                    reader.Skip(VectorIndexMetadata.GetLength());
+                    if (name == indexName) (entry, body) = (entryStart, entryBody);
+                }
+                body.Should().BeGreaterThan(0, "the section must contain an entry for {0}", indexName);
+                var end = start + CollectionPage.P_INDEXES + reader.Position;
+                switch (kind)
+                {
+                    case "slot": bytes[body] = 255; break;
+                    case "dimension": bytes[body + 1] = bytes[body + 2] = 0; break;
+                    case "metric": bytes[body + 3] = 255; break;
+                    case "duplicated":
+                        bytes[section]++;
+                        Array.Copy(bytes, entry, bytes, end, body - entry + VectorIndexMetadata.GetLength());
+                        break;
+                    default: throw new ArgumentOutOfRangeException(nameof(kind));
+                }
+                var buffer = new PageBuffer(bytes, start, 0);
+                if (bytes[HeaderPage.P_FILE_VERSION] >= HeaderPage.CHECKSUM_FILE_VERSION)
+                {
+                    PageChecksum.Write(buffer);
+                    PageChecksum.Validate(buffer, start);
+                }
+                Write(filename, password, bytes);
+                return page.PageID;
+            }
+            throw new InvalidOperationException($"No collection page lists {indexName}.");
+        }
+
         internal static byte[] LogBytes(string filename) => File.Exists(FileHelper.GetLogFile(filename))
             ? File.ReadAllBytes(FileHelper.GetLogFile(filename)) : Array.Empty<byte>();
     }
