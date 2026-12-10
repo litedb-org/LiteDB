@@ -341,6 +341,12 @@ namespace LiteDB
                 return resolvedValue;
             }
 
+            if (this.TryGetLegacyFieldName(fieldName, out var legacyFieldName) &&
+                value.TryGetValue(legacyFieldName, out var legacyValue))
+            {
+                return legacyValue;
+            }
+
             return value[fieldName];
         }
 
@@ -382,7 +388,7 @@ namespace LiteDB
             var constructed = GetConstructorMembers(obj);
             foreach (var member in entity.Members.Where(x => x.Setter != null))
             {
-                if (!this.TryGetMemberValue(member, value, out var val)) continue;
+                if (!this.TryGetMemberValue(entity, member, value, out var val)) continue;
 
                 if (constructed != null && constructed.TryGetArgument(member, value, out var item))
                 {
@@ -397,12 +403,14 @@ namespace LiteDB
             }
         }
 
-        private bool TryGetMemberValue(MemberMapper member, BsonDocument document, out BsonValue value)
+        private bool TryGetMemberValue(EntityMapper entity, MemberMapper member, BsonDocument document, out BsonValue value)
         {
             if (document.TryGetValue(member.FieldName, out value)) return true;
 
             if (!member.HasExplicitFieldName &&
                 this.TryGetLegacyFieldName(member.MemberName, out var legacyFieldName) &&
+                !entity.Members.Any(other =>
+                    other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, legacyFieldName)) &&
                 document.TryGetValue(legacyFieldName, out value))
             {
                 return true;

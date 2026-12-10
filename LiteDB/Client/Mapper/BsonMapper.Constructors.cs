@@ -118,9 +118,10 @@ namespace LiteDB
 
             public object Create(BsonDocument document)
             {
+                var entity = _mapper.GetEntityMapper(_constructor.DeclaringType);
                 var arguments = Parameters.Select(member =>
                 {
-                    var isStored = _mapper.TryGetMemberValue(member, document, out var value);
+                    var isStored = _mapper.TryGetMemberValue(entity, member, document, out var value);
                     return _mapper.DeserializeMember(_constructor.DeclaringType, member, value, isStored);
                 }).ToArray();
                 var instance = _constructor.Invoke(arguments);

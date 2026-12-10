@@ -205,12 +205,14 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseCamelCase()
         {
-            var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var turkishCulture = GetTurkishCulture();
             var resolver = new Func<string, string>(s => char.ToLowerInvariant(s[0]) + s.Substring(1));
 
             this.ResolveFieldName = resolver;
             _configuredFieldNameResolver = resolver;
-            _legacyFieldNameResolver = s => char.ToLower(s[0], turkishCulture) + s.Substring(1);
+            _legacyFieldNameResolver = turkishCulture == null
+                ? null
+                : new Func<string, string>(s => char.ToLower(s[0], turkishCulture) + s.Substring(1));
 
             return this;
         }
@@ -222,14 +224,28 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseLowerCaseDelimiter(char delimiter = '_')
         {
-            var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var turkishCulture = GetTurkishCulture();
             var resolver = new Func<string, string>(s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLowerInvariant());
 
             this.ResolveFieldName = resolver;
             _configuredFieldNameResolver = resolver;
-            _legacyFieldNameResolver = s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLower(turkishCulture);
+            _legacyFieldNameResolver = turkishCulture == null
+                ? null
+                : new Func<string, string>(s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLower(turkishCulture));
 
             return this;
+        }
+
+        private static CultureInfo GetTurkishCulture()
+        {
+            try
+            {
+                return CultureInfo.GetCultureInfo("tr-TR");
+            }
+            catch (CultureNotFoundException)
+            {
+                return null;
+            }
         }
 
         private bool TryGetLegacyFieldName(string memberName, out string fieldName)

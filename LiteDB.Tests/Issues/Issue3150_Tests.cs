@@ -7,6 +7,16 @@ namespace LiteDB.Tests.Issues
     public class Issue3150_Tests
     {
         [Fact]
+        public void NameResolvers_ShouldWork_WhenInvariantGlobalizationIsEnabled()
+        {
+            var camelCase = new BsonMapper().UseCamelCase();
+            var lowerCaseDelimiter = new BsonMapper().UseLowerCaseDelimiter();
+
+            Assert.Equal("isActive", camelCase.ResolveFieldName("IsActive"));
+            Assert.Equal("is_active", lowerCaseDelimiter.ResolveFieldName("IsActive"));
+        }
+
+        [Fact]
         public void UseCamelCase_ShouldBeCultureInvariant_AndReadLegacyTurkishFieldNames()
         {
             var originalCulture = CultureInfo.CurrentCulture;
@@ -84,6 +94,37 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        [Fact]
+        public void LegacyFieldName_ShouldNotOverrideAnotherMappedMember()
+        {
+            var mapper = new BsonMapper().UseCamelCase();
+            var document = mapper.ToDocument(new AliasCollisionAccount
+            {
+                Item = null,
+                Other = "other"
+            });
+
+            var result = mapper.ToObject<AliasCollisionAccount>(document);
+
+            Assert.Null(result.Item);
+            Assert.Equal("other", result.Other);
+        }
+
+#if !NETFRAMEWORK
+        [Fact]
+        public void LegacyTurkishSystemIndexFieldNames_ShouldDeserialize()
+        {
+            var mapper = new BsonMapper().UseLowerCaseDelimiter();
+            var document = new BsonDocument
+            {
+                ["value"] = 4,
+                ["\u0131s_from_end"] = true
+            };
+
+            Assert.Equal(System.Index.FromEnd(4), mapper.Deserialize<System.Index>(document));
+        }
+#endif
+
         public class Account
         {
             public int Id { get; set; }
@@ -101,6 +142,16 @@ namespace LiteDB.Tests.Issues
             {
                 IsActive = isActive;
             }
+        }
+
+        public class AliasCollisionAccount
+        {
+            public int Id { get; set; }
+
+            public string Item { get; set; }
+
+            [BsonField("\u0131tem")]
+            public string Other { get; set; }
         }
     }
 }
