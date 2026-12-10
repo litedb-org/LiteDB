@@ -45,7 +45,7 @@ namespace LiteDB
 
         private Func<string, string> _configuredFieldNameResolver;
 
-        private Func<string, string> _legacyFieldNameResolver;
+        private Func<string, IEnumerable<string>> _configuredLegacyFieldNames;
 
         /// <summary>
         /// Global mapper whose configuration is cloned when no mapper is supplied to LiteDatabase.
@@ -56,6 +56,12 @@ namespace LiteDB
         /// A resolver name for field
         /// </summary>
         public Func<string, string> ResolveFieldName;
+
+        /// <summary>
+        /// Provides alternate field names to try when deserializing legacy documents.
+        /// Set this when using a custom field-name resolver.
+        /// </summary>
+        public Func<string, IEnumerable<string>> ResolveLegacyFieldNames { get; set; }
 
         /// <summary>
         /// Indicate that mapper do not serialize null values (default false)
@@ -205,14 +211,12 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseCamelCase()
         {
-            var turkishCulture = GetTurkishCulture();
             var resolver = new Func<string, string>(s => char.ToLowerInvariant(s[0]) + s.Substring(1));
 
             this.ResolveFieldName = resolver;
             _configuredFieldNameResolver = resolver;
-            _legacyFieldNameResolver = turkishCulture == null
-                ? null
-                : new Func<string, string>(s => char.ToLower(s[0], turkishCulture) + s.Substring(1));
+            this.ResolveLegacyFieldNames = CreateLegacyCamelCaseFieldNames();
+            _configuredLegacyFieldNames = this.ResolveLegacyFieldNames;
 
             return this;
         }
@@ -224,19 +228,34 @@ namespace LiteDB
         /// </summary>
         public BsonMapper UseLowerCaseDelimiter(char delimiter = '_')
         {
-            var turkishCulture = GetTurkishCulture();
             var resolver = new Func<string, string>(s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLowerInvariant());
 
             this.ResolveFieldName = resolver;
             _configuredFieldNameResolver = resolver;
-            _legacyFieldNameResolver = turkishCulture == null
-                ? null
-                : new Func<string, string>(s => _lowerCaseDelimiter.Replace(s, delimiter + "$2").ToLower(turkishCulture));
+            this.ResolveLegacyFieldNames = CreateLegacyDelimitedFieldNames(delimiter);
+            _configuredLegacyFieldNames = this.ResolveLegacyFieldNames;
 
             return this;
         }
 
-        private static CultureInfo GetTurkishCulture()
+        private static Func<string, IEnumerable<string>> CreateLegacyCamelCaseFieldNames()
+        {
+            var culture = GetLegacyCultureInfo();
+            if (culture == null) return null;
+
+            return name => new[] { char.ToLower(name[0], culture) + name.Substring(1) };
+        }
+
+        private Func<string, IEnumerable<string>> CreateLegacyDelimitedFieldNames(char delimiter)
+        {
+            var culture = GetLegacyCultureInfo();
+            if (culture == null) return null;
+
+            var lowerCaseDelimiter = _lowerCaseDelimiter;
+            return name => new[] { lowerCaseDelimiter.Replace(name, delimiter + "$2").ToLower(culture) };
+        }
+
+        private static CultureInfo GetLegacyCultureInfo()
         {
             try
             {
@@ -248,16 +267,16 @@ namespace LiteDB
             }
         }
 
-        private bool TryGetLegacyFieldName(string memberName, out string fieldName)
+        private IEnumerable<string> GetLegacyFieldNames(string memberName)
         {
-            if (_legacyFieldNameResolver == null || this.ResolveFieldName != _configuredFieldNameResolver)
+            if (this.ResolveLegacyFieldNames == null ||
+                (this.ResolveFieldName != _configuredFieldNameResolver &&
+                    this.ResolveLegacyFieldNames == _configuredLegacyFieldNames))
             {
-                fieldName = null;
-                return false;
+                return Array.Empty<string>();
             }
 
-            fieldName = _legacyFieldNameResolver(memberName);
-            return true;
+            return this.ResolveLegacyFieldNames(memberName) ?? Array.Empty<string>();
         }
 
         #endregion

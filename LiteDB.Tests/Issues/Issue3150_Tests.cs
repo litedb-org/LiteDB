@@ -110,6 +110,33 @@ namespace LiteDB.Tests.Issues
             Assert.Equal("other", result.Other);
         }
 
+        [Fact]
+        public void LegacyFieldNameProvider_ShouldSupplyCustomAliases()
+        {
+            var mapper = new BsonMapper().UseCamelCase();
+            mapper.ResolveFieldName = name => "field_" + name;
+            mapper.ResolveLegacyFieldNames = name => new[] { "compat_" + name };
+
+            var result = mapper.Clone().ToObject<Account>(new BsonDocument
+            {
+                ["compat_IsActive"] = true
+            });
+
+            Assert.True(result.IsActive);
+        }
+
+        [Fact]
+        public void LegacyFieldName_ShouldNotBeAppliedToIdMembers()
+        {
+            var mapper = new BsonMapper().UseCamelCase();
+            var result = mapper.ToObject<Account>(new BsonDocument
+            {
+                ["\u0131d"] = 42
+            });
+
+            Assert.Equal(0, result.Id);
+        }
+
 #if !NETFRAMEWORK
         [Fact]
         public void LegacyTurkishSystemIndexFieldNames_ShouldDeserialize()

@@ -341,10 +341,12 @@ namespace LiteDB
                 return resolvedValue;
             }
 
-            if (this.TryGetLegacyFieldName(fieldName, out var legacyFieldName) &&
-                value.TryGetValue(legacyFieldName, out var legacyValue))
+            foreach (var legacyFieldName in this.GetLegacyFieldNames(fieldName))
             {
-                return legacyValue;
+                if (value.TryGetValue(legacyFieldName, out var legacyValue))
+                {
+                    return legacyValue;
+                }
             }
 
             return value[fieldName];
@@ -407,13 +409,18 @@ namespace LiteDB
         {
             if (document.TryGetValue(member.FieldName, out value)) return true;
 
-            if (!member.HasExplicitFieldName &&
-                this.TryGetLegacyFieldName(member.MemberName, out var legacyFieldName) &&
-                !entity.Members.Any(other =>
-                    other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, legacyFieldName)) &&
-                document.TryGetValue(legacyFieldName, out value))
+            if (member.FieldName != "_id" && !member.HasExplicitFieldName)
             {
-                return true;
+                foreach (var legacyFieldName in this.GetLegacyFieldNames(member.MemberName))
+                {
+                    if (entity.Members.Any(other =>
+                        other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, legacyFieldName)))
+                    {
+                        continue;
+                    }
+
+                    if (document.TryGetValue(legacyFieldName, out value)) return true;
+                }
             }
 
             value = BsonValue.Null;
