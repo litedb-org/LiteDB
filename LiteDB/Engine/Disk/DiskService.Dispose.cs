@@ -14,6 +14,9 @@ namespace LiteDB.Engine
             var delete = false;
 
             TryAction(() => delete = !_readOnly && _checksums.JournalBytes == 0 && _logFactory.Exists() && _logPool.Writer.Value.Length == 0, errors);
+            // Prototype (truncate-with-peers): a log emptied next to attached peers stays as an empty
+            // file; deleting it would orphan the handles those peers still hold.
+            if (LiteDB.Utils.TenureProbe.TruncateWithPeers) delete = false;
             TryAction(() => _dataPool.Dispose(), errors);
             TryAction(() => _logPool.Dispose(), errors);
             if (delete) TryAction(() => _logFactory.Delete(), errors);

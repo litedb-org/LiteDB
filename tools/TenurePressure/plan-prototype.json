@@ -1,0 +1,142 @@
+{
+ "name": "prototype",
+ "question": "What does truncating under the lease scan and structural fence (instead of the exclusive-DMS gate) give in each cell, does the file shrink on every OS while a peer holds it open, does a held snapshot stay intact, and what does backing off after a gate refusal give on its own? Prototype switches on the instrumented fix; not reviewed product code.",
+ "requests": 10000,
+ "rounds": 1,
+ "libs": {
+  "fix": "HEAD"
+ },
+ "cells": [
+  {
+   "id": "fix-alone-100k",
+   "lib": "fix",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-idle-10k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "tp-idle-10k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  },
+  {
+   "id": "tp-reader50-10k",
+   "lib": "fix",
+   "peer": "point-reader",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers",
+    "TENURE_PEER_PERIOD_MS": "50"
+   }
+  },
+  {
+   "id": "tp-alternate-10k",
+   "lib": "fix",
+   "peer": "alternate",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  },
+  {
+   "id": "bo-idle-10k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "backoff-refused"
+   }
+  },
+  {
+   "id": "tp-idle-100k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  },
+  {
+   "id": "tp-reader50-100k",
+   "lib": "fix",
+   "peer": "point-reader",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers",
+    "TENURE_PEER_PERIOD_MS": "50"
+   }
+  },
+  {
+   "id": "tp-alternate-100k",
+   "lib": "fix",
+   "peer": "alternate",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  },
+  {
+   "id": "bo-idle-100k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "backoff-refused"
+   }
+  },
+  {
+   "id": "tp-snapshot-10k",
+   "lib": "fix",
+   "peer": "cursor",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  },
+  {
+   "id": "tp-tightreader-10k",
+   "lib": "fix",
+   "peer": "point-reader",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers",
+    "TENURE_PEER_PERIOD_MS": "0"
+   }
+  },
+  {
+   "id": "tp-alone-100k",
+   "lib": "fix",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "LITEDB_PROBE": "truncate-with-peers"
+   }
+  }
+ ]
+}
