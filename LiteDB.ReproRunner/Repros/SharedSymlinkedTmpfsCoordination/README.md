@@ -21,7 +21,13 @@ same tmpfs directory spelled by its real path must not, in both states.
 Known-bad: dev commit `e80e43e6ed1d` (exit 0). Candidate: exit 1. Unexpected
 outcomes exit 2. Linux with `/dev/shm` only.
 
+The package variant needs the known-bad commit packed into a local feed first
+(see `docs/rules/safety-evidence.md`); the Regression proof workflow does this itself:
+
 ```bash
+python .github/scripts/regression_proof.py pack-known-bad \
+  --commit e80e43e6ed1d27ef307f7c3737b89df12db32a57 --feed "$PWD/artifacts_temp/knownbad-feed"
+export RestoreAdditionalProjectSources="$PWD/artifacts_temp/knownbad-feed"
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run SharedSymlinkedTmpfsCoordination
 ```
 
