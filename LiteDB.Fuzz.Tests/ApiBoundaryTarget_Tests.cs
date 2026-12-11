@@ -7,6 +7,7 @@ namespace LiteDB.Fuzz.Tests;
 /// api-boundary used to keep one new collection per step and ran out of header space at step 348 on every
 /// seed (#3032). It now drops that collection and checks the header limit explicitly.
 /// </summary>
+[Collection(OracleSelfTestCollection.Name)]
 public sealed class ApiBoundaryTarget_Tests
 {
     [Fact]
@@ -29,8 +30,14 @@ public sealed class ApiBoundaryTarget_Tests
         using var root = new ScratchDirectory();
         using var context = new FuzzContext("api-boundary", 1, step, null, Path.Combine(root.Path, "run"));
         while (context.Steps < step) context.Next();
+        FuzzMarkers.Reset();
 
         ApiBoundaryFuzzer.CollectionCapacity(context);
+
+        FuzzMarkers.Write(context);
+        var markers = File.ReadAllText(Path.Combine(context.DirectoryPath, FuzzMarkers.FileName));
+        Assert.Contains("situation:api-boundary-header-refusal", markers);
+        Assert.Contains("situation:api-boundary-header-space-reused", markers);
 
         Assert.True((int)context.Metrics["apiBoundaryHeaderCapacity"] > 100);
         var clean = File.ReadAllLines(Path.Combine(context.DirectoryPath, FuzzOracleState.ConnectionCleanFile));

@@ -1,3 +1,5 @@
+using LiteDB.Utils;
+
 namespace LiteDB.Fuzz.Targets;
 
 internal sealed class ApiBoundaryFuzzer : IFuzzTarget
@@ -133,6 +135,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
                 CapacityDimension, CapacityDeadline);
             context.Check(created.All(names.Contains) && !names.Contains(stem + created.Count),
                 "The refused collection was published or an accepted one went missing.");
+            Reachability.Sometimes("situation:api-boundary-header-refusal");
             var usable = context.Deadline("CapacityUse", () =>
             {
                 var last = db.GetCollection(created[^1]);
@@ -162,6 +165,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
                 return reopened.CollectionExists(replacement);
             }, CapacityDimension, CapacityDeadline);
             context.Check(reused, "Dropping a collection did not free header space.");
+            Reachability.Sometimes("situation:api-boundary-header-space-reused");
             context.Deadline("CapacityReopenClose", reopened.Dispose, CapacityDimension, CapacityDeadline);
         }
         context.ConnectionClean(reopened, "CapacityReopenDispose");
