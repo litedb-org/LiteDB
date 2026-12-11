@@ -362,6 +362,21 @@
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
       ]
+    },
+    {
+      "repro": "SharedSymlinkedTmpfsCoordination",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+        "reason": "The mount-name volume check is on origin/dev; this fix lands on dev directly."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Symlinked_directory_is_classified_by_its_target_volume",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Linux_tmpfs_paths_are_refused",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Unix_virtual_filesystem_paths_are_refused",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Qualified_directory_qualifies_existing_and_not_yet_created_paths",
+        "LiteDB.Tests/Engine/SharedConcurrentOpen_Tests.cs#Concurrent_shared_connections_in_fresh_processes_never_crash"
+      ]
     }
   ]
 }
