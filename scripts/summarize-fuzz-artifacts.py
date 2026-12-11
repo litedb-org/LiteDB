@@ -101,7 +101,34 @@ def summarize(root: Path, registry: dict[tuple[str, str], dict]) -> dict:
         "schemaVersion": 2,
         "blockingFailures": sum(1 for item in failures if item["blocking"]),
         "failures": failures,
+        "droppedCorpusCases": dropped_corpus_cases(root),
     }
+
+
+DROPPED_CORPUS = "interesting-corpus-dropped.jsonl"
+
+
+def dropped_corpus_cases(root: Path) -> dict:
+    """Retained interesting cases the harness dropped (input file missing), by reason and target.
+
+    A dropped case is gone from the corpus for good, so a shrinking corpus must be visible in the
+    run summary, not only in a console line.
+    """
+    reasons: dict[str, int] = defaultdict(int)
+    targets: dict[str, int] = defaultdict(int)
+    path = root / DROPPED_CORPUS
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                entry = {}
+            reasons[str(entry.get("reason", "unknown"))] += 1
+            targets[str(entry.get("Target", "unknown"))] += 1
+    return {"count": sum(reasons.values()), "reasons": dict(sorted(reasons.items())),
+            "targets": dict(sorted(targets.items()))}
 
 
 def _failure_id(path: Path, run: dict) -> str | None:
@@ -132,6 +159,12 @@ def write_github_summary(document: dict) -> None:
                 f"| `{item['fingerprint']}` | {item['target']} | {item['status']} | "
                 f"{item['count']} | {issue} | {', '.join(map(str, item['seeds']))} |"
             )
+    dropped = document.get("droppedCorpusCases", {})
+    if dropped.get("count"):
+        reasons = ", ".join(f"{reason} ({count})" for reason, count in dropped["reasons"].items())
+        targets = ", ".join(f"{target} ({count})" for target, count in dropped["targets"].items())
+        lines.extend(["", f"**Corpus:** dropped {dropped['count']} retained interesting case(s): {reasons}; "
+                          f"targets: {targets}. See `{DROPPED_CORPUS}`."])
     with open(summary_path, "a", encoding="utf-8") as summary_file:
         summary_file.write("\n".join(lines) + "\n")
 
@@ -149,6 +182,10 @@ def main() -> int:
     args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     if args.github_summary:
         write_github_summary(document)
+    dropped = document["droppedCorpusCases"]
+    if dropped["count"]:
+        print(f"::warning::Fuzz corpus dropped {dropped['count']} retained interesting case(s): "
+              + ", ".join(f"{reason} ({count})" for reason, count in dropped["reasons"].items()))
     return 0
 
 
