@@ -2328,6 +2328,7 @@
     }
   ],
   "observers": {
+    "CheckpointOutcome": "Reports what each checkpoint attempt of one engine did (truncated, partial, backfilled, refused or nothing, with the reason) after the attempt has released its locks; it never injects a fault and changes no state. SharedOneFileTruncateBackoff_Tests and the SharedOneFileTruncate suites assert it.",
     "HandoffPublication": "Carries the existing thread-local PublicationStage injector from an operation to its retained holder teardown; no additional publication boundary.",
     "AtCrashPoint": "Per-engine delivery of the process-crash family's named points (CrashPoint also calls SimulateProcessCrash); each name is registered under hooks with its own evidence, so this delegate adds no boundary of its own.",
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",

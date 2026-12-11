@@ -20,6 +20,9 @@ namespace LiteDB.Engine
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
         internal Action<string> CheckpointStage { get; set; }
+        // What each checkpoint attempt of this engine did: "truncated", "partial:<why>",
+        // "backfilled:<why>", "refused:<why>", "nothing:<why>" or "unreadable".
+        internal Action<string> CheckpointOutcome { get; set; }
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
@@ -82,6 +85,13 @@ namespace LiteDB.Engine
             set => SharedOneFileOverride = value;
         }
         internal bool? SharedOneFileOverride { get; set; }
+        // One-file Shared: empty the WAL at a checkpoint although other processes are attached.
+        internal bool SharedTruncateWithPeers
+        {
+            get => SharedTruncateWithPeersOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.TruncateWithPeers;
+            set => SharedTruncateWithPeersOverride = value;
+        }
+        internal bool? SharedTruncateWithPeersOverride { get; set; }
         /// <summary>Coordination bytes at first initialization; zero derives size from capacities. No live resize.</summary>
         public long SharedMemorySize { get; set; }
         /// <summary>Process capacity chosen by the initializing first opener (default 256).</summary>

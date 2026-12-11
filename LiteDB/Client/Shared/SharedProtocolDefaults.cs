@@ -13,5 +13,10 @@ namespace LiteDB.Client.Shared
 #endif
             }
         }
+
+        // Mapped Shared: a checkpoint may empty the WAL while other processes are attached, under
+        // the reader-lease scan and the structural fence instead of exclusive DMS. A process-wide
+        // default that a settings instance can override (see docs/shared-one-file-ownership.md).
+        internal static bool TruncateWithPeers = false;
     }
 }

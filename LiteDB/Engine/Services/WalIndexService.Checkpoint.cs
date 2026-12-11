@@ -113,14 +113,24 @@ namespace LiteDB.Engine
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
 
+            var mapped = _signals as IWriteAdmissionSignals;
+            var peers = !drain && mapped != null && mapped.TruncateWithPeers;
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var wait = !rationed || _backoff.TryClaimWaitingAttempt();
+            // A rationed waiting attempt that leaves the WAL in place pays for itself (see Completed).
+            var costed = peers && rationed && wait;
+            var started = costed ? _backoff.Now() : 0;
+            var outcome = "refused:local-transaction";
             var timeout = wait ? READER_WAIT_MILLISECONDS : NO_WAIT_MILLISECONDS;
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: timeout);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
-            if (!exclusive && !wait) return 0;
+            if (!exclusive && !wait)
+            {
+                _disk.ReportCheckpoint(outcome);
+                return 0;
+            }
             var indexEntered = false;
             var commitEntered = false;
             var writerEntered = false;
@@ -143,7 +153,7 @@ namespace LiteDB.Engine
                 // Null means the external reader registry could not be inspected.
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.
-                if (shared == null) return 0;
+                if (shared == null) { outcome = "unreadable"; return 0; }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
                 _disk.CheckpointStage("before-index-lock");
@@ -155,7 +165,8 @@ namespace LiteDB.Engine
                 var live = this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
-                if (reclaim && _signals is IWriteAdmissionSignals mapped)
+                var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
+                if (reclaim && mapped != null)
                 {
                     // No live snapshots is enough for backfill, but an idle process
                     // still owns its mapping and WAL incarnation. DMS conversion also
@@ -163,7 +174,7 @@ namespace LiteDB.Engine
                     truncate = mapped.TryEnterTruncate();
                     reclaim = truncate != null;
                 }
-                if (drain && !reclaim) return 0;
+                if (drain && !reclaim) { outcome = "refused:" + why; return 0; }
                 // A drain (legacy conversion) runs before the open trims partial pages. Trim them
                 // now, before this checkpoint appends its header journal at the physical WAL end:
                 // a torn legacy frame completed by journal bytes would pass as a committed page.
@@ -173,7 +184,7 @@ namespace LiteDB.Engine
                 // back-off; otherwise an unclaimed commit skips partial work, which
                 // starts with a full WAL validation.
                 if (reclaim) _backoff.Reset();
-                else if (!wait) return 0;
+                else if (!wait) { outcome = "refused:" + why; return 0; }
 #if DEBUG || TESTING
                 if (!reclaim) Reachability.Sometimes("maintenance:checkpoint-during-active-readers");
 #endif
@@ -190,7 +201,7 @@ namespace LiteDB.Engine
                 }
 
                 var obsolete = reclaim ? new List<long>() : this.FindObsoleteFrames(live);
-                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) return 0;
+                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) { outcome = "nothing:" + why; return 0; }
 
                 // WAL must be durable before its pages can reach the data file.
                 // The data flush completes before truncation can become durable.
@@ -199,6 +210,8 @@ namespace LiteDB.Engine
                 _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null);
                 _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages));
                 _backfillVersion = target;
+
+                outcome = reclaim ? "truncating" : "partial:" + why;
 
                 if (!reclaim) _disk.CompletePartialCheckpoint(retirement);
 
@@ -229,6 +242,7 @@ namespace LiteDB.Engine
                     _lastTransactionID = 0;
                     _currentReadVersion = 0;
                     _backfillVersion = 0;
+                    outcome = "truncated";
                 }
                 return pages.Count;
             }
@@ -245,7 +259,15 @@ namespace LiteDB.Engine
                 if (commitEntered) System.Threading.Monitor.Exit(commitLock);
                 if (mustExit) _locker.ExitExclusive();
                 try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
-                finally { truncate?.Dispose(); }
+                finally
+                {
+                    try { truncate?.Dispose(); }
+                    finally
+                    {
+                        if (costed && outcome != "truncated") _backoff.Completed(started);
+                        _disk.ReportCheckpoint(outcome);
+                    }
+                }
             }
         }
     }

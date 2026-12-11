@@ -20,7 +20,7 @@ namespace LiteDB.Internals
         private readonly HashSet<string> _existingReaders;
         private readonly HashSet<string> _childReaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false, string testingHook = null)
+        internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false, string testingHook = null, bool truncateWithPeers = false)
         {
             _filename = filename;
             _existingReaders = new HashSet<string>(ReaderFiles(), StringComparer.OrdinalIgnoreCase);
@@ -40,6 +40,7 @@ namespace LiteDB.Internals
             start.Environment["DOTNET_ROLL_FORWARD"] = "Disable";
             if (disableFileLocking) start.Environment["DOTNET_SYSTEM_IO_DISABLEFILELOCKING"] = "1";
             if (disableMappedReads) start.Environment["LITEDB_DISABLE_SHARED_MAPPED_READS"] = "1";
+            if (truncateWithPeers) start.Environment["LITEDB_TEST_TRUNCATE_WITH_PEERS"] = "1";
             start.Environment["LITEDB_MVCC_RUNTIME"] = Environment.Version.ToString();
             start.Environment["LITEDB_MVCC_ARCHITECTURE"] = RuntimeInformation.ProcessArchitecture.ToString();
             start.ArgumentList.Add("--fx-version");
