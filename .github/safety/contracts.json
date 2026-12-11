@@ -648,7 +648,6 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim",
-          "model": "interleaving",
           "proves": "A real child process claims its slot, publishes its attach request and stops renewing it while the parent's tenure (begun after the claim) holds a transaction; with the record expired, the attach is served after the commit instead of failing at its five-second limit, and the attached idle child then costs the next tenure nothing (64 commits, one pin, one core, one WRITE acquisition).",
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
@@ -656,7 +655,6 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Request_record_that_nobody_renews_stops_counting_at_its_expiry",
-          "model": "interleaving",
           "proves": "A Ready slot with a ticket and no renewal is pressure strictly before its expiry and not at it, an expiry further ahead than one renewal is not trusted, and after expiry the ghost record (still in place) leaves 64 commits in one tenure."
         },
         {
