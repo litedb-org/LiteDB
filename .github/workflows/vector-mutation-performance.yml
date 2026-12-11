@@ -3,13 +3,17 @@ name: Vector mutation performance (report only)
 on:
   workflow_dispatch:
     inputs:
-      count:
-        description: 'Initial vectors (use 100000 for large mutable collections)'
-        default: '10000'
+      cells:
+        description: 'Space-separated <vectors>x<dimensions> cells'
+        default: '1000x64 10000x64 100000x64 2000x2048'
         type: string
       operations:
         description: 'Operations per insert/update/delete phase'
         default: '100'
+        type: string
+      rounds:
+        description: 'Phases per scenario (medians are compared)'
+        default: '5'
         type: string
       baseline_ref:
         description: 'Optional baseline ref; empty measures candidate only'
@@ -25,15 +29,34 @@ permissions:
   contents: read
 
 jobs:
+  cells:
+    name: Cells
+    runs-on: ubuntu-latest
+    outputs:
+      cells: ${{ steps.cells.outputs.cells }}
+    steps:
+      - id: cells
+        env:
+          CELLS: ${{ inputs.cells || '10000x64' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          cells = os.environ["CELLS"].split()
+          assert cells and all(re.fullmatch(r"\d+x\d+", cell) for cell in cells), cells
+          print("cells=" + json.dumps(cells))
+          PY
+
   measure:
-    name: Report (${{ matrix.os }}, ${{ matrix.framework }})
+    name: Report (${{ matrix.cell }}, ${{ matrix.os }}, ${{ matrix.framework }})
+    needs: cells
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         framework: [net8.0, net10.0]
+        cell: ${{ fromJSON(needs.cells.outputs.cells) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,13 +77,15 @@ jobs:
       - name: Build and measure isolated production assemblies
         shell: pwsh
         env:
-          VECTOR_COUNT: ${{ inputs.count || '10000' }}
+          VECTOR_CELL: ${{ matrix.cell }}
           VECTOR_OPERATIONS: ${{ inputs.operations || '100' }}
+          VECTOR_ROUNDS: ${{ inputs.rounds || '5' }}
           VECTOR_FRAMEWORK: ${{ matrix.framework }}
           VECTOR_BASELINE_REF: ${{ inputs.baseline_ref }}
           DOTNET_TieredCompilation: '0'
         run: |
           $ErrorActionPreference = 'Stop'
+          $count, $dimensions = $env:VECTOR_CELL -split 'x'
           $env:BENCHMARK_SOURCE_SHA = git -C candidate rev-parse HEAD
           $variants = @('candidate')
           if ($env:VECTOR_BASELINE_REF) { $variants += 'baseline' }
@@ -73,12 +98,16 @@ jobs:
             $project = "$variant/tools/Ab5021Benchmarks/VectorMutations/VectorMutations.csproj"
             dotnet build $project -c Release -f $env:VECTOR_FRAMEWORK -p:TestingEnabled=false
             if ($LASTEXITCODE -ne 0) { throw "Production build failed: $variant" }
-            dotnet run --project $project -c Release -f $env:VECTOR_FRAMEWORK --no-build -- $env:VECTOR_COUNT $env:VECTOR_OPERATIONS "results/$variant.json"
+            dotnet run --project $project -c Release -f $env:VECTOR_FRAMEWORK --no-build -- $count $env:VECTOR_OPERATIONS "results/$variant.json" $dimensions $env:VECTOR_ROUNDS
             if ($LASTEXITCODE -ne 0) { throw "Workload/oracle failed: $variant" }
           }
-          Add-Content $env:GITHUB_STEP_SUMMARY 'Report-only vector insert/update/delete samples: see JSON artifacts. No latency or allocation gate is applied. Deferred repair is reported explicitly.'
+      - name: Summarize medians
+        if: always()
+        shell: pwsh
+        run: |
+          python candidate/tools/Ab5021Benchmarks/VectorMutations/summarize.py results >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vector-mutations-${{ matrix.os }}-${{ matrix.framework }}
+          name: vector-mutations-${{ matrix.cell }}-${{ matrix.os }}-${{ matrix.framework }}
           path: results/*.json

@@ -12,18 +12,24 @@ if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
 var count = args.Length > 0 ? int.Parse(args[0]) : 10000;
 var operations = args.Length > 1 ? int.Parse(args[1]) : 100;
 var output = Path.GetFullPath(args.Length > 2 ? args[2] : "vector-mutations.json");
-if (count < 100 || operations < 1 || operations > count / 2) throw new ArgumentOutOfRangeException(nameof(count));
+var dimensions = args.Length > 3 ? int.Parse(args[3]) : 64;
+var rounds = args.Length > 4 ? int.Parse(args[4]) : 5;
+if (count < 100 || operations < 1 || rounds < 1 || operations * rounds > count / 2) throw new ArgumentOutOfRangeException(nameof(count));
 var root = Path.Combine(Path.GetTempPath(), "litedb-vector-mutations-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
+// A delete that cannot re-link a neighbour it hid reports through a trace warning.
+var hidden = new HiddenVectorReports();
+Trace.Listeners.Add(hidden);
 try
 {
-    Run(100, 10, Path.Combine(root, "warmup", "vectors.db"));
-    var samples = Run(count, operations, Path.Combine(root, "measured", "vectors.db"));
+    Run(100, 10, 1, dimensions, Path.Combine(root, "warmup", "vectors.db"));
+    var samples = Run(count, operations, rounds, dimensions, Path.Combine(root, "measured", "vectors.db"));
+    Thread.Sleep(500); // Trace warnings are delivered from the thread pool.
     var assembly = typeof(LiteDatabase).Assembly;
     Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     File.WriteAllText(output, System.Text.Json.JsonSerializer.Serialize(new
     {
-        count, operations, dimensions = 64, seed = 3142,
+        count, operations, rounds, dimensions, seed = 3142,
         reportOnly = true,
         runtime = RuntimeInformation.FrameworkDescription,
         os = RuntimeInformation.OSDescription,
@@ -32,66 +38,65 @@ try
         candidateCommit = Environment.GetEnvironmentVariable("BENCHMARK_CANDIDATE_SHA"),
         assembly = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         assemblySha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly.Location))),
+        hiddenVectorReports = hidden.Count,
         samples
     }, new JsonSerializerOptions { WriteIndented = true }));
 }
 finally { Directory.Delete(root, true); }
 
-static object Run(int count, int operations, string filename)
+// One build, then `rounds` insert/update/delete phases over disjoint ids, so every
+// scenario has several samples from the same process and graph.
+static object Run(int count, int operations, int rounds, int dimensions, string filename)
 {
     Directory.CreateDirectory(Path.GetDirectoryName(filename)!);
     using var db = new LiteDatabase(filename);
     db.CheckpointSize = 0;
     var docs = db.GetCollection<VectorDocument>("vectors");
-    docs.Insert(Enumerable.Range(1, count).Select(Create));
+    docs.Insert(Enumerable.Range(1, count).Select(id => Create(id, dimensions)));
     var samples = new List<object>();
-    Measure("vector-build", 1, () => docs.EnsureIndex("embedding_idx", "$.Embedding",
-        new VectorIndexOptions(64, VectorDistanceMetric.Euclidean)));
+    Measure("vector-build", 0, 1, () => docs.EnsureIndex("embedding_idx", "$.Embedding",
+        new VectorIndexOptions((ushort)dimensions, VectorDistanceMetric.Euclidean)));
     db.Checkpoint();
-    Measure("vector-insert", operations, () =>
+    for (var round = 0; round < rounds; round++)
     {
-        for (var i = 1; i <= operations; i++) docs.Insert(Create(count + i));
-    });
-    Measure("vector-update", operations, () =>
-    {
-        for (var i = 1; i <= operations; i++)
+        var first = round * operations;
+        Measure("vector-insert", round, operations, () =>
         {
-            var document = Create(i);
-            document.Embedding = Create(-i).Embedding;
-            if (!docs.Update(document)) throw new InvalidOperationException("Update lost a document.");
-        }
-    });
-    Measure("vector-delete", operations, () =>
-    {
-        for (var i = 1; i <= operations; i++)
-            if (!docs.Delete(i)) throw new InvalidOperationException("Delete lost a document.");
-    });
-    var expected = Enumerable.Range(operations + 1, count).ToArray();
+            for (var i = 1; i <= operations; i++) docs.Insert(Create(count + first + i, dimensions));
+        });
+        Measure("vector-update", round, operations, () =>
+        {
+            for (var i = 1; i <= operations; i++)
+            {
+                var document = Create(first + i, dimensions);
+                document.Embedding = Create(-(first + i), dimensions).Embedding;
+                if (!docs.Update(document)) throw new InvalidOperationException("Update lost a document.");
+            }
+        });
+        Measure("vector-delete", round, operations, () =>
+        {
+            for (var i = 1; i <= operations; i++)
+                if (!docs.Delete(first + i)) throw new InvalidOperationException("Delete lost a document.");
+        });
+    }
+    var mutated = operations * rounds;
+    var expected = Enumerable.Range(mutated + 1, count).ToArray();
     if (!docs.FindAll().Select(x => x.Id).OrderBy(x => x).SequenceEqual(expected))
         throw new InvalidOperationException("Mutation identity oracle failed.");
-    var target = Create(0).Embedding;
+    var target = Create(0, dimensions).Embedding;
     var exact = docs.Query().WhereNear(x => x.Embedding, target, double.MaxValue).ToArray();
     if (exact.Length != count) throw new InvalidOperationException("Exact scan omitted surviving documents.");
-    var deferred = false;
-    try
-    {
-        var ann = docs.Query().TopKNear(x => x.Embedding, target, 10).ToArray();
-        if (ann.Length != 10 || ann.Any(x => x.Id <= operations))
-            throw new InvalidOperationException("ANN returned stale/missing documents.");
-    }
-    catch (LiteException error) when (error.Message.Contains("Vector index repair deferred"))
-    {
-        deferred = true; // Visible correctness-preserving fallback is reported.
-    }
-    return new { samples, deferred, exactCount = exact.Length };
+    var ann = docs.Query().TopKNear(x => x.Embedding, target, 10).ToArray();
+    if (ann.Length != 10 || ann.Any(x => x.Id <= mutated))
+        throw new InvalidOperationException("ANN returned stale/missing documents.");
+    return new { samples, deferred = IsDeferred(), exactCount = exact.Length };
 
-    bool IsDeferred()
-    {
-        try { docs.Query().TopKNear(x => x.Embedding, Create(0).Embedding, 1).ToArray(); return false; }
-        catch (LiteException error) when (error.Message.Contains("Vector index repair deferred")) { return true; }
-    }
+    // Deferred repair switches public queries to exact scans without an error.
+    bool IsDeferred() => db.Execute(
+        "SELECT vectorRepairDeferred FROM $indexes WHERE collection = 'vectors' AND name = 'embedding_idx'")
+        .ToArray().Any(row => row["vectorRepairDeferred"].IsBoolean && row["vectorRepairDeferred"].AsBoolean);
 
-    void Measure(string scenario, int items, Action action)
+    void Measure(string scenario, int round, int items, Action action)
     {
         var allocated = GC.GetTotalAllocatedBytes();
         var watch = Stopwatch.StartNew();
@@ -99,7 +104,7 @@ static object Run(int count, int operations, string filename)
         watch.Stop();
         samples.Add(new
         {
-            scenario, operations = items, milliseconds = watch.Elapsed.TotalMilliseconds,
+            scenario, round, operations = items, milliseconds = watch.Elapsed.TotalMilliseconds,
             allocatedBytes = GC.GetTotalAllocatedBytes() - allocated,
             deferredRepair = IsDeferred(),
             dataBytes = new FileInfo(filename).Length,
@@ -108,10 +113,22 @@ static object Run(int count, int operations, string filename)
     }
 }
 
-static VectorDocument Create(int id)
+static VectorDocument Create(int id, int dimensions)
 {
     var random = new Random(unchecked(3142 + id * 7919));
-    return new VectorDocument { Id = id, Embedding = Enumerable.Range(0, 64).Select(_ => (float)random.NextDouble()).ToArray() };
+    return new VectorDocument { Id = id, Embedding = Enumerable.Range(0, dimensions).Select(_ => (float)random.NextDouble()).ToArray() };
+}
+
+public sealed class HiddenVectorReports : TraceListener
+{
+    private int _count;
+    public int Count => Volatile.Read(ref _count);
+    public override void Write(string? message) { }
+    public override void WriteLine(string? message) { }
+    public override void TraceEvent(TraceEventCache? cache, string source, TraceEventType type, int id, string? message)
+    {
+        if (message != null && message.Contains("could not re-link")) Interlocked.Increment(ref _count);
+    }
 }
 
 public sealed class VectorDocument
