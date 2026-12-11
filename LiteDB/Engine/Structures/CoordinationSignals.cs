@@ -14,6 +14,11 @@ namespace LiteDB.Engine
         /// any process under the structural fence is enough, without <see cref="TryEnterTruncate"/>.
         /// </summary>
         bool TruncateWithPeers { get; }
+        /// <summary>
+        /// Try, without waiting, to keep processes from attaching or leaving while the WAL is
+        /// emptied; null leaves the WAL. Held only around the steps that remove WAL data.
+        /// </summary>
+        System.IDisposable TryEnterReset();
     }
 
     /// <summary>

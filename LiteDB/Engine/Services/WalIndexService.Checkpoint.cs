@@ -113,6 +113,8 @@ namespace LiteDB.Engine
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
 
+            // One-file Shared may empty the WAL next to attached processes: reader leases and
+            // the structural fence protect them. A legacy-format drain still needs sole access.
             var mapped = _signals as IWriteAdmissionSignals;
             var peers = !drain && mapped != null && mapped.TruncateWithPeers;
             // Acquire transaction exclusion before the index lock. Snapshot disposal
@@ -154,6 +156,12 @@ namespace LiteDB.Engine
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.
                 if (shared == null) { outcome = "unreadable"; return 0; }
+                // A waiting attempt outwaits the leases it can see: the fence admits no new one.
+                if (peers && wait && exclusive && shared.Length != 0)
+                {
+                    shared = this.DrainLeases(shared);
+                    if (shared == null) { outcome = "unreadable"; return 0; }
+                }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
                 _disk.CheckpointStage("before-index-lock");
@@ -166,7 +174,7 @@ namespace LiteDB.Engine
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
-                if (reclaim && mapped != null)
+                if (reclaim && mapped != null && !peers)
                 {
                     // No live snapshots is enough for backfill, but an idle process
                     // still owns its mapping and WAL incarnation. DMS conversion also
@@ -211,7 +219,17 @@ namespace LiteDB.Engine
                 _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages));
                 _backfillVersion = target;
 
-                outcome = reclaim ? "truncating" : "partial:" + why;
+                if (reclaim && peers)
+                {
+                    // Everything is backfilled and synced. Only now, and only for the steps that
+                    // remove WAL data, keep other processes from attaching or leaving. Busy: this
+                    // attempt ends as a complete backfill and the next commit tries again.
+                    _disk.CheckpointStage("before-reset-lease");
+                    truncate = mapped.TryEnterReset();
+                    reclaim = truncate != null;
+                    why = "bootstrap";
+                }
+                outcome = reclaim ? "truncating" : (why == "bootstrap" ? "backfilled:" : "partial:") + why;
 
                 if (!reclaim) _disk.CompletePartialCheckpoint(retirement);
 

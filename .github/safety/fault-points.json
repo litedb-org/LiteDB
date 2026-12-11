@@ -13,6 +13,48 @@
   "hooks": [
     {
       "family": "checkpoint-stage",
+      "name": "before-reset-lease",
+      "protocol": "checkpoint truncation next to attached processes",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Bootstrap_is_held_only_around_the_steps_that_remove_WAL_data",
+          "model": "interleaving",
+          "proves": "At the stage (validation, backfill and both syncs are behind it) another thread takes the bootstrap mutex without waiting; at before-reclaim and after-reclaim it cannot, and after the checkpoint it can again."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Busy_bootstrap_ends_as_a_complete_backfill_and_the_next_attempt_truncates",
+          "model": "interleaving",
+          "proves": "With the bootstrap mutex held elsewhere the attempt ends as a complete backfill with the WAL in place and readable data; the next attempt truncates."
+        }
+      ],
+      "gap": "Interleaving only: a process death at this stage leaves the state of a partial checkpoint after its data sync, which the partial-checkpoint cuts already cover; no separate death or power-loss claim."
+    },
+    {
+      "family": "checkpoint-stage",
+      "name": "drain-wait",
+      "protocol": "checkpoint truncation next to attached processes",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Lease_released_during_the_drain_lets_the_same_attempt_truncate",
+          "model": "interleaving",
+          "proves": "A lease of another process, visible at the scan, is released at the stage; the same attempt truncates, the reader finished its 160-row snapshot first and then reads the new value.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Read_that_starts_during_the_drain_waits_and_sees_the_latest_commit",
+          "model": "interleaving",
+          "proves": "A read another process starts at the stage is not answered while the fence is held and returns the latest commit after the truncation.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        }
+      ],
+      "gap": "Interleaving only: nothing durable changes while the attempt waits, so no process-death or power-loss claim is made for this stage."
+    },
+    {
+      "family": "checkpoint-stage",
       "name": "after-reclaim",
       "protocol": "checkpoint reclamation",
       "evidence": [

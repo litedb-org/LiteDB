@@ -46,6 +46,7 @@ namespace LiteDB.Client.Shared
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
         public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
+        public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
         internal void BeginMaintenance()
         {
             lock (_gate)

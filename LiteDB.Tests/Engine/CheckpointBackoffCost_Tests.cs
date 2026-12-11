@@ -59,5 +59,23 @@ namespace LiteDB.Tests.Engine
             backoff.Reset();
             backoff.TryClaimWaitingAttempt().Should().BeTrue("a reclaiming checkpoint ends every back-off");
         }
+
+        [Theory]
+        [InlineData(1, 1, 10)]
+        [InlineData(0, 1, 10)]
+        [InlineData(5, 0, 10)]
+        [InlineData(2, 1, 16)]
+        [InlineData(3, 1, 36)]
+        [InlineData(4, 1, 64)]
+        [InlineData(7, 1, 196)]
+        [InlineData(8, 1, 250)]
+        [InlineData(1000, 1, 250)]
+        public void The_drain_deadline_grows_with_the_WAL_and_is_capped(int walThresholds, int threshold, int expected)
+        {
+            const long unit = 8192L * 1000;
+            WalIndexService.DrainMilliseconds(walThresholds * unit, threshold * unit).Should().Be(expected);
+            WalIndexService.DrainMilliseconds(walThresholds * unit + unit - 1, threshold * unit).Should().Be(expected,
+                "the deadline steps at whole multiples of the threshold");
+        }
     }
 }
