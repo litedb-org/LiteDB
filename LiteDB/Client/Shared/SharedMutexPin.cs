@@ -323,13 +323,18 @@ namespace LiteDB.Client.Shared
                     var now = _clock.Elapsed;
                     // A tenure holder probes too. Its pressure normally arrives as a published
                     // request with a wake, but a participant built before request records
-                    // (same mapped ABI) queues here silently, and a request whose renewal
-                    // stalled past its expiry is invisible until it is renewed.
+                    // (same mapped ABI) queues here silently or, while attaching, waits for main
+                    // itself; and a request whose renewal stalled past its expiry is invisible
+                    // until it is renewed.
                     probe = _accepting && !_waiterSeen && now - _lastProbe >= Poll;
                     if (probe) _lastProbe = now;
                 }
                 // Outside the lock: the owner's operations never wait for a probe.
-                if (probe && _turnstile.HasWaiter())
+                var waiter = probe && _turnstile.HasWaiter();
+#if NET8_0_OR_GREATER
+                if (probe && !waiter && _tenure != null) waiter = _tenure.NewParticipant();
+#endif
+                if (waiter)
                 {
                     lock (_sync)
                     {

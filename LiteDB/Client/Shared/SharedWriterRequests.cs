@@ -144,6 +144,20 @@ namespace LiteDB.Client.Shared
             return false;
         }
 
+        // The other Ready participants, by the incarnation each wrote when it claimed its slot.
+        internal HashSet<(long, long)> Participants()
+        {
+            var seen = new HashSet<(long, long)>();
+            for (var slot = 0; slot < _authority.Header.Processes; slot++)
+            {
+                if (slot == _authority.Slot) continue;
+                var block = SharedMemoryLayout.Blocks + (long)slot * _authority.Header.Stride;
+                if (_authority.Map.Load(block) != 1) continue;
+                seen.Add((_authority.Map.Load(block + 16), _authority.Map.Load(block + 24)));
+            }
+            return seen;
+        }
+
         private void Exit(Lease lease)
         {
             lock (_gate)

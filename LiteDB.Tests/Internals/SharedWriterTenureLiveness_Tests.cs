@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -207,6 +208,59 @@ namespace LiteDB.Internals
                 waiter.Join(Generous).Should().BeTrue();
                 failure.Should().BeNull();
                 holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, 2);
+        }
+
+        [OneFileFact]
+        public void Attaching_participant_without_a_request_record_is_seen_by_its_new_slot()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var holder = new SharedEngine(files.Settings))
+            {
+                holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
+                var pin = holder.Pin;
+                var authority = holder.MappedReaderTable.Authority;
+                var map = authority.Map;
+                long Block(int slot) => SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride;
+                var slot = Enumerable.Range(0, authority.Header.Processes)
+                    .First(candidate => candidate != authority.Slot && map.Load(Block(candidate)) == 0);
+                var name = SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy);
+                using var acquired = new ManualResetEventSlim();
+                using var release = new ManualResetEventSlim();
+                Exception failure = null;
+                // What a build from before request records does while attaching: it claims a slot
+                // (incarnation first, Ready last) and waits for main itself, not at the turnstile.
+                var attacher = new Thread(() => failure = Record.Exception(() =>
+                {
+                    using var main = SharedMutexFactory.Create(name);
+                    try { main.WaitOne(); } catch (AbandonedMutexException) { }
+                    try { acquired.Set(); release.Wait(Generous); }
+                    finally { main.ReleaseMutex(); }
+                })) { IsBackground = true };
+                var clock = Stopwatch.StartNew();
+                try
+                {
+                    map.Write(Block(slot) + 16, Guid.NewGuid().ToByteArray());
+                    map.Store(Block(slot), 1);
+                    attacher.Start();
+                    acquired.Wait(Generous).Should().BeTrue("the holder saw a participant that was not there when its tenure began");
+                    _output.WriteLine("silent attacher served after " + clock.Elapsed.TotalMilliseconds + " ms");
+                    map.Load(Block(slot) + SharedMemoryLayout.TenureRequest).Should().Be(0, "no request was involved");
+                    map.Load(authority.Block + SharedMemoryLayout.TenureRequest).Should().Be(0);
+                    pin.WaitReleased();
+                    Core(holder).Should().BeNull();
+                    files.WriteIsFree();
+                }
+                finally { release.Set(); map.Zero(Block(slot), authority.Header.Stride); }
+                attacher.Join(Generous).Should().BeTrue();
+                failure.Should().BeNull();
+                // The participant is gone again and nobody asks: the writer keeps its next tenure.
+                holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
+                var next = holder.Pin;
+                Thread.Sleep(SharedWriterTenure.IdleWaitMilliseconds * 5);
+                holder.Pin.Should().BeSameAs(next);
             }
             using var cold = new LiteDatabase(files.Filename);
             Verify(cold, 2);
