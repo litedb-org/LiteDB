@@ -66,7 +66,9 @@ namespace LiteDB.Engine
         {
             try
             {
+                var probe = LiteDB.Utils.TenureProbe.Now();
                 NativeFileSync.FlushDevice(handle, path);
+                LiteDB.Utils.TenureProbe.Time("sync.commit.wal-device", probe);
                 _logSyncProven = true;
             }
             catch (System.Exception error) when (IsDurableFlushUnsupported(error))

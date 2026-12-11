@@ -290,6 +290,7 @@ namespace LiteDB.Client.Shared
                 // A slower completion must not reset the epoch or erase a newer
                 // barrier's publication. Resets belong only to recovery/checkpoint.
                 if (version < Authority.Map.Load(SharedMemoryLayout.CommittedVersion)) return;
+                LiteDB.Utils.TenureProbe.Hit("publish.commit-version");
                 var ownFence = (Authority.Map.Load(SharedMemoryLayout.Control + 8) & 1) == 0;
                 if (ownFence) BeginFence();
                 SetVersion(version);

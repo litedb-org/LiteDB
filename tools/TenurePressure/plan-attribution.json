@@ -1,0 +1,15 @@
+{
+  "name": "attribution",
+  "question": "Where does a writer's time go next to an idle peer? Counters and phase timers on phase3 + instrumentation, default behaviour, by peer state. phase3 uninstrumented runs paired as the overhead control.",
+  "requests": 2000,
+  "rounds": 4,
+  "libs": {"phase3": "cda1d083065ed5b0eff084d3d8ec652b6fe47091", "probe": "HEAD"},
+  "cells": [
+    {"id": "phase3-none", "lib": "phase3", "peer": "none"},
+    {"id": "phase3-open-idle", "lib": "phase3", "peer": "open-idle"},
+    {"id": "probe-none", "lib": "probe", "peer": "none"},
+    {"id": "probe-open-idle", "lib": "probe", "peer": "open-idle"},
+    {"id": "probe-open-never-read", "lib": "probe", "peer": "open-never-read"},
+    {"id": "probe-cursor", "lib": "probe", "peer": "cursor"}
+  ]
+}

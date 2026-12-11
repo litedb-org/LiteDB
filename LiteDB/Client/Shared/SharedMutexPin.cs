@@ -57,6 +57,9 @@ namespace LiteDB.Client.Shared
         private TimeSpan _readyAt;
         private TimeSpan _idle;
         private TimeSpan _hold;
+        // Probe: outer operations entered under this pin, and when its end was first asked for.
+        private int _probeOperations = 1;
+        private long _probeEndAsked;
 
         private SharedMutexPin(Mutex mutex, SharedMutexTurnstile turnstile, Func<bool> localWaiters,
             Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit)
@@ -95,6 +98,9 @@ namespace LiteDB.Client.Shared
                 var hold = TimeSpan.FromTicks(cycleCost.Ticks * HoldPerOpen);
                 _hold = hold > _holdLimit ? hold : _holdLimit;
                 _yield = cycleCost > YieldAfter ? cycleCost : YieldAfter;
+#if NET8_0_OR_GREATER
+                _tenure?.Ready();
+#endif
             }
         }
 
@@ -124,9 +130,11 @@ namespace LiteDB.Client.Shared
         {
             var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB mapped writer holder" };
+            var probeStart = LiteDB.Utils.TenureProbe.Now();
             try { holder.Start(); }
             catch { tenure.Dispose(); throw; }
             pin._acquired.Wait();
+            LiteDB.Utils.TenureProbe.Time("pin.acquire.holder-thread-start+mutex", probeStart);
             if (pin._error != null)
             {
                 holder.Join();
@@ -159,10 +167,13 @@ namespace LiteDB.Client.Shared
                 if (_operations == 0 && _holds == 0 && this.ShouldEnd())
                 {
                     _accepting = false;
+                    if (_probeEndAsked == 0) _probeEndAsked = LiteDB.Utils.TenureProbe.Now();
+                    LiteDB.Utils.TenureProbe.Hit("pin.entry-refused");
                     _signal.Set();
                     return false;
                 }
                 _operations++;
+                _probeOperations++;
                 return true;
             }
         }
@@ -177,7 +188,10 @@ namespace LiteDB.Client.Shared
                 _lastUse = _clock.Elapsed;
 #if NET8_0_OR_GREATER
                 if (_tenure != null && _operations == 0 && _holds == 0 && _tenure.ShouldEnd(boundary: true))
+                {
                     _requested = true;
+                    if (_probeEndAsked == 0) _probeEndAsked = LiteDB.Utils.TenureProbe.Now();
+                }
 #endif
             }
             _signal.Set();
@@ -244,6 +258,7 @@ namespace LiteDB.Client.Shared
 
         private void Hold()
         {
+            var probeMutex = LiteDB.Utils.TenureProbe.Now();
             try
             {
                 try { _turnstile.Wait(_mutex); }
@@ -260,10 +275,14 @@ namespace LiteDB.Client.Shared
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            LiteDB.Utils.TenureProbe.Time(_tenure != null ? "pin.acquire.turnstile+main-mutex" : "legacy-pin.acquire.turnstile+main-mutex", probeMutex);
+#endif
             _lastUse = _clock.Elapsed;
             _acquired.Set();
             var abandoned = true;
             Exception error = null;
+            var probeHeld = LiteDB.Utils.TenureProbe.Now();
             try { abandoned = this.WaitForEnd(); }
             catch (Exception ex)
             {
@@ -279,8 +298,21 @@ namespace LiteDB.Client.Shared
                     _signal.WaitOne(Poll);
                 }
             }
+#if NET8_0_OR_GREATER
+            if (_tenure != null)
+            {
+                LiteDB.Utils.TenureProbe.Time("pin.held", probeHeld);
+                if (_probeEndAsked != 0) LiteDB.Utils.TenureProbe.Time("pin.end.asked-to-holder-closing", _probeEndAsked);
+                LiteDB.Utils.TenureProbe.Hit("pin.operations", _probeOperations);
+                LiteDB.Utils.TenureProbe.Hit(_probeOperations == 1 ? "pin.ended-after-1-operation"
+                    : _probeOperations <= 8 ? "pin.ended-after-2..8-operations" : "pin.ended-after-9+-operations");
+                LiteDB.Utils.TenureProbe.Hit(_forced ? "pin.end.forced" : _requested ? "pin.end.requested" : "pin.end.other");
+            }
+#endif
+            var probeClose = LiteDB.Utils.TenureProbe.Now();
             try { _close(this, abandoned); }
             catch (Exception ex) { error = error ?? ex; }
+            LiteDB.Utils.TenureProbe.Time("pin.close", probeClose);
             SharedOwnershipEvents.Release(_mutex);
             try { _mutex.ReleaseMutex(); }
             catch (Exception ex) { error = error ?? ex; }

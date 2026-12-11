@@ -97,6 +97,18 @@ namespace LiteDB.Engine
         /// </summary>
         private int TryCheckpoint(bool rationed, bool drain = false)
         {
+            var probe = LiteDB.Utils.TenureProbe.Now();
+            var logBefore = _disk.GetFileLength(FileOrigin.Log);
+            try { return this.TryCheckpointProbed(rationed, drain); }
+            finally
+            {
+                LiteDB.Utils.TenureProbe.Time(rationed ? "checkpoint.rationed" : "checkpoint.full", probe);
+                if (_disk.GetFileLength(FileOrigin.Log) < logBefore) LiteDB.Utils.TenureProbe.Hit("checkpoint.wal-shrunk");
+            }
+        }
+
+        private int TryCheckpointProbed(bool rationed, bool drain = false)
+        {
             var stopBegun = false;
             var stopOwned = false;
             try { return TryCheckpointCore(rationed, drain, ref stopBegun, ref stopOwned); }

@@ -24,9 +24,13 @@ namespace LiteDB
             try
             {
 #if NET8_0_OR_GREATER
+                var probe = LiteDB.Utils.TenureProbe.Now();
                 if (writableMapped) this.EnterMappedWriter(recoveredAbandonedOwner);
+                LiteDB.Utils.TenureProbe.Time("open.enter-write-byte+fence", probe);
+                probe = LiteDB.Utils.TenureProbe.Now();
                 this.EnsureCoordination(allowCreate: !final, writing: true);
                 if (writing) this.StartWriterPressure();
+                LiteDB.Utils.TenureProbe.Time("open.coordination+writer-pressure", probe);
                 recovering = _coordination?.BeginOpenRecovery() ?? false;
                 mapped = _settings.SharedOneFile ? _settings.CoordinationSignals as SharedMemoryReaderTable : null;
                 if (mapped != null && writableMapped)
@@ -40,7 +44,9 @@ namespace LiteDB
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                 this.CoordinationStage?.Invoke("opening");
 #endif
+                var probeConstructor = LiteDB.Utils.TenureProbe.Now();
                 opened = this.CreateEngine(recoveredAbandonedOwner);
+                LiteDB.Utils.TenureProbe.Time("open.engine-constructor", probeConstructor);
                 SharedOwnershipEvents.Core(this, opened, SharedOwnershipEvents.Opened);
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                 this.CoordinationStage?.Invoke("opened");
@@ -49,8 +55,12 @@ namespace LiteDB
                 if (_coordination != null) _coordination.Opened(opened.ReadVersion, endStructural: recovering);
                 else if (mapped != null && writableMapped)
                 {
+                    probe = LiteDB.Utils.TenureProbe.Now();
                     opened.SyncSharedRecovery();
+                    LiteDB.Utils.TenureProbe.Time("open.sync-shared-recovery", probe);
+                    probe = LiteDB.Utils.TenureProbe.Now();
                     mapped.Opened(opened.ReadVersion);
+                    LiteDB.Utils.TenureProbe.Time("open.publish-opened", probe);
                 }
 #endif
                 _engine = opened;

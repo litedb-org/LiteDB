@@ -160,7 +160,9 @@ namespace LiteDB.Engine
                 if (_settings.Upgrade) this.TryUpgrade();
 
                 // initialize disk service (will create database if needed)
+                var probe = TenureProbe.Now();
                 _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                TenureProbe.Time("engine.open.disk-service", probe);
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.
@@ -224,7 +226,10 @@ namespace LiteDB.Engine
                 // if exists log file, restore wal index references (can update full _header instance)
                 if (_disk.GetFileLength(FileOrigin.Log) > 0 || _disk.ChecksumsEnabled)
                 {
+                    probe = TenureProbe.Now();
+                    TenureProbe.Hit("engine.open.wal-bytes-scanned", _disk.GetFileLength(FileOrigin.Log));
                     _walIndex.RestoreIndex(ref _header, this.ValidateCollationStamp);
+                    TenureProbe.Time("engine.open.wal-restore-index", probe);
                 }
 
                 this.ValidateCollationStamp();
@@ -235,8 +240,10 @@ namespace LiteDB.Engine
                 // initialize transaction monitor as last service
                 _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit, _settings.TransactionOwner);
 
+                probe = TenureProbe.Now();
                 this.MigrateIndexOrdering();
                 _disk.TrimTrailingPages();
+                TenureProbe.Time("engine.open.migrate+trim", probe);
 
                 LOG("initialization completed", "ENGINE");
 
@@ -277,7 +284,9 @@ namespace LiteDB.Engine
             var tc = new TryCatch();
 
             // stop running all transactions
+            var probe = TenureProbe.Now();
             tc.Catch(() => _monitor?.Dispose());
+            TenureProbe.Time("engine.close.monitor", probe);
 
             // After a failure (its stop in progress, or recorded) nothing may be written, and no sync
             // retried on the handle that failed.
@@ -285,11 +294,15 @@ namespace LiteDB.Engine
                 _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()))
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
+                probe = TenureProbe.Now();
                 tc.Catch(() => _walIndex?.TryCloseCheckpoint());
+                TenureProbe.Time("engine.close.checkpoint", probe);
             }
 
             // close all disk streams (and delete log if empty)
+            probe = TenureProbe.Now();
             tc.Catch(() => _disk?.Dispose());
+            TenureProbe.Time("engine.close.disk-dispose", probe);
 
             // delete sort temp file
             tc.Catch(() => _sortDisk?.Dispose());

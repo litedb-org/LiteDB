@@ -83,8 +83,10 @@ namespace LiteDB
             {
                 var table = (_readers as SharedMemoryReaders)?.Table;
                 if (table == null) throw new ObjectDisposedException(nameof(SharedEngine));
+                var probeRequest = LiteDB.Utils.TenureProbe.Now();
                 using (table.RequestWriter(this.IsDisposed))
                 {
+                    LiteDB.Utils.TenureProbe.Time("pin.acquire.request-admitted", probeRequest);
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)
                         throw new ObjectDisposedException(nameof(SharedEngine));
                     return SharedMutexPin.AcquireTenure(_mutex, _turnstile, this.HasMutexWaiters, this.ClosePin,

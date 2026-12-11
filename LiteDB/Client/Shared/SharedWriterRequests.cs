@@ -40,6 +40,7 @@ namespace LiteDB.Client.Shared
                 }
                 _authority.Map.Wake();
                 Stage("request-published");
+                TenureProbe.Hit("request.published");
                 while (true)
                 {
                     RefuseCancelled(cancelled);
@@ -57,6 +58,7 @@ namespace LiteDB.Client.Shared
                         if (IsTurn(now) && _authority.Map.Load(_authority.Block + SharedMemoryLayout.RequestExpiry) >
                             Environment.TickCount64) break;
                     }
+                    TenureProbe.Hit("request.sleep-1ms");
                     Thread.Sleep(1);
                 }
                 Stage("request-admitted");
@@ -129,7 +131,7 @@ namespace LiteDB.Client.Shared
 
         internal bool HasPressure(long now)
         {
-            if (Pending) return true;
+            if (Pending) { TenureProbe.Hit("pressure.local-pending"); return true; }
             for (var slot = 0; slot < _authority.Header.Processes; slot++)
             {
                 if (slot == _authority.Slot) continue;
@@ -138,9 +140,11 @@ namespace LiteDB.Client.Shared
                 // Expired/dead requests never reserve a turn. An attached live peer
                 // still enables bounded tenure, even if it currently only reads.
                 if (_authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0 &&
-                    Unexpired(block, now)) return true;
-                if (_authority.Locks.IsLive(slot)) return true;
+                    Unexpired(block, now)) { TenureProbe.Hit("pressure.peer-request"); return true; }
+                if (TenureProbe.RequestsOnly) continue;
+                if (_authority.Locks.IsLive(slot)) { TenureProbe.Hit("pressure.live-peer"); return true; }
             }
+            TenureProbe.Hit("pressure.none");
             return false;
         }
 
