@@ -20,6 +20,8 @@ namespace LiteDB.Engine
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
         internal Action<string> CheckpointStage { get; set; }
+        // Runs before a file-backed WAL is opened only for format inspection.
+        internal Action BeforeLogValidationOpen { get; set; }
 #endif
         internal Func<int[]> SharedReaderVersions { get; set; }
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
@@ -248,8 +250,12 @@ namespace LiteDB.Engine
             {
                 var logName = FileHelper.GetLogFile(this.Filename);
 
-                return new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
+                var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
                     handles: this.SharedFileHandles);
+#if DEBUG || TESTING
+                factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
+#endif
+                return factory;
             }
 
             return new StreamFactory(new MemoryStream(), this.Password, true, isLog: true);
