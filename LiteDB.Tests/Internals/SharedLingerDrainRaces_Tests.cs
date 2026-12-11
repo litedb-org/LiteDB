@@ -184,6 +184,65 @@ namespace LiteDB.Internals
             new FileInfo(Log).Length.Should().Be(8192);
         }
 
+        // Review F-B: a writer that holds the tenure and commits nothing does not turn a foreign
+        // overwrite into a coordinated change. Failing-first on b39f7e22f: the drain opened a
+        // writable core over the foreign file and retired the authority.
+        [OneFileFact]
+        public void Foreign_overwrite_next_to_a_writer_that_commits_nothing_is_never_opened()
+        {
+            var table = Idle();
+            var other = Path.Combine(_directory, "other.db");
+            using (var foreign = new LiteDatabase(other)) foreign.GetCollection("docs").Insert(Row(9, "foreign"));
+            var replacement = File.ReadAllBytes(other);
+            var peer = StartPeer(0);
+            var final = new List<string>();
+            bool? overwritten = null;
+            var writing = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage == "probing" && overwritten == null)
+                {
+                    try
+                    {
+                        // In place: the same file identity, another database.
+                        using var stream = new FileStream(Filename, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                        stream.SetLength(0);
+                        stream.Write(replacement, 0, replacement.Length);
+                        stream.Flush(true);
+                        overwritten = true;
+                    }
+                    catch (Exception error) when (WindowsFileRelease.IsWindows && (error is IOException || error is UnauthorizedAccessException))
+                    {
+                        overwritten = false;
+                    }
+                }
+                // The probe has seen the difference. Now another process holds the writer and commits nothing.
+                if (stage != "validate" || writing || overwritten != true) return;
+                writing = true;
+                peer.Do("open");
+                peer.Do("begin");
+            };
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                final.Add(stage);
+                if (stage != "begin" || !writing) return;
+                writing = false;
+                peer.Do("rollback");
+                peer.Do("close");
+                peer.Exit();
+            };
+            var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
+            SharedIdleStamp.IdleStampStage = null;
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            table.Closed.Should().BeTrue();
+            if (overwritten != true) return; // Windows refused the overwrite itself.
+            final.Should().Contain("exclusive", "the drain was alone by the time it closed");
+            final.Should().NotContain("write", "no content word moved: the difference is foreign and storage is never opened");
+            final.Should().NotContain("retired", "a foreign drain leaves the authority as it is");
+            sweeps.Should().BeEmpty();
+            File.ReadAllBytes(Filename).Should().Equal(replacement);
+        }
+
         // I10: with Shared linger off none of the new steps runs, alone or next to another process.
         [OneFileTheory]
         [InlineData(false)]

@@ -1039,16 +1039,18 @@
       "name": "situation:linger-foreign-drain",
       "kind": "situation",
       "paths": [
-        "LiteDB/Client/Shared/SharedMemoryReaderTable.cs"
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.cs",
+        "LiteDB/Client/Shared/SharedMemoryFinalClose.cs"
       ],
       "targets": [
         "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it",
-        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage"
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage",
+        "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Foreign_overwrite_next_to_a_writer_that_commits_nothing_is_never_opened"
       ],
       "gate": "advisory",
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
-      "reason": "An idle participant whose files changed drains without opening storage or retiring the authority."
+      "reason": "An idle participant whose files changed drains without opening storage or retiring the authority; so does a drain whose validation saw a difference next to a writer in flight when no content word moved by the time the close is exclusive."
     },
     {
       "name": "situation:linger-idle-close-waited",

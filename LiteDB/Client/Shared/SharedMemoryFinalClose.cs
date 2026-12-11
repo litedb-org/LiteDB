@@ -12,11 +12,13 @@ namespace LiteDB.Client.Shared
         // The last reference includes facades, generations, requests and holders.
         // No local caller can still use the cache or enter a writable core here.
         /// <param name="table">The participant whose last reference was released.</param>
-        /// <param name="clean">The stamp of an idle participant whose files still matched it: nothing
-        /// was written since, so like a read-only participant it only retires the authority.</param>
+        /// <param name="idle">The stamp of an idle participant that drains. Its files either still
+        /// matched it (nothing was written since: like a read-only participant it only retires the
+        /// authority) or <paramref name="coordinated"/> says a coordinated writer changed them.</param>
+        /// <param name="coordinated">The drain's validation found a coordinated mismatch.</param>
         /// <returns>False when another process is attached or attaching (bootstrap mutex or
         /// exclusive DMS not available): this close did nothing and is not the last to leave.</returns>
-        internal static bool Run(SharedMemoryReaderTable table, SharedIdleStamp clean = null)
+        internal static bool Run(SharedMemoryReaderTable table, SharedIdleStamp idle = null, bool coordinated = false)
         {
             var authority = table.Authority;
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
@@ -27,6 +29,7 @@ namespace LiteDB.Client.Shared
                 table.Settings.Filename, table.Settings.SharedMutexNameStrategy));
             try
             {
+                Stage("begin");
                 try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
                 if (!held || !authority.Locks.TryExclusiveDms()) return false;
                 Stage("exclusive");
@@ -43,11 +46,19 @@ namespace LiteDB.Client.Shared
                 // checkpoint its retained WAL into a different physical file.
                 using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
                     if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return true;
-                // The stamp was compared before this close became exclusive. A process that
-                // committed and left in between could not truncate next to us, and its own
-                // sweep saw us attached: its WAL is ours to finish. Nobody else is attached
-                // now, so the content words are final.
-                var storage = clean == null || !clean.SameContent(authority.Map);
+                // The stamp was compared before this close became exclusive. Nobody else is
+                // attached now, so the content words are final, and they alone decide whether an
+                // idle drain opens storage. Moved: a process committed and could not truncate
+                // next to us (its own sweep saw us attached), so its WAL is ours to finish, also
+                // when it landed after a validation that still matched. Not moved although the
+                // validation saw a difference next to a writer in flight: that writer committed
+                // nothing, so the difference is foreign. Never open or retire over foreign files.
+                var storage = idle == null || !idle.SameContent(authority.Map);
+                if (coordinated && !storage)
+                {
+                    Reachability.Sometimes("situation:linger-foreign-drain");
+                    return true;
+                }
                 if (storage && !table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
                 {
                     var settings = table.Settings.Clone();

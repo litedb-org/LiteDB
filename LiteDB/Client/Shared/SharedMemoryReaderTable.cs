@@ -220,7 +220,7 @@ namespace LiteDB.Client.Shared
                     // A foreign drain leaves the authority Ready with no participant,
                     // as a crash does: the next opener validates DB and WAL itself.
                     if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
-                    else alone = SharedMemoryFinalClose.Run(this, clean: drain == SharedIdleMismatch.None ? stamp : null);
+                    else alone = SharedMemoryFinalClose.Run(this, stamp, coordinated: drain == SharedIdleMismatch.Coordinated);
                 }
                 finally
                 {

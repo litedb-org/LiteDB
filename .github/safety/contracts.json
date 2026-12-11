@@ -698,6 +698,13 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Foreign_overwrite_next_to_a_writer_that_commits_nothing_is_never_opened",
+          "proves": "A foreign in-place overwrite found while another process holds the writer and commits nothing is never opened, checkpointed or retired over: under exclusive DMS only moved content words open storage.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Linger_off_runs_no_idle_checkpoint_and_no_sweep",
           "proves": "With shared linger=0 neither the idle checkpoint, the stamp nor the sweep runs, alone or next to another process.",
           "via": [
