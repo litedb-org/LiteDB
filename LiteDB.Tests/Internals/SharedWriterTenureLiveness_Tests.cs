@@ -214,7 +214,7 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Attaching_participant_without_a_request_record_is_seen_by_its_new_slot()
+        public void Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits()
         {
             using var files = new SharedOneFilePublicationFixture();
             using (var holder = new SharedEngine(files.Settings))
@@ -230,12 +230,15 @@ namespace LiteDB.Internals
                 using var acquired = new ManualResetEventSlim();
                 using var release = new ManualResetEventSlim();
                 Exception failure = null;
-                // What a build from before request records does while attaching: it claims a slot
-                // (incarnation first, Ready last) and waits for main itself, not at the turnstile.
+                // What an attach does once its request record lapsed: it has claimed a slot
+                // (incarnation first, Ready last) and waits for main at the turnstile, with the
+                // attach's own time limit.
                 var attacher = new Thread(() => failure = Record.Exception(() =>
                 {
                     using var main = SharedMutexFactory.Create(name);
-                    try { main.WaitOne(); } catch (AbandonedMutexException) { }
+                    using var turn = SharedMutexFactory.Create(name + ".Turn");
+                    try { new SharedMutexTurnstile(turn).TryWait(main, Generous).Should().BeTrue(); }
+                    catch (AbandonedMutexException) { }
                     try { acquired.Set(); release.Wait(Generous); }
                     finally { main.ReleaseMutex(); }
                 })) { IsBackground = true };
@@ -245,25 +248,64 @@ namespace LiteDB.Internals
                     map.Write(Block(slot) + 16, Guid.NewGuid().ToByteArray());
                     map.Store(Block(slot), 1);
                     attacher.Start();
-                    acquired.Wait(Generous).Should().BeTrue("the holder saw a participant that was not there when its tenure began");
-                    _output.WriteLine("silent attacher served after " + clock.Elapsed.TotalMilliseconds + " ms");
+                    acquired.Wait(Generous).Should().BeTrue("the holder found the attacher at the turnstile");
+                    _output.WriteLine("attacher served after " + clock.Elapsed.TotalMilliseconds + " ms");
                     map.Load(Block(slot) + SharedMemoryLayout.TenureRequest).Should().Be(0, "no request was involved");
                     map.Load(authority.Block + SharedMemoryLayout.TenureRequest).Should().Be(0);
                     pin.WaitReleased();
                     Core(holder).Should().BeNull();
                     files.WriteIsFree();
+                    release.Set();
+                    attacher.Join(Generous).Should().BeTrue();
+                    failure.Should().BeNull();
+                    // Attached, Ready and no longer waiting: the writer keeps its next tenure.
+                    holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
+                    var next = holder.Pin;
+                    Thread.Sleep(SharedWriterTenure.IdleWaitMilliseconds * 5);
+                    holder.Pin.Should().BeSameAs(next);
+                    map.Load(Block(slot)).Should().Be(1);
                 }
                 finally { release.Set(); map.Zero(Block(slot), authority.Header.Stride); }
-                attacher.Join(Generous).Should().BeTrue();
-                failure.Should().BeNull();
-                // The participant is gone again and nobody asks: the writer keeps its next tenure.
-                holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
-                var next = holder.Pin;
-                Thread.Sleep(SharedWriterTenure.IdleWaitMilliseconds * 5);
-                holder.Pin.Should().BeSameAs(next);
             }
             using var cold = new LiteDatabase(files.Filename);
             Verify(cold, 2);
+        }
+
+        [OneFileFact]
+        public void Owner_idle_for_the_whole_time_budget_hands_off_at_once()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using var engine = new SharedEngine(files.Settings);
+            var authority = engine.MappedReaderTable.Authority;
+            var tenure = new SharedWriterTenure(authority, transactionBudget: int.MaxValue, millisecondBudget: int.MaxValue);
+            var budget = TimeSpan.FromMilliseconds(int.MaxValue);
+            tenure.ShouldEnd(idle: budget).Should().BeFalse("idleness alone is not pressure");
+            using (authority.Requests.Enter())
+            {
+                tenure.ShouldEnd(idle: budget).Should().BeFalse("no budget runs before the core is ready");
+                tenure.Ready();
+                tenure.ShouldEnd(boundary: true).Should().BeFalse("an owner that just operated keeps its budget");
+                tenure.ShouldEnd(idle: budget - TimeSpan.FromMilliseconds(1)).Should().BeFalse();
+                tenure.ShouldEnd(idle: budget).Should().BeTrue("the owner left the whole budget unused");
+            }
+
+            // Through a real pin: the owner's next operation finds the idle tenure ended.
+            using var waiting = HolderWaits(authority, SharedWriterTenure.IdleWaitMilliseconds);
+            using (var held = new TestPin(new SharedWriterTenure(authority, transactionBudget: int.MaxValue, millisecondBudget: 200)))
+            {
+                held.Pin.MarkReady(TimeSpan.Zero);
+                held.Pin.Exit(hold: false);
+                waiting.Wait(Generous).Should().BeTrue();
+                Thread.Sleep(400);
+                using (authority.Requests.Enter())
+                {
+                    // The request is younger than the 200 ms budget; the owner has been idle longer.
+                    held.Pin.TryEnter().Should().BeFalse("an idle owner hands off as soon as somebody asks");
+                    held.Released(Generous).Should().BeTrue();
+                }
+                held.Closed.Should().Be(1);
+            }
+            authority.Map.WaitObserved = null;
         }
 
         // Set once a holder of this authority is about to sleep with the given timeout.

@@ -161,6 +161,11 @@ namespace LiteDB.Client.Shared
                 if (!_accepting) return false;
                 if (_operations == 0 && _holds == 0 && this.ShouldEnd())
                 {
+#if NET8_0_OR_GREATER
+                    // As in Exit: a tenure holder sleeps on the mapped wake word, not on _signal.
+                    // Wake it while still accepting; close may detach the participant afterwards.
+                    _tenure?.Wake();
+#endif
                     _accepting = false;
                     _signal.Set();
                     return false;
@@ -322,18 +327,15 @@ namespace LiteDB.Client.Shared
                     }
                     var now = _clock.Elapsed;
                     // A tenure holder probes too. Its pressure normally arrives as a published
-                    // request with a wake, but a participant built before request records
-                    // (same mapped ABI) queues here silently or, while attaching, waits for main
-                    // itself; and a request whose renewal stalled past its expiry is invisible
-                    // until it is renewed.
+                    // request with a wake, but a record lapses when its renewal timer does not
+                    // run (a starved thread pool, a stopped process), and is invisible until it
+                    // is renewed. Every waiter for main, an attaching participant included,
+                    // queues here and stays here until it owns main or dies.
                     probe = _accepting && !_waiterSeen && now - _lastProbe >= Poll;
                     if (probe) _lastProbe = now;
                 }
                 // Outside the lock: the owner's operations never wait for a probe.
                 var waiter = probe && _turnstile.HasWaiter();
-#if NET8_0_OR_GREATER
-                if (probe && !waiter && _tenure != null) waiter = _tenure.NewParticipant();
-#endif
                 if (waiter)
                 {
                     lock (_sync)
@@ -360,7 +362,7 @@ namespace LiteDB.Client.Shared
             if (_holds > 0) return false;
             if (_requested || !this.Counted || _localWaiters()) return true;
 #if NET8_0_OR_GREATER
-            if (_tenure != null) return _tenure.ShouldEnd();
+            if (_tenure != null) return _tenure.ShouldEnd(idle: _clock.Elapsed - _lastUse);
 #endif
             var now = _clock.Elapsed;
             if (_waiterSeen && now - _readyAt >= _yield) return true;

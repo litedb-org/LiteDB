@@ -82,7 +82,12 @@ namespace LiteDB.Client.Shared
         private void Refresh()
         {
             if (_authority.Map.Load(_authority.Block + SharedMemoryLayout.RequestExpiry) <= Environment.TickCount64)
+            {
+                // A lapsed record rejoins at the back. Wake the holder as the first publication
+                // did, so the republished record does not wait for the holder's timed wait.
                 Publish();
+                _authority.Map.Wake();
+            }
             else
                 _authority.Map.Store(_authority.Block + SharedMemoryLayout.RequestExpiry,
                     Environment.TickCount64 + ExpiryMilliseconds);
@@ -150,20 +155,6 @@ namespace LiteDB.Client.Shared
                     Unexpired(block, now)) return true;
             }
             return false;
-        }
-
-        // The other Ready participants, by the incarnation each wrote when it claimed its slot.
-        internal HashSet<(long, long)> Participants()
-        {
-            var seen = new HashSet<(long, long)>();
-            for (var slot = 0; slot < _authority.Header.Processes; slot++)
-            {
-                if (slot == _authority.Slot) continue;
-                var block = SharedMemoryLayout.Blocks + (long)slot * _authority.Header.Stride;
-                if (_authority.Map.Load(block) != 1) continue;
-                seen.Add((_authority.Map.Load(block + 16), _authority.Map.Load(block + 24)));
-            }
-            return seen;
         }
 
         private void Exit(Lease lease)

@@ -1,6 +1,5 @@
 #if NET8_0_OR_GREATER
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 
@@ -24,14 +23,10 @@ namespace LiteDB.Client.Shared
         private long _pressureAt = -1;
         private int _transactions;
         private bool _ready, _pressured, _queued;
-        // Participants that were Ready when this tenure was requested. One that appears later is
-        // attaching now: it needs main to validate storage, with or without a request record.
-        private readonly HashSet<(long, long)> _known;
         internal SharedWriterTenure(SharedMemoryAuthority authority,
             int transactionBudget = TransactionBudget, int millisecondBudget = MillisecondBudget)
         {
             _authority = authority;
-            _known = authority.Requests.Participants();
             _transactionBudget = transactionBudget;
             _millisecondBudget = millisecondBudget;
         }
@@ -52,22 +47,16 @@ namespace LiteDB.Client.Shared
             }
         }
         /// <summary>
-        /// The holder saw a participant queued at the turnstile, or one that attached during this
-        /// tenure. It waits for this tenure whether or not it published a request, so it is
-        /// pressure until the tenure ends.
+        /// The holder saw a participant queued at the turnstile. It waits for this tenure whether
+        /// or not its request record is live, so it is pressure until the tenure ends.
         /// </summary>
         internal void WaiterQueued()
         {
             lock (_gate) _queued = true;
         }
-        /// <summary>A participant became Ready after this tenure was requested.</summary>
-        internal bool NewParticipant()
-        {
-            foreach (var participant in _authority.Requests.Participants())
-                if (!_known.Contains(participant)) return true;
-            return false;
-        }
-        internal bool ShouldEnd(bool boundary = false)
+        /// <param name="idle">How long the owner has had no operation and no hold. An owner idle for
+        /// the whole time budget would only let the budget run out unused: hand off at once.</param>
+        internal bool ShouldEnd(bool boundary = false, TimeSpan idle = default)
         {
             lock (_gate)
             {
@@ -86,7 +75,7 @@ namespace LiteDB.Client.Shared
                 if (!_ready) return false;
                 if (_pressureAt < 0) _pressureAt = now;
                 if (boundary) _transactions++;
-                return _transactions >= _transactionBudget ||
+                return _transactions >= _transactionBudget || idle.TotalMilliseconds >= _millisecondBudget ||
                     Stopwatch.GetElapsedTime(_pressureAt, now).TotalMilliseconds >= _millisecondBudget;
             }
         }
