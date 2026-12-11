@@ -15,7 +15,9 @@ public sealed class VectorSearchVerifier_Tests
     [InlineData(nameof(VectorRingFixture.Shape.Closed), 0, null)]
     [InlineData(nameof(VectorRingFixture.Shape.Open), 4, null)]
     [InlineData(nameof(VectorRingFixture.Shape.OneFarLink), 1, null)]
+    [InlineData(nameof(VectorRingFixture.Shape.Bridged), 0, null)]
     [InlineData(nameof(VectorRingFixture.Shape.UpperLevelOnly), 0, "1 nodes unreachable from its root at level zero")]
+    [InlineData(nameof(VectorRingFixture.Shape.RootBelowTop), 0, "a root below its highest level")]
     public void Raw_validation_requires_level_zero_reachability_and_reports_hidden_vectors(string shape, int hidden, string expected)
     {
         var root = Path.Combine(Path.GetTempPath(), "litedb-vector-oracle-" + Guid.NewGuid().ToString("N"));

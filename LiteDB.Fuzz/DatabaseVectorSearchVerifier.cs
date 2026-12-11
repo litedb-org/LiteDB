@@ -25,13 +25,18 @@ internal static class DatabaseVectorSearchVerifier
     internal static void Verify(FuzzContext context, CollectionIndex index, VectorIndexMetadata metadata,
         Dictionary<PageAddress, VectorIndexNode> nodes, Dictionary<PageAddress, DataBlock> dataBlocks)
     {
-        // A deferred index answers from documents, but its retained graph is still verified.
-        if (metadata.Root.IsEmpty) return;
+        // A flagged index answers from documents and no longer maintains its graph: the retained
+        // nodes can belong to documents deleted since, so neither check applies to it. The vector
+        // target fails on the flag itself.
+        if (metadata.Root.IsEmpty || index.VectorRepairDeferred) return;
         var graph = Reach(metadata.Root, address => Enumerable.Range(0, nodes[address].LevelCount)
             .SelectMany(level => nodes[address].GetNeighbors(level)));
         var levelZero = Reach(metadata.Root, address => nodes[address].GetNeighbors(0));
         context.Check(levelZero.Count == graph.Count,
             $"Vector index {index.Name} has {graph.Count - levelZero.Count} nodes unreachable from its root at level zero.");
+        // Queries descend from the root's top level; insertion and root reselection keep the root there.
+        context.Check(nodes[metadata.Root].LevelCount == graph.Max(address => nodes[address].LevelCount),
+            $"Vector index {index.Name} has a root below its highest level.");
 
         var vectors = new Dictionary<PageAddress, float[]>();
         float[] Vector(PageAddress address)

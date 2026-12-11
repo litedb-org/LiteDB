@@ -25,7 +25,7 @@ internal static class DatabaseVectorIntegrityVerifier
                 context.Check(reached.Add(address), $"Vector node {address} is owned by multiple vector indexes.");
                 context.Check(nodes.TryGetValue(address, out var node),
                     $"Vector index {pair.Index.Name} has an invalid node {address}.");
-                context.Check(node.LevelCount is > 0 and <= VectorIndexNode.MaxLevels && pkData.Contains(node.DataBlock),
+                context.Check(node.LevelCount is > 0 and <= VectorIndexNode.MaxLevels && (pair.Index.VectorRepairDeferred || pkData.Contains(node.DataBlock)),
                     $"Vector node {node.Position} has invalid levels or document data.");
                 if (node.HasInlineVector) context.Check(node.Dimensions == pair.Metadata.Dimensions,
                     $"Vector node {node.Position} has the wrong dimensions.");
