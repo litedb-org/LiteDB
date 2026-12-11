@@ -25,8 +25,8 @@ namespace LiteDB.Client.Shared
         internal static readonly TimeSpan BootstrapWait = TimeSpan.FromSeconds(2);
 #endif
 
-        /// <summary>How a sweep ended. Anything but <see cref="Swept"/> and <see cref="Empty"/> leaves WAL content.
-        /// After <see cref="Left"/> this process was the last to leave; after the others someone else is.</summary>
+        /// <summary>How a sweep ended. After <see cref="Swept"/> this process was the last to leave and the
+        /// state of the WAL decides what is reported; after the others someone else is, or nothing is left.</summary>
         internal enum Result
         {
             /// <summary>Not this participant's: Shared linger off, or it cannot write.</summary>
@@ -39,10 +39,8 @@ namespace LiteDB.Client.Shared
             Peer,
             /// <summary>Another file has the name now: never opened.</summary>
             Declined,
-            /// <summary>The cold open and close ran alone and the WAL is empty.</summary>
+            /// <summary>The cold open and close ran alone. If the WAL still has content, the reason comes with it.</summary>
             Swept,
-            /// <summary>The cold open and close ran alone and the WAL still has content; the reason comes with it.</summary>
-            Left,
             /// <summary>An exception, already reported.</summary>
             Failed
         }
@@ -52,8 +50,8 @@ namespace LiteDB.Client.Shared
         /// released) and still holds its native admission. Never throws. A read-only
         /// participant never sweeps: it never writes the database files.
         /// </summary>
-        /// <param name="left">With <see cref="Result.Left"/>: why the sweep's own close left content
-        /// (one of <see cref="SharedIdleSkip"/>).</param>
+        /// <param name="left">With <see cref="Result.Swept"/>: why the sweep's own close left content,
+        /// if it did (one of <see cref="SharedIdleSkip"/>).</param>
         internal static Result Run(SharedMemoryReaderTable table, out string left)
         {
             left = null;
@@ -110,12 +108,10 @@ namespace LiteDB.Client.Shared
                     Stage("swept");
                     // A holder of shared DMS appeared after the probe: not alone after all.
                     if (close == SharedFinalCloseResult.NotAlone) return Result.Peer;
-                    // The state of the WAL decides, not what the close believes.
-                    log.Refresh();
-                    if (!log.Exists || log.Length == 0) return Result.Swept;
-                    Reachability.Sometimes("refusal:linger-sweep-left-wal");
+                    // Alone: the last to leave. Whether content is left is for the report to see in
+                    // the WAL itself, not in what the close believes; this is why, if it is.
                     left = close == SharedFinalCloseResult.CheckpointDisabled ? SharedIdleSkip.CheckpointDisabled : SharedIdleSkip.FinalCloseDeclined;
-                    return Result.Left;
+                    return Result.Swept;
                 }
                 finally { if (held) bootstrap.ReleaseMutex(); }
             }

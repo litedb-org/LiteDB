@@ -68,7 +68,7 @@ namespace LiteDB.Client.Shared
                 // The sweep ran alone, so this process was the last to leave after all, and its own
                 // cold close left content: report why, whoever committed it. What the idle step
                 // decided before is not the reason.
-                if (sweep == SharedLogSweep.Result.Left) return left;
+                if (sweep == SharedLogSweep.Result.Swept) return left;
                 // Someone else is attached. Only a process whose own commits are in the WAL reports
                 // (a participant that cannot write has no sweep result to report).
                 if (!_committed) return null;
