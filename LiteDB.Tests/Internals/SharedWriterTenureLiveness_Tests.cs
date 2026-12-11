@@ -181,7 +181,7 @@ namespace LiteDB.Internals
                         Interlocked.Increment(ref idleWaits);
                 };
                 Exception failure = null;
-                // What a participant built before request records does: queue and wait, silently.
+                // A waiter whose request record lapsed (its renewal did not run): only the turnstile shows it.
                 var waiter = new Thread(() => failure = Record.Exception(() =>
                 {
                     using var main = SharedMutexFactory.Create(name);
