@@ -42,6 +42,10 @@ namespace LiteDB.Client.Direct
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
             NativeAdmission.Normalize(settings);
+#if NET8_0_OR_GREATER
+            // Wait for this process's idle Shared close before any gate or path mutex.
+            Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
+#endif
             // Existing files are fenced by native admission. Only creation needs
             // the path mutex, acquired BEFORE local gates (replacement uses that order).
             using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);

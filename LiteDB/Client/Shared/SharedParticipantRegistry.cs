@@ -106,10 +106,21 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        internal static bool ReleaseIdle(string filename, bool waitForClose = true)
+        internal static bool ReleaseIdle(string filename, bool waitForClose = true, bool waitForIdleClose = true)
         {
             var identity = DatabaseFileIdentity.CanonicalPath(System.IO.Path.GetFullPath(filename));
-            return Entries.TryGetValue(identity, out var entry) && entry.Table?.ReleaseIdle(waitForClose) == true;
+            return Entries.TryGetValue(identity, out var entry) &&
+                entry.Table?.ReleaseIdle(waitForClose, waitForIdleClose: waitForIdleClose) == true;
+        }
+
+        /// <summary>
+        /// Before an exclusive-family open, with no lock held: release this process's idle
+        /// participant, or wait (bounded) for its close that already began from idle.
+        /// </summary>
+        internal static void ReleaseIdleBeforeExclusive(EngineSettings settings)
+        {
+            if (!NativeAdmission.IsFile(settings)) return;
+            ReleaseIdle(settings.Filename, waitForClose: false);
         }
 
         internal static void ReleaseAllIdle()

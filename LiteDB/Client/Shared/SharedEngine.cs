@@ -85,6 +85,10 @@ namespace LiteDB
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited);
             try
             {
+#if NET8_0_OR_GREATER
+                // Legacy family: wait for a local idle mapped close before admission, holding nothing.
+                if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
+#endif
                 if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
                 _readers = _readers ?? CreateReaderRegistry(_settings);
                 _settings.SharedReaderVersions = _readers.LiveVersions;

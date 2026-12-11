@@ -175,6 +175,51 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public async Task Waiting_for_an_idle_close_holds_no_process_wide_lock()
+        {
+            Seed();
+            var other = Path.Combine(_directory, "other.db");
+            using (var seed = new LiteDatabase(other)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 5, ["value"] = "other" });
+            var table = ReadAndLinger(100);
+            using var reached = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "exclusive" || reached.IsSet) return;
+                reached.Set();
+                if (!resume.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Idle close was not resumed.");
+            };
+            Task<string[]> waiting = null;
+            try
+            {
+                reached.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+                waiting = Task.Run(() =>
+                {
+                    using var db = new LiteDatabase(Filename);
+                    return Docs(db);
+                });
+                await Task.Delay(100);
+                waiting.IsCompleted.Should().BeFalse("this Direct open waits for the idle close of its database");
+                // A Direct open of another database must not queue behind that wait.
+                var unrelated = Task.Run(() =>
+                {
+                    using var db = new LiteDatabase(other);
+                    return Docs(db);
+                });
+                (await Task.WhenAny(unrelated, Task.Delay(TimeSpan.FromSeconds(2)))).Should().BeSameAs(unrelated,
+                    "no process-wide lock is held while waiting for an idle close");
+                (await unrelated).Should().Equal("5=other");
+            }
+            finally
+            {
+                resume.Set();
+                try { if (waiting != null) (await waiting).Should().Equal("1=saved"); }
+                finally { SharedMemoryFinalClose.FinalCloseStage = null; }
+            }
+            table.Closed.Should().BeTrue();
+        }
+
+        [OneFileFact]
         public void Direct_open_is_still_refused_during_an_ordinary_close()
         {
             Seed();

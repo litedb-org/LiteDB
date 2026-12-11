@@ -70,7 +70,9 @@ namespace LiteDB.Client.Shared
 #if NET8_0_OR_GREATER
             // Local idle owners can relinquish synchronously before incompatible
             // admission. Never call teardown while holding the native registry gate.
-            if (!shared || !settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdle(settings.Filename, waitForClose: false);
+            // Callers may hold process-wide gates here: never wait for a close.
+            if (!shared || !settings.SharedOneFile)
+                SharedParticipantRegistry.ReleaseIdle(settings.Filename, waitForClose: false, waitForIdleClose: false);
 #endif
             using var pathGate = shared ? EnterPath(settings.Filename) : null;
             lock (Gate)

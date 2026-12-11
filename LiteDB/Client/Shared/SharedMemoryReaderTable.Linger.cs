@@ -26,7 +26,7 @@ namespace LiteDB.Client.Shared
         /// state; any other close is not waited for, as before linger existed.
         /// <paramref name="known"/> is the caller's own validation of the stamp.
         /// </summary>
-        internal bool ReleaseIdle(bool waitForClose = true, SharedIdleMismatch? known = null)
+        internal bool ReleaseIdle(bool waitForClose = true, SharedIdleMismatch? known = null, bool waitForIdleClose = true)
         {
             SharedIdleStamp stamp;
             lock (_gate)
@@ -42,7 +42,7 @@ namespace LiteDB.Client.Shared
                     if (!waitForClose)
                     {
                         var remaining = deadline - Environment.TickCount64;
-                        if (!_closeFromIdle || remaining <= 0) return false;
+                        if (!waitForIdleClose || !_closeFromIdle || remaining <= 0) return false;
                         Reachability.Sometimes("situation:linger-idle-close-waited");
                         Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining));
                         continue;
