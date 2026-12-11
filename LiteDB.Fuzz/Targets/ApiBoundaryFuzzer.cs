@@ -135,8 +135,9 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
         DatabaseIntegrityVerifier.Verify(context, file);
         using (var reopened = new LiteDatabase(file))
         {
-            context.Check(reopened.GetCollectionNames().Count(name => name.StartsWith(stem, StringComparison.Ordinal)) == created.Count,
-                "Collection names did not persist after the header filled up.");
+            var persisted = reopened.GetCollectionNames().Where(name => name.StartsWith(stem, StringComparison.Ordinal));
+            context.Check(persisted.ToHashSet(StringComparer.Ordinal).SetEquals(created),
+                "Collection names changed or went missing after the header filled up and the database reopened.");
             context.Check(reopened.DropCollection(created[0]), "A collection of a full header could not be dropped.");
             // A different name of the dropped one's length must fit into the freed space.
             var replacement = stem + "z";
