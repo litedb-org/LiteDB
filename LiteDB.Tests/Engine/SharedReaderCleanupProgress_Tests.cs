@@ -11,7 +11,7 @@ using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
-    [Collection("SharedReaderCleanup")]
+    [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedReaderCleanupProgress_Tests
     {
         [Theory]
@@ -20,7 +20,7 @@ namespace LiteDB.Tests.Engine
         public void Blocked_lease_release_does_not_stall_another_abandoned_readers_pins(bool releaseFails)
         {
             using var file = new TempFile();
-            Seed(file.Filename);
+            SharedAbandonedReader_Tests.Seed(file.Filename);
             using var blocked = new SharedEngine(new EngineSettings { Filename = file.Filename });
             using var other = new SharedEngine(new EngineSettings { Filename = file.Filename });
             using var entered = new ManualResetEventSlim();
@@ -38,13 +38,13 @@ namespace LiteDB.Tests.Engine
             Exception drainError = null;
             try
             {
-                var otherResult = Abandon(other);
-                SharedReaderCleanup_Tests.Collect();
+                var otherResult = SharedAbandonedReader_Tests.Abandon(other);
+                SharedAbandonedReader_Tests.Collect();
                 otherResult.IsAlive.Should().BeFalse();
                 ReaderCount(other).Should().Be(1);
 
-                var blockedResult = Abandon(blocked);
-                SharedReaderCleanup_Tests.Collect();
+                var blockedResult = SharedAbandonedReader_Tests.Abandon(blocked);
+                SharedAbandonedReader_Tests.Collect();
                 blockedResult.IsAlive.Should().BeFalse();
                 ReaderCount(blocked).Should().Be(1);
                 var registry = Field(typeof(SharedEngine), "_readers").GetValue(blocked);
@@ -83,7 +83,7 @@ namespace LiteDB.Tests.Engine
                     .BeTrue("the second abandoned result must release its cursor and registration while the first is blocked");
                 ReaderCount(blocked).Should().Be(1);
                 finished.IsSet.Should().BeFalse();
-                SharedReaderCleanup_Tests.Collect();
+                SharedAbandonedReader_Tests.Collect();
                 Volatile.Read(ref finalized).Should().Be(0, "both resource graphs must be disposed before their pinned pages can finalize");
             }
             finally
@@ -104,7 +104,7 @@ namespace LiteDB.Tests.Engine
                 }
                 finally
                 {
-                    SharedReaderCleanup_Tests.Collect();
+                    SharedAbandonedReader_Tests.Collect();
                     PageBuffer.FinalizedInUse = null;
                 }
             }
@@ -124,23 +124,6 @@ namespace LiteDB.Tests.Engine
                 .OrderBy(id => id).Should().Equal(Enumerable.Range(1, 160).Where(id => id % 2 == 1));
             (reopened.GetCollection("other").FindById(1) != null).Should().BeTrue();
             Volatile.Read(ref finalized).Should().Be(0);
-        }
-
-        private static void Seed(string filename)
-        {
-            using var db = new LiteDatabase(filename);
-            db.GetCollection("docs").Insert(Enumerable.Range(1, 160).Select(id =>
-                new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 1024), ["group"] = id % 2 }));
-            db.GetCollection("docs").EnsureIndex("group");
-        }
-
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static WeakReference Abandon(SharedEngine engine)
-        {
-            var reader = engine.Query("docs", new Query());
-            reader.Should().BeOfType<SharedDataReader>();
-            reader.Read().Should().BeTrue();
-            return new WeakReference(reader);
         }
 
         private static FieldInfo Field(Type type, string name) =>

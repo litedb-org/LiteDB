@@ -93,7 +93,11 @@ namespace LiteDB.Client.Shared
 
         private static void Reap(object state)
         {
-            try { ((SharedReaderCleanup)state).Dispose(); }
+            try
+            {
+                Reachability.Sometimes("maintenance:shared-abandoned-reader-cleanup");
+                ((SharedReaderCleanup)state).Dispose();
+            }
             catch (Exception) { /* Abandoned cleanup cannot escape the worker. */ }
         }
 

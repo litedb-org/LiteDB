@@ -13,7 +13,7 @@ using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
-    [Collection("SharedReaderCleanup")]
+    [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedReaderCleanupDispatch_Tests
     {
         [Theory]
@@ -22,7 +22,7 @@ namespace LiteDB.Tests.Engine
         public void Rejected_dispatch_retries_from_timer_and_releases_real_reader_pins_and_lease(bool throws)
         {
             using var file = new TempFile();
-            Seed(file.Filename);
+            SharedAbandonedReader_Tests.Seed(file.Filename);
             using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
@@ -41,7 +41,7 @@ namespace LiteDB.Tests.Engine
                     if (throws) throw new OutOfMemoryException("Injected dispatch failure.");
                     return false;
                 };
-                SharedReaderCleanup_Tests.Collect();
+                SharedAbandonedReader_Tests.Collect();
                 weak.IsAlive.Should().BeFalse();
                 Volatile.Read(ref attempts).Should().Be(0, "finalizers must only publish owners, never dispatch or dispose them");
                 Action drain = SharedReaderCleanup.Drain;
@@ -49,7 +49,7 @@ namespace LiteDB.Tests.Engine
                 Volatile.Read(ref attempts).Should().BeGreaterThan(0);
                 RootAllocated(cleanup).Should().BeTrue();
                 ReaderCount(engine).Should().Be(1, "a rejected owner must keep its lease until its cursor is disposed");
-                SharedReaderCleanup_Tests.Collect();
+                SharedAbandonedReader_Tests.Collect();
                 Volatile.Read(ref finalized).Should().Be(0, "rejection must retain the pinned resource graph");
 
                 Volatile.Write(ref retry, 1);
@@ -64,7 +64,7 @@ namespace LiteDB.Tests.Engine
             {
                 Volatile.Write(ref retry, 1);
                 reaper.Change(20, 20);
-                try { cleanup?.Dispose(); SharedReaderCleanup_Tests.Collect(); }
+                try { cleanup?.Dispose(); SharedAbandonedReader_Tests.Collect(); }
                 finally { PageBuffer.FinalizedInUse = null; }
             }
 
@@ -131,14 +131,6 @@ namespace LiteDB.Tests.Engine
                 try { cleanup.Dispose(); }
                 catch (InvalidOperationException) { }
             }
-        }
-
-        private static void Seed(string filename)
-        {
-            using var db = new LiteDatabase(filename);
-            db.GetCollection("docs").Insert(Enumerable.Range(1, 160).Select(id =>
-                new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 1024), ["group"] = id % 2 }));
-            db.GetCollection("docs").EnsureIndex("group");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
