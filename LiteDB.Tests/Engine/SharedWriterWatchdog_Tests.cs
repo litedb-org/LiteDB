@@ -29,12 +29,18 @@ namespace LiteDB.Tests.Engine
             db.BeginTrans().Should().BeTrue();
             var owner = Environment.CurrentManagedThreadId;
 
-            var outcome = SharedWriterWatchdog.Run(db, w => db.GetCollection("docs").Insert(Row(2)),
-                TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30));
+            // The readiness step renews the window right before the write, so a slowly scheduled
+            // worker is not mistaken for one waiting on the writer; the window then covers only the wait.
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                w.Step("entering insert");
+                db.GetCollection("docs").Insert(Row(2));
+            }, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
 
             outcome.Completed.Should().BeFalse();
             outcome.EndedAfterDispose.Should().BeTrue("disposing the owner ends its ownership");
-            outcome.Evidence.Should().Contain("no progress for")
+            outcome.Evidence.Should().Contain(": step entering insert. Timeline:", "the worker reached the write before the window ran out")
+                .And.Contain("no progress for")
                 .And.Contain($"owner=T{owner} ").And.Contain("(the test thread)")
                 .And.Contain("transactionRunning=True").And.Contain($"transactionThread=T{owner}")
                 .And.Contain("gate=0").And.Contain("mutexWaiters=1")
