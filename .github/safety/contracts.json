@@ -635,6 +635,11 @@
           "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_to_the_owner_thread_only",
           "model": "exception",
           "proves": "Another thread's Commit and Rollback neither see nor consume the owner's lost transaction; the owner's next Commit throws once and the one after returns false."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
+          "model": "exception",
+          "proves": "Lease-file: another thread disposing the owner's mutex-retaining result is paused between checking that no transaction runs and forgetting the ended transaction's thread while the owner begins a new transaction; the owner keeps its live transaction (no \"owner thread exited\"), commits, returns its recursion and a peer writes."
         }
       ],
       "gaps": [

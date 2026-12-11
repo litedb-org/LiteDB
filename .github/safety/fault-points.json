@@ -1879,6 +1879,11 @@
           "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_transaction_return_its_hold_once",
           "model": "exception",
           "proves": "The transaction-claim stage forces any second claim of a running facade transaction to meet the first before either clears it, and result-reconciled holds a foreign release before it returns the result's own hold while a new transaction begins: the hold is returned exactly once on the lease-file and one-file paths."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
+          "model": "exception",
+          "proves": "The ended-transaction-thread stage pauses a close between its no-transaction check and its write while the owner publishes a new transaction: the new owner's thread is never cleared."
         }
       ]
     },

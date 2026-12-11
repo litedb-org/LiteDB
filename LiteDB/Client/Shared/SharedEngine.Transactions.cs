@@ -273,6 +273,20 @@ namespace LiteDB
             return true;
         }
 
+        /// <summary>
+        /// Forget the thread of an ended transaction. Under the claim lock, so it can
+        /// never clear the thread a concurrent BeginTrans has just published.
+        /// </summary>
+        private void ForgetEndedTransactionThread()
+        {
+            lock (_transactionEnd)
+            {
+                if (_transactionRunning) return;
+                this.AtOwnershipStage("ended-transaction-thread");
+                _transactionThread = null;
+            }
+        }
+
         private void ReleaseClaim(TransactionClaim claim, bool releaseHold, bool waitForStopped)
         {
             try
