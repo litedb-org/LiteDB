@@ -73,6 +73,28 @@ public sealed class CompactFailureReplay_Tests
         Assert.Equal("input.bin", replay.InputFile);
     }
 
+    [Fact]
+    public async Task A_budget_failure_drops_regenerable_logs_but_keeps_its_replay()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        using (var context = new FuzzContext("budget-probe", 5, 3, null, run))
+        {
+            while (context.Next()) context.Trace("draw", context.Random.Next());
+        }
+        foreach (var log in new[] { "interesting.jsonl", FuzzOracleState.OutcomesFile, FuzzOracleState.QuiescentFile })
+            File.WriteAllBytes(Path.Combine(run, log), new byte[1024 * 1024]);
+        File.WriteAllText(Path.Combine(run, FuzzMarkers.FileName), "{}");
+
+        await FuzzArtifacts.WriteArtifactBudgetFailureAsync(run, "budget-probe", 5, 3, DateTimeOffset.UtcNow,
+            1, 2, 1, 1, "", "", null);
+
+        Assert.True(FuzzArtifacts.DirectorySize(run) < 64 * 1024, $"{FuzzArtifacts.DirectorySize(run)} bytes kept");
+        foreach (var kept in new[] { "input.bin", FuzzArtifacts.InputOffsetsFile, "run.json", "replay.json", FuzzMarkers.FileName })
+            Assert.True(File.Exists(Path.Combine(run, kept)), kept);
+        Assert.Equal("input.bin", FuzzArtifacts.ReadReplay(Path.Combine(run, "replay.json")).InputFile);
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {

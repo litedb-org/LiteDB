@@ -76,16 +76,20 @@ internal static partial class FuzzArtifacts
     {
         if (durationBound) count = Math.Max(1, ExecutedSteps(directory));
         long removedBytes = 0;
+        // The replay input, offsets, metadata and markers stay; databases, coverage, dumps and the logs a
+        // replay regenerates go, so a log-heavy target does not keep its overflow after the stop.
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Where(path => path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileName(path) is "coverage.xml" or "hang.dmp"))
+                Path.GetFileName(path) is "coverage.xml" or "hang.dmp" or "trace.jsonl" or "interesting.jsonl" or
+                    FuzzOracleState.OutcomesFile or FuzzOracleState.ConnectionCleanFile or
+                    FuzzOracleState.QuiescentFile or FuzzOracleState.FaultsFile))
         {
             try { removedBytes += new FileInfo(path).Length; File.Delete(path); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
         var note = $"ARTIFACT BUDGET: the artifact root's accounted bytes reached {accounted} (budget {budget}) because " +
-            $"this run directory held {size} bytes, more than its {runShare}-byte scratch allowance; removed {removedBytes} bytes of databases/coverage. " +
+            $"this run directory held {size} bytes, more than its {runShare}-byte scratch allowance; removed {removedBytes} bytes of databases, coverage and regenerable logs. " +
             "input.bin replays the run.";
         await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
             output + Environment.NewLine + note + Environment.NewLine, error, input,
