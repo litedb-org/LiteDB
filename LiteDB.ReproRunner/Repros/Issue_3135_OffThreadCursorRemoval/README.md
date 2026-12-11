@@ -18,6 +18,18 @@ fails (exit 0, `REPRODUCED:`). The candidate keeps the list exact in every round
 The Shared form (the owner enumerating `$open_cursors` while the cleanup worker
 removes its abandoned cursor) is in the registered xUnit guards.
 
+A stuck disposer or an empty query reports `UNEXPECTED:` (exit 2), never a
+reproduction.
+
+## Running both variants
+
+The known-bad package `0.0.0-knownbad.e80e43e6ed1d` is built from the pinned
+commit into a local feed first (see
+[regression proofs](../../../docs/rules/safety-evidence.md#regression-proofs)):
+
 ```bash
+python .github/scripts/regression_proof.py pack-known-bad \
+  --commit e80e43e6ed1d27ef307f7c3737b89df12db32a57 --feed /tmp/litedb-known-bad-feed
+export RestoreAdditionalProjectSources=/tmp/litedb-known-bad-feed
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3135_OffThreadCursorRemoval
 ```

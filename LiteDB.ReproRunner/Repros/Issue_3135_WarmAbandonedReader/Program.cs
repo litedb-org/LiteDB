@@ -62,7 +62,10 @@ internal static class Program
         // Consecutive reads install the connection's cached snapshot; the next query streams from it.
         for (var i = 0; i < 4; i++)
             if (docs.FindById(1) == null) return "UNEXPECTED: seeded row missing";
-        Abandon(docs);
+        if (!AbandonFromCachedSnapshot(path, docs))
+            return "INCONCLUSIVE: the stream waited for the database mutex, so it did not come from the cached snapshot " +
+                "(cached reads need a volume that supports the coordination page, not overlayfs or tmpfs, " +
+                "and LITEDB_DISABLE_SHARED_MAPPED_READS unset)";
 
         var watch = Stopwatch.StartNew();
         string refusal = null;
@@ -85,6 +88,48 @@ internal static class Program
         return refusal == null
             ? "UNEXPECTED: no outcome"
             : $"REPRODUCED: rebuild still refused 10 s after the abandoned warm result was collected: {refusal}";
+    }
+
+    /// <summary>
+    /// Abandons the stream while another connection holds the database mutex in an open
+    /// write transaction. Every uncached read path waits for that mutex; only a read from
+    /// the cached snapshot completes, so completion proves which path the stream took.
+    /// </summary>
+    private static bool AbandonFromCachedSnapshot(string path, ILiteCollection<BsonDocument> docs)
+    {
+        using var peer = new LiteDatabase(new ConnectionString { Filename = path, Connection = ConnectionType.Shared });
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Exception peerError = null;
+        var holder = new Thread(() =>
+        {
+            try
+            {
+                peer.BeginTrans();
+                peer.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                held.Set();
+                release.Wait();
+                peer.Rollback();
+            }
+            catch (Exception error) { peerError = error; held.Set(); }
+        }) { IsBackground = true };
+        holder.Start();
+        if (!held.Wait(TimeSpan.FromSeconds(30)) || peerError != null)
+            throw new InvalidOperationException("The peer could not hold the database mutex.", peerError);
+        Exception scanError = null;
+        var abandoner = new Thread(() =>
+        {
+            try { Abandon(docs); }
+            catch (Exception error) { scanError = error; }
+        }) { IsBackground = true };
+        abandoner.Start();
+        var cached = abandoner.Join(TimeSpan.FromSeconds(5));
+        release.Set();
+        if (!holder.Join(TimeSpan.FromSeconds(30)) || peerError != null)
+            throw new InvalidOperationException("The peer could not end its transaction.", peerError);
+        if (!abandoner.Join(TimeSpan.FromSeconds(30)) || scanError != null)
+            throw new InvalidOperationException("The scan did not finish.", scanError);
+        return cached;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

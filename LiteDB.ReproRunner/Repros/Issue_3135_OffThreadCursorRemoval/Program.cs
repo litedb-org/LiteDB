@@ -48,6 +48,8 @@ internal static class Program
         for (var round = 0; round < Rounds; round++)
         {
             var failure = Round();
+            // An unmet precondition (a stuck disposer, an empty query) is not a reproduction.
+            if (failure != null && failure.StartsWith("UNEXPECTED", StringComparison.Ordinal)) return failure;
             if (failure != null) return $"REPRODUCED: round {round + 1}: {failure}";
         }
         return $"FIXED: {Rounds} rounds of {CursorsPerRound} cursors disposed on another thread kept the open-cursor list exact";
