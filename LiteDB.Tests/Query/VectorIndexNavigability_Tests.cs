@@ -108,7 +108,7 @@ namespace LiteDB.Tests.QueryTest
             var angles = Enumerable.Range(0, 71).ToDictionary(position => ids[position], position => 5d * (position + 1));
             using (var db = new LiteDatabase(file.Filename))
             {
-                // What deletion left behind before shortcuts existed: 71 vectors at
+                // What deletion could leave behind before this repair: 71 vectors at
                 // 5..355 degrees, linked along the ring but not across 0 degrees.
                 var docs = BuildRing(db, angles, RingLinks(ids, closed: false), root: ids[17]);
                 db.Checkpoint();
