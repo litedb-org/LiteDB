@@ -88,6 +88,25 @@ namespace LiteDB.Internals
             holder.Dispose();
         }
 
+        // A map that was never Ready and has no length: a bootstrapper failed
+        // before sizing it while a process it forked kept its exclusive DMS.
+        [OneFileFact]
+        public void Open_takes_over_an_empty_map_once_its_holder_leaves()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
+            new FileInfo(SharedMemoryAuthority.PathFor(files.Filename)).Length.Should().Be(0);
+            holder.TryExclusiveDms().Should().BeTrue();
+            var stages = new ConcurrentQueue<string>();
+            using (var engine = OpenWithStages(files, stages, stage => { if (stage == "dms-share-wait") holder.Dispose(); }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                stages.Should().Contain(new[] { "dms-share-wait", "not-ready-wait", "mapped", "ready" });
+                Verify(db, 0);
+            }
+            holder.Dispose();
+        }
+
         // The holder leaves after the opener's first failed attempt to take over.
         [OneFileFact]
         public void Open_takes_over_when_a_shared_holder_leaves_during_the_wait()
