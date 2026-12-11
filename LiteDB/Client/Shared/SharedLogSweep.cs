@@ -96,10 +96,10 @@ namespace LiteDB.Client.Shared
                     // The existing first-opener bootstrap recovers; its last release is the
                     // existing final close, which checkpoints, truncates and retires.
                     // Like final close's own core, it never upgrades or rebuilds from here.
+                    // Its release through ReleaseCold never lingers, sweeps or reports.
                     var cold = settings.Clone();
-                    cold.SharedLingerMilliseconds = 0;
                     cold.Upgrade = cold.AutoRebuild = false;
-                    var close = SharedFinalCloseResult.Declined;
+                    var close = SharedFinalCloseResult.Alone;
                     Exception failure = null;
                     SharedMemoryReaderTable.Open(cold, table.Admission).ReleaseCold((result, error) => { close = result; failure = error; });
                     // The cold close's error is this sweep's failure.

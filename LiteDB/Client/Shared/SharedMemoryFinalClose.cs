@@ -10,14 +10,13 @@ namespace LiteDB.Client.Shared
     /// <summary>How a final close ended: what it owes afterwards (a sweep, a report).</summary>
     internal enum SharedFinalCloseResult
     {
-        /// <summary>Alone, and finished: storage closed with its checkpoint, or there was none to open.</summary>
-        Done,
+        /// <summary>Alone: the last to leave. It finished, or it left storage as it was (uncertain
+        /// fence, main mutex not available, another file at the path, a core that closed without
+        /// publishing, an error the caller also gets). Which of these does not matter afterwards:
+        /// whether the WAL still has content decides what is reported.</summary>
+        Alone,
         /// <summary>Another process is attached or attaching: nothing done, and not the last to leave.</summary>
         NotAlone,
-        /// <summary>Alone, and storage left as it was: uncertain fence, main mutex not available,
-        /// another file at the path, a core that closed without publishing, or an error (then
-        /// the caller also has the exception).</summary>
-        Declined,
         /// <summary>Alone, storage opened and closed, and CHECKPOINT = 0 (told apart only when the close is reported).</summary>
         CheckpointDisabled,
         /// <summary>An idle drain whose difference no coordinated writer explains: foreign files, untouched.</summary>
@@ -59,17 +58,17 @@ namespace LiteDB.Client.Shared
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
-                if (SharedMemoryReaderTable.Scan(authority) == null) return SharedFinalCloseResult.Declined;
+                if (SharedMemoryReaderTable.Scan(authority) == null) return SharedFinalCloseResult.Alone;
                 var abandoned = false;
                 try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(2)); }
                 catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
-                if (!mainHeld || abandoned) return SharedFinalCloseResult.Declined;
+                if (!mainHeld || abandoned) return SharedFinalCloseResult.Alone;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.
                 // Final close must never create a new file at that old name or
                 // checkpoint its retained WAL into a different physical file.
                 using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
-                    if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return SharedFinalCloseResult.Declined;
+                    if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return SharedFinalCloseResult.Alone;
                 // The stamp was compared before this close became exclusive. Nobody else is
                 // attached now, so the content words are final, and they alone decide whether an
                 // idle drain opens storage. Moved: a process committed and could not truncate
@@ -117,7 +116,7 @@ namespace LiteDB.Client.Shared
                         try { core?.Close(checkpoint: false); }
                         finally { table.ExitWriter(publish); }
                     }
-                    if (!publish) return SharedFinalCloseResult.Declined;
+                    if (!publish) return SharedFinalCloseResult.Alone;
                 }
                 // Keep valid envelopes/dimensions for P2-G reuse. Not-Ready prevents
                 // admission until an independent next opener validates DB and WAL.
@@ -131,7 +130,7 @@ namespace LiteDB.Client.Shared
             {
                 // Preserve DB/WAL and uncertain fences. Dispose remains best effort.
                 failure = error;
-                return SharedFinalCloseResult.Declined;
+                return SharedFinalCloseResult.Alone;
             }
             finally
             {
@@ -140,7 +139,7 @@ namespace LiteDB.Client.Shared
                 // Authority.Dispose returns the slot and DMS after WRITE and main.
             }
             if (idle != null && !opened) return SharedFinalCloseResult.Unchanged;
-            return disabled ? SharedFinalCloseResult.CheckpointDisabled : SharedFinalCloseResult.Done;
+            return disabled ? SharedFinalCloseResult.CheckpointDisabled : SharedFinalCloseResult.Alone;
         }
 #if DEBUG || TESTING
         internal static Action<string> FinalCloseStage;

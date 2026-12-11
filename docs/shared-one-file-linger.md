@@ -166,7 +166,7 @@ admission still held):
    Failure means another process is attached: stop; the duty is that process's
    when it leaves.
 4. Verify that the file at the path is still the one this process was admitted
-   to, then open the participant cold with linger disabled and release it: the
+   to, then open the participant cold and release it at once (it never lingers): the
    existing bootstrap recovers, the existing final close checkpoints, truncates
    and retires.
 
