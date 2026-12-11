@@ -1,2 +1,2 @@
-final
-step p3-wal-truncate-impl: final measurement, one dispatch
+final2
+step p3-wal-truncate-impl: the lease cells again after a fix of the counter patch
