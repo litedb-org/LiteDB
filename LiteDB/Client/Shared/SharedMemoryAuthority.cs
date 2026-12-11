@@ -82,7 +82,7 @@ namespace LiteDB.Client.Shared
                     if (!result.IsReady())
                     {
                         Stage("not-ready-wait");
-                        first = result.Locks.WaitExclusiveDms(NotReadyBudget);
+                        first = result.WaitSole(NotReadyBudget);
                     }
                 }
                 // Bootstrap plus sole DMS exclude every live participant. A killed
@@ -182,6 +182,20 @@ namespace LiteDB.Client.Shared
             }
             catch { result?.Dispose(); throw; }
             finally { if (held) bootstrap.ReleaseMutex(); }
+        }
+
+        // Bootstrap is ours, so nobody new attaches while the holder leaves.
+        // Returns false, keeping shared DMS, if it stays past the budget.
+        private bool WaitSole(TimeSpan budget)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (!Locks.TryExclusiveDms())
+            {
+                if (elapsed.Elapsed >= budget) return false;
+                Stage("not-ready-retry");
+                Thread.Sleep(1);
+            }
+            return true;
         }
 
         // Control is stored Ready only after both envelopes and storage validation.

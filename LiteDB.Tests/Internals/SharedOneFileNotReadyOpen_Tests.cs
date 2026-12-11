@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -87,6 +88,25 @@ namespace LiteDB.Internals
             holder.Dispose();
         }
 
+        // The holder leaves after the opener's first failed attempt to take over.
+        [OneFileFact]
+        public void Open_takes_over_when_a_shared_holder_leaves_during_the_wait()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var authority = Retire(files);
+            var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
+            holder.ShareDms(TimeSpan.FromSeconds(5));
+            var stages = new ConcurrentQueue<string>();
+            using (var engine = OpenWithStages(files, stages, stage => { if (stage == "not-ready-retry") holder.Dispose(); }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                stages.Should().Contain(new[] { "not-ready-wait", "not-ready-retry", "ready" });
+                engine.MappedReaderTable.Authority.Header.Authority.Should().Be(authority);
+                Verify(db, 11);
+            }
+            holder.Dispose();
+        }
+
         [OneFileFact]
         public void Open_behind_a_holder_that_stays_fails_after_its_budget_and_changes_nothing()
         {
@@ -95,16 +115,16 @@ namespace LiteDB.Internals
             using (var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename)))
             {
                 holder.ShareDms(TimeSpan.FromSeconds(5));
-                var elapsed = Stopwatch.StartNew();
+                var stages = new ConcurrentQueue<string>();
                 var open = Task.Run(() =>
                 {
                     SharedMemoryAuthority.NotReadyWait = TimeSpan.FromMilliseconds(300);
-                    try { using var engine = new SharedEngine(files.Settings); }
+                    try { using var engine = OpenWithStages(files, stages, _ => { }); }
                     finally { SharedMemoryAuthority.NotReadyWait = null; }
                 });
                 Func<Task> wait = () => open.WaitAsync(TimeSpan.FromSeconds(30));
                 wait.Should().ThrowAsync<IOException>().WithMessage("Live Shared authority is not Ready.").GetAwaiter().GetResult();
-                elapsed.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(300));
+                stages.Count(stage => stage == "not-ready-retry").Should().BeGreaterThan(1, "the opener retries until its budget ends");
                 Control(files).Should().Be(0);
             }
             using var reopened = new SharedEngine(files.Settings);
