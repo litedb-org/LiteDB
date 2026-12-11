@@ -368,7 +368,16 @@ namespace LiteDB
             this.ThrowIfTeardownReentry();
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
+            var deferred = false;
+            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
+            // to the outermost call, which signals when it has finished.
+            try { deferred = this.DisposeFirst(); }
+            finally { if (!deferred) _disposeDone.Set(); }
+        }
 
+        /// <summary>The first Dispose. Returns true when the close was deferred to the outermost call.</summary>
+        private bool DisposeFirst()
+        {
             this.RetireCoordinatedReads();
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
@@ -386,17 +395,13 @@ namespace LiteDB
                     // The outermost call of this thread waits for that close when it returns.
                     Volatile.Write(ref _deferredPin, pin);
                     Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
-                    return;
+                    return true;
                 }
                 try { pin.WaitReleased(); }
                 catch
                 {
-                    try
-                    {
-                        this.WaitForAdmittedCalls();
-                        this.DisposeOwnedResources();
-                    }
-                    finally { _disposeDone.Set(); }
+                    this.WaitForAdmittedCalls();
+                    this.DisposeOwnedResources();
                     throw;
                 }
             }
@@ -406,17 +411,14 @@ namespace LiteDB
                 // Dispose from an ordinary operation or retained Read cannot close
                 // the core under its own callback. The outer call drains it.
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
-                return;
+                return true;
             }
-            try
-            {
-                // A pin that ended on its own may still be releasing on its holder thread.
-                this.AwaitPinsReleased();
-                // Calls admitted before Dispose started finish first; later ones are refused.
-                this.WaitForAdmittedCalls();
-                this.DisposeOwnedResources();
-            }
-            finally { _disposeDone.Set(); }
+            // A pin that ended on its own may still be releasing on its holder thread.
+            this.AwaitPinsReleased();
+            // Calls admitted before Dispose started finish first; later ones are refused.
+            this.WaitForAdmittedCalls();
+            this.DisposeOwnedResources();
+            return false;
         }
     }
 }

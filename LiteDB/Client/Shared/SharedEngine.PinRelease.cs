@@ -91,6 +91,7 @@ namespace LiteDB
             if (deferred != null) pins.Add(deferred);
             var waited = Stopwatch.StartNew();
             var current = Thread.CurrentThread;
+            var overdue = false;
             lock (_useLock)
             {
                 // Acquisitions of other threads see the disposal within a poll and give their
@@ -98,15 +99,16 @@ namespace LiteDB
                 while (this.OthersAcquiring(current))
                 {
                     var left = DisposeCallWait - waited.Elapsed;
-                    if (left <= TimeSpan.Zero)
-                    {
-                        this.ReportCloseOverdue(waited.Elapsed);
-                        return;
-                    }
+                    if (left <= TimeSpan.Zero) { overdue = true; break; }
                     Monitor.Wait(_useLock, left);
                 }
                 pins.AddRange(_endingPins);
                 _endingPins.Clear();
+            }
+            if (overdue)
+            {
+                this.ReportCloseOverdue(waited.Elapsed);
+                return;
             }
             foreach (var pin in pins)
             {

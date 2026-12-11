@@ -22,7 +22,7 @@ namespace LiteDB.Client.Shared
         /// in-process Direct open is refused meanwhile, a Shared open attaches to the participant.
         /// </summary>
         [Event(3, Level = EventLevel.Warning,
-            Message = "Dispose of a Shared connection to {0} returned after {1} ms with its close still running on another thread of this process")]
+            Message = "Dispose of a Shared connection to {0} stopped waiting after {1} ms; its close continues on another thread of this process")]
         public void DisposeCloseOverdue(string fileName, long waitedMilliseconds) => this.WriteEvent(3, fileName, waitedMilliseconds);
 
         /// <summary>Report an overdue close. Reporting itself never throws.</summary>

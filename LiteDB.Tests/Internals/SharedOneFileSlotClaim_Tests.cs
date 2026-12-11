@@ -291,9 +291,16 @@ namespace LiteDB.Internals
                 Action attach = () => { using var other = Open(settings); };
                 attach.Should().Throw<IOException>().WithMessage(refusal);
             }
-            using var reset = Open(settings);
-            reset.Header.Authority.Should().NotBe(old, "the map left by the other build was reset by the first opener");
-            reset.Slot.Should().Be(0);
+            var retired = new System.Collections.Concurrent.ConcurrentQueue<Guid>();
+            SharedWakeSignal.Retired = retired.Enqueue;
+            try
+            {
+                using var reset = Open(settings);
+                reset.Header.Authority.Should().NotBe(old, "the map left by the other build was reset by the first opener");
+                reset.Slot.Should().Be(0);
+            }
+            finally { SharedWakeSignal.Retired = null; }
+            retired.Should().Contain(old, "the reset retires the old map's wake name (a named semaphore on macOS)");
         }
 
         private static void SetCapabilities(SharedMemoryAuthority authority, long value)

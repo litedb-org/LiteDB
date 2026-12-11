@@ -328,8 +328,9 @@ namespace LiteDB.Internals
                 var second = Task.Run(writer.Dispose);
                 if (second.Wait(Held)) early = Observe(files, table, "direct") ?? "nothing failed";
                 hold.Resume.Set();
-                second.Wait(Long).Should().BeTrue();
                 first.Wait(Long).Should().BeTrue();
+                // Signalled by the first when it has closed, not released by its own bound.
+                second.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue("the first Dispose signals the second when it has closed");
             }
             early.Should().BeNull("a second Dispose must not return before the close either");
             Observe(files, table, "direct").Should().BeNull();
