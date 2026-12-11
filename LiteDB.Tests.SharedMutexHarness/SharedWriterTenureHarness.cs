@@ -6,6 +6,45 @@ internal static class SharedWriterTenureHarness
 {
     internal static bool TryRun(string mode, string filename, string[] args)
     {
+        if (mode == "one-file-attach-lapsed")
+        {
+            // An attach whose request record lapses while it waits for main: its renewal stops
+            // once the request is admitted, as with a starved thread pool.
+            SharedMemoryAuthority.BootstrapStage = stage =>
+            {
+                if (stage != "claimed") return;
+                Console.WriteLine("claimed");
+                if (Console.ReadLine() != "go") throw new InvalidOperationException("Expected go.");
+            };
+            SharedWriterRequests.RequestStage = stage =>
+            {
+                if (stage != "request-admitted") return;
+                SharedWriterRequests.StallRenewal = () => true;
+                Console.WriteLine("stalled");
+            };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SharedEngine attached = null;
+            try
+            {
+                attached = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+                Console.WriteLine("attached " + clock.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("failed " + clock.ElapsedMilliseconds + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+            }
+            finally
+            {
+                SharedWriterRequests.RequestStage = null;
+                SharedMemoryAuthority.BootstrapStage = null;
+                SharedWriterRequests.StallRenewal = null;
+            }
+            // Attached and idle until told to close: it asks for nothing more.
+            Console.ReadLine();
+            attached?.Dispose();
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "one-file-tenure-deferred-request")
         {
             // Finish runtime/process startup before the parent enters its bounded

@@ -90,6 +90,14 @@ namespace LiteDB.Client.Shared
 
         private void Renew(object unused)
         {
+#if DEBUG || TESTING
+            var stall = StallRenewal;
+            if (stall != null)
+            {
+                Reachability.FaultPoint("StallRenewal");
+                if (stall()) return;
+            }
+#endif
             lock (_gate)
             {
                 if (_ticket == 0) return;
@@ -189,6 +197,9 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         internal int WaitingCount { get { lock (_gate) return _queue.Count; } }
         [ThreadStatic] internal static Action<string> RequestStage;
+        // Process-wide (renewal runs on a timer thread): models a requester whose renewal does
+        // not run, as in a starved thread pool, so its record lapses while it keeps waiting.
+        internal static Func<bool> StallRenewal;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
         private static void Stage(string stage)
