@@ -31,5 +31,13 @@ namespace LiteDB.Client.Shared
         internal const long Dms = 0x40000000;
         internal const long Write = Dms + 1;
         internal const long SlotLocks = Dms + 64;
+        // One liveness byte per slot, held by the slot's owner for its whole life. Probes test this
+        // byte, never the claim byte, so a probe (which on Windows takes the byte for a moment) can
+        // never make a claimer skip a free slot.
+        internal const long LivenessLocks = SlotLocks + 65536;
+        // Envelope capability word: native range liveness on a dedicated liveness byte per slot.
+        // Capability 1 (liveness on the claim byte) participants cannot share a map with this one.
+        internal const long Capabilities = 2;
+        internal const long PreviousCapabilities = 1;
     }
 }

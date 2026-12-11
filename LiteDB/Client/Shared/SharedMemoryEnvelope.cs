@@ -51,13 +51,19 @@ namespace LiteDB.Client.Shared
             Put(bytes, 36, SharedMemoryLayout.Blocks);
             Put(bytes, 40, SharedMemoryLayout.Control);
             Put(bytes, 44, 8); // aligned atomic width
-            Put(bytes, 48, 1L); // required capability: native OFD/range liveness
+            Put(bytes, 48, SharedMemoryLayout.Capabilities); // required capability: native range liveness, own byte
             Buffer.BlockCopy(Guid.NewGuid().ToByteArray(), 0, bytes, 64, 16);
             Buffer.BlockCopy(Hash(identity), 0, bytes, 80, 32);
             Buffer.BlockCopy(NamespaceHash(settings.Filename, settings.SharedMutexNameStrategy), 0, bytes, 112, 32);
             Buffer.BlockCopy(Hash(bytes.Take(HashOffset).ToArray()), 0, bytes, HashOffset, 32);
             return new SharedMemoryEnvelope(bytes);
         }
+
+        /// <summary>An envelope written by a build whose probes test the claim byte (capability 1).</summary>
+        internal static bool HasPreviousCapabilities(byte[] bytes) =>
+            bytes.Length == SharedMemoryLayout.EnvelopeBytes && Magic.SequenceEqual(bytes.Take(8)) &&
+            BitConverter.ToInt32(bytes, 8) == SharedMemoryLayout.Major &&
+            BitConverter.ToInt64(bytes, 48) == SharedMemoryLayout.PreviousCapabilities;
 
         internal static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, bool quiescent = false, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
             => Decode(bytes, path, identity, quiescent, strategy, allowIdentityMismatch: false);
@@ -74,7 +80,7 @@ namespace LiteDB.Client.Shared
                 BitConverter.ToInt32(bytes, 12) != SharedMemoryLayout.EnvelopeBytes ||
                 BitConverter.ToInt32(bytes, 36) != SharedMemoryLayout.Blocks ||
                 BitConverter.ToInt32(bytes, 40) != SharedMemoryLayout.Control ||
-                BitConverter.ToInt32(bytes, 44) != 8 || BitConverter.ToInt64(bytes, 48) != 1 ||
+                BitConverter.ToInt32(bytes, 44) != 8 || BitConverter.ToInt64(bytes, 48) != SharedMemoryLayout.Capabilities ||
                 BitConverter.ToInt64(bytes, 56) != 0 || bytes.Skip(144).Take(80).Any(b => b != 0))
                 throw new IOException("Unsupported Shared coordination ABI/layout/capabilities.");
             if (!allowIdentityMismatch && !Hash(identity).SequenceEqual(bytes.Skip(80).Take(32)))

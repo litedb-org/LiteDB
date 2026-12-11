@@ -179,6 +179,63 @@ namespace LiteDB.Internals
             second.Locks.IsLive(0).Should().BeTrue();
         }
 
+        // A liveness byte that stays held while its claim byte is free (a dying owner whose lock is
+        // never released) costs a claimer the bound, then the slot is given back and treated as owned.
+        [OneFileFact]
+        public void A_liveness_byte_held_past_the_bound_is_treated_as_owned_and_its_claim_given_back()
+        {
+            var settings = Settings(3);
+            using var first = Open(settings);
+            var shm = SharedMemoryAuthority.PathFor(Filename);
+            using var stuck = new DatabaseFileLock(shm, false, false);
+            stuck.Lock(SharedMemoryLayout.LivenessLocks + 1, true);
+            var bound = SharedRangeLocks.SlotLivenessWait;
+            SharedRangeLocks.SlotLivenessWait = TimeSpan.FromMilliseconds(300);
+            try
+            {
+                var elapsed = Stopwatch.StartNew();
+                using (var next = Open(settings))
+                {
+                    next.Slot.Should().Be(2, "the slot whose liveness byte stays held is skipped after the bound");
+                    elapsed.Elapsed.Should().BeGreaterOrEqualTo(TimeSpan.FromMilliseconds(250));
+                    using var claim = new DatabaseFileLock(shm, false, false);
+                    claim.TryLock(SharedMemoryLayout.SlotLocks + 1, true).Should().BeTrue("the claim byte was given back");
+                    claim.Unlock(SharedMemoryLayout.SlotLocks + 1);
+                    first.Locks.IsLive(1).Should().BeTrue("a held liveness byte reads as live");
+                }
+            }
+            finally { SharedRangeLocks.SlotLivenessWait = bound; }
+        }
+
+        // A map retired by a build whose probes test the claim byte (capability 1) is reset by the
+        // first opener; while such a participant is attached, a new one refuses to share the map.
+        [OneFileFact]
+        public void A_capability_one_map_is_reset_when_retired_and_refused_while_live()
+        {
+            var settings = Settings(4);
+            Guid old;
+            using (var live = Open(settings))
+            {
+                old = live.Header.Authority;
+                SetCapabilities(live, 1);
+                Action attach = () => { using var other = Open(settings); };
+                attach.Should().Throw<IOException>().WithMessage("*capabilities*");
+            }
+            using var reset = Open(settings);
+            reset.Header.Authority.Should().NotBe(old, "the retired capability-1 map was reset by the first opener");
+            reset.Slot.Should().Be(0);
+        }
+
+        private static void SetCapabilities(SharedMemoryAuthority authority, long value)
+        {
+            foreach (var offset in new[] { 0, SharedMemoryLayout.Page })
+            {
+                var bytes = authority.Map.Read(offset, SharedMemoryLayout.EnvelopeBytes);
+                BitConverter.GetBytes(value).CopyTo(bytes, 48);
+                authority.Map.Write(offset, bytes);
+            }
+        }
+
         // A process killed in its slot: the OS drops its locks, its mapped ready mark stays.
         internal static void Die(SharedMemoryAuthority authority)
         {

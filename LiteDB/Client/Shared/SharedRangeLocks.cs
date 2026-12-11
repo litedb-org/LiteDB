@@ -74,9 +74,51 @@ namespace LiteDB.Client.Shared
             _sharedDms = true;
         }
         internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
-        internal bool TryClaim(int slot) => _owner.TryLock(Slot(slot), true);
-        internal void ReleaseSlot(int slot) => _owner.Unlock(Slot(slot));
-        internal bool IsLive(int slot) => _probe.Conflicts(Slot(slot));
+        /// <summary>How long a claimer that owns a slot's claim byte waits for its liveness byte.</summary>
+#if DEBUG || TESTING
+        internal static TimeSpan SlotLivenessWait = TimeSpan.FromSeconds(5);
+#else
+        internal static readonly TimeSpan SlotLivenessWait = TimeSpan.FromSeconds(5);
+#endif
+
+        /// <summary>
+        /// Claim a slot: its claim byte, then its liveness byte, both held for the owner's life. A
+        /// held claim byte means an owner (live or still being released after death): skip at once.
+        /// Once the claim byte is ours no live owner can hold the liveness byte, so whoever holds it
+        /// lets go soon: a probe testing it (Windows takes the byte to test it) or the lock of an
+        /// owner that died and whose release is still in progress. Wait for it, bounded; past the
+        /// bound give the slot back and treat it as owned.
+        /// </summary>
+        internal bool TryClaim(int slot)
+        {
+            if (!_owner.TryLock(Slot(slot), true)) return false;
+            var waited = Stopwatch.StartNew();
+            var notified = false;
+            while (!_owner.TryLock(Liveness(slot), true))
+            {
+#if DEBUG || TESTING
+                if (!notified) LivenessWait?.Invoke(slot);
+#endif
+                notified = true;
+                if (waited.Elapsed >= SlotLivenessWait)
+                {
+                    LiteDB.Utils.Reachability.Sometimes("maintenance:shared-slot-liveness-busy");
+                    _owner.Unlock(Slot(slot));
+                    return false;
+                }
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
+        internal void ReleaseSlot(int slot)
+        {
+            _owner.Unlock(Liveness(slot));
+            _owner.Unlock(Slot(slot));
+        }
+
+        /// <summary>Whether the slot has a live owner: tests only its liveness byte, never the claim byte.</summary>
+        internal bool IsLive(int slot) => _probe.Conflicts(Liveness(slot));
 
         internal void EnterWrite() => EnterWrite(false);
 
@@ -114,6 +156,8 @@ namespace LiteDB.Client.Shared
             if (slot < 0 || slot >= 65536) throw new ArgumentOutOfRangeException(nameof(slot));
             return SharedMemoryLayout.SlotLocks + slot;
         }
+
+        private static long Liveness(int slot) => Slot(slot) - SharedMemoryLayout.SlotLocks + SharedMemoryLayout.LivenessLocks;
 
         public void Dispose()
         {

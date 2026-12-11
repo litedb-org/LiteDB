@@ -174,6 +174,9 @@ namespace LiteDB.Client.Shared
                 if (bytes.Length < offset + SharedMemoryLayout.EnvelopeBytes)
                     throw new IOException("Partial Shared envelope: stop participants and remove the damaged ephemeral authority.");
                 var candidate = bytes.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
+                // A map retired by a build that probed the claim byte: as the first opener (sole
+                // DMS) nobody of either build is attached, so reset it. A live one still refuses.
+                if (first && SharedMemoryEnvelope.HasPreviousCapabilities(candidate)) return null;
                 if (SharedMemoryEnvelope.IsZero(candidate))
                 {
                     if (!first) throw new IOException("Live Shared envelope is incomplete.");

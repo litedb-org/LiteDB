@@ -74,6 +74,14 @@ this does not authorize moving an explicit transaction across threads.
 SharedMemoryLayout fixes the bootstrap and lock offsets. Configurable block stride,
 capacities and map size are declared in two checksummed envelopes. Locks are beyond
 the maximum payload at 1 GiB so Windows range locks never intersect mapped data.
+Each process slot has two bytes: a claim byte and a liveness byte, both held by the
+slot's owner for its life. A claimer takes the claim byte (held: owned, skip), then
+waits briefly for the liveness byte, which only a probe or a dying owner's lingering
+lock can hold once the claim byte is ours. Probes test only the liveness byte. On
+Windows a probe can test a range only by taking it, so probing the claim byte made a
+claimer skip a free slot, or refuse an open at full capacity. Envelope capability 2
+marks this protocol; capability-1 participants refuse to share a map with it, and a
+retired capability-1 map is reset by the next first opener.
 Process requests and wake words have separate cache lines. A reserved 512-byte
 coordinator region has no semantics yet; no coordinator is implemented. A newcomer
 must eventually claim/publish/wake without the writer mutex (slice 8); slot
