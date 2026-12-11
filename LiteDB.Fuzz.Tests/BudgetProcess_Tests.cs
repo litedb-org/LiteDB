@@ -89,4 +89,21 @@ public sealed class BudgetProcess_Tests
         Assert.True(FuzzArtifacts.DirectorySize(root.Path) <= BudgetMb * 1024L * 1024,
             $"{FuzzArtifacts.DirectorySize(root.Path)} bytes retained");
     }
+
+    [Fact]
+    public async Task A_child_that_exits_before_the_first_poll_is_still_judged()
+    {
+        using var root = new ScratchDirectory();
+        // A count-bound filler (even seed: unbounded) writes 30 x 256 KiB within about 1.5 s, before the
+        // runner's first 2-second poll, and keeps it all: 6.5 MiB beyond its 1 MiB allowance.
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2", "--count", "30"
+        });
+
+        var result = Assert.Single(await FuzzProcessRunner.RunEpochsAsync(new BudgetFillerSelfTestFuzzer(), options, 0));
+
+        Assert.False(result.Passed, "a run that exited over the budget passed");
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
+    }
 }

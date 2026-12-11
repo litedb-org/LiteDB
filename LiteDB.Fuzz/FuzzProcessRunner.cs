@@ -207,6 +207,12 @@ internal static class FuzzProcessRunner
             break;
         }
         await exitTask;
+        // A child can exit between two polls. A passed count-bound run keeps everything it wrote, so it is
+        // judged once more now, which also delivers a verdict another poll already assigned to it. A passed
+        // duration epoch is pruned right after, and a failed run keeps its own identity.
+        if (budget != null && verdict == FuzzBudgetVerdict.Continue && !duration.HasValue && !hung &&
+            process.ExitCode == 0)
+            verdict = budget.Poll(directory, force: true);
         var output = await outputTask;
         var error = await errorTask;
         lock (ConsoleLock)

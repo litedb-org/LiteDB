@@ -131,7 +131,8 @@ internal sealed class FuzzArtifactBudget
         }
     }
 
-    internal FuzzBudgetVerdict Poll(string directory)
+    /// <param name="force">Measure now instead of reusing a measurement younger than the refresh interval.</param>
+    internal FuzzBudgetVerdict Poll(string directory, bool force = false)
     {
         directory = Normalize(directory);
         lock (_sync)
@@ -140,7 +141,7 @@ internal sealed class FuzzArtifactBudget
             if (verdict != FuzzBudgetVerdict.Continue) return verdict;
             // A run that is already being stopped frees its bytes first; judge the root again after that.
             if (_active.Values.Any(value => value != FuzzBudgetVerdict.Continue)) return FuzzBudgetVerdict.Continue;
-            Measure(force: false);
+            Measure(force);
             // Overflow that only exempt corpus runs' excess causes stops nobody: those runs are bounded
             // replays, and no budgeted run caused it.
             if (_accounted - _exemptExcess <= MaxBytes) return FuzzBudgetVerdict.Continue;
