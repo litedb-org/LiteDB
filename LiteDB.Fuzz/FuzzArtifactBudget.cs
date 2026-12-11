@@ -133,7 +133,7 @@ internal sealed class FuzzArtifactBudget
                 .ThenBy(item => item.Key, StringComparer.Ordinal)
                 .First();
             var excess = Math.Max(0, largest.Value - RunShare);
-            _active[largest.Key] = excess > 0 && _accounted - excess <= MaxBytes
+            _active[largest.Key] = excess > 0 && _accounted - _exemptExcess - excess <= MaxBytes
                 ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
             return _active[directory];
         }

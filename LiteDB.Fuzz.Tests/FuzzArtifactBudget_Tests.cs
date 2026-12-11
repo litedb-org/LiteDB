@@ -123,6 +123,24 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void The_offender_is_judged_without_corpus_excess()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        Write(Path.Combine(root.Path, "retained"), 800);
+        var corpus = Path.Combine(root.Path, "corpus");
+        Directory.CreateDirectory(corpus);
+        budget.Register(corpus, exempt: true);
+        Write(corpus, 1000);
+        var shard = Run(root, "shard", budget);
+        Write(shard, 600);
+
+        // Without the corpus run's 750-byte excess the root holds 1150; without the shard's own 350-byte
+        // excess it would fit (800), so the shard is the offender and keeps its budget-failure replay.
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(shard));
+    }
+
+    [Fact]
     public void Corpus_runs_share_their_parents_budget_instance()
     {
         using var root = new ScratchDirectory();
