@@ -138,6 +138,9 @@ internal static partial class FuzzArtifacts
         string failureIdOverride = null, bool durationBound = false, TimeSpan? hashLimit = null)
     {
         Directory.CreateDirectory(directory);
+        // A duration epoch ignores the campaign count: its replay runs the steps the child started, in
+        // duration mode, so it reaches the step that hung, crashed or was stopped.
+        if (durationBound) count = Math.Max(1, ExecutedSteps(directory));
         var failureId = failureIdOverride ?? (hung ? $"HANG_{Safe(target).ToUpperInvariant()}" :
             $"CHILD_EXIT_{Safe(target).ToUpperInvariant()}_{exitCode}");
         var replayInput = "input.bin";

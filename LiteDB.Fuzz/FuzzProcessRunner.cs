@@ -263,7 +263,7 @@ internal static class FuzzProcessRunner
         if (!File.Exists(Path.Combine(directory, "run.json")))
         {
             await FuzzArtifacts.WriteAbnormalTerminationAsync(directory, target.Name, seed, options.Count,
-                started, process.ExitCode, hung, output, error, input);
+                started, process.ExitCode, hung, output, error, input, durationBound: duration.HasValue);
         }
         return new RunResult(target.Name, seed, directory, passed, duration.HasValue);
     }

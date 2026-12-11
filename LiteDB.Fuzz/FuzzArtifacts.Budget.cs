@@ -130,7 +130,6 @@ internal static partial class FuzzArtifacts
         DateTimeOffset started, long size, long accounted, long budget, long runShare, string output, string error,
         string input, bool durationBound = false)
     {
-        if (durationBound) count = Math.Max(1, ExecutedSteps(directory));
         long removedBytes = 0;
         // The replay input, offsets, metadata and markers stay; databases, coverage, dumps and the logs a
         // replay regenerates go, so a log-heavy target does not keep its overflow after the stop.

@@ -177,6 +177,27 @@ public sealed class CompactFailureReplay_Tests
         context.Dispose();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_hung_or_crashed_duration_epoch_replays_to_its_last_step(bool hung)
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        // A nightly duration epoch (no --count, so the campaign count is 100) ran 400 steps, then hung or crashed.
+        var context = new FuzzContext("hang-probe", 5, 100, TimeSpan.FromMinutes(5), run);
+        for (var i = 0; i < 400 && context.Next(); i++) context.Random.NextBytes(new byte[16]);
+
+        await FuzzArtifacts.WriteAbnormalTerminationAsync(run, "hang-probe", 5, 100, DateTimeOffset.UtcNow,
+            hung ? -1 : 134, hung, "", "", null, durationBound: true);
+
+        var replay = FuzzArtifacts.ReadReplay(Path.Combine(run, "replay.json"));
+        Assert.Equal(hung ? "HANG_HANG-PROBE" : "CHILD_EXIT_HANG-PROBE_134", replay.FailureId);
+        Assert.True(replay.DurationBound);
+        Assert.Equal(400, replay.Count);
+        context.Dispose();
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {
