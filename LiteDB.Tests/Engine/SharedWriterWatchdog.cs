@@ -100,9 +100,23 @@ namespace LiteDB.Tests.Engine
                 var evidence = new StringBuilder();
                 evidence.AppendLine().AppendLine($"Watchdog: {verdict}, elapsed {outcome.Elapsed.TotalMilliseconds:F0} ms.");
                 watchdog.Describe(evidence);
-                // End the owner's ownership (as the test did before) so the worker can return.
-                owner.Dispose();
-                outcome.EndedAfterDispose = thread.Join(DisposeJoin);
+                // End the owner's ownership (as the test did before) so the worker can return. A worker
+                // stalled inside the connection's locked section would block Dispose without bound, so
+                // dispose on a helper thread: the evidence is returned either way.
+                Exception disposeError = null;
+                var disposer = new Thread(() =>
+                {
+                    try { owner.Dispose(); }
+                    catch (Exception ex) { disposeError = ex; }
+                }) { IsBackground = true, Name = "SharedWriterWatchdog owner dispose" };
+                disposer.Start();
+                var disposed = disposer.Join(DisposeJoin);
+                outcome.EndedAfterDispose = disposed && thread.Join(DisposeJoin);
+                if (!disposed)
+                    evidence.AppendLine($"Owner dispose did not return within {DisposeJoin.TotalSeconds:F0} s; its stack: " +
+                        SharedWriterDiagnostics.StackOf(disposer));
+                else if (disposeError != null)
+                    evidence.AppendLine($"Owner dispose failed: {disposeError.GetType().Name}: {disposeError.Message}");
                 evidence.AppendLine($"After disposing the owner: worker {(outcome.EndedAfterDispose ? "ended" : "still running")}" +
                     $" at {watchdog._clock.Elapsed.TotalMilliseconds:F0} ms; error: {outcome.Error?.GetType().Name ?? "none"} {outcome.Error?.Message}");
                 if (!outcome.EndedAfterDispose) watchdog.Describe(evidence);

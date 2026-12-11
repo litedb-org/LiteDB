@@ -102,6 +102,42 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Owner_dispose_blocked_by_the_stalled_worker_still_returns_the_evidence()
+        {
+            using var db = Open();
+            var engine = (SharedEngine)SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
+            using var stalled = new ManualResetEventSlim(false);
+            using var entered = new ManualResetEventSlim(false);
+            // The worker stalls inside the connection's _useLock, which Dispose also takes.
+            engine.BeforeCountingUser = () => { entered.Set(); stalled.Wait(); };
+            // Bounds the test even if the watchdog waited for that Dispose.
+            using var release = new Timer(_ => stalled.Set(), null, 20000, Timeout.Infinite);
+            try
+            {
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var outcome = SharedWriterWatchdog.Run(db, w => db.GetCollection("docs").Insert(Row(1)),
+                    TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30));
+                elapsed.Stop();
+
+                entered.IsSet.Should().BeTrue("the worker reached the locked section");
+                elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15), "the watchdog must not wait on the blocked Dispose");
+                outcome.Completed.Should().BeFalse();
+                outcome.EndedAfterDispose.Should().BeFalse();
+                outcome.Evidence.Should().Contain("no progress for").And.Contain("Owner dispose did not return")
+                    .And.Contain("(read without its lock)").And.Contain("owner core opened");
+            }
+            finally
+            {
+                stalled.Set();
+                engine.BeforeCountingUser = null;
+                // Let the released worker and the pending Dispose finish before the directory is removed.
+                SpinWait.SpinUntil(() => SharedWriterWatchdog.Field<int>(engine, "_disposed") != 0 &&
+                    SharedWriterWatchdog.Field<object>(engine, "_engine") == null && !engine.MutexOwner.IsHeld,
+                    TimeSpan.FromSeconds(30));
+            }
+        }
+
+        [Fact]
         public void Overall_cap_bounds_even_progressing_work()
         {
             using var db = Open();
