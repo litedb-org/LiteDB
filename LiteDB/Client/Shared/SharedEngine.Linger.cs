@@ -44,18 +44,26 @@ namespace LiteDB
             if (_settings.SharedLinger <= 0) return;
             var table = (_readers as SharedMemoryReaders)?.Table;
             if (table == null) return;
+            // The close that follows reports this decision if it leaves WAL content.
+            table.IdleDecision = null;
             try
             {
-                // Not from inside one of this connection's own calls or callbacks.
-                if (this.AdmittedDepth() != 0) { IdleStage("skip:reentrant"); return; }
                 // The participant's last connection, no result open, and this process committed.
                 if (!table.IdleCheckpointDue) { IdleStage("skip:not-due"); return; }
                 if (!LogHasContent(_settings.Filename)) { IdleStage("skip:log-empty"); return; }
-                // Until idle peers are told apart (S3b) any other live process is in use: it
+                // Not from inside one of this connection's own calls or callbacks.
+                if (this.AdmittedDepth() != 0)
+                {
+                    table.IdleDecision = SharedIdleSkip.Reentrant;
+                    IdleStage("skip:reentrant");
+                    return;
+                }
+                // Until idle peers are told apart (S3b) any other attached process is in use: it
                 // holds shared DMS, so nothing could truncate and the work would be repeated.
                 if (table.HasAttachedPeer())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-peer");
+                    table.IdleDecision = SharedIdleSkip.PeerAttached;
                     IdleStage("skip:peer");
                     return;
                 }
@@ -64,6 +72,7 @@ namespace LiteDB
                 if (pin == null || !pin.TryEnterIdle())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-no-tenure");
+                    table.IdleDecision = SharedMemoryReaderTable.IdleNoTenure;
                     IdleStage("skip:no-tenure");
                     return;
                 }
@@ -74,6 +83,7 @@ namespace LiteDB
                     if (_engine.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0)
                     {
                         Reachability.Sometimes("refusal:linger-idle-checkpoint-disabled");
+                        table.IdleDecision = SharedIdleSkip.CheckpointDisabled;
                         IdleStage("skip:disabled");
                         return;
                     }
@@ -89,6 +99,7 @@ namespace LiteDB
             {
                 // Not clean: the participant will not linger and the WAL stays authoritative.
                 Reachability.Sometimes("refusal:linger-idle-checkpoint-failed");
+                table.IdleDecision = SharedMemoryReaderTable.IdleFailed;
                 SharedDiagnostics.Failed(_settings.Filename, error);
                 IdleStage("failed");
             }

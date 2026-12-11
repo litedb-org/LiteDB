@@ -205,14 +205,15 @@ namespace LiteDB.Client.Shared
         }
 
         // An ordinary last release passes null: the full final close, as before linger.
-        private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp)
+        private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true)
         {
             lock (_gate) _closeThread = Thread.CurrentThread;
             // No table gate while taking the cache gate: admission takes them in
             // the reverse order. Zero references means no facade or result remains.
             try
             {
-                var alone = true;
+                var close = SharedFinalCloseResult.Foreign;
+                Exception failure = null;
                 try
                 {
                     try { ProtectedSnapshot.Dispose(); }
@@ -220,7 +221,7 @@ namespace LiteDB.Client.Shared
                     // A foreign drain leaves the authority Ready with no participant,
                     // as a crash does: the next opener validates DB and WAL itself.
                     if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
-                    else alone = SharedMemoryFinalClose.Run(this, stamp, coordinated: drain == SharedIdleMismatch.Coordinated);
+                    else close = SharedMemoryFinalClose.Run(this, out failure, stamp, coordinated: drain == SharedIdleMismatch.Coordinated);
                 }
                 finally
                 {
@@ -229,7 +230,11 @@ namespace LiteDB.Client.Shared
                     {
                         // Detached, native admission still held: a close that was not alone
                         // may have left WAL content to whoever detaches last (design 3.5).
-                        try { if (!alone) SharedLogSweep.Run(this); }
+                        try
+                        {
+                            var sweep = close == SharedFinalCloseResult.NotAlone && sweepAllowed ? SharedLogSweep.Run(this) : SharedLogSweep.Result.None;
+                            this.ReportClose(close, failure, sweep);
+                        }
                         finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
                     }
                 }

@@ -44,11 +44,25 @@ foreign one.
 
 ## Idle checkpoint and truncation duty (slice S2)
 
-Contract: when the last `LiteDatabase` of a process is disposed and no other
-process has the database open, every acknowledged commit is in the data file and
-`-log` is empty or absent, unless a checkpoint failed. `Dispose` never throws
-because of this and never waits for another process or thread because of the
-checkpoint.
+Contract: when the last `LiteDatabase` of a process is disposed, **that
+connection is writable**, and no other process has the database open, every
+acknowledged commit is in the data file and `-log` is empty or absent, unless a
+checkpoint failed. `Dispose` never throws because of this and never waits for
+another process or thread because of the checkpoint.
+
+**The contract belongs to the last writable leaver.** A read-only participant
+never writes the database files: no checkpoint, no truncation, no sweep. It may be
+read-only because the file or the volume is, or because the application must not
+modify the database; phase 3 behaves the same way. So when a read-only process is
+the last one to leave while the WAL has content, for example a reporting tool next
+to a service that has just written and exited, the data file alone is **not**
+complete when its `Dispose` returns, and it stays that way until the next writable
+open and close. This includes a read-only participant that is idle and lingering
+when the writer commits: its drain retires the authority and writes nothing. The
+lapse is observable in three ways: `-log` is not empty, the writer's own `Dispose`
+raised `IdleCheckpointSkipped` with reason `peer-attached`, and the read-only
+process, when it has `SharedLinger > 0`, raises it with reason
+`read-only-last-leaver` as it leaves.
 
 **Idle checkpoint.** `SharedEngine.Dispose` runs it on the disposing thread, before
 the connection is marked disposed, and only when all of these hold:
@@ -78,12 +92,42 @@ exclusive DMS) is a try without a wait.
 
 **Failures.** The whole step is one `try`. Any exception means "not clean": the
 participant does not linger, the WAL stays authoritative and the next opener
-recovers it. The exact signal is a non-empty `-log` after the last `Dispose`. The
-cause is raised as event `IdleCheckpointFailed` (file name, exception type,
-message; level Warning) on the `EventSource` named `LiteDB.Shared`. A caller that
-needs a hard guarantee calls `Checkpoint()` itself, which throws normally. There
-is no setting to turn the idle checkpoint off; `CHECKPOINT = 0` disables it as it
-disables close checkpoints, and then nothing lingers while the WAL has content.
+recovers it. A caller that needs a hard guarantee calls `Checkpoint()` itself,
+which throws normally. There is no setting to turn the idle checkpoint off;
+`CHECKPOINT = 0` disables it as it disables close checkpoints, and then nothing
+lingers while the WAL has content.
+
+**What is reported.** The exact signal is a non-empty `-log` after the last
+`Dispose`. The cause is one event per close on the `EventSource` named
+`LiteDB.Shared`, raised only with `SharedLinger > 0`:
+
+| Id | Event | Level | Payload | When |
+| --- | --- | --- | --- | --- |
+| 1 | `IdleCheckpointFailed` | Warning | file name, exception type, message | an exception ended the idle checkpoint, the final close or the sweep |
+| 2 | `IdleCheckpointSkipped` | Informational | file name, reason | nothing failed, the close is over, and `-log` still has content that was this participant's to finish: it committed, or it was the last to leave |
+
+Event 2 follows the outcome, not the skip: a skipped idle checkpoint whose
+ordinary close then completes the file reports nothing. Its reasons are a closed
+set:
+
+| Reason | Meaning | Who completes the file |
+| --- | --- | --- |
+| `peer-attached` | another process was attached at `Dispose`; no checkpoint was attempted | that process when it leaves, if it is writable |
+| `no-tenure-not-alone` | the connection held no writer tenure it could enter without waiting, and its close was not alone | the attached process |
+| `reentrant` | `Dispose` was called from inside one of the connection's own calls, and the close was not alone | the attached process |
+| `sweep-owned-by-other` | the idle checkpoint ran but could not truncate, and the sweep found another process attached | that process |
+| `sweep-timeout` | the bootstrap mutex stayed busy for the sweep's 2 s bound | its holder, which is attaching or sweeping |
+| `checkpoint-disabled` | `CHECKPOINT = 0` | nobody, by the user's choice; an explicit `Checkpoint()` |
+| `final-close-declined` | the close was alone and left storage as it was: an uncertain image after an earlier failure, the main mutex not available, or another file at the path | the next writable open |
+| `read-only-last-leaver` | a read-only participant left last | the next writable open and close |
+
+Next to another attached process expect event 2 on every `Dispose` that wrote; that
+is why it is Informational and has its own id. Events are raised on the closing
+thread while the participant is closing; a listener must not open the same
+database from its callback. Foreign files (a drain that found files it did not
+stamp) are reported by neither event: they are not this participant's to finish.
+When two threads dispose the same connection at once, the one that arrives second
+returns as it always did, possibly before the first has completed the file.
 
 **Post-detach sweep.** A final close tries the bootstrap mutex and exclusive DMS
 once, without waiting, while it is still attached. Two processes that leave
@@ -93,8 +137,8 @@ after it has detached (slot cleared, mapping unmapped, DMS released, native
 admission still held):
 
 1. `-log` absent or empty: stop.
-2. Take the bootstrap mutex, waiting at most 2 s. On timeout stop and raise the
-   event: the holder is attaching or sweeping.
+2. Take the bootstrap mutex, waiting at most 2 s. On timeout stop (reported as
+   `sweep-timeout`): the holder is attaching or sweeping.
 3. With a descriptor of its own on `-shm`, try exclusive DMS without waiting.
    Failure means another process is attached: stop; the duty is that process's
    when it leaves.
@@ -107,7 +151,11 @@ Detaching means dropping shared DMS, and among processes that leave one drops it
 last; its sweep finds nobody attached. A sweep runs on the thread that ran the
 final close. It does not run after a foreign drain, after a final close that was
 alone (a failed or disabled checkpoint is not retried from `Dispose`), for a
-read-only participant, or with `shared linger=0`.
+read-only participant, or with `shared linger=0`. The sweep is a cold open and
+follows a cold opener's rules: it checks that the path still names the admitted
+file, not the idle stamp, so after an in-place overwrite it recovers the WAL into
+whatever is at the path, as the next opener would (a WAL of another salt is
+rejected).
 
 **Worst case added to `Dispose`.** The idle checkpoint adds one checkpoint, as
 5.0.21 paid on every operation. The sweep adds two lock calls and one mutex when
@@ -115,11 +163,14 @@ another process is attached, a cold open and close when this process is the last
 one out, and at most the 2 s bootstrap wait when another process holds the
 bootstrap mutex for that long.
 
-**Limits until later slices.** Next to another live process no idle checkpoint is
-attempted, and an idle process notices a commit elsewhere only at its next use or
-deadline, so with several processes `.db` alone can lag for up to one interval
-(S3b). A process killed between its detach and its sweep, or a sweep that times
-out, leaves the WAL to the next opener, as a crash does.
+**Limits until later slices.** Next to another attached process no idle checkpoint
+is attempted, and an idle writable process notices a commit elsewhere only at its
+next use or deadline, so with several processes `.db` alone can lag for up to one
+interval (S3b). When the process that leaves last is read-only, or has
+`shared linger=0` and closes together with another one, the WAL waits for the next
+writable open, however long that takes. A process killed between its detach and
+its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
+crash does.
 
 The stamp is taken when the last reference is released, so a change to the files
 made while a `LiteDatabase` was still open (before `Dispose`) is part of the stamp

@@ -18,6 +18,68 @@ namespace LiteDB.Client.Shared
         private Thread _closeThread;
         // This process published a commit since the participant last became active.
         private volatile bool _committed;
+        /// <summary>
+        /// Why the last connection's idle checkpoint was not attempted although it was due: one
+        /// of <see cref="SharedIdleSkip"/>, "no-tenure", or <see cref="IdleFailed"/> after its
+        /// failure was reported. Null when it ran or was not due. Read once, by the close.
+        /// </summary>
+        internal volatile string IdleDecision;
+        internal const string IdleNoTenure = "no-tenure", IdleFailed = "failed";
+
+        /// <summary>
+        /// One event at the end of a close with Shared linger on (design 3.2, review F-A and
+        /// F-D). It follows the outcome, not the skip: an exception that ended the final close
+        /// is a failure; otherwise WAL content that is still there is reported with its reason
+        /// when it was this participant's to finish, because it committed or because it was
+        /// the last to leave. A read-only participant never writes, so when it leaves last the
+        /// lapse is only reported. Foreign files are nobody's duty here and are not reported.
+        /// </summary>
+        private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep)
+        {
+            if (Settings.SharedLingerMilliseconds <= 0) return;
+            try
+            {
+                if (failure != null)
+                {
+                    Reachability.Sometimes("refusal:linger-final-close-failed");
+                    SharedDiagnostics.Failed(Settings.Filename, failure);
+                    return;
+                }
+                var reason = this.SkipReason(close, sweep);
+                if (reason == null) return;
+                var log = new System.IO.FileInfo(FileHelper.GetLogFile(Settings.Filename));
+                if (!log.Exists || log.Length == 0) return;
+                Reachability.Sometimes("refusal:linger-close-left-wal");
+                SharedDiagnostics.Skipped(Settings.Filename, reason);
+            }
+            catch (Exception) { /* A report never fails a close. */ }
+        }
+
+        private string SkipReason(SharedFinalCloseResult close, SharedLogSweep.Result sweep)
+        {
+            var decision = IdleDecision;
+            // Its own failure was reported where it happened; foreign files are not ours.
+            if (close == SharedFinalCloseResult.Foreign || decision == IdleFailed || sweep == SharedLogSweep.Result.Failed) return null;
+            var readOnly = Settings.ReadOnly || Settings.ReadOnlyStorage;
+            if (close == SharedFinalCloseResult.NotAlone)
+            {
+                // Someone else is attached. Only a process whose own commits are in the WAL reports.
+                if (readOnly || !_committed) return null;
+                switch (sweep)
+                {
+                    case SharedLogSweep.Result.Timeout: return SharedIdleSkip.SweepTimeout;
+                    case SharedLogSweep.Result.Declined: return SharedIdleSkip.FinalCloseDeclined;
+                    case SharedLogSweep.Result.Peer:
+                    case SharedLogSweep.Result.Swept:
+                        return decision == IdleNoTenure ? SharedIdleSkip.NoTenureNotAlone : decision ?? SharedIdleSkip.SweepOwnedByOther;
+                    default: return null;
+                }
+            }
+            // Alone: the last to leave.
+            if (readOnly) return SharedIdleSkip.ReadOnlyLastLeaver;
+            if (close == SharedFinalCloseResult.CheckpointDisabled) return SharedIdleSkip.CheckpointDisabled;
+            return close == SharedFinalCloseResult.Declined ? SharedIdleSkip.FinalCloseDeclined : null;
+        }
         internal bool Idle { get { lock (_gate) return _idle; } }
 
         /// <summary>

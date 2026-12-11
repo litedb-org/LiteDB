@@ -110,12 +110,31 @@ namespace LiteDB.Internals
                 lock (_events) _events.Add(data);
             }
 
-            /// <summary>(event name, exception type, message) of each event raised for <paramref name="filename"/>.</summary>
+            /// <summary>(event name, exception type, message) of each IdleCheckpointFailed raised for <paramref name="filename"/>.</summary>
             internal (string Name, string Type, string Message)[] For(string filename)
             {
                 lock (_events)
-                    return _events.Where(data => (string)data.Payload[0] == filename)
+                    return _events.Where(data => data.EventId == 1 && (string)data.Payload[0] == filename)
                         .Select(data => (data.EventName, (string)data.Payload[1], (string)data.Payload[2])).ToArray();
+            }
+
+            /// <summary>The reason of each IdleCheckpointSkipped raised for <paramref name="filename"/>, checked for id, name and level.</summary>
+            internal string[] Skips(string filename)
+            {
+                lock (_events)
+                {
+                    var skipped = _events.Where(data => data.EventId == 2 && (string)data.Payload[0] == filename).ToArray();
+                    skipped.All(data => data.EventName == "IdleCheckpointSkipped" && data.Level == EventLevel.Informational && data.Payload.Count == 2)
+                        .Should().BeTrue("event 2 is IdleCheckpointSkipped(fileName, reason) at Informational");
+                    return skipped.Select(data => (string)data.Payload[1]).ToArray();
+                }
+            }
+
+            /// <summary>Every event of the source is one of the two, and failures are warnings.</summary>
+            internal void OnlyKnownEvents()
+            {
+                lock (_events)
+                    _events.All(data => data.EventId == 2 || (data.EventId == 1 && data.Level == EventLevel.Warning)).Should().BeTrue();
             }
         }
 
@@ -164,6 +183,7 @@ namespace LiteDB.Internals
             private static string Echo(string command) => command switch
             {
                 "open" => "opened",
+                "open:ro" => "opened",
                 "begin" => "begun",
                 "rollback" => "rolled-back",
                 "close" => "closed:",

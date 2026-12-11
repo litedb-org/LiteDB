@@ -1183,7 +1183,7 @@
       "gate": "advisory",
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
-      "reason": "The bootstrap mutex stayed busy for the sweep's bound: the sweep gives up, reports, and leaves the WAL to the holder or the next opener."
+      "reason": "The bootstrap mutex stayed busy for the sweep's bound: the sweep gives up and leaves the WAL to the holder or the next opener; reported as a skip with reason sweep-timeout, not as a failure."
     },
     {
       "name": "refusal:linger-sweep-failed",
@@ -1198,6 +1198,37 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "The sweep failed: reported, never thrown; the WAL stays authoritative for the next opener."
+    },
+    {
+      "name": "refusal:linger-final-close-failed",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Final_close_error_is_reported_as_a_failure_and_never_thrown"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An error ended the final close of a participant with Shared linger on: reported as IdleCheckpointFailed, never thrown."
+    },
+    {
+      "name": "refusal:linger-close-left-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_process_that_leaves_last_writes_nothing_and_reports_the_lapse",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Final_close_that_cannot_take_the_main_mutex_reports_declined",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Live_peer_process_means_no_checkpoint_is_attempted_and_nothing_lingers",
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_gives_up_at_its_bound_when_the_bootstrap_mutex_stays_busy"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A close left WAL content that was this participant's to finish (it committed, or it left last): reported once as IdleCheckpointSkipped with a reason from a closed set."
     }
   ]
 }

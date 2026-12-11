@@ -37,8 +37,9 @@ internal static class SharedOneFileLingerHarness
         {
             var command = Console.ReadLine();
             if (command == null || command == "exit") break;
-            if (command == "open")
+            if (command == "open" || command == "open:ro")
             {
+                connection.ReadOnly = command == "open:ro";
                 db = new LiteDatabase(connection);
                 Console.WriteLine("opened");
             }

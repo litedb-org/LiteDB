@@ -25,19 +25,39 @@ namespace LiteDB.Client.Shared
         internal static readonly TimeSpan BootstrapWait = TimeSpan.FromSeconds(2);
 #endif
 
+        /// <summary>How a sweep ended. Anything but <see cref="Swept"/> and <see cref="Empty"/> leaves WAL content.</summary>
+        internal enum Result
+        {
+            /// <summary>Not this participant's: Shared linger off, or it cannot write.</summary>
+            None,
+            /// <summary>Nothing left to do: the WAL is empty or absent.</summary>
+            Empty,
+            /// <summary>The bootstrap mutex stayed busy for the bound: its holder is attaching or sweeping.</summary>
+            Timeout,
+            /// <summary>Another process is attached: the duty is its own when it leaves.</summary>
+            Peer,
+            /// <summary>Another file has the name now: never opened.</summary>
+            Declined,
+            /// <summary>The cold open and close ran.</summary>
+            Swept,
+            /// <summary>An exception, already reported.</summary>
+            Failed
+        }
+
         /// <summary>
         /// The caller's final close has fully detached (slot cleared, mapping unmapped, DMS
-        /// released) and still holds its native admission. Never throws.
+        /// released) and still holds its native admission. Never throws. A read-only
+        /// participant never sweeps: it never writes the database files.
         /// </summary>
-        internal static void Run(SharedMemoryReaderTable table)
+        internal static Result Run(SharedMemoryReaderTable table)
         {
             var settings = table.Settings;
-            if (settings.SharedLingerMilliseconds <= 0 || settings.ReadOnly || settings.ReadOnlyStorage) return;
+            if (settings.SharedLingerMilliseconds <= 0 || settings.ReadOnly || settings.ReadOnlyStorage) return Result.None;
             try
             {
                 Stage("detached");
                 var log = new FileInfo(FileHelper.GetLogFile(settings.Filename));
-                if (!log.Exists || log.Length == 0) return;
+                if (!log.Exists || log.Length == 0) return Result.Empty;
                 var path = SharedMemoryAuthority.PathFor(settings.Filename);
                 using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
                 var held = false;
@@ -49,9 +69,7 @@ namespace LiteDB.Client.Shared
                     {
                         // An attach or another sweep is running: that process is now attached or sweeping.
                         Reachability.Sometimes("refusal:linger-sweep-bootstrap-busy");
-                        SharedDiagnostics.Failed(settings.Filename, new TimeoutException(
-                            "The WAL was left to another process: the Shared bootstrap mutex stayed busy after this process detached."));
-                        return;
+                        return Result.Timeout;
                     }
                     Stage("bootstrap");
                     // A descriptor of our own, never created here. Anyone attached holds
@@ -63,13 +81,13 @@ namespace LiteDB.Client.Shared
                             // Another process is attached: the duty is its own when it leaves.
                             Reachability.Sometimes("refusal:linger-sweep-peer-attached");
                             Stage("peer");
-                            return;
+                            return Result.Peer;
                         }
                         probe.Unlock(SharedMemoryLayout.Dms);
                     }
                     // Never recover or checkpoint a different file that now has this name.
                     using (var current = DatabaseFileIdentity.Open(settings.Filename, true, false))
-                        if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return;
+                        if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return Result.Declined;
                     Stage("alone");
                     // The existing first-opener bootstrap recovers; its last release is the
                     // existing final close, which checkpoints, truncates and retires.
@@ -80,6 +98,7 @@ namespace LiteDB.Client.Shared
                     SharedMemoryReaderTable.Open(cold, table.Admission).Release();
                     Reachability.Sometimes("maintenance:linger-sweep");
                     Stage("swept");
+                    return Result.Swept;
                 }
                 finally { if (held) bootstrap.ReleaseMutex(); }
             }
@@ -88,6 +107,7 @@ namespace LiteDB.Client.Shared
                 // The WAL stays authoritative; the next opener recovers and truncates it.
                 Reachability.Sometimes("refusal:linger-sweep-failed");
                 SharedDiagnostics.Failed(settings.Filename, error);
+                return Result.Failed;
             }
         }
 

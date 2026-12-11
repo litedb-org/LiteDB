@@ -165,6 +165,7 @@ namespace LiteDB.Internals
         public void Foreign_wal_appearing_during_the_drain_validation_is_never_opened()
         {
             var table = Idle();
+            var events = Listen();
             var final = new List<string>();
             SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
             var raced = false;
@@ -181,6 +182,8 @@ namespace LiteDB.Internals
             table.Closed.Should().BeTrue();
             final.Should().NotContain("exclusive", "a foreign drain never reaches final close");
             sweeps.Should().BeEmpty("a foreign drain does not sweep");
+            events.Skips(Filename).Should().BeEmpty("foreign files are not this participant's to finish");
+            events.For(Filename).Should().BeEmpty();
             new FileInfo(Log).Length.Should().Be(8192);
         }
 
@@ -195,6 +198,7 @@ namespace LiteDB.Internals
             using (var foreign = new LiteDatabase(other)) foreign.GetCollection("docs").Insert(Row(9, "foreign"));
             var replacement = File.ReadAllBytes(other);
             var peer = StartPeer(0);
+            var events = Listen();
             var final = new List<string>();
             bool? overwritten = null;
             var writing = false;
@@ -240,6 +244,8 @@ namespace LiteDB.Internals
             final.Should().NotContain("write", "no content word moved: the difference is foreign and storage is never opened");
             final.Should().NotContain("retired", "a foreign drain leaves the authority as it is");
             sweeps.Should().BeEmpty();
+            events.Skips(Filename).Should().BeEmpty();
+            events.For(Filename).Should().BeEmpty();
             File.ReadAllBytes(Filename).Should().Equal(replacement);
         }
 
@@ -278,6 +284,7 @@ namespace LiteDB.Internals
             Hits("fault-point:SweepStage").Should().Be(0);
             Hits("fault-point:IdleStampStage").Should().Be(0);
             events.For(Filename).Should().BeEmpty();
+            events.Skips(Filename).Should().BeEmpty();
             table.Closed.Should().BeTrue();
             // What the last Dispose leaves is what it left before linger existed.
             LogEmpty.Should().Be(!withPeer);

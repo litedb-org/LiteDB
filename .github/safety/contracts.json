@@ -705,6 +705,25 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_process_that_leaves_last_writes_nothing_and_reports_the_lapse",
+          "proves": "A read-only process that leaves last next to WAL content opens no core, does not sweep, leaves the data file byte-identical, and with linger on reports read-only-last-leaver; the next writable open and close completes the file.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Idle_read_only_participant_that_drains_last_writes_nothing_and_reports_the_lapse",
+          "proves": "An idle lingering read-only participant whose drain is last after another process committed writes nothing and reports the lapse.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Final_close_error_is_reported_as_a_failure_and_never_thrown",
+          "model": "exception",
+          "proves": "An error thrown in, or returned by the core close of, the final close of a lingering participant is reported as IdleCheckpointFailed and never thrown; two cold reopens read every commit."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Linger_off_runs_no_idle_checkpoint_and_no_sweep",
           "proves": "With shared linger=0 neither the idle checkpoint, the stamp nor the sweep runs, alone or next to another process.",
           "via": [
@@ -717,7 +736,7 @@
           "text": "ABI-2 remains opt-in. macOS ARM64/x64 evidence is bounded by the native macOS 15/APFS net8/net10 qualification campaign and its exact-head full/stress gates; older Darwin kernels and other filesystems are not qualified by that campaign. Windows, Linux ARM64, Framework and actual device power loss remain unqualified. Writer publication has focused exception/process-death/prefix coverage; warm admission has focused fence/slot/recovery coverage; whole-path mapped power-loss fuzz and handoff remain later-slice gates."
         },
         {
-          "text": "P5 linger WIP (slices S1, S2): SharedLinger defaults to 0; only a clean participant lingers, every reuse and drain validates a file stamp, the last connection of a process checkpoints inside its writer tenure before it goes idle, and a close that was not alone sweeps after it detached. Next to another live process no idle checkpoint is attempted and an idle process notices a commit elsewhere only at its next use or deadline (S3b). Ticker, cross-process exclusive release, connection reuse and Phase4 handle interactions remain unqualified later slices. The idle checkpoint and the sweep have exception and process-death evidence only."
+          "text": "P5 linger WIP (slices S1, S2): SharedLinger defaults to 0; only a clean participant lingers, every reuse and drain validates a file stamp, the last connection of a process checkpoints inside its writer tenure before it goes idle, and a close that was not alone sweeps after it detached. Next to another live process no idle checkpoint is attempted and an idle process notices a commit elsewhere only at its next use or deadline (S3b). Ticker, cross-process exclusive release, connection reuse and Phase4 handle interactions remain unqualified later slices. The contract belongs to the last writable leaver: a read-only participant never writes, and when it leaves last the WAL waits for the next writable open (reported, not prevented). The idle checkpoint and the sweep have exception and process-death evidence only."
         }
       ]
     }

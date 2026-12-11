@@ -119,6 +119,7 @@ namespace LiteDB.Internals
             raised.Name.Should().Be("IdleCheckpointFailed");
             raised.Type.Should().Be(type == typeof(IOException) ? typeof(IOException).FullName : typeof(LiteException).FullName);
             raised.Message.Should().Contain("injected idle checkpoint failure");
+            events.Skips(Filename).Should().BeEmpty("a failure is one event; the declined close after it is not reported again");
             LogEmpty.Should().BeFalse("a non-empty WAL after the last Dispose is the signal");
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue("a participant whose checkpoint failed never lingers");
@@ -157,6 +158,7 @@ namespace LiteDB.Internals
         [InlineData(0)]
         public void Checkpoint_pragma_zero_disables_the_idle_checkpoint_as_it_disables_close_checkpoints(int linger)
         {
+            var events = Listen();
             SharedMemoryReaderTable table = null;
             var stages = IdleStages(() =>
             {
@@ -170,6 +172,9 @@ namespace LiteDB.Internals
             // The same observable result with and without linger: nothing lingers, the WAL keeps the commits.
             table.Closed.Should().BeTrue();
             LogEmpty.Should().BeFalse();
+            // The lapse is the user's choice; with linger on it is still said, without it nothing is.
+            events.Skips(Filename).Should().Equal(linger == 0 ? Array.Empty<string>() : new[] { SharedIdleSkip.CheckpointDisabled });
+            events.For(Filename).Should().BeEmpty();
             using var cold = new LiteDatabase(Filename);
             Docs(cold).Should().Equal("1=saved");
         }
@@ -182,6 +187,7 @@ namespace LiteDB.Internals
             var peer = StartPeer(0);
             peer.Do("open");
             peer.Do("read").Should().Be("read:1");
+            var events = Listen();
             SharedMemoryReaderTable table = null;
             var elapsed = new Stopwatch();
             var final = new List<string>();
@@ -201,6 +207,8 @@ namespace LiteDB.Internals
             WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Closed.Should().BeTrue("the participant is not clean, so it does not linger");
             LogEmpty.Should().BeFalse("nobody can truncate next to an attached process");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.PeerAttached);
+            events.OnlyKnownEvents();
             // The duty is the peer's when it leaves.
             peer.Do("read").Should().Be("read:2");
             peer.Do("close").Should().Be("closed:0");
@@ -277,6 +285,7 @@ namespace LiteDB.Internals
         {
             using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
             var peer = StartPeer(0);
+            var events = Listen();
             SharedMemoryReaderTable table = null;
             var elapsed = new Stopwatch();
             var final = new List<string>();
@@ -304,6 +313,7 @@ namespace LiteDB.Internals
             WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue("the participant does not linger");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.NoTenureNotAlone);
             peer.Do("rollback");
             peer.Do("close").Should().Be("closed:0");
             peer.Exit();
@@ -360,7 +370,9 @@ namespace LiteDB.Internals
                 dispose.Should().NotThrow();
             });
             stages.Should().NotContain("entered").And.NotContain("checkpointed");
-            events.For(Filename).Should().BeEmpty("nothing was attempted; the failed write already reported itself");
+            // Nothing was attempted and nothing failed here: the final close declined the uncertain image.
+            events.For(Filename).Should().BeEmpty();
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.FinalCloseDeclined);
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue();
             using var cold = new LiteDatabase(Filename);
@@ -430,7 +442,8 @@ namespace LiteDB.Internals
                 table.Closed.Should().BeTrue();
                 LogEmpty.Should().BeFalse();
                 DataFileAlone().Should().Equal("1=saved");
-                events.For(Filename).Select(item => item.Type).Should().Equal(typeof(TimeoutException).FullName);
+                events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepTimeout);
+                events.For(Filename).Should().BeEmpty();
             }
             finally
             {

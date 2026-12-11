@@ -130,9 +130,9 @@ namespace LiteDB.Internals
                 elapsed.Stop();
                 sweeps.Should().Equal("detached");
                 elapsed.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(1.9)).And.BeLessThan(TimeSpan.FromSeconds(6));
-                var raised = events.For(Filename).Should().ContainSingle().Subject;
-                raised.Name.Should().Be("IdleCheckpointFailed");
-                raised.Type.Should().Be(typeof(TimeoutException).FullName);
+                // Not a failure: the holder of the mutex is attaching or sweeping, and owns the duty.
+                events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepTimeout);
+                events.For(Filename).Should().BeEmpty();
                 LogEmpty.Should().BeFalse();
             }
             finally
@@ -163,7 +163,10 @@ namespace LiteDB.Internals
             peer.Send("close");
             // The peer's final close was not alone and it is still attached: neither are we.
             peer.Reply("at:slot-cleared");
+            var events = Listen();
             SweepStages(() => db.Dispose()).Should().Equal("detached", "bootstrap", "peer");
+            // Next to an attached process our writer tenure had ended, and the close was not alone.
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.NoTenureNotAlone);
             peer.Send("continue");
             peer.Reply("at:" + cut);
             peer.Kill();
@@ -206,6 +209,7 @@ namespace LiteDB.Internals
             });
             sweeps.Should().Equal("detached", "bootstrap");
             events.For(Filename).Should().Equal(("IdleCheckpointFailed", type.FullName, "injected sweep failure"));
+            events.Skips(Filename).Should().BeEmpty("the failure was reported; one event per close");
             table.Closed.Should().BeTrue("the participant is released although its sweep failed");
             LogEmpty.Should().BeFalse();
             // The bootstrap mutex was released on the way out: the next opener recovers and truncates.
@@ -298,6 +302,7 @@ namespace LiteDB.Internals
             var other = Path.Combine(_directory, "other.db");
             using (var foreign = new LiteDatabase(other)) foreign.GetCollection("docs").Insert(Row(9, "foreign"));
             var replacement = File.ReadAllBytes(other);
+            var events = Listen();
             using var holding = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             var holder = BootstrapHolder(holding, release);
@@ -330,6 +335,7 @@ namespace LiteDB.Internals
             }
             sweeps.Should().Equal("detached", "bootstrap");
             File.ReadAllBytes(Filename).Should().Equal(replacement, "the sweep never touches a file it was not admitted to");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.FinalCloseDeclined);
         }
 
         // A participant that is not a process attaching (the exclusive requester of a later slice
@@ -337,6 +343,7 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void Sweep_that_meets_a_dms_holder_after_its_probe_attaches_once_and_never_nests()
         {
+            var events = Listen();
             using var holding = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             var holder = BootstrapHolder(holding, release);
@@ -360,6 +367,7 @@ namespace LiteDB.Internals
                 });
                 // The cold participant was not alone and has linger disabled: its close does not sweep again.
                 sweeps.Should().Equal("detached", "bootstrap", "alone", "swept");
+                events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepOwnedByOther);
                 LogEmpty.Should().BeFalse("nobody truncates next to a holder of shared DMS");
             }
             finally { dms?.Dispose(); }
