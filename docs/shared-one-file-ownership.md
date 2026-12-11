@@ -97,7 +97,9 @@ writer work on other threads:
   its holder thread: that holder releases main first and its participant
   reference afterwards;
 - every operation of the connection still waiting for the writer on another
-  thread. Its wait gives up (polled every 20 ms) and the call fails with
+  thread, at the connection's own ownership gate (behind another thread of the
+  connection, including the disposer's own open transaction), at the turnstile
+  or at main. Its wait gives up (polled every 20 ms) and the call fails with
   `ObjectDisposedException`, as any call after `Dispose`; its writer request and
   ticket are withdrawn and the turnstile is released, so no writer keeps yielding
   to it;

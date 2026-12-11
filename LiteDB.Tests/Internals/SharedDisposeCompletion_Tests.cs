@@ -136,6 +136,181 @@ namespace LiteDB.Internals
             direct.GetCollection("admitted").Count().Should().Be(0, "the cancelled insert never ran");
         }
 
+        // Collects DisposeCloseOverdue (id 3) events of the LiteDB.Shared source.
+        private sealed class OverdueEvents : System.Diagnostics.Tracing.EventListener
+        {
+            private int _count;
+            internal int Count => Volatile.Read(ref _count);
+            protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
+            {
+                if (source.Name == "LiteDB.Shared") EnableEvents(source, System.Diagnostics.Tracing.EventLevel.Verbose);
+            }
+            protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e)
+            {
+                if (e.EventId == 3) Interlocked.Increment(ref _count);
+            }
+        }
+
+        // Review round 2, N1: the disposer itself holds the connection's ownership gate (an open
+        // explicit transaction) while another thread of the connection queues at that gate. The
+        // queued thread must be ended at once: the gate opens only in Dispose's own cleanup, after
+        // the wait for acquiring threads. Failed on 973ab0657 (10 s and a false overdue event).
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("query")]
+        public void Lease_file_dispose_with_its_own_transaction_ends_a_thread_queued_behind_it(string operation)
+        {
+            using var events = new OverdueEvents();
+            var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = false });
+            engine.BeginTrans().Should().BeTrue();
+            engine.Insert("docs", new[] { Row(500) }, BsonAutoId.Int32);
+            Exception queuedError = null;
+            var queued = Task.Run(() =>
+            {
+                try
+                {
+                    if (operation == "insert") engine.Insert("other", new[] { Row(1000) }, BsonAutoId.Int32);
+                    else { using var reader = engine.Query("docs", new Query()); while (reader.Read()) { } }
+                }
+                catch (Exception error) { queuedError = error; }
+            });
+            queued.Wait(500).Should().BeFalse("the call queues behind the open transaction");
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            engine.Dispose();
+            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "Dispose must not stall on a thread queued behind its own ownership");
+            queued.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            queuedError.Should().BeOfType<ObjectDisposedException>();
+            events.Count.Should().Be(0, "nothing was overdue");
+            using var direct = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct });
+            direct.GetCollection("docs").Count().Should().Be(400, "the open transaction was discarded");
+            direct.GetCollection("other").Count().Should().Be(0);
+        }
+
+        // N1, second form: the gate holder is another thread's long admitted call. The queued thread
+        // is ended while that call still runs, so Dispose's two bounds (acquiring, admitted calls)
+        // never add up; Dispose waits only for the admitted call.
+        [Fact]
+        public void Lease_file_dispose_ends_a_thread_queued_behind_another_threads_running_call()
+        {
+            using var events = new OverdueEvents();
+            var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = false });
+            using var inside = new ManualResetEventSlim();
+            using var proceed = new ManualResetEventSlim();
+            IEnumerable<BsonDocument> Slow()
+            {
+                inside.Set();
+                proceed.Wait(TimeSpan.FromSeconds(30));
+                yield return Row(2000);
+            }
+            var running = Task.Run(() => engine.Insert("slow", Slow(), BsonAutoId.Int32));
+            inside.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            Exception queuedError = null;
+            var queued = Task.Run(() =>
+            {
+                try { engine.Insert("other", new[] { Row(1000) }, BsonAutoId.Int32); }
+                catch (Exception error) { queuedError = error; }
+            });
+            queued.Wait(500).Should().BeFalse("the call queues behind the running one");
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var disposing = Task.Run(engine.Dispose);
+            queued.Wait(TimeSpan.FromSeconds(2)).Should().BeTrue("the queued call is ended while the running one still runs");
+            queuedError.Should().BeOfType<ObjectDisposedException>();
+            disposing.IsCompleted.Should().BeFalse("Dispose waits for the admitted call");
+            proceed.Set();
+            disposing.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+            running.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            running.Result.Should().Be(1, "the admitted call finished before the close");
+            events.Count.Should().Be(0);
+        }
+
+        // Review round 2, R2a: a Dispose deferred to the outermost call, and a second Dispose on another
+        // thread meanwhile: the second returns once that call has closed the connection, not after its bound.
+        [Fact]
+        public void A_second_dispose_waits_for_a_dispose_deferred_to_the_outermost_call()
+        {
+            var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = false });
+            using var deferred = new ManualResetEventSlim();
+            using var finish = new ManualResetEventSlim();
+            IEnumerable<BsonDocument> Input()
+            {
+                engine.Dispose();
+                deferred.Set();
+                finish.Wait(TimeSpan.FromSeconds(30));
+                yield return Row(1000);
+            }
+            var call = Task.Run(() => engine.Insert("admitted", Input(), BsonAutoId.Int32));
+            deferred.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            var second = Task.Run(engine.Dispose);
+            second.Wait(500).Should().BeFalse("the deferred close has not run yet");
+            finish.Set();
+            call.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            var afterCall = System.Diagnostics.Stopwatch.StartNew();
+            second.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            afterCall.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "the outermost call signals the close it completed");
+            this.DirectOpen().Should().BeNull();
+        }
+
+        // Review round 2, R2b: a second Dispose from inside one of the connection's calls (a ReadTransform)
+        // on another thread, while the first waits for that call: neither waits for the other.
+        [Fact]
+        public void A_second_dispose_from_inside_a_call_does_not_wait_for_the_first()
+        {
+            var settings = new EngineSettings { Filename = Filename, SharedOneFile = false };
+            SharedEngine engine = null;
+            using var inTransform = new ManualResetEventSlim();
+            using var goOn = new ManualResetEventSlim();
+            TimeSpan? second = null;
+            settings.ReadTransform = (_, value) =>
+            {
+                if (!inTransform.IsSet)
+                {
+                    inTransform.Set();
+                    goOn.Wait(TimeSpan.FromSeconds(20));
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    try { engine.Dispose(); } catch (ObjectDisposedException) { }
+                    second = elapsed.Elapsed;
+                }
+                return value;
+            };
+            engine = new SharedEngine(settings);
+            var reading = Task.Run(() =>
+            {
+                try { using var reader = engine.Query("docs", new Query()); while (reader.Read()) { } }
+                catch (ObjectDisposedException) { }
+            });
+            inTransform.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            var first = Task.Run(() => { var elapsed = System.Diagnostics.Stopwatch.StartNew(); engine.Dispose(); return elapsed.Elapsed; });
+            Thread.Sleep(200);
+            goOn.Set();
+            first.Wait(TimeSpan.FromSeconds(40)).Should().BeTrue();
+            reading.Wait(TimeSpan.FromSeconds(40)).Should().BeTrue();
+            first.Result.Should().BeLessThan(TimeSpan.FromSeconds(5));
+            second.Should().NotBeNull();
+            second.Value.Should().BeLessThan(TimeSpan.FromSeconds(5), "inside its own call the second Dispose must not wait for the first");
+        }
+
+        // Review round 2, R2c: a cancellation that races a grant never throws while the wait owns the
+        // gates. Free turnstile and main, already cancelled: the wait still takes both and returns.
+        [Fact]
+        public void A_granted_wait_is_never_cancelled_and_owns_main()
+        {
+            var name = "litedb-grant-" + Guid.NewGuid().ToString("N");
+            using var main = SharedMutexFactory.Create(name);
+            using var turn = SharedMutexFactory.Create(name + ".Turn");
+            var turnstile = new SharedMutexTurnstile(turn);
+            turnstile.WaitCancellable(main, () => true);
+            main.ReleaseMutex();
+            turnstile.HasWaiter().Should().BeFalse("the turnstile was given back");
+            var other = Task.Run(() =>
+            {
+                var got = main.WaitOne(TimeSpan.FromSeconds(5));
+                if (got) main.ReleaseMutex();
+                return got;
+            });
+            other.Result.Should().BeTrue("main is free again, not leaked by a cancelled grant");
+        }
+
         [Fact]
         public void Lease_file_dispose_inside_a_call_completes_when_the_outermost_call_returns()
         {
