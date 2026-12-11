@@ -66,10 +66,15 @@ internal static partial class FuzzArtifacts
             await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false, output, error, input);
     }
 
+    /// <param name="durationBound">
+    /// A stopped duration epoch: its replay runs the steps it executed in duration mode, not the campaign's
+    /// <paramref name="count"/>, so the replay reaches every recorded operation.
+    /// </param>
     internal static async Task WriteArtifactBudgetFailureAsync(string directory, string target, int seed, int count,
         DateTimeOffset started, long size, long accounted, long budget, long runShare, string output, string error,
-        string input)
+        string input, bool durationBound = false)
     {
+        if (durationBound) count = Math.Max(1, ExecutedSteps(directory));
         long removedBytes = 0;
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Where(path => path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
@@ -84,6 +89,22 @@ internal static partial class FuzzArtifacts
             "input.bin replays the run.";
         await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
             output + Environment.NewLine + note + Environment.NewLine, error, input,
-            $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}");
+            $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}", durationBound);
+    }
+
+    /// <summary>Steps a killed child started: one offset entry per step, or its last heartbeat if later.</summary>
+    internal static int ExecutedSteps(string directory)
+    {
+        var steps = 0L;
+        var offsets = Path.Combine(directory, InputOffsetsFile);
+        if (File.Exists(offsets)) steps = new FileInfo(offsets).Length / sizeof(long);
+        var heartbeat = Path.Combine(directory, "heartbeat.txt");
+        if (File.Exists(heartbeat))
+        {
+            var text = File.ReadAllText(heartbeat);
+            var marker = text.LastIndexOf("step=", StringComparison.Ordinal);
+            if (marker >= 0 && long.TryParse(text[(marker + 5)..].Trim(), out var beat)) steps = Math.Max(steps, beat);
+        }
+        return (int)Math.Min(steps, int.MaxValue);
     }
 }

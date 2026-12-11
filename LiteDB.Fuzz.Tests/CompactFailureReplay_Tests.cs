@@ -52,6 +52,27 @@ public sealed class CompactFailureReplay_Tests
         Assert.Equal(replay.InputHash, replayed.Input.Hash());
     }
 
+    [Fact]
+    public async Task A_budget_stopped_duration_epoch_replays_every_step_it_executed()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        // A duration epoch (count 1 is the campaign default it ignores) executed 37 steps before the stop.
+        using (var context = new FuzzContext("budget-probe", 5, 1, TimeSpan.FromMinutes(5), run))
+        {
+            for (var i = 0; i < 37 && context.Next(); i++) context.Random.NextBytes(new byte[16]);
+        }
+
+        await FuzzArtifacts.WriteArtifactBudgetFailureAsync(run, "budget-probe", 5, 1, DateTimeOffset.UtcNow,
+            1, 2, 1, 1, "", "", null, durationBound: true);
+
+        var replay = FuzzArtifacts.ReadReplay(Path.Combine(run, "replay.json"));
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-PROBE", replay.FailureId);
+        Assert.True(replay.DurationBound);
+        Assert.Equal(37, replay.Count);
+        Assert.Equal("input.bin", replay.InputFile);
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {

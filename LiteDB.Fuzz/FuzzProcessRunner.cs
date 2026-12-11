@@ -241,7 +241,7 @@ internal static class FuzzProcessRunner
             // replay input, drop the bulk, and fail loudly so the offending target gets fixed.
             await FuzzArtifacts.WriteArtifactBudgetFailureAsync(directory, target.Name, seed, options.Count,
                 started, FuzzArtifacts.DirectorySize(directory), budget.Accounted, budget.MaxBytes, budget.RunShare,
-                output, error, input);
+                output, error, input, duration.HasValue);
             return new RunResult(target.Name, seed, directory, false, duration.HasValue);
         }
         if (verdict == FuzzBudgetVerdict.Exhausted)

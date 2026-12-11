@@ -133,7 +133,7 @@ internal static partial class FuzzArtifacts
 
     internal static async Task WriteAbnormalTerminationAsync(string directory, string target, int seed,
         int count, DateTimeOffset started, int exitCode, bool hung, string output, string error, string input,
-        string failureIdOverride = null)
+        string failureIdOverride = null, bool durationBound = false)
     {
         Directory.CreateDirectory(directory);
         var failureId = failureIdOverride ?? (hung ? $"HANG_{Safe(target).ToUpperInvariant()}" :
@@ -153,7 +153,7 @@ internal static partial class FuzzArtifacts
         await File.WriteAllTextAsync(Path.Combine(directory, "run.json"),
             System.Text.Json.JsonSerializer.Serialize(result, JsonOptions));
         await File.WriteAllTextAsync(Path.Combine(directory, "replay.json"),
-            System.Text.Json.JsonSerializer.Serialize(new FuzzReplay(target, seed, count, false, null,
+            System.Text.Json.JsonSerializer.Serialize(new FuzzReplay(target, seed, count, durationBound, null,
                 failureId, File.Exists(localInput) ? replayInput : null, inputHash, traceHash), JsonOptions));
         await File.WriteAllTextAsync(Path.Combine(directory, "stdout.txt"), output);
         await File.WriteAllTextAsync(Path.Combine(directory, "stderr.txt"), error);
