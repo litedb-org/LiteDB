@@ -80,6 +80,7 @@ namespace LiteDB.Client.Shared
         {
             try
             {
+                Stage("validating", null);
                 if (!this.SameContent(table.Authority.Map)) return Coordinated();
                 var files = Probe.Read(table.Settings.Filename, "validate");
                 if (!files.LogEmpty) return Foreign();
@@ -202,7 +203,8 @@ namespace LiteDB.Client.Shared
         }
 
 #if DEBUG || TESTING
-        /// <summary>Test injector after each probe ("capture" or "validate"): throw to fail it, or change one field.</summary>
+        /// <summary>Test injector: "validating" before a validation reads anything (probe null); "capture" or
+        /// "validate" after each probe of the files, to fail it or change one field.</summary>
         internal static Action<string, Probe> IdleStampStage;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]

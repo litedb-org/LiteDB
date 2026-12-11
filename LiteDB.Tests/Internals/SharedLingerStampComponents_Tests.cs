@@ -115,7 +115,7 @@ namespace LiteDB.Internals
             SharedIdleStamp.IdleStampStage = (stage, probe) =>
             {
                 if (stage == "capture") CopyFiles(probe, captured);
-                else CopyFiles(captured, probe);
+                else if (stage == "validate") CopyFiles(captured, probe);
             };
             return captured;
         }

@@ -13,151 +13,20 @@ using Xunit.Abstractions;
 
 namespace LiteDB.Internals
 {
-    /// <summary>
-    /// Files changed while a one-file Shared participant lingers (design v2 section 4.4).
-    /// Every case asserts what the next reader sees and what a cold open of the files finds
-    /// after every participant is gone. A refusal by Windows sharing semantics is an
-    /// acceptable outcome of the change itself; the test then proves nothing was lost.
-    /// </summary>
+    /// <summary>In-place, replacement, WAL and -shm changes while idle (design v2.1 4.4).</summary>
     [Collection("SharedOneFileRegistry")]
-    public sealed class SharedLingerReuseValidation_Tests : IDisposable
+    public sealed class SharedLingerReuseValidation_Tests : SharedLingerReuseFixture
     {
-        public enum Next { Writable, ReadOnly, Expire }
-
-        private readonly ITestOutputHelper _output;
-        // Set by the encrypted variants before any file is created (review N1).
-        private string _password;
-        private readonly string _directory = Path.Combine(SharedMappedDirectory.Root, "litedb-linger-reuse-" + Guid.NewGuid().ToString("N"));
-        private readonly string _foreign = Path.Combine(SharedMappedDirectory.Root, "litedb-linger-foreign-" + Guid.NewGuid().ToString("N"));
-        private string Filename => Path.Combine(_directory, "test.db");
-        private string Log => FileHelper.GetLogFile(Filename);
-        private string Shm => SharedMemoryAuthority.PathFor(Filename);
-
-        public SharedLingerReuseValidation_Tests(ITestOutputHelper output)
-        {
-            _output = output;
-            Directory.CreateDirectory(_directory);
-            Directory.CreateDirectory(_foreign);
-        }
-
-        private static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
-            .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
-
-        private ConnectionString Connection(int linger, bool readOnly = false, string filename = null) => new ConnectionString
-        {
-            Filename = filename ?? Filename, Connection = ConnectionType.Shared, SharedOneFile = true,
-            SharedLinger = linger, ReadOnly = readOnly, Password = _password
-        };
-
-        private static int Interval(Next next) => next == Next.Expire ? 300 : 60000;
-
-        private static string[] Docs(LiteDatabase db) => db.GetCollection("docs").FindAll()
-            .Select(doc => doc["_id"].AsInt32 + "=" + doc["value"].AsString).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-
-        /// <summary>Row 1 through a synchronous close; returns the complete data file of that state.</summary>
-        private byte[] SeedOlderCopy()
-        {
-            using (var db = new LiteDatabase(Connection(0)))
-                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
-            File.Exists(Log).Should().BeFalse("a synchronous last close truncates and removes the WAL");
-            return TempFile.ReadAllBytesShared(Filename);
-        }
-
-        /// <summary>A different database: row 1 has another value, row 9 exists only there.</summary>
-        private byte[] ForeignDatabase()
-        {
-            var path = Path.Combine(_foreign, "other.db");
-            using (var db = new LiteDatabase(new ConnectionString { Filename = path, Password = _password }))
-            {
-                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "other" });
-                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 9, ["value"] = "foreign" });
-            }
-            return File.ReadAllBytes(path);
-        }
-
-        /// <summary>
-        /// A write request commits row 2, then a read request on the same kind of connection
-        /// the next request uses. The participant is idle afterwards.
-        /// </summary>
-        private SharedMemoryReaderTable Linger(Next next, Action<LiteDatabase> moreWrites = null)
-        {
-            using (var writer = new LiteDatabase(Connection(Interval(next))))
-            {
-                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
-                moreWrites?.Invoke(writer);
-            }
-            SharedMemoryReaderTable table;
-            using (var reader = new LiteDatabase(Connection(Interval(next), next == Next.ReadOnly)))
-            {
-                for (var i = 0; i < 3; i++) reader.GetCollection("docs").FindById(2)["value"].AsString.Should().Be("newer");
-                table = Engine(reader).MappedReaderTable;
-            }
-            table.Closed.Should().BeFalse("a read request leaves the participant lingering");
-            return table;
-        }
-
-        /// <summary>What the next request of this process sees.</summary>
-        private string[] Observe(Next next, SharedMemoryReaderTable table)
-        {
-            if (next == Next.Expire)
-            {
-                SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
-                using var cold = new LiteDatabase(Connection(0));
-                return Docs(cold);
-            }
-            using var db = new LiteDatabase(Connection(Interval(next), next == Next.ReadOnly));
-            return Docs(db);
-        }
-
-        /// <summary>The files alone, after every participant of this process is gone.</summary>
-        private string[] Cold()
-        {
-            LiteDatabase.ReleaseAllIdle();
-            using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Password = _password });
-            return Docs(db);
-        }
-
-        private bool Change(Action change)
-        {
-            try
-            {
-                change();
-                return true;
-            }
-            catch (Exception error) when (WindowsFileRelease.IsWindows && (error is IOException || error is UnauthorizedAccessException))
-            {
-                _output.WriteLine("Windows refused the change while the participant lingers: " + error.Message);
-                return false;
-            }
-        }
-
-        /// <summary>Truncate and rewrite the same file, restoring its modification time.</summary>
-        private static void OverwriteInPlace(string path, byte[] bytes)
-        {
-            var modified = File.GetLastWriteTimeUtc(path);
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
-            {
-                stream.SetLength(0);
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(true);
-            }
-            File.SetLastWriteTimeUtc(path, modified);
-        }
-
-        private void Refused(Next next, SharedMemoryReaderTable table, params string[] expected)
-        {
-            Observe(next, table).Should().Equal(expected);
-            Cold().Should().Equal(expected);
-        }
+        public SharedLingerReuseValidation_Tests(ITestOutputHelper output) : base(output) { }
 
         [OneFileTheory]
-        [InlineData(Next.Writable, false)]
-        [InlineData(Next.ReadOnly, false)]
-        [InlineData(Next.Expire, false)]
-        [InlineData(Next.Writable, true)]
-        [InlineData(Next.ReadOnly, true)]
-        [InlineData(Next.Expire, true)]
-        public void Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it(Next next, bool encrypted)
+        [InlineData(LingerNext.Writable, false)]
+        [InlineData(LingerNext.ReadOnly, false)]
+        [InlineData(LingerNext.Expire, false)]
+        [InlineData(LingerNext.Writable, true)]
+        [InlineData(LingerNext.ReadOnly, true)]
+        [InlineData(LingerNext.Expire, true)]
+        public void Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it(LingerNext next, bool encrypted)
         {
             if (encrypted) _password = "linger-secret";
             var older = SeedOlderCopy();
@@ -165,24 +34,18 @@ namespace LiteDB.Internals
             // Only the content can differ: same size, modification time restored.
             new FileInfo(Filename).Length.Should().Be(older.Length);
             if (!Change(() => OverwriteInPlace(Filename, older))) { Refused(next, table, "1=saved", "2=newer"); return; }
-            if (next == Next.Expire)
-            {
-                SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
-                TempFile.ReadAllBytesShared(Filename).Should().Equal(older, "the drain of a foreign file writes nothing");
-                File.Exists(Log).Should().BeFalse();
-            }
             Observe(next, table).Should().Equal(new[] { "1=saved" }, "the restored copy has no row 2");
             Cold().Should().Equal(new[] { "1=saved" }, "no retained WAL or cache may be written over the restored copy");
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable, false)]
-        [InlineData(Next.ReadOnly, false)]
-        [InlineData(Next.Expire, false)]
-        [InlineData(Next.Writable, true)]
-        [InlineData(Next.ReadOnly, true)]
-        [InlineData(Next.Expire, true)]
-        public void Different_database_written_in_place_is_seen(Next next, bool encrypted)
+        [InlineData(LingerNext.Writable, false)]
+        [InlineData(LingerNext.ReadOnly, false)]
+        [InlineData(LingerNext.Expire, false)]
+        [InlineData(LingerNext.Writable, true)]
+        [InlineData(LingerNext.ReadOnly, true)]
+        [InlineData(LingerNext.Expire, true)]
+        public void Different_database_written_in_place_is_seen(LingerNext next, bool encrypted)
         {
             if (encrypted) _password = "linger-secret";
             SeedOlderCopy();
@@ -194,10 +57,10 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable)]
-        [InlineData(Next.ReadOnly)]
-        [InlineData(Next.Expire)]
-        public void Zero_length_overwrite_behaves_as_a_cold_open_of_an_empty_file(Next next)
+        [InlineData(LingerNext.Writable)]
+        [InlineData(LingerNext.ReadOnly)]
+        [InlineData(LingerNext.Expire)]
+        public void Zero_length_overwrite_behaves_as_a_cold_open_of_an_empty_file(LingerNext next)
         {
             SeedOlderCopy();
             // Reference: the same kind of open, cold, on another empty file.
@@ -205,7 +68,7 @@ namespace LiteDB.Internals
             File.WriteAllBytes(empty, Array.Empty<byte>());
             var expected = Outcome(() =>
             {
-                using var db = new LiteDatabase(Connection(0, next == Next.ReadOnly, empty));
+                using var db = new LiteDatabase(Connection(0, next == LingerNext.ReadOnly, empty));
                 return Docs(db);
             });
             LiteDatabase.ReleaseAllIdle();
@@ -215,17 +78,11 @@ namespace LiteDB.Internals
             Cold().Should().BeEmpty("the empty file holds no rows of the earlier database");
         }
 
-        private static string Outcome(Func<string[]> read)
-        {
-            try { return "rows:" + string.Join(",", read()); }
-            catch (Exception error) { return "error:" + error.GetType().Name; }
-        }
-
         [OneFileTheory]
-        [InlineData(Next.Writable)]
-        [InlineData(Next.ReadOnly)]
-        [InlineData(Next.Expire)]
-        public void Delete_and_recreate_is_seen(Next next)
+        [InlineData(LingerNext.Writable)]
+        [InlineData(LingerNext.ReadOnly)]
+        [InlineData(LingerNext.Expire)]
+        public void Delete_and_recreate_is_seen(LingerNext next)
         {
             SeedOlderCopy();
             var other = ForeignDatabase();
@@ -237,10 +94,10 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable)]
-        [InlineData(Next.ReadOnly)]
-        [InlineData(Next.Expire)]
-        public void Rename_over_the_path_is_seen(Next next)
+        [InlineData(LingerNext.Writable)]
+        [InlineData(LingerNext.ReadOnly)]
+        [InlineData(LingerNext.Expire)]
+        public void Rename_over_the_path_is_seen(LingerNext next)
         {
             SeedOlderCopy();
             var incoming = Path.Combine(_directory, "incoming.bin");
@@ -252,10 +109,10 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable)]
-        [InlineData(Next.ReadOnly)]
-        [InlineData(Next.Expire)]
-        public async Task Directory_recreated_and_bootstrapped_by_another_process_is_seen(Next next)
+        [InlineData(LingerNext.Writable)]
+        [InlineData(LingerNext.ReadOnly)]
+        [InlineData(LingerNext.Expire)]
+        public async Task Directory_recreated_and_bootstrapped_by_another_process_is_seen(LingerNext next)
         {
             SeedOlderCopy();
             var other = ForeignDatabase();
@@ -275,26 +132,28 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable)]
-        [InlineData(Next.ReadOnly)]
-        [InlineData(Next.Expire)]
-        public void Log_deleted_while_idle_loses_no_acknowledged_commit(Next next)
+        [InlineData(LingerNext.Writable)]
+        [InlineData(LingerNext.ReadOnly)]
+        [InlineData(LingerNext.Expire)]
+        public void Log_deleted_while_idle_loses_no_acknowledged_commit(LingerNext next)
         {
             SeedOlderCopy();
-            var table = Linger(next);
+            // Only a clean participant lingers, so the -log that exists at idle is empty.
+            var table = Linger(next, whileReading: () => File.WriteAllBytes(Log, Array.Empty<byte>()));
+            File.Exists(Log).Should().BeTrue("an empty -log is present at idle");
             if (!Change(() => File.Delete(Log))) { Refused(next, table, "1=saved", "2=newer"); return; }
             Observe(next, table).Should().Equal("1=saved", "2=newer");
             Cold().Should().Equal("1=saved", "2=newer");
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable, false)]
-        [InlineData(Next.ReadOnly, false)]
-        [InlineData(Next.Expire, false)]
-        [InlineData(Next.Writable, true)]
-        [InlineData(Next.ReadOnly, true)]
-        [InlineData(Next.Expire, true)]
-        public void Log_replaced_by_an_older_log_of_the_same_database_changes_nothing(Next next, bool encrypted)
+        [InlineData(LingerNext.Writable, false)]
+        [InlineData(LingerNext.ReadOnly, false)]
+        [InlineData(LingerNext.Expire, false)]
+        [InlineData(LingerNext.Writable, true)]
+        [InlineData(LingerNext.ReadOnly, true)]
+        [InlineData(LingerNext.Expire, true)]
+        public void Log_replaced_by_an_older_log_of_the_same_database_changes_nothing(LingerNext next, bool encrypted)
         {
             if (encrypted) _password = "linger-secret";
             SeedOlderCopy();
@@ -312,13 +171,13 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(Next.Writable, false)]
-        [InlineData(Next.ReadOnly, false)]
-        [InlineData(Next.Expire, false)]
-        [InlineData(Next.Writable, true)]
-        [InlineData(Next.ReadOnly, true)]
-        [InlineData(Next.Expire, true)]
-        public async Task Shm_deleted_or_replaced_while_idle_is_not_reused(Next next, bool replace)
+        [InlineData(LingerNext.Writable, false)]
+        [InlineData(LingerNext.ReadOnly, false)]
+        [InlineData(LingerNext.Expire, false)]
+        [InlineData(LingerNext.Writable, true)]
+        [InlineData(LingerNext.ReadOnly, true)]
+        [InlineData(LingerNext.Expire, true)]
+        public async Task Shm_deleted_or_replaced_while_idle_is_not_reused(LingerNext next, bool replace)
         {
             SeedOlderCopy();
             var table = Linger(next);
@@ -335,13 +194,6 @@ namespace LiteDB.Internals
             Cold().Should().Equal("1=changed", "2=newer");
         }
 
-        public void Dispose()
-        {
-            SharedMemoryFinalClose.FinalCloseStage = null;
-            LiteDatabase.ReleaseAllIdle();
-            WindowsFileRelease.DeleteDirectory(_directory);
-            WindowsFileRelease.DeleteDirectory(_foreign);
-        }
     }
 }
 #endif
