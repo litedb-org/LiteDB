@@ -172,6 +172,8 @@ internal static class Program
         var seed = context.Seed;
         var failureText = error.ToString();
         Console.Error.WriteLine($"FUZZ FAILURE {target.Name} seed={seed} step={context.Steps}\n{failureText}");
+        // The identity first: a budget stop before run.json exists must still record this failure as itself.
+        await FuzzArtifacts.WriteFailureIdentityAsync(directory, FailureIdentity.Get(error));
         await File.WriteAllTextAsync(Path.Combine(directory, "failure-before-minimization.txt"), failureText);
         FuzzMarkers.Write(context);
         // Persist the original failure and flush recorded input before minimization replays it.

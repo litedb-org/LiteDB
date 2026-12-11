@@ -32,7 +32,22 @@ internal static partial class FuzzArtifacts
                 id.ValueKind == JsonValueKind.String)
                 return id.GetString();
         }
-        return File.Exists(Path.Combine(directory, "failure-before-minimization.txt")) ? "" : null;
+        return ReadFailureIdentity(directory) ??
+            (File.Exists(Path.Combine(directory, "failure-before-minimization.txt")) ? "" : null);
+    }
+
+    /// <summary>The failure ID the child wrote before anything else about its failure (<see cref="FailureIdFile"/>).</summary>
+    internal const string FailureIdFile = "failure.id";
+
+    internal static Task WriteFailureIdentityAsync(string directory, string failureId) =>
+        File.WriteAllTextAsync(Path.Combine(directory, FailureIdFile), failureId);
+
+    private static string ReadFailureIdentity(string directory)
+    {
+        var path = Path.Combine(directory, FailureIdFile);
+        if (!File.Exists(path)) return null;
+        var id = File.ReadAllText(path).Trim();
+        return id.Length == 0 ? null : id;
     }
 
     /// <summary>
@@ -40,7 +55,8 @@ internal static partial class FuzzArtifacts
     /// replayable input; only the interrupted minimization's trials are dropped, and the stop is noted.
     /// </summary>
     internal static async Task KeepFailureAfterBudgetStopAsync(string directory, string target, int seed, int count,
-        DateTimeOffset started, string verdict, long accounted, long budget, string output, string error, string input)
+        DateTimeOffset started, string verdict, long accounted, long budget, string output, string error, string input,
+        bool durationBound = false)
     {
         long removedBytes = 0;
         var trials = Path.Combine(directory, "minimization");
@@ -79,7 +95,10 @@ internal static partial class FuzzArtifacts
                 }, JsonOptions));
                 return;
             }
-            await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false, output, error, input);
+            // Stopped before the first result: the failure ID written first keeps its identity, and the replay
+            // runs the steps the child started, so it reaches the failing step.
+            await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false, output, error, input,
+                ReadFailureIdentity(directory), durationBound);
             return;
         }
         var failureId = run.RootElement.GetProperty("failureId").GetString();
@@ -90,13 +109,13 @@ internal static partial class FuzzArtifacts
                 return;
         }
         var root = run.RootElement;
-        var durationBound = root.TryGetProperty("durationBound", out var bound) && bound.ValueKind == JsonValueKind.True;
+        var recordedDuration = root.TryGetProperty("durationBound", out var bound) && bound.ValueKind == JsonValueKind.True;
         var recordedCount = root.GetProperty("count").GetInt32();
         var steps = root.TryGetProperty("steps", out var executed) ? executed.GetInt32() : recordedCount;
         double? requested = root.TryGetProperty("requestedDurationSeconds", out var seconds) &&
             seconds.ValueKind == JsonValueKind.Number ? seconds.GetDouble() : null;
         var replay = new FuzzReplay(root.GetProperty("target").GetString(), root.GetProperty("seed").GetInt32(),
-            durationBound ? Math.Max(1, steps) : recordedCount, durationBound, requested, failureId,
+            recordedDuration ? Math.Max(1, steps) : recordedCount, recordedDuration, requested, failureId,
             File.Exists(Path.Combine(directory, "input.bin")) ? "input.bin" : null,
             OptionalString(root, "inputHash"), OptionalString(root, "traceHash"));
         await File.WriteAllTextAsync(replayPath, System.Text.Json.JsonSerializer.Serialize(replay, JsonOptions));

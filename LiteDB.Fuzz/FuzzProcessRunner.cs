@@ -232,7 +232,7 @@ internal static class FuzzProcessRunner
                     "after it recorded a failure; the failure is kept.");
             }
             await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(directory, target.Name, seed, options.Count, started,
-                verdict.ToString(), budget.Accounted, budget.MaxBytes, output, error, input);
+                verdict.ToString(), budget.Accounted, budget.MaxBytes, output, error, input, duration.HasValue);
             return new RunResult(target.Name, seed, directory, false, duration.HasValue);
         }
         if (verdict == FuzzBudgetVerdict.Offender)

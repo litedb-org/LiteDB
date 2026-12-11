@@ -198,6 +198,41 @@ public sealed class CompactFailureReplay_Tests
         context.Dispose();
     }
 
+    [Fact]
+    public async Task A_failure_stopped_before_its_first_result_keeps_its_identity_and_reaches_its_step()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        // A duration epoch failed and recorded its identity and failure text; the budget killed it while it
+        // computed its first result (hashing the input), so no run.json or replay.json exists. Not disposed.
+        var context = new FuzzContext(Target, 3032, 100, TimeSpan.FromMinutes(5), run);
+        var error = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(context));
+        var failedAt = context.Steps;
+        await FuzzArtifacts.WriteFailureIdentityAsync(run, error.FailureId);
+        File.WriteAllText(Path.Combine(run, "failure-before-minimization.txt"), error.ToString());
+
+        Assert.Equal(error.FailureId, FuzzArtifacts.RecordedFailureId(run));
+        await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(run, Target, 3032, 100, DateTimeOffset.UtcNow,
+            "Exhausted", 2, 1, "", "", null, durationBound: true);
+
+        var replayPath = Path.Combine(run, "replay.json");
+        var replay = FuzzArtifacts.ReadReplay(replayPath);
+        Assert.Equal(error.FailureId, replay.FailureId);
+        Assert.True(replay.DurationBound);
+        Assert.Equal(failedAt, replay.Count);
+        Assert.Equal(error.FailureId, FuzzFindingRegistry.Classify(new RunResult(Target, 3032, run, false, true)).Finding.FailureId);
+        var options = FuzzOptions.FromReplay(replay, Path.Combine(root.Path, "replays"), replayPath,
+            TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30));
+        using (var replayed = new FuzzContext(Target, options.Seed + 1, options.Count, null,
+            Path.Combine(root.Path, "replayed"), options.DurationReplay, options.InputFile))
+        {
+            var again = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(replayed));
+            Assert.Equal(error.FailureId, again.FailureId);
+            Assert.Equal(failedAt, replayed.Steps);
+        }
+        context.Dispose();
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {
