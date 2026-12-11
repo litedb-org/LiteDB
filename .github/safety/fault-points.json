@@ -1781,6 +1781,7 @@
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",
     "CoreStage": "Ownership observer: reports the opened/closing/closed lifecycle of each Shared core that requires writer exclusion; it never injects a fault.",
     "CoordinationStage": "Observes in-process Shared admission stages (opening, lease-published, admitted, expiring); lease-file persistence is listed under unhookedTransitions.",
+    "CopyingOpenCursors": "Interleaving hook inside a copy of a transaction's open-cursor list, between sizing and filling it; TransactionOpenCursors_Tests.Removal_during_the_owners_copy_waits_for_the_copy forces a concurrent removal there. In-memory only.",
     "FinalizedInUse": "Detects page buffers finalized while in use (leak diagnostics), not a fault boundary.",
     "HandshakeStage": "Observes coordinator handshake stages to force interleavings; no persistent state changes.",
     "LevelRandomFactory": "Makes vector index level selection deterministic for tests; not a fault boundary.",

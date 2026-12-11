@@ -61,8 +61,33 @@ namespace LiteDB.Engine
         /// <summary>
         /// A copy of the cursors this transaction is running
         /// </summary>
-        public CursorInfo[] OpenCursors { get { lock (_openCursors) return _openCursors.ToArray(); } }
+        public CursorInfo[] OpenCursors
+        {
+            get
+            {
+                // The copy reads the size and then the items: a removal between the two
+                // would leave a null or a duplicate in it. The lock excludes that.
+                lock (_openCursors)
+                {
+                    var copy = new CursorInfo[_openCursors.Count];
+#if DEBUG || TESTING
+                    CopyingOpenCursors?.Invoke(this);
+#endif
+                    _openCursors.CopyTo(copy);
+                    return copy;
+                }
+            }
+        }
 
+#if DEBUG || TESTING
+        /// <summary>Test hook: runs inside a copy of the open cursors, between sizing and copying it.</summary>
+        internal static Action<TransactionService> CopyingOpenCursors;
+#endif
+
+        // A torn read is impossible here: List<T>.Count is a single aligned int read, and any
+        // value it returns is one the list held at some instant, before or after a concurrent
+        // add or removal. No caller holds the lock across its decision, so that is all the
+        // answer can mean. The lock only orders the read with those updates.
         public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
 
         public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }

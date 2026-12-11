@@ -47,6 +47,52 @@ namespace LiteDB.Tests.Engine
             engine.Commit().Should().BeTrue("every cursor was disposed, so none may still count");
         }
 
+        // The owner copies its open-cursor list (for $open_cursors) at the moment another thread
+        // removes a cursor: the hook starts that removal between sizing and filling the copy and
+        // waits until it has either finished or is blocked, so the interleaving is forced.
+        [Fact]
+        public void Removal_during_the_owners_copy_waits_for_the_copy()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new System.IO.MemoryStream() });
+            engine.Insert("docs", Enumerable.Range(1, 4).Select(id => new BsonDocument { ["_id"] = id }), BsonAutoId.Int32);
+            engine.BeginTrans().Should().BeTrue();
+            var first = engine.Query("docs", new Query());
+            var second = engine.Query("docs", new Query());
+            var owner = Thread.CurrentThread;
+            Thread remover = null;
+            var hooked = 0;
+            Exception error = null;
+            TransactionService.CopyingOpenCursors = _ =>
+            {
+                if (Thread.CurrentThread != owner || Interlocked.Exchange(ref hooked, 1) != 0) return;
+                remover = new Thread(() =>
+                {
+                    try { first.Dispose(); }
+                    catch (Exception ex) { error = ex; }
+                }) { IsBackground = true };
+                remover.Start();
+                SpinWait.SpinUntil(() => !remover.IsAlive || (remover.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                    TimeSpan.FromSeconds(10)).Should().BeTrue("the removal must have finished or be blocked on the list");
+            };
+            try
+            {
+                List<string> during = null;
+                Action list = () => during = ListCursors(engine);
+                list.Should().NotThrow("a removal must not change the list while its owner copies it");
+                Volatile.Read(ref hooked).Should().Be(1, "the hook must have forced the interleaving");
+                during.Should().Equal(new[] { "docs", "docs", "$open_cursors" }, "the copy shows the cursors open when it started");
+            }
+            finally
+            {
+                TransactionService.CopyingOpenCursors = null;
+                remover?.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            }
+            error.Should().BeNull();
+            ListCursors(engine).Should().Equal(new[] { "docs", "$open_cursors" }, "the removal completed after the copy");
+            second.Dispose();
+            engine.Commit().Should().BeTrue();
+        }
+
         private static List<string> ListCursors(LiteEngine engine)
         {
             var names = new List<string>();
