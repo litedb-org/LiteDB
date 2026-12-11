@@ -2080,7 +2080,10 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Open_waiting_on_a_closer_killed_after_retiring_recovers",
           "model": "process-death",
-          "proves": "A closer process paused after retiring is killed while the opener waits on bootstrap; the opener recovers through either the first-opener or takeover path and reads every committed row."
+          "proves": "A closer process paused after retiring is killed while the opener waits on bootstrap; the opener recovers through either the first-opener or takeover path and reads every committed row.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs"
+          ]
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map",
