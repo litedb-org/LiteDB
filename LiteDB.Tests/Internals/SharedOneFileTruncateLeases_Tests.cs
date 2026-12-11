@@ -84,7 +84,12 @@ namespace LiteDB.Internals
             writer.Send("checkpoint");
             (await writer.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("cut");
             // The writer has scanned the leases and found none. A reader admitted now would hold
-            // a snapshot of a WAL that is about to be emptied.
+            // a snapshot of a WAL that is about to be emptied. The structural fence is what refuses
+            // it: the mapped status admits no reader until the truncation is done. (This cache also
+            // fails its identity check, because the attempt runs in a new writer tenure; the fence
+            // is the guard that does not depend on that.)
+            engine.MappedReaderTable.Reads.TryRead(out _).Should().BeFalse(
+                "the writer's structural fence is open from its lease scan until the truncation is done");
             var read = Task.Run(() =>
             {
                 using var reader = engine.Query("docs", new Query());
