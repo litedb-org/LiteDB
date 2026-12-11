@@ -296,6 +296,32 @@ namespace LiteDB.Internals
             cold.GetCollection("other").FindAll().Should().BeEquivalentTo(new[] { Row(2000, 2) });
         }
 
+        // Two threads dispose the same connection: the second returns only after the first has closed
+        // it (review D2: it returned at once while the first still waited for the releasing tenure).
+        [OneFileFact]
+        public void A_second_concurrent_dispose_returns_only_after_the_close()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var sibling = new SharedEngine(files.Settings);
+            var writer = new SharedEngine(files.Settings);
+            var table = writer.MappedReaderTable;
+            string early = null;
+            using (var hold = new ReleasingHold())
+            {
+                EndWriterTenure(writer, sibling, hold);
+                sibling.Dispose();
+                var first = Task.Run(writer.Dispose);
+                first.Wait(Held).Should().BeFalse("the first Dispose waits for the releasing tenure");
+                var second = Task.Run(writer.Dispose);
+                if (second.Wait(Held)) early = Observe(files, table, "direct") ?? "nothing failed";
+                hold.Resume.Set();
+                second.Wait(Long).Should().BeTrue();
+                first.Wait(Long).Should().BeTrue();
+            }
+            early.Should().BeNull("a second Dispose must not return before the close either");
+            Observe(files, table, "direct").Should().BeNull();
+        }
+
         // Main held elsewhere (another process's long write); returns a release action.
         private static Action HoldMain(SharedOneFilePublicationFixture files)
         {

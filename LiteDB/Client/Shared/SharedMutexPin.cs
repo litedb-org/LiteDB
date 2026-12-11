@@ -257,8 +257,13 @@ namespace LiteDB.Client.Shared
             if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
         }
 
+        [ThreadStatic] private static bool t_onHolder;
+        /// <summary>True on any pin's holder thread.</summary>
+        internal static bool OnHolderThread => t_onHolder;
+
         private void Hold()
         {
+            t_onHolder = true;
             try
             {
                 // A disposed connection ends the wait: the acquiring call fails as any call after Dispose.

@@ -117,15 +117,37 @@ namespace LiteDB
         /// </summary>
         private void CompleteDeferredDispose()
         {
-            var pin = Interlocked.Exchange(ref _deferredPin, null);
-            if (pin != null)
+            try
             {
-                this.AwaitPinsReleased(pin);
-                return;
+                var pin = Interlocked.Exchange(ref _deferredPin, null);
+                if (pin != null)
+                {
+                    this.AwaitPinsReleased(pin);
+                    return;
+                }
+                this.AwaitPinsReleased();
+                this.WaitForAdmittedCalls();
+                this.DisposeOwnedResources();
             }
-            this.AwaitPinsReleased();
-            this.WaitForAdmittedCalls();
-            this.DisposeOwnedResources();
+            finally { _disposeDone.Set(); }
+        }
+
+        // Set once the first Dispose (or the outermost call it was deferred to) has closed.
+        private readonly ManualResetEventSlim _disposeDone = new ManualResetEventSlim(false);
+        private volatile Thread _disposingThread;
+
+        /// <summary>
+        /// A Dispose after the first, on another thread, waits (within DisposeCallWait) until the
+        /// first has closed the connection. Not on the first disposer's own thread (a nested
+        /// Dispose), not inside one of the connection's calls (the close is deferred to the
+        /// outermost call, which that wait would block), and not on a pin's holder thread (the
+        /// first may be waiting for that holder).
+        /// </summary>
+        private void AwaitDisposeCompletion()
+        {
+            if (_disposeDone.IsSet || ReferenceEquals(_disposingThread, Thread.CurrentThread) ||
+                SharedMutexPin.OnHolderThread || this.AdmittedDepth() != 0) return;
+            _disposeDone.Wait(DisposeCallWait);
         }
     }
 }

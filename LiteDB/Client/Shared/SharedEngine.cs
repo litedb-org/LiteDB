@@ -362,9 +362,12 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (!disposing || Volatile.Read(ref _disposed) != 0) return;
+            if (!disposing) return;
+            // A later Dispose returns only once the first has closed the connection.
+            if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
+            _disposingThread = Thread.CurrentThread;
 
             this.RetireCoordinatedReads();
             // Any thread can end a pin; its holder closes the engine and releases. Read
@@ -388,8 +391,12 @@ namespace LiteDB
                 try { pin.WaitReleased(); }
                 catch
                 {
-                    this.WaitForAdmittedCalls();
-                    this.DisposeOwnedResources();
+                    try
+                    {
+                        this.WaitForAdmittedCalls();
+                        this.DisposeOwnedResources();
+                    }
+                    finally { _disposeDone.Set(); }
                     throw;
                 }
             }
@@ -401,11 +408,15 @@ namespace LiteDB
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                 return;
             }
-            // A pin that ended on its own may still be releasing on its holder thread.
-            this.AwaitPinsReleased();
-            // Calls admitted before Dispose started finish first; later ones are refused.
-            this.WaitForAdmittedCalls();
-            this.DisposeOwnedResources();
+            try
+            {
+                // A pin that ended on its own may still be releasing on its holder thread.
+                this.AwaitPinsReleased();
+                // Calls admitted before Dispose started finish first; later ones are refused.
+                this.WaitForAdmittedCalls();
+                this.DisposeOwnedResources();
+            }
+            finally { _disposeDone.Set(); }
         }
     }
 }
