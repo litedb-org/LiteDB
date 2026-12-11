@@ -109,7 +109,7 @@ namespace LiteDB.Client.Shared
                 finally { _wakeLifetime.ExitReadLock(); }
                 return;
             }
-            var timeout = new Timespec { Seconds = 0, Nanoseconds = milliseconds * 1000000L };
+            var timeout = new Timespec { Seconds = milliseconds / 1000, Nanoseconds = milliseconds % 1000 * 1000000L };
             ObserveWait("syscall", milliseconds);
             var result = syscall(FutexSyscall, (IntPtr)(_pointer + SharedMemoryLayout.WriterWake), 0,
                 unchecked((int)observed), (IntPtr)(&timeout));

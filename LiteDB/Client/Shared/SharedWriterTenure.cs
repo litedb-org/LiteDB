@@ -13,6 +13,9 @@ namespace LiteDB.Client.Shared
     {
         internal const int TransactionBudget = 8;
         internal const int MillisecondBudget = 1;
+        // The longest a holder sleeps without pressure. It bounds a request whose wake was lost
+        // (published without a wake, or renewed after expiry) and the detection of owner death.
+        internal const int IdleWaitMilliseconds = 20;
         private readonly SharedMemoryAuthority _authority;
         private SharedMemoryReaderTable _table;
         private readonly object _gate = new object();
@@ -76,7 +79,7 @@ namespace LiteDB.Client.Shared
             lock (_gate)
             {
                 ShouldEnd();
-                timeout = _pressured ? MillisecondBudget : 20;
+                timeout = _pressured ? _millisecondBudget : IdleWaitMilliseconds;
             }
             _authority.Map.ObserveWait("rechecked", timeout);
             _authority.Map.WaitWake(observed, timeout);

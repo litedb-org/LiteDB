@@ -180,7 +180,14 @@ namespace LiteDB.Client.Shared
                 _lastUse = _clock.Elapsed;
 #if NET8_0_OR_GREATER
                 if (_tenure != null && _operations == 0 && _holds == 0 && _tenure.ShouldEnd(boundary: true))
+                {
                     _requested = true;
+                    // The holder sleeps on the mapped wake word, not on _signal. Without
+                    // this wake an owner that goes idle after ending its own tenure keeps
+                    // main until the holder's next timed wake, while a requester waits.
+                    // As in RequestRelease: never wake once close may detach the participant.
+                    if (_accepting) _tenure.Wake();
+                }
 #endif
             }
             _signal.Set();
