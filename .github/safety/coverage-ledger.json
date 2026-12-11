@@ -160,6 +160,16 @@
       "reason": "S01 has an empty fixture map at revision 88b857f6; preserve the two S05 entries and their unchanged hashes at e059a85e1cbd641e4a682882a70b1c84906d393f. No fixture is removed or repinned."
     },
     {
+      "id": "3032-fuzz-triage-dropped-corpus",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-fuzz-finding-triage.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Fuzz finding normalization, registry statuses, triage actions and the blocking count stay as tested.",
+      "reason": "Only adds tests: the run summary now reports retained corpus cases the harness dropped for a missing input (count, reasons, targets) and adds nothing when none were dropped. No existing test or assertion changed."
+    },
+    {
       "id": "3060-preserve-corpus-producer",
       "kind": "harness-changed",
       "subjects": [
