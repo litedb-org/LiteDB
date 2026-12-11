@@ -11,9 +11,12 @@ namespace LiteDB.Client.Shared
     {
         // The last reference includes facades, generations, requests and holders.
         // No local caller can still use the cache or enter a writable core here.
-        /// <param name="storage">False for an idle participant whose stamp still matches: nothing
+        /// <param name="table">The participant whose last reference was released.</param>
+        /// <param name="clean">The stamp of an idle participant whose files still matched it: nothing
         /// was written since, so like a read-only participant it only retires the authority.</param>
-        internal static void Run(SharedMemoryReaderTable table, bool storage = true)
+        /// <returns>False when another process is attached or attaching (bootstrap mutex or
+        /// exclusive DMS not available): this close did nothing and is not the last to leave.</returns>
+        internal static bool Run(SharedMemoryReaderTable table, SharedIdleStamp clean = null)
         {
             var authority = table.Authority;
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
@@ -25,21 +28,30 @@ namespace LiteDB.Client.Shared
             try
             {
                 try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
-                if (!held || !authority.Locks.TryExclusiveDms()) return;
+                if (!held || !authority.Locks.TryExclusiveDms())
+                {
+                    Stage("not-alone");
+                    return false;
+                }
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
-                if (SharedMemoryReaderTable.Scan(authority) == null) return;
+                if (SharedMemoryReaderTable.Scan(authority) == null) return true;
                 var abandoned = false;
                 try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(2)); }
                 catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
-                if (!mainHeld || abandoned) return;
+                if (!mainHeld || abandoned) return true;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.
                 // Final close must never create a new file at that old name or
                 // checkpoint its retained WAL into a different physical file.
                 using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
-                    if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return;
+                    if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return true;
+                // The stamp was compared before this close became exclusive. A process that
+                // committed and left in between could not truncate next to us, and its own
+                // sweep saw us attached: its WAL is ours to finish. Nobody else is attached
+                // now, so the content words are final.
+                var storage = clean == null || !clean.SameContent(authority.Map);
                 if (storage && !table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
                 {
                     var settings = table.Settings.Clone();
@@ -70,7 +82,7 @@ namespace LiteDB.Client.Shared
                         try { core?.Close(checkpoint: false); }
                         finally { table.ExitWriter(publish); }
                     }
-                    if (!publish) return;
+                    if (!publish) return true;
                 }
                 // Keep valid envelopes/dimensions for P2-G reuse. Not-Ready prevents
                 // admission until an independent next opener validates DB and WAL.
@@ -90,6 +102,7 @@ namespace LiteDB.Client.Shared
                 finally { if (held) bootstrap.ReleaseMutex(); }
                 // Authority.Dispose returns the slot and DMS after WRITE and main.
             }
+            return true;
         }
 #if DEBUG || TESTING
         internal static Action<string> FinalCloseStage;

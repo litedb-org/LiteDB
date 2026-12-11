@@ -167,6 +167,19 @@ namespace LiteDB.Client.Shared
             }
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Enter a writer tenure only while nothing runs under it and nothing holds it. Takes
+        /// this pin's monitor and nothing else: it never waits for another thread or process
+        /// and never nests into a running operation. A pin that is ending refuses, as for any
+        /// new top-level operation. A pin without writer tenure (a reader's) always refuses.
+        /// </summary>
+        public bool TryEnterIdle()
+        {
+            lock (_sync) return _tenure != null && _operations == 0 && _holds == 0 && this.TryEnter();
+        }
+#endif
+
         /// <summary>End an operation, or a hold when <paramref name="hold"/> is set.</summary>
         public void Exit(bool hold)
         {

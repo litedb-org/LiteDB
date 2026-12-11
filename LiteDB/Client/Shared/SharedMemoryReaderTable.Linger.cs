@@ -16,7 +16,28 @@ namespace LiteDB.Client.Shared
         // The running close began from the idle state (expiry or explicit release).
         private bool _closeFromIdle;
         private Thread _closeThread;
+        // This process published a commit since the participant last became active.
+        private volatile bool _committed;
         internal bool Idle { get { lock (_gate) return _idle; } }
+
+        /// <summary>
+        /// The disposing connection is the participant's last, no result is open, and this
+        /// process committed since the participant became active: its idle checkpoint is due.
+        /// A connection that races in afterwards only makes that checkpoint redundant.
+        /// </summary>
+        internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0 && _committed; } }
+
+        /// <summary>Another process is attached to this authority and alive.</summary>
+        internal bool HasLivePeer()
+        {
+            for (var slot = 0; slot < Authority.Header.Processes; slot++)
+            {
+                if (slot == Authority.Slot) continue;
+                if (Authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * Authority.Header.Stride) == 1 &&
+                    Authority.Locks.IsLive(slot)) return true;
+            }
+            return false;
+        }
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING
         internal static TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5); // tests shorten the bound
@@ -56,7 +77,7 @@ namespace LiteDB.Client.Shared
                 if (!_idle) return false;
                 stamp = this.BeginIdleClose();
             }
-            this.CloseResources(this.Drain(stamp, known));
+            this.CloseResources(this.Drain(stamp, known), stamp);
             return true;
         }
 
@@ -71,7 +92,7 @@ namespace LiteDB.Client.Shared
                     if (!_idle || !ReferenceEquals(_lingerTimer, timer)) return;
                     stamp = this.BeginIdleClose();
                 }
-                this.CloseResources(this.Drain(stamp, null));
+                this.CloseResources(this.Drain(stamp, null), stamp);
             }
             catch (Exception) { /* Preserve existing final-close fences; never escape a timer. */ }
         }
@@ -133,6 +154,7 @@ namespace LiteDB.Client.Shared
                 Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
                 _stamp = stamp;
                 _idle = true;
+                _committed = false;
                 return true;
             }
             catch

@@ -368,6 +368,8 @@ namespace LiteDB
         {
             if (!disposing || Volatile.Read(ref _disposed) != 0) return;
             this.ThrowIfTeardownReentry();
+            // Still a live connection: the step uses the tenure this connection holds.
+            this.IdleCheckpoint();
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
             this.RetireCoordinatedReads();

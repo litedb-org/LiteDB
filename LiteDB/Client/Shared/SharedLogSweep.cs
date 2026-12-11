@@ -1,0 +1,107 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.IO;
+using System.Threading;
+using LiteDB.Utils;
+
+namespace LiteDB.Client.Shared
+{
+    /// <summary>
+    /// The post-detach sweep (linger design v2.1 section 3.5). A final close tries the
+    /// bootstrap mutex and exclusive DMS once, without waiting, while it is still attached.
+    /// Two processes that leave together can both fail, and then nobody truncates the WAL.
+    /// Detaching means dropping shared DMS, and among processes that leave one drops it last:
+    /// a close that was not alone checks once more after it has detached, and the last one
+    /// out finds nobody attached and empties the WAL through an ordinary cold open and close.
+    /// Runs only for a writable participant with Shared linger enabled.
+    /// </summary>
+    internal static class SharedLogSweep
+    {
+        // An attach or another sweep holds the bootstrap mutex only briefly; a holder that
+        // keeps it longer is attaching, and the duty is then its own.
+#if DEBUG || TESTING
+        internal static TimeSpan BootstrapWait = TimeSpan.FromSeconds(2); // tests shorten the bound
+#else
+        internal static readonly TimeSpan BootstrapWait = TimeSpan.FromSeconds(2);
+#endif
+
+        /// <summary>
+        /// The caller's final close has fully detached (slot cleared, mapping unmapped, DMS
+        /// released) and still holds its native admission. Never throws.
+        /// </summary>
+        internal static void Run(SharedMemoryReaderTable table)
+        {
+            var settings = table.Settings;
+            if (settings.SharedLingerMilliseconds <= 0 || settings.ReadOnly || settings.ReadOnlyStorage) return;
+            try
+            {
+                Stage("detached");
+                var log = new FileInfo(FileHelper.GetLogFile(settings.Filename));
+                if (!log.Exists || log.Length == 0) return;
+                var path = SharedMemoryAuthority.PathFor(settings.Filename);
+                using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
+                var held = false;
+                try
+                {
+                    try { held = bootstrap.WaitOne(BootstrapWait); }
+                    catch (AbandonedMutexException) { held = true; }
+                    if (!held)
+                    {
+                        // An attach or another sweep is running: that process is now attached or sweeping.
+                        Reachability.Sometimes("refusal:linger-sweep-bootstrap-busy");
+                        SharedDiagnostics.Failed(settings.Filename, new TimeoutException(
+                            "The WAL was left to another process: the Shared bootstrap mutex stayed busy after this process detached."));
+                        return;
+                    }
+                    Stage("bootstrap");
+                    // A descriptor of our own, never created here. Anyone attached holds
+                    // shared DMS, and nobody can attach while we hold the bootstrap mutex.
+                    using (var probe = new DatabaseFileLock(path, false, false))
+                    {
+                        if (!probe.TryLock(SharedMemoryLayout.Dms, true))
+                        {
+                            // Another process is attached: the duty is its own when it leaves.
+                            Reachability.Sometimes("refusal:linger-sweep-peer-attached");
+                            Stage("peer");
+                            return;
+                        }
+                        probe.Unlock(SharedMemoryLayout.Dms);
+                    }
+                    // Never recover or checkpoint a different file that now has this name.
+                    using (var current = DatabaseFileIdentity.Open(settings.Filename, true, false))
+                        if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return;
+                    Stage("alone");
+                    // The existing first-opener bootstrap recovers; its last release is the
+                    // existing final close, which checkpoints, truncates and retires.
+                    var cold = settings.Clone();
+                    cold.SharedLingerMilliseconds = 0;
+                    SharedMemoryReaderTable.Open(cold, table.Admission).Release();
+                    Reachability.Sometimes("maintenance:linger-sweep");
+                    Stage("swept");
+                }
+                finally { if (held) bootstrap.ReleaseMutex(); }
+            }
+            catch (Exception error)
+            {
+                // The WAL stays authoritative; the next opener recovers and truncates it.
+                Reachability.Sometimes("refusal:linger-sweep-failed");
+                SharedDiagnostics.Failed(settings.Filename, error);
+            }
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Test injector: "detached" before anything is read, "bootstrap" holding the bootstrap
+        /// mutex, "peer" when another process is attached, "alone" before and "swept" after the storage work.</summary>
+        internal static Action<string> SweepStage;
+#endif
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void Stage(string stage)
+        {
+#if DEBUG || TESTING
+            Reachability.FaultPoint("SweepStage");
+            SweepStage?.Invoke(stage);
+#endif
+        }
+    }
+}
+#endif

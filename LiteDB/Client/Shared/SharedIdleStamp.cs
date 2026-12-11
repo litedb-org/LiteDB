@@ -73,7 +73,7 @@ namespace LiteDB.Client.Shared
         internal bool StillQuiet(SharedMemoryMap map) => Quiet(map, out var words) && words.Equals(_words);
 
         // Reuse: content unchanged. A peer that only holds tenure (or attaches) changes no content.
-        private bool SameContent(SharedMemoryMap map) => new Words(map).Equals(_words);
+        internal bool SameContent(SharedMemoryMap map) => new Words(map).Equals(_words);
 
         /// <summary>Compare the files at the path with the stamp. No caller gate is held.</summary>
         internal SharedIdleMismatch Validate(SharedMemoryReaderTable table)
@@ -81,16 +81,19 @@ namespace LiteDB.Client.Shared
             try
             {
                 Stage("validating", null);
-                if (!this.SameContent(table.Authority.Map)) return Coordinated();
+                var map = table.Authority.Map;
+                if (!this.SameContent(map)) return Coordinated();
+                Stage("probing", null);
                 var files = Probe.Read(table.Settings.Filename, "validate");
-                if (!files.LogEmpty) return Foreign();
-                if (files.Data != _data) return Foreign();
-                if (files.Shm != _shm) return Foreign();
-                if (files.Length != _length || files.Modified != _modified || files.Changed != _changed ||
-                    !files.Header.AsSpan().SequenceEqual(_header))
-                    return Foreign();
-                Reachability.Sometimes("situation:linger-stamp-valid");
-                return SharedIdleMismatch.None;
+                if (files.LogEmpty && files.Data == _data && files.Shm == _shm && files.Length == _length &&
+                    files.Modified == _modified && files.Changed == _changed && files.Header.AsSpan().SequenceEqual(_header))
+                {
+                    Reachability.Sometimes("situation:linger-stamp-valid");
+                    return SharedIdleMismatch.None;
+                }
+                // A coordinated writer that started after the words were read explains the
+                // difference: its commit is finished through final close, not left behind.
+                return Quiet(map, out var now) && now.Equals(_words) ? Foreign() : Coordinated();
             }
             catch (Exception)
             {
@@ -203,8 +206,8 @@ namespace LiteDB.Client.Shared
         }
 
 #if DEBUG || TESTING
-        /// <summary>Test injector: "validating" before a validation reads anything (probe null); "capture" or
-        /// "validate" after each probe of the files, to fail it or change one field.</summary>
+        /// <summary>Test injector: "validating" before a validation reads anything and "probing" after it read the
+        /// content words (probe null); "capture" or "validate" after each probe of the files, to fail it or change one field.</summary>
         internal static Action<string, Probe> IdleStampStage;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]

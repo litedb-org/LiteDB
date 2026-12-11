@@ -1,0 +1,173 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// The conditions under which the idle checkpoint is attempted (design v2.1 section 3.2),
+    /// one test per condition: each fails when its condition is removed.
+    /// </summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerIdleCheckpointConditions_Tests : SharedLingerDutyFixture
+    {
+        [OneFileFact]
+        public void Open_result_means_no_checkpoint_is_attempted()
+        {
+            SharedMemoryReaderTable table = null;
+            IBsonDataReader result = null;
+            var stages = IdleStages(() =>
+            {
+                var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                // More rows than a buffered result holds: the result streams and stays open.
+                db.GetCollection("docs").InsertBulk(Enumerable.Range(1, 150).Select(id => Row(id)));
+                result = db.Execute("SELECT $ FROM docs");
+                result.Read().Should().BeTrue();
+                table.HasReaders.Should().BeTrue("the open result holds a reader generation");
+                db.Dispose();
+            });
+            stages.Should().Equal("skip:not-due");
+            result.Dispose();
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            using var cold = new LiteDatabase(Filename);
+            Docs(cold).Should().HaveCount(150);
+        }
+
+        [OneFileFact]
+        public void Empty_wal_means_no_checkpoint_is_attempted()
+        {
+            SharedMemoryReaderTable table = null;
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                db.GetCollection("docs").Insert(Row(1));
+                db.Checkpoint();
+                LogEmpty.Should().BeTrue();
+            });
+            stages.Should().Equal("skip:log-empty");
+            table.Idle.Should().BeTrue();
+        }
+
+        [OneFileFact]
+        public void Call_running_on_another_thread_means_no_checkpoint_is_attempted()
+        {
+            SharedMemoryReaderTable table = null;
+            using var inside = new ManualResetEventSlim();
+            using var proceed = new ManualResetEventSlim();
+            IEnumerable<BsonDocument> Rows()
+            {
+                yield return Row(2);
+                inside.Set();
+                proceed.Wait(TimeSpan.FromSeconds(20));
+            }
+            Thread worker = null;
+            using var decided = new ManualResetEventSlim();
+            var stages = IdleStages(() =>
+            {
+                var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                db.GetCollection("docs").Insert(Row(1));
+                worker = new Thread(() =>
+                {
+                    try { db.GetCollection("docs").InsertBulk(Rows()); }
+                    catch (Exception) { /* Disposed under the call, as without linger. */ }
+                });
+                worker.Start();
+                inside.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                var disposing = new Thread(() => db.Dispose());
+                disposing.Start();
+                // Dispose decides before it waits for the running call.
+                decided.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                proceed.Set();
+                disposing.Join();
+            }, stage => { if (stage != "due") decided.Set(); });
+            worker.Join();
+            stages.Should().Equal("due", "skip:no-tenure");
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
+        [OneFileFact]
+        public void Request_that_committed_nothing_since_the_participant_became_active_attempts_nothing()
+        {
+            SharedMemoryReaderTable table = null;
+            // A write request: the participant goes idle and forgets that it committed.
+            using (var db = new LiteDatabase(Connection(Lingering)))
+            {
+                table = Engine(db).MappedReaderTable;
+                db.GetCollection("docs").Insert(Row(1));
+            }
+            table.Idle.Should().BeTrue();
+            var peer = StartPeer(0);
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                Engine(db).MappedReaderTable.Should().BeSameAs(table);
+                // Another process commits next to us and leaves; it cannot truncate.
+                peer.Do("open");
+                peer.Do("write:2");
+                peer.Do("close").Should().NotBe("closed:0");
+                // A call that holds the writer tenure and commits nothing.
+                db.UserVersion.Should().Be(0);
+                Engine(db).Pin.Should().NotBeNull();
+            });
+            peer.Exit();
+            stages.Should().Equal("skip:not-due");
+            // Not clean, so the synchronous final close finishes the other process's commit.
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
+        [OneFileFact]
+        public void Reader_pin_without_writer_tenure_is_never_entered()
+        {
+            using var mutex = SharedMutexFactory.Create("litedb-linger-pin-" + Guid.NewGuid().ToString("N"));
+            using var turn = SharedMutexFactory.Create("litedb-linger-pin-turn-" + Guid.NewGuid().ToString("N"));
+            var pin = SharedMutexPin.Acquire(mutex, new SharedMutexTurnstile(turn), () => false, (_, __) => { },
+                TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+            try
+            {
+                pin.MarkReady(TimeSpan.Zero);
+                pin.Exit(hold: false);
+                pin.IsIdle.Should().BeTrue();
+                pin.TryEnterIdle().Should().BeFalse("only a writer tenure can carry the idle checkpoint");
+                pin.TryEnter().Should().BeTrue("the pin itself is usable");
+                pin.Exit(hold: false);
+            }
+            finally
+            {
+                pin.RequestRelease(force: true);
+                pin.WaitReleased();
+            }
+        }
+
+        [OneFileFact]
+        public void Legacy_shared_and_read_only_connections_have_no_idle_step()
+        {
+            var events = Listen();
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var legacy = Connection(Lingering);
+            legacy.SharedOneFile = false;
+            IdleStages(() =>
+            {
+                using var db = new LiteDatabase(legacy);
+                db.GetCollection("docs").Insert(Row(2));
+            }).Should().BeEmpty();
+            IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering, readOnly: true));
+                Docs(db).Should().Equal("1=saved", "2=saved");
+            }).Should().Equal("skip:not-due");
+            events.For(Filename).Should().BeEmpty();
+        }
+    }
+}
+#endif

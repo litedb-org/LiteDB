@@ -201,17 +201,18 @@ namespace LiteDB.Client.Shared
                 _closing = true;
                 _closeFromIdle = false;
             }
-            CloseResources(drain: null);
+            CloseResources(drain: null, stamp: null);
         }
 
         // An ordinary last release passes null: the full final close, as before linger.
-        private void CloseResources(SharedIdleMismatch? drain)
+        private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp)
         {
             lock (_gate) _closeThread = Thread.CurrentThread;
             // No table gate while taking the cache gate: admission takes them in
             // the reverse order. Zero references means no facade or result remains.
             try
             {
+                var alone = true;
                 try
                 {
                     try { ProtectedSnapshot.Dispose(); }
@@ -219,12 +220,18 @@ namespace LiteDB.Client.Shared
                     // A foreign drain leaves the authority Ready with no participant,
                     // as a crash does: the next opener validates DB and WAL itself.
                     if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
-                    else SharedMemoryFinalClose.Run(this, storage: drain != SharedIdleMismatch.None);
+                    else alone = SharedMemoryFinalClose.Run(this, clean: drain == SharedIdleMismatch.None ? stamp : null);
                 }
                 finally
                 {
                     try { Authority.Dispose(); }
-                    finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                    finally
+                    {
+                        // Detached, native admission still held: a close that was not alone
+                        // may have left WAL content to whoever detaches last (design 3.5).
+                        try { if (!alone) SharedLogSweep.Run(this); }
+                        finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                    }
                 }
             }
             finally
@@ -290,13 +297,13 @@ namespace LiteDB.Client.Shared
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
         internal void Opened(int version) => _writer.Opened(version);
         internal void Replaced(int version) => _writer.Replaced(version);
-        internal void PublishDurableCommit(int version) => _writer.Committed(version);
+        internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
         public void ValidateWrite() => _writer.ValidateWrite();
         public void FenceUncertain() => _writer.FenceUncertain();
         public void StructuralBegin() => _writer.StructuralBegin();
         public void StructuralEnd(int version) => _writer.StructuralEnd(version);
         public void SlotReused() => _writer.SlotReused();
-        public void Committed(int version) => _writer.Committed(version);
+        public void Committed(int version) { _committed = true; _writer.Committed(version); }
 
 #if DEBUG || TESTING
         [ThreadStatic] internal static Action<string> PublicationStage;
