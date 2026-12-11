@@ -20,7 +20,9 @@ namespace LiteDB.Internals
     /// </summary>
     public class SharedDisposeCompletion_Tests : IDisposable
     {
-        private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-dispose-" + Guid.NewGuid().ToString("N"));
+        // Canonical, as the engine names its mutexes after the canonical path (macOS: /var -> /private/var);
+        // tests that hold the writer mutex by name must use the same name.
+        private readonly string _directory = Path.Combine(LiteDB.Client.Shared.DatabaseFileIdentity.CanonicalPath(Path.GetTempPath()), "litedb-dispose-" + Guid.NewGuid().ToString("N"));
         private string Filename => Path.Combine(_directory, "test.db");
 
         public SharedDisposeCompletion_Tests()
