@@ -30,7 +30,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             try
@@ -57,7 +57,7 @@ namespace LiteDB.Tests.Engine
                 engine.Dispose();
                 Collect();
                 finalized.Should().Be(0);
-                using (var writer = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared }))
+                using (var writer = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = file.Filename, Connection = ConnectionType.Shared }))
                 {
                     Verify(writer);
                     writer.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "peer" });
@@ -75,7 +75,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var weak = Abandon(engine);
             Collect();
             weak.IsAlive.Should().BeFalse();
@@ -95,7 +95,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var weak = Abandon(engine);
             using (var live = engine.Query("docs", new Query()))
             {
@@ -120,7 +120,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var weak = Abandon(engine);
