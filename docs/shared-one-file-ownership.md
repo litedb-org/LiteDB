@@ -85,6 +85,25 @@ before teardown starts. Stale results fail their native generation/pin check and
 cannot enter a successor core. Holder teardown waits only for retained reads;
 unrelated facade calls may already be waiting for that holder to release main.
 
+Dispose returns only after the connection's pins have finished releasing,
+including a writer tenure that ended on its own (for a waiter, on its limits)
+and is still on its holder thread: that holder releases main first and its
+participant reference afterwards, and when that reference is the last the final
+close runs there. Dispose waits for every pin of the connection whose close has
+started, and the outermost call waits for the pin a deferred Dispose left to its
+holder (both Shared families). The wait is bounded by `DisposeCallWait`; past it
+Dispose returns without an error, the participant stays attached until the
+holder finishes (it then runs the final close itself), and an open in the
+meantime is a Shared attach or, for Direct, refused as while any participant is
+attached. A Dispose on the releasing holder thread itself does not wait for it.
+What the caller can rely on once the last Dispose returned: this process holds
+no handle, mapping or lock of the database files, so an in-process Direct open,
+a copy, move or delete succeeds. On Windows a handle's byte-range locks go away
+when the handle closes; only a process that dies (or a third party, such as a
+scanner, holding its own handle) leaves a release tail the engine cannot wait
+for. Shared openers wait out such a tail where they already wait for a dying
+holder (DMS, the first opener's WRITE); a Direct open does not and is refused.
+
 Dead-owner handoff can overlap a new reserved call. Cleanup only sees the old
 published lease; it cannot erase a successor's pending reservation. The local
 generation and native holder generation independently reject stale result/lease

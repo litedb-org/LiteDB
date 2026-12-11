@@ -2291,6 +2291,11 @@
           "proves": "Pauses final teardown before storage close and during native release; completion stays false until cleanup returns, followed by full plain/encrypted indexed and unrelated-data cold verification."
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Last_dispose_returns_after_a_tenure_that_ended_on_its_own_has_released",
+          "model": "interleaving",
+          "proves": "Stops a tenure that ended on its own at tenure-releasing (main released, participant reference still held); the last Dispose returns only after it, then Direct open, exclusive file opens and the moved data file alone verify every committed document."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Every_final_close_death_recovers_twice_without_changing_authority",
           "model": "process-death",
           "proves": "Real child death at each listed boundary, repeated recovery, complete payload/index/unrelated-data validation and fault-marker reachability.",

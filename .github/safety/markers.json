@@ -298,6 +298,20 @@
       "reason": "Shared Dispose finds another thread's admitted call still running and drains it (SharedEngine.WaitForAdmittedCalls)."
     },
     {
+      "name": "maintenance:shared-dispose-pin-release-bound",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.PinRelease.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Past_its_bound_dispose_returns_and_the_holder_completes_the_close"
+      ],
+      "doc": "docs/shared-one-file-ownership.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target holds a releasing holder past DisposeCallWait; reached by the listed xUnit test, which does not record markers.",
+      "reason": "Shared Dispose waited DisposeCallWait for a pin of its connection that is still releasing on its holder thread and returns without it (SharedEngine.AwaitPinsReleased)."
+    },
+    {
       "name": "maintenance:shared-dispose-during-pin",
       "kind": "maintenance",
       "paths": [

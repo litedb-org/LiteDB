@@ -71,6 +71,8 @@ namespace LiteDB.Client.Shared
         }
 
         private volatile Thread _owner;
+        // The thread that holds the mutex and runs the close; set before it starts.
+        private Thread _holder;
         public Thread Owner => _owner;
 
         internal bool IsIdle { get { lock (_sync) return _accepting && _operations == 0 && _holds == 0; } }
@@ -108,6 +110,7 @@ namespace LiteDB.Client.Shared
         {
             var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, holdLimit);
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB shared mutex holder" };
+            pin._holder = holder;
             SharedBackground.Start(holder);
             pin._acquired.Wait();
             if (pin._error != null)
@@ -124,6 +127,7 @@ namespace LiteDB.Client.Shared
         {
             var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB mapped writer holder" };
+            pin._holder = holder;
             try { holder.Start(); }
             catch { tenure.Dispose(); throw; }
             pin._acquired.Wait();
@@ -234,6 +238,16 @@ namespace LiteDB.Client.Shared
         {
             lock (_sync) return ReferenceEquals(thread, this.Owner) && _operations > 0;
         }
+
+        /// <summary>True on the holder thread itself, which can never wait for its own release.</summary>
+        public bool IsHolder(Thread thread) => ReferenceEquals(thread, _holder);
+
+        /// <summary>
+        /// Wait up to <paramref name="timeout"/> until the holder has closed, released the mutex and
+        /// (a writer tenure) its participant reference. Unlike <see cref="WaitReleased"/> it reports
+        /// nothing: the close error of a pin that ended on its own is not this caller's.
+        /// </summary>
+        public bool WaitEnded(TimeSpan timeout) => _released.Wait(timeout);
 
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()

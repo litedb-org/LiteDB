@@ -380,6 +380,9 @@ namespace LiteDB
                 {
                     // The pin's holder still closes its engine; its streams close on return.
                     this.DeferNativeRelease();
+                    // The outermost call of this thread waits for that close when it returns.
+                    Volatile.Write(ref _deferredPin, pin);
+                    Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                     return;
                 }
                 try { pin.WaitReleased(); }
@@ -398,6 +401,8 @@ namespace LiteDB
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                 return;
             }
+            // A pin that ended on its own may still be releasing on its holder thread.
+            this.AwaitPinsReleased();
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();

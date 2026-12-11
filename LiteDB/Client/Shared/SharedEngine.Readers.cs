@@ -214,6 +214,7 @@ namespace LiteDB
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
             if (ReferenceEquals(_pin, pin)) _pin = null;
+            this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
             try
