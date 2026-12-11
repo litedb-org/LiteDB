@@ -108,6 +108,40 @@ namespace LiteDB.Internals
             _passed = true;
         }
 
+        // The conversion's own precondition, independent of the drain: with an EMPTY legacy log the
+        // drain has nothing to protect and succeeds, so only the up-front refusal keeps a writable
+        // default open from converting (clearing the log, rewriting the header) while another
+        // process is attached. It refuses with LOCK_TIMEOUT and changes neither file.
+        [OneFileTheory]
+        [InlineData(null)]
+        [InlineData("wal-secret")]
+        public async Task Attached_participant_blocks_the_conversion_of_a_pair_with_an_empty_log(string password)
+        {
+            var (data, _) = SharedOneFileLegacyConversion_Tests.Genuine(password);
+            var filename = Path.Combine(_directory, "test.db");
+            var log = FileHelper.GetLogFile(filename);
+            File.WriteAllBytes(filename, data);
+            File.WriteAllBytes(log, Array.Empty<byte>());
+            using (var holder = new MvccProcess("legacy-readonly-hold", filename, password))
+            {
+                await holder.Expect("ready");
+                for (var open = 0; open < 2; open++)
+                {
+                    Action convert = () => SharedOneFileLegacyConversion_Tests.Reopen(filename, password, "default");
+                    convert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                    File.ReadAllBytes(filename).Should().Equal(data, "a refused conversion changes neither file");
+                    // An empty legacy log and a missing one are the same state; nothing was written to it.
+                    (File.Exists(log) ? new FileInfo(log).Length : 0).Should().Be(0);
+                }
+                await holder.Kill();
+            }
+            SharedOneFileLegacyConversion_Tests.Reopen(filename, password, "default").Should()
+                .Contain("rows:{\"_id\":1,\"value\":7}").And.NotContain("rows:{\"_id\":2,\"value\":8}");
+            if (password == null)
+                File.ReadAllBytes(filename)[HeaderPage.P_FILE_VERSION].Should().BeGreaterThanOrEqualTo(HeaderPage.CHECKSUM_FILE_VERSION);
+            _passed = true;
+        }
+
         public void Dispose()
         {
             if (_passed) WindowsFileRelease.DeleteDirectory(_directory);
