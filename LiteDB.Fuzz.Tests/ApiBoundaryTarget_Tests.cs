@@ -50,4 +50,30 @@ public sealed class ApiBoundaryTarget_Tests
         Assert.Contains(outcomes, line => line.Contains("\"op\":\"CapacityInsert\"", StringComparison.Ordinal) &&
             !line.Contains("\"outcome\":\"ok\"", StringComparison.Ordinal) && !line.Contains("\"outcome\":\"hang\"", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void The_capacity_check_draws_its_name_length_from_the_input()
+    {
+        var lengths = new HashSet<int>();
+        var capacities = new HashSet<int>();
+        for (var seed = 1; seed <= 6; seed++)
+        {
+            using var root = new ScratchDirectory();
+            using var context = new FuzzContext("api-boundary", seed, 1, null, Path.Combine(root.Path, "run"));
+            context.Next();
+            ApiBoundaryFuzzer.CollectionCapacity(context);
+            var length = (int)context.Metrics["apiBoundaryStemLength"];
+            Assert.InRange(length, 0, ApiBoundaryFuzzer.MaximumStemLength);
+            lengths.Add(length);
+            capacities.Add((int)context.Metrics["apiBoundaryHeaderCapacity"]);
+            // Replaying the recorded input reproduces the length.
+            using var replay = new FuzzContext("api-boundary", seed + 100, 1, null, Path.Combine(root.Path, "replay"),
+                false, Path.Combine(root.Path, "run", "input.bin"));
+            replay.Next();
+            ApiBoundaryFuzzer.CollectionCapacity(replay);
+            Assert.Equal(length, (int)replay.Metrics["apiBoundaryStemLength"]);
+        }
+        Assert.True(lengths.Count >= 4, string.Join(", ", lengths));
+        Assert.True(capacities.Count >= 4, string.Join(", ", capacities));
+    }
 }

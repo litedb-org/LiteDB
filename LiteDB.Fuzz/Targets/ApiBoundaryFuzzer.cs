@@ -72,6 +72,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
 
     /// <summary>Steps between header-capacity checks (always also on the first step).</summary>
     internal const int CapacityInterval = 64;
+    internal const int MaximumStemLength = 60;
     private const string CapacityDimension = "header-capacity";
     /// <summary>The capacity scenario's per-operation bound: single-document file operations on a fresh database.</summary>
     private static readonly TimeSpan CapacityDeadline = TimeSpan.FromSeconds(15);
@@ -111,7 +112,10 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
     internal static void CollectionCapacity(FuzzContext context)
     {
         var file = context.StepFile("api-boundary-capacity.db");
-        var stem = "cap_" + new string('c', context.Steps % 48) + "_";
+        // The name length comes from the run's input, so seeds explore the header accounting at different
+        // boundaries (a fixed Steps-derived length only ever tried three or four).
+        var stemLength = context.Random.Next(0, MaximumStemLength + 1);
+        var stem = "cap_" + new string('c', stemLength) + "_";
         var created = new List<string>();
         LiteException refused = null;
         // Each connection is captured inside its Deadline call and disposed in finally: an open that
@@ -177,6 +181,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
         context.ConnectionClean(reopened, "CapacityReopenDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
         context.Metrics["apiBoundaryHeaderCapacity"] = created.Count;
+        context.Metrics["apiBoundaryStemLength"] = stemLength;
         context.Trace("collection-capacity", new { stem.Length, created = created.Count });
     }
 
