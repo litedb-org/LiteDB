@@ -37,6 +37,7 @@ namespace LiteDB.Client.Shared
         private readonly TimeSpan _idleLimit;
         private readonly TimeSpan _holdLimit;
         private readonly Action<SharedMutexPin, bool> _close;
+        private Func<bool> _cancelled;
         private readonly object _sync = new object();
         private readonly AutoResetEvent _signal = new AutoResetEvent(false);
         private readonly ManualResetEventSlim _acquired = new ManualResetEventSlim(false);
@@ -106,9 +107,9 @@ namespace LiteDB.Client.Shared
         /// the holder, before release; its flag reports an abandoned or forced end.
         /// </summary>
         public static SharedMutexPin Acquire(Mutex mutex, SharedMutexTurnstile turnstile, Func<bool> localWaiters,
-            Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit)
+            Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit, Func<bool> cancelled = null)
         {
-            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, holdLimit);
+            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, holdLimit) { _cancelled = cancelled };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB shared mutex holder" };
             pin._holder = holder;
             SharedBackground.Start(holder);
@@ -123,9 +124,9 @@ namespace LiteDB.Client.Shared
 
 #if NET8_0_OR_GREATER
         internal static SharedMutexPin AcquireTenure(Mutex mutex, SharedMutexTurnstile turnstile,
-            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure)
+            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure, Func<bool> cancelled = null)
         {
-            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure };
+            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure, _cancelled = cancelled };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB mapped writer holder" };
             pin._holder = holder;
             try { holder.Start(); }
@@ -260,7 +261,8 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                try { _turnstile.Wait(_mutex); }
+                // A disposed connection ends the wait: the acquiring call fails as any call after Dispose.
+                try { _turnstile.WaitCancellable(_mutex, _cancelled); }
                 catch (AbandonedMutexException) { this.RecoveredAbandonedOwner = true; }
             }
             catch (Exception ex)

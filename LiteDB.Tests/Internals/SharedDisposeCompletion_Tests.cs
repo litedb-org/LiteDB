@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using LiteDB.Tests;
 using Xunit;
@@ -82,6 +83,50 @@ namespace LiteDB.Internals
             failure.Should().BeNull();
             onHolder.Value.Should().BeLessThan(TimeSpan.FromTicks(SharedEngine.DisposeCallWait.Ticks / 2), "the holder does not wait for its own release");
             WindowsFileRelease.Retry(() => { using var direct = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct }); });
+        }
+
+        // Lease-file path: an operation blocked waiting for the writer mutex on another thread is
+        // ended by Dispose (ObjectDisposedException) instead of waiting for main forever.
+        [Fact]
+        public void Lease_file_dispose_ends_an_operation_waiting_for_the_writer()
+        {
+            var settings = new EngineSettings { Filename = Filename, SharedOneFile = false };
+            var engine = new SharedEngine(settings);
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = new Thread(() =>
+            {
+                using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(Filename, settings.SharedMutexNameStrategy));
+                try { main.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { }
+                held.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                main.ReleaseMutex();
+            }) { IsBackground = true };
+            holder.Start();
+            held.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            try
+            {
+                Exception insertError = null;
+                var insert = Task.Run(() =>
+                {
+                    try { engine.Insert("admitted", new[] { Row(1000) }, BsonAutoId.Int32); }
+                    catch (Exception e) { insertError = e; }
+                });
+                insert.Wait(500).Should().BeFalse("the insert waits for the writer mutex");
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                engine.Dispose();
+                insert.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("Dispose ended the wait");
+                elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+                insertError.Should().BeOfType<ObjectDisposedException>();
+            }
+            finally
+            {
+                release.Set();
+                holder.Join(TimeSpan.FromSeconds(30));
+            }
+            using var direct = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct });
+            direct.GetCollection("docs").Count().Should().Be(400);
+            direct.GetCollection("admitted").Count().Should().Be(0, "the cancelled insert never ran");
         }
 
         [Fact]

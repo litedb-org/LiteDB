@@ -55,10 +55,10 @@ namespace LiteDB.Client.Shared
         private int _recursion;
         private int _generation;
 
-        public SharedMutexOwner(Mutex mutex, SharedMutexTurnstile turnstile, Action ownerExited)
+        public SharedMutexOwner(Mutex mutex, SharedMutexTurnstile turnstile, Action ownerExited, Func<bool> cancelled = null)
         {
             _mutex = mutex;
-            _scope = new SharedMutexScope(mutex, turnstile);
+            _scope = new SharedMutexScope(mutex, turnstile, cancelled);
             _turnstile = turnstile;
             _ownerExited = ownerExited;
         }
@@ -450,7 +450,7 @@ namespace LiteDB.Client.Shared
                 // the OS mutex's waiters, such as a pin holder of this connection.
                 // Queued at the turnstile, a party that just released cannot barge ahead.
                 if (!block) return _turnstile.TryWait(_mutex);
-                _turnstile.Wait(_mutex);
+                _turnstile.WaitCancellable(_mutex, _scope.Cancelled);
                 return true;
             }
             catch (AbandonedMutexException)

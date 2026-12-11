@@ -69,6 +69,12 @@ namespace LiteDB.Internals
             var closed = table.Closed;
             try
             {
+                if (observable == "direct-any")
+                {
+                    using var any = new LiteDatabase(new ConnectionString { Filename = files.Filename, Connection = ConnectionType.Direct });
+                    any.GetCollection("docs").Count().Should().Be(160);
+                    return closed ? null : "participant not closed";
+                }
                 if (observable == "direct")
                 {
                     using var direct = new LiteDatabase(new ConnectionString { Filename = files.Filename, Connection = ConnectionType.Direct });
@@ -288,6 +294,96 @@ namespace LiteDB.Internals
             Observe(files, table, "direct").Should().BeNull();
             using var cold = new LiteDatabase(new ConnectionString { Filename = files.Filename, Connection = ConnectionType.Direct });
             cold.GetCollection("other").FindAll().Should().BeEquivalentTo(new[] { Row(2000, 2) });
+        }
+
+        // Main held elsewhere (another process's long write); returns a release action.
+        private static Action HoldMain(SharedOneFilePublicationFixture files)
+        {
+            using var held = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var holder = new Thread(() =>
+            {
+                using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy));
+                try { main.WaitOne(Long); } catch (AbandonedMutexException) { }
+                held.Set();
+                release.Wait(Long);
+                main.ReleaseMutex();
+            }) { IsBackground = true };
+            holder.Start();
+            held.Wait(Long).Should().BeTrue();
+            return () => { release.Set(); holder.Join(Long).Should().BeTrue(); release.Dispose(); };
+        }
+
+        // An operation of the connection still WAITING for main on another thread holds a tenure and a
+        // writer request (participant references). Dispose ends that wait: the operation fails as any
+        // call on a disposed connection, and the last Dispose returns with the participant closed.
+        // Reviewer's case (r-p3-dispose D1); failed on 5a4786c65 and 4ebe9007d (Dispose ~2 ms, Direct refused).
+        [OneFileFact]
+        public void Last_dispose_ends_an_operation_waiting_for_main_and_returns_closed()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var writer = new SharedEngine(files.Settings);
+            var table = writer.MappedReaderTable;
+            var releaseMain = HoldMain(files);
+            Exception insertError = null;
+            Task insert;
+            try
+            {
+                insert = Task.Run(() =>
+                {
+                    try { writer.Insert("docs", new[] { Row(5000, 1) }, BsonAutoId.Int32); }
+                    catch (Exception e) { insertError = e; }
+                });
+                SpinWait.SpinUntil(() => table.Authority.Requests.Pending, Long).Should().BeTrue("the insert queued for main");
+                insert.Wait(200).Should().BeFalse("the insert waits for main");
+                var elapsed = Stopwatch.StartNew();
+                writer.Dispose();
+                elapsed.Elapsed.Should().BeLessThan(SharedEngine.DisposeCallWait);
+                // Right after Dispose returned, main still held elsewhere.
+                table.Closed.Should().BeTrue("the last Dispose returned, so the participant is closed");
+                Observe(files, table, "direct-any").Should().BeNull();
+                insert.Wait(TimeSpan.FromSeconds(2)).Should().BeTrue("Dispose ended the wait");
+                insertError.Should().BeOfType<ObjectDisposedException>("the waiting call fails as a call after Dispose does");
+            }
+            finally { releaseMain(); }
+        }
+
+        // The cancelled waiter leaves nothing behind: no queued request, no published ticket, the
+        // turnstile free; the other connection of the process then writes as usual.
+        [OneFileFact]
+        public void Dispose_ends_a_waiting_operation_and_leaves_no_request_ticket_or_turnstile()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using var other = new SharedEngine(files.Settings);
+            var waiter = new SharedEngine(files.Settings);
+            var table = waiter.MappedReaderTable;
+            var authority = table.Authority;
+            using var turn = SharedMutexFactory.Create(SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy) + ".Turn");
+            var turnstile = new SharedMutexTurnstile(turn);
+            var releaseMain = HoldMain(files);
+            try
+            {
+                Exception insertError = null;
+                var insert = Task.Run(() =>
+                {
+                    try { waiter.Insert("docs", new[] { Row(5001, 1) }, BsonAutoId.Int32); }
+                    catch (Exception e) { insertError = e; }
+                });
+                SpinWait.SpinUntil(turnstile.HasWaiter, Long).Should().BeTrue("the insert waits at the turnstile");
+                authority.Map.Load(authority.Block + SharedMemoryLayout.TenureRequest).Should().BeGreaterThan(0, "its ticket is published");
+                var elapsed = Stopwatch.StartNew();
+                waiter.Dispose();
+                insert.Wait(Long).Should().BeTrue();
+                elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2), "the wait ends within a poll of Dispose");
+                insertError.Should().BeOfType<ObjectDisposedException>();
+                authority.Requests.Pending.Should().BeFalse("the cancelled request left the queue");
+                authority.Map.Load(authority.Block + SharedMemoryLayout.TenureRequest).Should().Be(0, "no ticket is left to keep a writer yielding");
+                turnstile.HasWaiter().Should().BeFalse("the turnstile was given back");
+            }
+            finally { releaseMain(); }
+            other.Update("docs", new[] { Row(1, 7) }).Should().Be(1);
+            using var db = new LiteDatabase(other, disposeOnClose: false);
+            Verify(db, 7);
         }
     }
 }

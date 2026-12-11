@@ -24,6 +24,43 @@ namespace LiteDB
         // The live pin a Dispose from inside one of this connection's own calls had to leave
         // to its holder; the outermost call waits for it when it returns.
         private SharedMutexPin _deferredPin;
+        // Threads of this connection acquiring the writer mutex (and depth), with participant
+        // references (a tenure, a writer request) held meanwhile. Dispose ends their wait and waits
+        // for them to give those references back. Guarded by _useLock.
+        private readonly Dictionary<Thread, int> _acquiring = new Dictionary<Thread, int>();
+
+        /// <summary>Count the calling thread as acquiring until the returned scope is disposed.</summary>
+        private AcquiringScope EnterAcquiring()
+        {
+            var thread = Thread.CurrentThread;
+            lock (_useLock)
+            {
+                _acquiring.TryGetValue(thread, out var depth);
+                _acquiring[thread] = depth + 1;
+            }
+            return new AcquiringScope(this, thread);
+        }
+
+        private void ExitAcquiring(Thread thread)
+        {
+            lock (_useLock)
+            {
+                if (_acquiring[thread] > 1) _acquiring[thread]--;
+                else _acquiring.Remove(thread);
+                Monitor.PulseAll(_useLock);
+            }
+        }
+
+        private readonly struct AcquiringScope : IDisposable
+        {
+            private readonly SharedEngine _engine;
+            private readonly Thread _thread;
+            internal AcquiringScope(SharedEngine engine, Thread thread) { _engine = engine; _thread = thread; }
+            public void Dispose() => _engine?.ExitAcquiring(_thread);
+        }
+
+        private bool OthersAcquiring(Thread current) =>
+            _acquiring.Count > (_acquiring.ContainsKey(current) ? 1 : 0);
 
         /// <summary>Under _useLock, on the holder thread, as the pin starts to close.</summary>
         private void NoteEndingPin(SharedMutexPin pin)
@@ -48,13 +85,21 @@ namespace LiteDB
         {
             var pins = new List<SharedMutexPin>();
             if (deferred != null) pins.Add(deferred);
+            var waited = Stopwatch.StartNew();
+            var current = Thread.CurrentThread;
             lock (_useLock)
             {
+                // Acquisitions of other threads see the disposal within a poll and give their
+                // references back; a pin they already got closes like any other and is noted.
+                while (this.OthersAcquiring(current))
+                {
+                    var left = DisposeCallWait - waited.Elapsed;
+                    if (left <= TimeSpan.Zero) break;
+                    Monitor.Wait(_useLock, left);
+                }
                 pins.AddRange(_endingPins);
                 _endingPins.Clear();
             }
-            var waited = Stopwatch.StartNew();
-            var current = Thread.CurrentThread;
             foreach (var pin in pins)
             {
                 if (pin.IsHolder(current)) continue;
