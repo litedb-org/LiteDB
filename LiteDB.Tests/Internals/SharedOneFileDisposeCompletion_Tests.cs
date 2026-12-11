@@ -33,10 +33,13 @@ namespace LiteDB.Internals
             internal readonly ManualResetEventSlim Reached = new ManualResetEventSlim();
             internal readonly ManualResetEventSlim Resume = new ManualResetEventSlim();
             internal Thread Holder;
+            // The thread that ran the final close (its first stage).
+            internal int FinalCloseThread;
             internal ReleasingHold(Action atHolder = null)
             {
                 SharedMemoryFinalClose.FinalCloseStage = stage =>
                 {
+                    if (stage == "exclusive" && FinalCloseThread == 0) FinalCloseThread = Environment.CurrentManagedThreadId;
                     if (stage != "tenure-releasing" || Reached.IsSet) return;
                     Holder = Thread.CurrentThread;
                     Reached.Set();
@@ -106,17 +109,22 @@ namespace LiteDB.Internals
             var writer = new SharedEngine(files.Settings);
             var table = writer.MappedReaderTable;
             string early = null;
+            var disposeThread = 0;
+            int finalCloseThread;
             using (var hold = new ReleasingHold())
             {
                 EndWriterTenure(writer, sibling, hold);
                 sibling.Dispose();
-                var disposing = Task.Run(writer.Dispose);
+                var disposing = Task.Run(() => { disposeThread = Environment.CurrentManagedThreadId; writer.Dispose(); });
                 // Phase 3 returned here while the holder still held the participant's last reference.
                 if (disposing.Wait(Held)) early = Observe(files, table, observable) ?? "nothing failed";
                 hold.Resume.Set();
                 disposing.Wait(Long).Should().BeTrue();
                 disposing.GetAwaiter().GetResult();
+                finalCloseThread = hold.FinalCloseThread;
             }
+            // The last Dispose runs the final close itself (its errors are this caller's), not the holder.
+            finalCloseThread.Should().Be(disposeThread);
             early.Should().BeNull("the last Dispose must not return while a tenure of its own still releases");
             Observe(files, table, observable).Should().BeNull("Dispose returned, so the database is closed");
         }
@@ -325,6 +333,24 @@ namespace LiteDB.Internals
             }
             early.Should().BeNull("a second Dispose must not return before the close either");
             Observe(files, table, "direct").Should().BeNull();
+        }
+
+        // A long-lived connection notes every tenure that starts to close; released ones are pruned,
+        // so the list stays small however many tenures the connection goes through.
+        [OneFileFact]
+        public void The_list_of_closing_tenures_of_a_long_lived_connection_stays_small()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using var sibling = new SharedEngine(files.Settings);
+            using var writer = new SharedEngine(files.Settings);
+            for (var i = 0; i < 40; i++)
+            {
+                // Each write takes the writer from the other connection, whose tenure then closes.
+                writer.Update("docs", new[] { Row(1, i) }).Should().Be(1);
+                sibling.Update("docs", new[] { Row(2, i) }).Should().Be(1);
+            }
+            writer.EndingPinCount.Should().BeLessOrEqualTo(2, "released tenures are pruned as new ones are noted");
+            sibling.EndingPinCount.Should().BeLessOrEqualTo(2);
         }
 
         // Collects the LiteDB.Shared events of this process.

@@ -62,6 +62,10 @@ namespace LiteDB
         private bool OthersAcquiring(Thread current) =>
             _acquiring.Count > (_acquiring.ContainsKey(current) ? 1 : 0);
 
+#if DEBUG || TESTING
+        internal int EndingPinCount { get { lock (_useLock) return _endingPins.Count; } }
+#endif
+
         /// <summary>Under _useLock, on the holder thread, as the pin starts to close.</summary>
         private void NoteEndingPin(SharedMutexPin pin)
         {
