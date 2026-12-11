@@ -51,7 +51,10 @@ class ReproMatrixTests(unittest.TestCase):
         self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
-                          "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero"},
+                          "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
+                          "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
+                          "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
+                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):
