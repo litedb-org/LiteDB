@@ -38,10 +38,6 @@ namespace LiteDB.Engine
                 for (var j = i + 1; j < seeds.Count; j++)
                 {
                     var direct = Distance(seeds[i], seeds[j]);
-                    // Undefined (zero cosine) vectors are never search results, and
-                    // equal vectors answer each other's query without a route.
-                    if (double.IsPositiveInfinity(direct) || links[seeds[i]].Contains(seeds[j]) ||
-                        (direct <= Distance(seeds[i], seeds[i]) && direct <= Distance(seeds[j], seeds[j]))) continue;
                     if (!Stuck(seeds[i], seeds[j], direct) && !Stuck(seeds[j], seeds[i], direct)) continue;
                     if (!exposed.Contains(seeds[i])) exposed.Add(seeds[i]);
                     if (!exposed.Contains(seeds[j])) exposed.Add(seeds[j]);
@@ -77,10 +73,11 @@ namespace LiteDB.Engine
         }
 
         // Connect a hidden node the way insertion connects a new one: to a
-        // candidate its own query reaches, closest first. Every returned
-        // candidate is expanded by that query, so one link makes it visit the
-        // node. Uses the insertion rules for full neighbour lists; false when
-        // no candidate can take the link.
+        // candidate its own query reaches, closest first, with the insertion
+        // rules for full neighbour lists. A link usually makes that query visit
+        // the node, but making room in a full candidate can drop the very link
+        // the query reached it through, so each link is checked by the query
+        // and the next candidate tried. False when the node stays hidden.
         private bool Relink(VectorIndexMetadata metadata, PageAddress address, Dictionary<PageAddress, float[]> cache)
         {
             foreach (var candidate in this.SearchOwnVector(metadata, address, cache, out _))
@@ -89,7 +86,8 @@ namespace LiteDB.Engine
                 this.ConnectLevelZero(metadata, candidate.Address, address, cache);
                 if (!this.GetNode(address).HasNeighbor(0, candidate.Address))
                     this.ConnectLevelZero(metadata, address, candidate.Address, cache);
-                if (this.GetNode(address).HasNeighbor(0, candidate.Address)) return true;
+                if (this.GetNode(address).HasNeighbor(0, candidate.Address) &&
+                    this.FindsOwnValue(metadata, address, cache)) return true;
                 _snapshot.Safepoint();
             }
             return false;

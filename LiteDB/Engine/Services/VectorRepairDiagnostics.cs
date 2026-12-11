@@ -7,13 +7,26 @@ namespace LiteDB.Engine
     {
         internal static void Report(string collection, string index, int budget)
         {
+            Queue($"Vector index '{collection}.{index}' repair deferred (base budget {budget}); " +
+                "queries use exact document scans until repaired.");
+        }
+
+        // A delete left a stored vector that bounded queries no longer return
+        // and that no candidate could take a link to. The graph itself is
+        // valid, so the index keeps answering from it.
+        internal static void ReportHidden(string collection, string index)
+        {
+            Queue($"Vector index '{collection}.{index}' could not re-link a vector hidden by a delete; " +
+                "bounded queries can omit it until Rebuild().");
+        }
+
+        private static void Queue(string message)
+        {
             // Trace listeners are application callbacks: never invoke them inline
             // while a document and its graph are between mutation boundaries.
             // Only an immutable message crosses threads, without writer context.
             try
             {
-                var message = $"Vector index '{collection}.{index}' repair deferred (base budget {budget}); " +
-                    "queries use exact document scans until repaired.";
                 ThreadPool.UnsafeQueueUserWorkItem(Write, message);
             }
             catch { }

@@ -71,14 +71,16 @@ namespace LiteDB.Engine
             // Reconnection may safepoint and evict the original node buffer.
             this.ReleaseNode(metadata, this.GetNode(address));
 
-            foreach (var witness in witnesses)
+            // Re-link every witness the removal hid. One that no candidate can
+            // take may still be reached through a later re-link, so judge at the end.
+            var unlinked = witnesses.Where(witness => !this.FindsOwnValue(metadata, witness, vectors) &&
+                !this.Relink(metadata, witness, vectors)).ToArray();
+            // A hidden vector lowers recall for that vector only; the graph stays
+            // valid, reciprocal and connected. Report it instead of deferring the
+            // whole index to exact scans, as for vectors hidden by other causes.
+            if (unlinked.Any(witness => !this.FindsOwnValue(metadata, witness, vectors)))
             {
-                if (this.FindsOwnValue(metadata, witness, vectors)) continue;
-                if (this.Relink(metadata, witness, vectors) && this.FindsOwnValue(metadata, witness, vectors)) continue;
-                // The graph is still valid and reciprocal, but it hides a stored
-                // vector: answer from documents until the index is reconstructed.
-                this.DeferRepair(metadata);
-                break;
+                VectorRepairDiagnostics.ReportHidden(_snapshot.CollectionName, this.GetRepairIndex(metadata).Name);
             }
         }
 
