@@ -188,6 +188,36 @@ namespace LiteDB.Internals
             Docs(cold).Should().Equal("1=saved");
         }
 
+        // Review F-C: "not alone" is attachment. The tenure pressure predicate answers another
+        // question (who is owed the writer) and its policy changes on the phase 3 line; an idle
+        // attached process exerts no pressure there and is still attached here.
+        [OneFileFact]
+        public void Attached_peer_is_decided_by_attachment_and_never_by_writer_pressure()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            using var db = new LiteDatabase(Connection(Lingering));
+            Docs(db).Should().Equal("1=saved");
+            var table = Engine(db).MappedReaderTable;
+            var authority = table.Authority;
+            // A queued writer request of this process is pressure on a tenure and nobody's attachment.
+            using (authority.Requests.Enter())
+            {
+                authority.Requests.HasPressure(Environment.TickCount64).Should().BeTrue();
+                table.HasAttachedPeer().Should().BeFalse();
+            }
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("read").Should().Be("read:1");
+            // The peer waits for nothing: no slot other than ours carries a request ticket.
+            long[] Tickets() => Enumerable.Range(0, authority.Header.Processes).Where(slot => slot != authority.Slot)
+                .Select(slot => authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride + SharedMemoryLayout.TenureRequest)).ToArray();
+            SpinWait.SpinUntil(() => Tickets().All(ticket => ticket == 0), TimeSpan.FromSeconds(10)).Should().BeTrue();
+            table.HasAttachedPeer().Should().BeTrue("an attached process that asks for nothing is still attached");
+            peer.Do("close");
+            peer.Exit();
+            SpinWait.SpinUntil(() => !table.HasAttachedPeer(), TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
         // A process that died while attached leaves its slot marked Ready; only its lock says it is gone.
         [OneFileFact]
         public void Slot_of_a_dead_process_does_not_disable_the_idle_checkpoint()
@@ -203,7 +233,7 @@ namespace LiteDB.Internals
                 peer.Do("read");
                 peer.Kill(othersAttached: true);
                 // Windows releases a dead process's byte-range locks a moment after it exits.
-                SpinWait.SpinUntil(() => !table.HasLivePeer(), TimeSpan.FromSeconds(10)).Should().BeTrue();
+                SpinWait.SpinUntil(() => !table.HasAttachedPeer(), TimeSpan.FromSeconds(10)).Should().BeTrue();
                 db.GetCollection("docs").Insert(Row(2));
             });
             stages.Should().Equal("due", "entered", "checkpointed");

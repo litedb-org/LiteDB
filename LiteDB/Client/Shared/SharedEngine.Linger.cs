@@ -53,7 +53,7 @@ namespace LiteDB
                 if (!LogHasContent(_settings.Filename)) { IdleStage("skip:log-empty"); return; }
                 // Until idle peers are told apart (S3b) any other live process is in use: it
                 // holds shared DMS, so nothing could truncate and the work would be repeated.
-                if (table.HasLivePeer())
+                if (table.HasAttachedPeer())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-peer");
                     IdleStage("skip:peer");

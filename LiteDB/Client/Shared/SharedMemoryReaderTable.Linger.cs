@@ -28,10 +28,24 @@ namespace LiteDB.Client.Shared
         internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0 && _committed; } }
 
         /// <summary>
-        /// Another process is attached and alive, or asks for the writer: what already bounds
-        /// a writer tenure (<see cref="SharedWriterRequests.HasPressure"/>).
+        /// Another process is attached: a slot other than ours is marked ready and its owner
+        /// holds the slot lock. This is attachment, not writer pressure: an attached process
+        /// that asks for nothing counts, a request ticket or a queued local caller does not.
+        /// Linger's "not alone" must not change when tenure policy does. A process that died
+        /// attached has lost its lock; one still attaching has no ready slot yet and holds the
+        /// bootstrap mutex and DMS, so nothing can be truncated next to it either way.
         /// </summary>
-        internal bool HasLivePeer() => Authority.Requests.HasPressure(Environment.TickCount64);
+        internal bool HasAttachedPeer()
+        {
+            var authority = Authority;
+            for (var slot = 0; slot < authority.Header.Processes; slot++)
+            {
+                if (slot == authority.Slot) continue;
+                if (authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride) == 1 &&
+                    authority.Locks.IsLive(slot)) return true;
+            }
+            return false;
+        }
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING
         internal static TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5); // tests shorten the bound

@@ -58,7 +58,9 @@ the connection is marked disposed, and only when all of these hold:
 - it is the participant's last connection, no streaming result is open, and this
   process committed since the participant last became active;
 - `-log` has content;
-- no other live process is attached (idle peers are told apart in slice S3b);
+- no other process is attached: no other slot is marked ready with its lock held. This is
+  attachment, not writer pressure, so it does not change with tenure policy (idle peers are
+  told apart in slice S3b);
 - the connection holds a writer tenure that is idle and can be entered without
   waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting);
 - the `CHECKPOINT` pragma is above zero.
