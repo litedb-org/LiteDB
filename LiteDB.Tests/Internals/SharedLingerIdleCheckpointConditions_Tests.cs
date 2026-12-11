@@ -202,6 +202,8 @@ namespace LiteDB.Internals
                 peer.Do("open");
                 peer.Do("read");
                 peer.Kill(othersAttached: true);
+                // Windows releases a dead process's byte-range locks a moment after it exits.
+                SpinWait.SpinUntil(() => !table.HasLivePeer(), TimeSpan.FromSeconds(10)).Should().BeTrue();
                 db.GetCollection("docs").Insert(Row(2));
             });
             stages.Should().Equal("due", "entered", "checkpointed");
@@ -213,8 +215,8 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void Reader_pin_without_writer_tenure_is_never_entered()
         {
-            using var mutex = SharedMutexFactory.Create("litedb-linger-pin-" + Guid.NewGuid().ToString("N"));
-            using var turn = SharedMutexFactory.Create("litedb-linger-pin-turn-" + Guid.NewGuid().ToString("N"));
+            using var mutex = SharedMutexFactory.Create("lpin-" + Guid.NewGuid().ToString("N"));
+            using var turn = SharedMutexFactory.Create("lpin-turn-" + Guid.NewGuid().ToString("N"));
             var pin = SharedMutexPin.Acquire(mutex, new SharedMutexTurnstile(turn), () => false, (_, __) => { },
                 TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
             try
@@ -222,7 +224,10 @@ namespace LiteDB.Internals
                 pin.MarkReady(TimeSpan.Zero);
                 pin.Exit(hold: false);
                 pin.IsIdle.Should().BeTrue();
-                pin.TryEnterIdle().Should().BeFalse("only a writer tenure can carry the idle checkpoint");
+                // Leave again before asserting: an entered operation would keep the holder from ending.
+                var entered = pin.TryEnterIdle();
+                if (entered) pin.Exit(hold: false);
+                entered.Should().BeFalse("only a writer tenure can carry the idle checkpoint");
                 pin.TryEnter().Should().BeTrue("the pin itself is usable");
                 pin.Exit(hold: false);
             }

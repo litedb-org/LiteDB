@@ -37,6 +37,8 @@ namespace LiteDB.Internals
                 table = Engine(db).MappedReaderTable;
                 db.GetCollection("docs").Insert(Row(2));
                 db.GetCollection("docs").EnsureIndex("value");
+                // A read after the writes: its cached engine predates the truncation and must not be trusted after it.
+                Docs(db).Should().Equal("1=saved", "2=saved");
                 LogEmpty.Should().BeFalse("the commits are in the WAL while the connection is open");
             });
             LogEmpty.Should().BeTrue("the idle checkpoint truncated the WAL; the tenure's close removes the empty file");
@@ -51,7 +53,11 @@ namespace LiteDB.Internals
             {
                 Engine(again).MappedReaderTable.Should().BeSameAs(table, "the stamp taken after the checkpoint still matches");
                 Docs(again).Should().Equal("1=saved", "2=saved");
+                again.GetCollection("docs").Count(Query.EQ("value", "saved")).Should().Be(2);
+                again.GetCollection("docs").Insert(Row(3));
+                Docs(again).Should().Equal("1=saved", "2=saved", "3=saved");
             }
+            DataFileAlone(password).Should().Equal("1=saved", "2=saved", "3=saved");
         }
 
         [OneFileFact]

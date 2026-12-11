@@ -19,6 +19,20 @@ namespace LiteDB.Internals
     [Collection("SharedOneFileRegistry")]
     public sealed class SharedLingerSweep_Tests : SharedLingerDutyFixture
     {
+        // A second handle on the bootstrap mutex for the whole test. The Unix runtime releases a
+        // named mutex when its owner closes the last handle of the process, which would hide a
+        // sweep that forgot to release; Windows never does.
+        private readonly Mutex _bootstrapHandle;
+
+        public SharedLingerSweep_Tests() => _bootstrapHandle = SharedMutexFactory.Create(
+            SharedMutexNameFactory.CreateUsingSha1(SharedMemoryAuthority.PathFor(Filename)) + ".Bootstrap");
+
+        public override void Dispose()
+        {
+            _bootstrapHandle.Dispose();
+            base.Dispose();
+        }
+
         // K13, forced: our final close has failed to become exclusive and we are still attached
         // while the peer runs its whole close. Failing-first on S1: the WAL stayed behind.
         [OneFileFact]
@@ -49,6 +63,7 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
             // Exactly one sweep did storage work: ours. The peer's stopped at its probe.
             sweeps.Should().Equal("detached", "bootstrap", "alone", "swept"); // S2
+            BootstrapWasReleased();
             peer.Seen("sweep").Should().Equal("detached", "bootstrap", "peer"); // S2
             peer.Exit();
             // The sweep left nothing held: another process attaches and leaves at once.
@@ -194,6 +209,7 @@ namespace LiteDB.Internals
             table.Closed.Should().BeTrue("the participant is released although its sweep failed");
             LogEmpty.Should().BeFalse();
             // The bootstrap mutex was released on the way out: the next opener recovers and truncates.
+            BootstrapWasReleased();
             using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved");
             LogEmpty.Should().BeTrue();
         }
@@ -314,6 +330,64 @@ namespace LiteDB.Internals
             }
             sweeps.Should().Equal("detached", "bootstrap");
             File.ReadAllBytes(Filename).Should().Equal(replacement, "the sweep never touches a file it was not admitted to");
+        }
+
+        // A participant that is not a process attaching (the exclusive requester of a later slice
+        // maps under shared DMS without the bootstrap mutex) can appear after the sweep's probe.
+        [OneFileFact]
+        public void Sweep_that_meets_a_dms_holder_after_its_probe_attaches_once_and_never_nests()
+        {
+            using var holding = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = BootstrapHolder(holding, release);
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(1));
+            holder.Start();
+            holding.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            DatabaseFileLock dms = null;
+            try
+            {
+                var sweeps = SweepStages(() => db.Dispose(), stage =>
+                {
+                    if (stage == "detached")
+                    {
+                        release.Set();
+                        holder.Join();
+                    }
+                    if (stage != "alone") return;
+                    dms = new DatabaseFileLock(SharedMemoryAuthority.PathFor(Filename), false, false);
+                    dms.Lock(SharedMemoryLayout.Dms, exclusive: false);
+                });
+                // The cold participant was not alone and has linger disabled: its close does not sweep again.
+                sweeps.Should().Equal("detached", "bootstrap", "alone", "swept");
+                LogEmpty.Should().BeFalse("nobody truncates next to a holder of shared DMS");
+            }
+            finally { dms?.Dispose(); }
+            BootstrapWasReleased();
+            using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved");
+            LogEmpty.Should().BeTrue();
+        }
+
+        /// <summary>Another thread takes the bootstrap mutex at once, and finds it released, not abandoned.</summary>
+        private void BootstrapWasReleased()
+        {
+            Exception error = null;
+            var acquired = false;
+            var probe = new Thread(() =>
+            {
+                try
+                {
+                    using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
+                        SharedMemoryAuthority.PathFor(Filename)) + ".Bootstrap");
+                    acquired = bootstrap.WaitOne(0);
+                    if (acquired) bootstrap.ReleaseMutex();
+                }
+                catch (Exception caught) { error = caught; }
+            });
+            probe.Start();
+            probe.Join();
+            error.Should().BeNull("the sweep releases the bootstrap mutex; closing its handle while owning it abandons the mutex");
+            acquired.Should().BeTrue();
         }
 
         private Thread BootstrapHolder(ManualResetEventSlim holding, ManualResetEventSlim release) => new Thread(() =>
