@@ -663,7 +663,7 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requesters_are_served_in_the_order_of_their_tickets",
-          "proves": "Two real requesters released in reverse order are served by ticket: the older record retires while the younger is still published."
+          "proves": "Two real requesters released in reverse order (the younger first, given time to reach the turnstile) are served by ticket: the older record retires while the younger is still published; the order is claimed only while neither record lapsed or was republished."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure",
