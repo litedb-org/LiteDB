@@ -13,13 +13,13 @@ namespace LiteDB.Tests.Engine
 {
     /// <summary>
     /// Runs an action on a second thread while the calling thread, which may own a Shared
-    /// connection's writer ownership, stays alive. The worker fails as stuck once it makes no
-    /// progress for the stall window: progress is a step the action marks as completed, or an
-    /// ownership event (core opened, closing, closed, native mutex released) of a watched
-    /// connection. A thread waiting for writer ownership produces neither. A slow runner that
-    /// keeps completing work may exceed one window; an overall cap still bounds it. On a stall
-    /// it captures who holds the writer, the worker's state and stacks, and the timeline, before
-    /// the owner is disposed.
+    /// connection's writer ownership, stays alive. The worker fails as stuck once it completes no
+    /// step for the stall window. Only a step the worker itself marks after finishing real work
+    /// renews the window (docs/rules/validation.md); ownership events of the watched connections
+    /// (core opened, closing, closed, native mutex released) are recorded in the timeline but never
+    /// renew it. A slow runner that keeps completing steps may exceed one window; an overall cap
+    /// still bounds it. On a stall it captures who holds the writer, the worker's state and stacks,
+    /// and the timeline, before the owner is disposed.
     /// </summary>
     internal sealed class SharedWriterWatchdog
     {
@@ -51,10 +51,10 @@ namespace LiteDB.Tests.Engine
 
         private SharedWriterWatchdog(LiteDatabase owner) => this.Watch(owner, "owner");
 
-        /// <summary>Worker: a step of the action completed.</summary>
-        public void Step(string name) => this.Progress("step " + name);
+        /// <summary>Worker: a step of the action completed. Only the worker's own steps renew the window.</summary>
+        public void Step(string name) => this.Record("step " + name, renew: ReferenceEquals(Thread.CurrentThread, _worker));
 
-        /// <summary>Report on <paramref name="db"/> too, and count its ownership events as progress.</summary>
+        /// <summary>Report on <paramref name="db"/> too, and record its ownership events in the timeline.</summary>
         public void Watch(LiteDatabase db, string label)
         {
             var engine = Field<ILiteEngine>(db, "_engine") as SharedEngine;
@@ -119,7 +119,7 @@ namespace LiteDB.Tests.Engine
         private void OnStage(SharedEngine connection, LiteEngine core, string stage)
         {
             var label = this.LabelOf(connection);
-            if (label != null) this.Progress(label + " core " + stage);
+            if (label != null) this.Record(label + " core " + stage, renew: false);
         }
 
         private void OnReleasing(Mutex mutex)
@@ -130,7 +130,7 @@ namespace LiteDB.Tests.Engine
                 foreach (var watched in _watched)
                     if (ReferenceEquals(watched.Value.MutexOwner.Mutex, mutex)) label = watched.Key;
             }
-            if (label != null) this.Progress(label + " released native mutex");
+            if (label != null) this.Record(label + " released native mutex", renew: false);
         }
 
         private string LabelOf(SharedEngine connection)
@@ -138,14 +138,18 @@ namespace LiteDB.Tests.Engine
             lock (_sync) return _watched.FirstOrDefault(x => ReferenceEquals(x.Value, connection)).Key;
         }
 
-        private void Progress(string label)
+        private void Record(string label, bool renew)
         {
             lock (_sync)
             {
-                _lastProgress = _clock.Elapsed;
-                _lastLabel = label;
+                var now = _clock.Elapsed;
+                if (renew)
+                {
+                    _lastProgress = now;
+                    _lastLabel = label;
+                }
                 if (_timeline.Count < MaxTimeline)
-                    _timeline.Add($"+{_lastProgress.TotalMilliseconds:F0} ms [T{Environment.CurrentManagedThreadId}] {label}");
+                    _timeline.Add($"+{now.TotalMilliseconds:F0} ms [T{Environment.CurrentManagedThreadId}] {label}");
             }
         }
 
@@ -154,7 +158,7 @@ namespace LiteDB.Tests.Engine
             List<KeyValuePair<string, SharedEngine>> watched;
             lock (_sync)
             {
-                text.AppendLine($"Last progress at {_lastProgress.TotalMilliseconds:F0} ms: {_lastLabel}. Timeline:");
+                text.AppendLine($"Last completed step at {_lastProgress.TotalMilliseconds:F0} ms: {_lastLabel}. Timeline:");
                 foreach (var line in _timeline) text.AppendLine("  " + line);
                 watched = _watched.ToList();
             }

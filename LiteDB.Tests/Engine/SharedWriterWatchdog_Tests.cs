@@ -63,21 +63,42 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Ownership_events_of_a_watched_connection_count_as_progress()
+        public void Ownership_events_are_recorded_but_do_not_renew_the_window()
         {
             using var db = Open();
             var engine = (SharedEngine)SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
-            // Each write opens its core, then waits here, then closes it and releases the mutex.
+            // Each write opens its core, then waits here, then closes it and releases the mutex:
+            // a stream of ownership events, but no completed step for longer than the window.
             engine.BeforeCountingUser = () => Thread.Sleep(400);
+            try
+            {
+                var outcome = SharedWriterWatchdog.Run(db, w =>
+                {
+                    for (var id = 1; id <= 6; id++) db.GetCollection("docs").Insert(Row(id));
+                }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+
+                outcome.Completed.Should().BeFalse("only completed steps of the worker renew the window");
+                outcome.EndedAfterDispose.Should().BeTrue();
+                outcome.Evidence.Should().Contain("no progress for").And.Contain("Last completed step at 0 ms: start")
+                    .And.Contain("owner core opened").And.Contain("owner core closed").And.Contain("owner released native mutex");
+            }
+            finally { engine.BeforeCountingUser = null; }
+        }
+
+        [Fact]
+        public void Steps_from_other_threads_do_not_renew_the_window()
+        {
+            using var db = Open();
+            SharedWriterWatchdog watchdog = null;
+            using var peer = new Timer(_ => watchdog?.Step("foreign"), null, 0, 100);
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
-                for (var id = 1; id <= 4; id++) db.GetCollection("docs").Insert(Row(id));
+                watchdog = w;
+                Thread.Sleep(3000);
             }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
-            engine.BeforeCountingUser = null;
 
-            outcome.Completed.Should().BeTrue(outcome.Evidence);
-            outcome.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(1), "no step was marked; only the core's events renewed the window");
-            db.GetCollection("docs").Count().Should().Be(4);
+            outcome.Completed.Should().BeFalse();
+            outcome.Evidence.Should().Contain("no progress for").And.Contain("step foreign");
         }
 
         [Fact]
