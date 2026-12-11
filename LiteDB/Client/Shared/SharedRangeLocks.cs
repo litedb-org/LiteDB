@@ -15,6 +15,8 @@ namespace LiteDB.Client.Shared
         private bool _writing, _sharedDms;
 #if DEBUG || TESTING
         [ThreadStatic] internal static Action WriteRetry;
+        /// <summary>Test hook: a claimer that owns a slot waits for its liveness byte (argument: slot).</summary>
+        [ThreadStatic] internal static Action<int> LivenessWait;
 #endif
 #if DEBUG || TESTING
         internal long WriteAcquisitions { get; private set; }
