@@ -1,0 +1,35 @@
+{
+  "name": "options",
+  "question": "What do the candidate changes gain for the writer and cost the peer, and what do 5.0.21 and dev give with ACTIVE peers? probe = phase3 + instrumentation; ro = LITEDB_PROBE=requests-only (a live peer is pressure only while it publishes a request); bfr = budget-from-ready (tenure budget starts when the reopened core is ready).",
+  "requests": 2000,
+  "rounds": 3,
+  "libs": {"v5": "nuget:5.0.21", "dev": "910c7359c80899922f35a9cbae0592f882b6fce8", "probe": "HEAD"},
+  "cells": [
+    {"id": "probe-none", "lib": "probe", "peer": "none"},
+    {"id": "probe-open-idle", "lib": "probe", "peer": "open-idle"},
+    {"id": "ro-open-idle", "lib": "probe", "peer": "open-idle", "env": {"LITEDB_PROBE": "requests-only"}},
+    {"id": "ro-open-idle-10k", "lib": "probe", "peer": "open-idle", "requests": 10000, "rounds": 2, "env": {"LITEDB_PROBE": "requests-only"}},
+    {"id": "probe-none-10k", "lib": "probe", "peer": "none", "requests": 10000, "rounds": 2},
+    {"id": "bfr-open-idle", "lib": "probe", "peer": "open-idle", "env": {"LITEDB_PROBE": "budget-from-ready"}},
+
+    {"id": "v5-reader", "lib": "v5", "peer": "reader"},
+    {"id": "dev-reader", "lib": "dev", "peer": "reader"},
+    {"id": "probe-reader", "lib": "probe", "peer": "reader"},
+    {"id": "ro-reader", "lib": "probe", "peer": "reader", "env": {"LITEDB_PROBE": "requests-only"}},
+    {"id": "ro-bfr-reader", "lib": "probe", "peer": "reader", "env": {"LITEDB_PROBE": "requests-only,budget-from-ready"}},
+
+    {"id": "v5-writer", "lib": "v5", "peer": "writer"},
+    {"id": "dev-writer", "lib": "dev", "peer": "writer"},
+    {"id": "probe-writer", "lib": "probe", "peer": "writer"},
+    {"id": "ro-writer", "lib": "probe", "peer": "writer", "env": {"LITEDB_PROBE": "requests-only"}},
+    {"id": "ro-bfr-writer", "lib": "probe", "peer": "writer", "env": {"LITEDB_PROBE": "requests-only,budget-from-ready"}},
+
+    {"id": "v5-sparse-reader", "lib": "v5", "peer": "point-reader", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20", "TENURE_PEER_PERIOD_MS": "0"}},
+    {"id": "dev-sparse-reader", "lib": "dev", "peer": "point-reader", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20", "TENURE_PEER_PERIOD_MS": "0"}},
+    {"id": "probe-sparse-reader", "lib": "probe", "peer": "point-reader", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20", "TENURE_PEER_PERIOD_MS": "0"}},
+    {"id": "ro-sparse-reader", "lib": "probe", "peer": "point-reader", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20", "TENURE_PEER_PERIOD_MS": "0", "LITEDB_PROBE": "requests-only"}},
+
+    {"id": "probe-sparse-idle", "lib": "probe", "peer": "open-idle", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20"}},
+    {"id": "ro-sparse-idle", "lib": "probe", "peer": "open-idle", "requests": 300, "env": {"TENURE_WRITER_PERIOD_MS": "20", "LITEDB_PROBE": "requests-only"}}
+  ]
+}

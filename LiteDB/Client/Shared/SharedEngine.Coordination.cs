@@ -11,6 +11,7 @@ namespace LiteDB
         /// on .NET 8+; other targets always use protected reads and return null.
         /// </summary>
         public string CoordinationFallbackReason { get; private set; }
+        private int EngineOpensProbe;
 
         private void OpenEngine(bool recoveredAbandonedOwner, bool final = false, bool writing = false)
         {
@@ -56,7 +57,8 @@ namespace LiteDB
                 else if (mapped != null && writableMapped)
                 {
                     probe = LiteDB.Utils.TenureProbe.Now();
-                    opened.SyncSharedRecovery();
+                    if (LiteDB.Utils.TenureProbe.SkipRecoverySync && this.EngineOpensProbe++ > 0) LiteDB.Utils.TenureProbe.Hit("open.sync-shared-recovery.skipped");
+                    else opened.SyncSharedRecovery();
                     LiteDB.Utils.TenureProbe.Time("open.sync-shared-recovery", probe);
                     probe = LiteDB.Utils.TenureProbe.Now();
                     mapped.Opened(opened.ReadVersion);

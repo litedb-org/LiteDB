@@ -11,6 +11,8 @@ namespace LiteDB.Utils
     //   requests-only      an attached live peer is pressure only while it publishes a writer request
     //   budget-from-ready  the tenure budget starts when the reopened core is ready, not at mutex acquisition
     //   ms=<n>, tx=<n>     tenure budgets (default 1 ms, 8 operations)
+    //   skip-recovery-sync sizes a "clean, durable handoff" record: the tenure reopen skips SyncSharedRecovery.
+    //                      UNSAFE as written (no proof the previous tenure synced); measurement only.
     internal static class TenureProbe
     {
         private sealed class Cell { public long Count; public long Ticks; }
@@ -18,6 +20,7 @@ namespace LiteDB.Utils
         internal static readonly string Mode = Environment.GetEnvironmentVariable("LITEDB_PROBE") ?? "";
         internal static readonly bool RequestsOnly = Has("requests-only");
         internal static readonly bool BudgetFromReady = Has("budget-from-ready");
+        internal static readonly bool SkipRecoverySync = Has("skip-recovery-sync");
         internal static readonly int MillisecondBudget = Number("ms", 1);
         internal static readonly int TransactionBudget = Number("tx", 8);
 

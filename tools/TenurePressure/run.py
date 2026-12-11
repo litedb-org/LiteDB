@@ -95,10 +95,13 @@ def main():
         if round_id % 2:
             order = order[::-1]
         for cell in order:
+            if round_id >= cell.get("rounds", rounds):
+                continue
             name = f"round{round_id}-{cell['id']}.json"
-            row = dict(cell, round=round_id, smoke=smoke, requests=requests, plan=plan["name"])
+            row = dict(cell, round=round_id, smoke=smoke, plan=plan["name"],
+                       requests=min(requests, cell.get("requests", requests)) if smoke else cell.get("requests", requests))
             try:
-                row.update(sample(cell, libs[cell["lib"]], requests), failed=False)
+                row.update(sample(cell, libs[cell["lib"]], row["requests"]), failed=False)
                 line = f"median {row['medianMs']:.4f} mean {row['meanMs']:.4f} ms ({row['sampleSeconds']:.1f} s)"
             except Exception as error:  # recorded, counted by the summary
                 row.update(failed=True, error=describe(error), verified=False)

@@ -8,7 +8,8 @@ using LiteDB;
 // p3-tenure-pressure: one writer W (2,000 timed inserts on one retained Shared LiteDatabase) next to a peer P.
 // Arguments: mode root lib peer requests [worker]
 //   mode: seed | writer | verify      lib: label of the library this binary was built against
-//   peer: none | open-never-read | open-idle | cursor | reader | writer
+//   peer: none | open-never-read | open-idle | cursor | reader (Count) | point-reader (FindById) | writer
+//   TENURE_PEER_PERIOD_MS (default 50, 0 = tight loop), TENURE_WRITER_PERIOD_MS (default 0)
 // One source for every library (5.0.21 NuGet, dev, phase2, phase3, instrumented): optional settings and the
 // instrumentation counters are reached through reflection, so nothing here depends on one library's surface.
 var smoke = Environment.GetEnvironmentVariable("BENCHMARK_SMOKE") == "1";
@@ -23,6 +24,8 @@ var lib = args[2];
 var peer = args[3];
 var requests = int.Parse(args[4]);
 var peerPeriod = int.Parse(Environment.GetEnvironmentVariable("TENURE_PEER_PERIOD_MS") ?? "50");
+// A sparse writer: untimed pause between W's timed inserts (0 = tight loop).
+var writerPeriod = int.Parse(Environment.GetEnvironmentVariable("TENURE_WRITER_PERIOD_MS") ?? "0");
 Directory.CreateDirectory(root);
 var path = Path.Combine(root, "requests.db");
 var done = Path.Combine(root, "done-0.json");
@@ -68,6 +71,7 @@ else if (mode == "writer")
             var before = Stopwatch.GetTimestamp();
             Insert(db, 1001 + i);
             each[i] = Stopwatch.GetElapsedTime(before).TotalMilliseconds;
+            if (writerPeriod > 0) Thread.Sleep(writerPeriod);
         }
         clock.Stop();
         var probe = ProbeSnapshot();
@@ -100,7 +104,7 @@ else if (mode == "writer")
             if (peer is "open-idle" or "open-never-read" or "cursor") WaitFor(done);
             else
             {
-                Require(peer is "reader" or "writer", "peer " + peer);
+                Require(peer is "reader" or "point-reader" or "writer", "peer " + peer);
                 Barrier();
                 var seen = 0;
                 var deadline = Stopwatch.StartNew();
@@ -115,10 +119,12 @@ else if (mode == "writer")
                         if (now < seen) stale++;
                         seen = now;
                     }
+                    else if (peer == "point-reader")
+                        Require(col.FindById(1 + count % 1000) != null, "peer point read");
                     else Insert(db, PeerBase + count);
                     each.Add(Stopwatch.GetElapsedTime(before).TotalMilliseconds);
                     count++;
-                    Thread.Sleep(peerPeriod);
+                    if (peerPeriod > 0) Thread.Sleep(peerPeriod);
                 }
                 if (peer == "reader")
                 {
