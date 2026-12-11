@@ -115,8 +115,9 @@ namespace LiteDB.Client.Shared
         /// holds the slot lock. This is attachment, not writer pressure: an attached process
         /// that asks for nothing counts, a request ticket or a queued local caller does not.
         /// Linger's "not alone" must not change when tenure policy does. A process that died
-        /// attached has lost its lock; one still attaching has no ready slot yet and holds the
-        /// bootstrap mutex and DMS, so nothing can be truncated next to it either way.
+        /// attached has lost its lock (on Windows a moment after it exited); one still attaching
+        /// has no ready slot yet but already holds DMS, so nothing can be truncated next to it
+        /// either way.
         /// </summary>
         internal bool HasAttachedPeer()
         {

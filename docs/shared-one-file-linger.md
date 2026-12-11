@@ -131,7 +131,7 @@ of the close that left it (`checkpoint-disabled`, otherwise
 
 | Reason | Meaning | Who completes the file |
 | --- | --- | --- |
-| `peer-attached` | another process was attached at `Dispose`; no checkpoint was attempted | that process when it leaves, if it is writable |
+| `peer-attached` | another process was attached at `Dispose`; no checkpoint was attempted. On Windows this can name a process that has just died and whose locks the system has not released yet | that process when it leaves, if it is writable; the next open if it died |
 | `no-tenure-not-alone` | the connection held no writer tenure it could enter without waiting, and its close was not alone | the attached process |
 | `reentrant` | `Dispose` was called from inside one of the connection's own calls, and the close was not alone | the attached process |
 | `sweep-owned-by-other` | the idle checkpoint ran but could not truncate, and the sweep found another process attached | that process |
@@ -148,7 +148,9 @@ database from its callback. Foreign files (a drain that found files it did not
 stamp, or WAL content next to an idle participant whose content words never moved)
 are reported by neither event: they are not this participant's to finish.
 When two threads dispose the same connection at once, the one that arrives second
-returns as it always did, possibly before the first has completed the file.
+returns as it always did, possibly before the first has completed the file. When
+two connections of one participant are disposed at the same time, the reason of
+the event can be the other connection's; an event is raised either way.
 
 **Post-detach sweep.** A final close tries the bootstrap mutex and exclusive DMS
 once, without waiting, while it is still attached. Two processes that leave

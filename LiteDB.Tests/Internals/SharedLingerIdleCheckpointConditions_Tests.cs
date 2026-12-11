@@ -218,6 +218,35 @@ namespace LiteDB.Internals
             SpinWait.SpinUntil(() => !table.HasAttachedPeer(), TimeSpan.FromSeconds(10)).Should().BeTrue();
         }
 
+        // Review round 2: the scan covers every slot, the highest one included.
+        [OneFileFact]
+        public void Peer_in_the_highest_slot_is_attached()
+        {
+            var events = Listen();
+            // The first opener fixes the capacity: two slots, ours and one more.
+            var engine = new SharedEngine(new LiteDB.Engine.EngineSettings
+            { Filename = Filename, SharedOneFile = true, SharedLinger = Lingering, SharedProcessCapacity = 2 });
+            var db = new LiteDatabase(engine, disposeOnClose: false);
+            var table = engine.MappedReaderTable;
+            var authority = table.Authority;
+            authority.Header.Processes.Should().Be(2);
+            authority.Slot.Should().Be(0);
+            db.GetCollection("docs").Insert(Row(1));
+            table.HasAttachedPeer().Should().BeFalse();
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("read").Should().Be("read:1");
+            authority.Map.Load(SharedMemoryLayout.Blocks + (long)(authority.Header.Processes - 1) * authority.Header.Stride)
+                .Should().Be(1, "the peer claimed the last slot");
+            table.HasAttachedPeer().Should().BeTrue();
+            db.GetCollection("docs").Insert(Row(2));
+            IdleStages(() => engine.Dispose()).Should().Equal("skip:peer");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.PeerAttached);
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=saved");
+        }
+
         // A process that died while attached leaves its slot marked Ready; only its lock says it is gone.
         [OneFileFact]
         public void Slot_of_a_dead_process_does_not_disable_the_idle_checkpoint()
