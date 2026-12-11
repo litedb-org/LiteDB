@@ -64,6 +64,26 @@ namespace LiteDB.Client.Shared
             return device.ToString("X16") + "-" + BitConverter.ToUInt64(bytes, 8).ToString("X16");
         }
 
+        /// <summary>
+        /// Status-change time as an opaque value: Unix st_ctim (seconds and nanoseconds),
+        /// Windows FILE_BASIC_INFO.ChangeTime. Any write, truncation, rename onto the name or
+        /// metadata change moves it, including a write that restores the modification time.
+        /// </summary>
+        internal static string ChangeTime(SafeFileHandle handle)
+        {
+            if (Windows)
+            {
+                var basic = new byte[40]; // FILE_BASIC_INFO: creation, access, write, change, attributes
+                if (!GetFileInformationByHandleEx(handle, 0, basic, basic.Length)) throw DatabaseFileLock.Error("File basic information");
+                return BitConverter.ToInt64(basic, 24).ToString("X16");
+            }
+            var bytes = new byte[256];
+            if (DatabaseUnixNative.Stat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstat");
+            // Supported 64-bit layouts: Darwin st_ctimespec at 64; Linux x64 and arm64 st_ctim at 104.
+            var offset = Darwin ? 64 : 104;
+            return BitConverter.ToInt64(bytes, offset).ToString("X16") + "." + BitConverter.ToInt64(bytes, offset + 8).ToString("X16");
+        }
+
         private static void RequireSingleLink(ulong links)
         {
             if (links != 1) throw new IOException("Database admission requires one filesystem link. " +

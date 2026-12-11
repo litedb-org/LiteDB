@@ -26,7 +26,7 @@ namespace LiteDB.Client.Shared
         // changing content, so those are checked only as "no writer now".
         private readonly Words _words;
         private readonly long _length;
-        private readonly string _data, _shm;
+        private readonly string _data, _shm, _changed;
         private readonly DateTime _modified;
         private readonly byte[] _header;
 
@@ -37,6 +37,7 @@ namespace LiteDB.Client.Shared
             _shm = files.Shm;
             _length = files.Length;
             _modified = files.Modified;
+            _changed = files.Changed;
             _header = files.Header;
         }
 
@@ -84,7 +85,8 @@ namespace LiteDB.Client.Shared
                 if (!files.LogEmpty) return Foreign();
                 if (files.Data != _data) return Foreign();
                 if (files.Shm != _shm) return Foreign();
-                if (files.Length != _length || files.Modified != _modified || !files.Header.AsSpan().SequenceEqual(_header))
+                if (files.Length != _length || files.Modified != _modified || files.Changed != _changed ||
+                    !files.Header.AsSpan().SequenceEqual(_header))
                     return Foreign();
                 Reachability.Sometimes("situation:linger-stamp-valid");
                 return SharedIdleMismatch.None;
@@ -163,7 +165,7 @@ namespace LiteDB.Client.Shared
         internal sealed class Probe
         {
             internal bool LogEmpty;
-            internal string Data, Shm;
+            internal string Data, Shm, Changed;
             internal long Length;
             internal DateTime Modified;
             internal byte[] Header;
@@ -178,6 +180,7 @@ namespace LiteDB.Client.Shared
                     files.Data = DatabaseFileIdentity.Read(data);
                     files.Length = RandomAccess.GetLength(data);
                     files.Modified = File.GetLastWriteTimeUtc(data);
+                    files.Changed = DatabaseFileIdentity.ChangeTime(data);
                     // The first two physical pages: a plain header page, or an encrypted file's
                     // fixed preamble and its encrypted header page. AES-ECB under the preamble's
                     // key is deterministic per block: equal ciphertext means an equal page.
