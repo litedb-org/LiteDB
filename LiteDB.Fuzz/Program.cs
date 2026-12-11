@@ -22,7 +22,8 @@ internal static class Program
     // Oracle self-tests that fail by design: selectable by exact name, never by "all".
     private static readonly IFuzzTarget[] SelfTestTargets =
         { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer(),
-          new SelfTests.BudgetFailureSelfTestFuzzer(), new SelfTests.BudgetFillerSelfTestFuzzer() };
+          new SelfTests.BudgetFailureSelfTestFuzzer(), new SelfTests.BudgetFillerSelfTestFuzzer(),
+          new SelfTests.BudgetHangSelfTestFuzzer() };
 
     internal static async Task<int> Main(string[] args)
     {

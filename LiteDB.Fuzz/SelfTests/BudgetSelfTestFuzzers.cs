@@ -56,3 +56,22 @@ internal sealed class BudgetFillerSelfTestFuzzer : IFuzzTarget
         return Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// Stops making progress on its first step (a hang): writes some scratch data, then blocks without a
+/// heartbeat, so a test can put the budget under pressure while the run is silent (#3032 review F3).
+/// </summary>
+internal sealed class BudgetHangSelfTestFuzzer : IFuzzTarget
+{
+    internal const string TargetName = "budget-hang-selftest";
+    public string Name => TargetName;
+    public string Description => "Hangs on its first step (self-test only).";
+
+    public Task RunAsync(FuzzContext context)
+    {
+        if (!context.Next()) return Task.CompletedTask;
+        File.WriteAllBytes(context.RegisterFile(Path.Combine(context.DirectoryPath, "scratch.db")), new byte[256 * 1024]);
+        Thread.Sleep(Timeout.Infinite);
+        return Task.CompletedTask;
+    }
+}

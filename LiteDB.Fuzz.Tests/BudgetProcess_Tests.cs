@@ -118,4 +118,33 @@ public sealed class BudgetProcess_Tests
         Assert.False(result.Passed, "a run that exited over the budget passed");
         Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
     }
+
+    [Fact]
+    public async Task A_hanging_run_under_budget_pressure_is_captured_as_a_hang()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "1", "--count", "5",
+            "--hang-timeout", "10s"
+        });
+        var shard = FuzzProcessRunner.RunEpochsAsync(new BudgetHangSelfTestFuzzer(), options, 0);
+
+        // Once the run has been silent for more than half the hang timeout, the root overflows.
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        string heartbeat = null;
+        while (!shard.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100);
+            heartbeat ??= Directory.EnumerateFiles(root.Path, "heartbeat.txt", SearchOption.AllDirectories).FirstOrDefault();
+            if (heartbeat != null && DateTime.UtcNow - File.GetLastWriteTimeUtc(heartbeat) > TimeSpan.FromSeconds(5.5)) break;
+        }
+        Assert.NotNull(heartbeat);
+        File.WriteAllBytes(Path.Combine(root.Path, "retained.bin"), new byte[2 * BudgetMb * 1024 * 1024]);
+
+        var result = Assert.Single(await shard);
+
+        Assert.False(result.BudgetStopped, "a hang must not become a plain budget stop");
+        Assert.Equal("HANG_BUDGET-HANG-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
+    }
 }

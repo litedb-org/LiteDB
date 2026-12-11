@@ -187,19 +187,21 @@ internal static class FuzzProcessRunner
         while (!exitTask.IsCompleted)
         {
             await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(2)));
-            if (budget != null && !exitTask.IsCompleted)
-            {
-                // The whole root, every active run included, is held to the budget.
-                verdict = budget.Poll(directory);
-                if (verdict != FuzzBudgetVerdict.Continue)
-                {
-                    try { process.Kill(entireProcessTree: true); }
-                    catch (InvalidOperationException) { }
-                    break;
-                }
-            }
             if (File.Exists(heartbeat)) lastProgress = File.GetLastWriteTimeUtc(heartbeat);
-            if (DateTimeOffset.UtcNow - lastProgress <= options.HangTimeout) continue;
+            var silent = DateTimeOffset.UtcNow - lastProgress;
+            if (silent <= options.HangTimeout)
+            {
+                if (budget == null || exitTask.IsCompleted) continue;
+                // The whole root, every active run included, is held to the budget. A run that has stopped
+                // making progress may be hanging: its verdict waits, so the hang watchdog captures it as a
+                // hang (dump, HANG_<target>) instead of the budget deleting or relabelling it.
+                var assigned = budget.Poll(directory);
+                if (assigned == FuzzBudgetVerdict.Continue || silent > options.HangTimeout / 2) continue;
+                verdict = assigned;
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                break;
+            }
             hung = true;
             await TryCaptureDumpAsync(process, Path.Combine(directory, "hang.dmp"));
             try { process.Kill(entireProcessTree: true); }
