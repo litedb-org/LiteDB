@@ -26,6 +26,7 @@ internal static class MvccHarness
         if (SharedSafetyHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedStorageHarness.TryRun(mode, filename, password, args)) return true;
         if (CoordinatorHarness.TryRun(mode, filename, password, args)) return true;
+        if (SharedLegacyConversionHarness.TryRun(mode, filename, password, args)) return true;
         var settings = new EngineSettings
         {
             SharedOneFile = false,
