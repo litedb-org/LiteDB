@@ -9,6 +9,15 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      tier:
+        description: Coverage tier for manual runs
+        required: true
+        type: choice
+        options:
+          - full
+          - pr
+        default: full
 
 concurrency:
   # GitHub replaces a pending group member even when cancel-in-progress is false.
@@ -21,11 +30,11 @@ jobs:
     if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     uses: ./.github/workflows/_reusable-ci.yml
     with:
-      tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
+      tier: ${{ github.event_name == 'workflow_dispatch' && inputs.tier || (contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr') }}
 
   repro-runner:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    if: (github.event_name == 'workflow_dispatch' && inputs.tier == 'full') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
     uses: ./.github/workflows/reprorunner.yml
     with:
-      tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
+      tier: ${{ github.event_name == 'workflow_dispatch' && inputs.tier || (contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr') }}
     secrets: inherit
