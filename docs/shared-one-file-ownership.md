@@ -60,7 +60,9 @@ The transaction transition is:
    Every end of a facade transaction (completion, reconcile, abandon, dispose,
    pin close) claims its state in one step under one lock, and a reconcile
    checks and claims in that same step, so the hold is returned once whoever
-   ends it. A reconcile claims only where it can return the hold: a legacy
+   ends it. On phase 3 the lock is defence in depth (only the owner thread can
+   return a hold); it matters for enders that are not the owner thread, such
+   as transaction handles that share the pin's hold count. A reconcile claims only where it can return the hold: a legacy
    transaction's hold is its owner's mutex recursion (another thread cannot end
    it), so a result read or released on another thread, including by the
    abandoned-result reaper and inside the owner's Commit, Rollback or failed

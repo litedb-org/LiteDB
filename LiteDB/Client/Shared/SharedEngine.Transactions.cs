@@ -43,9 +43,21 @@ namespace LiteDB
                     ReleaseTransactionLease();
                     _transactionLease = SharedTransactionOwnership.Enter(
                         _mutexName, this, Thread.CurrentThread);
-                    // A new inner transaction proves the old one aborted. Return its hold
-                    // while this call still protects the engine and the new transaction.
-                    if (_transactionRunning) CloseDatabase(_transactionUse, hold: true);
+                    // A new inner transaction proves the old one aborted. Take it in one
+                    // step like every other end (its leases were replaced just above) and
+                    // return its hold while this call still protects the engine and the
+                    // new transaction.
+                    bool previous;
+                    SharedMutexPin previousUse;
+                    lock (_transactionEnd)
+                    {
+                        previous = _transactionRunning;
+                        previousUse = _transactionUse;
+                        _transactionRunning = false;
+                        _transactionUse = null;
+                        _transactionCore = null;
+                    }
+                    if (previous) CloseDatabase(previousUse, hold: true);
                     if (pending != null)
                     {
                         _localTransaction = pending;
@@ -205,8 +217,17 @@ namespace LiteDB
         }
 
         // Serialises every end of a facade transaction (completion, reconcile,
-        // abandon, dispose, pin close): whoever ends it and on whichever thread,
-        // its state is captured and cleared in one step, so its hold is returned once.
+        // abandon, dispose, pin close, a BeginTrans replacing an aborted one) and the
+        // publication of a new one: its state is captured and cleared in one step.
+        // On phase 3 this is defence in depth: only the owner thread returns a
+        // transaction's hold (CompleteTransaction needs the owner's recursion or pin
+        // operation; ReconcileTransaction claims only on the owner thread), so no two
+        // claims can both return one hold. Other claimants (Dispose past its bound,
+        // a forced or abandoned pin close) return none. It matters once a claimant is
+        // not the owner thread: transaction handles (phase 4) end through
+        // SharedHandleLease.Dispose on any thread and share the pin's hold count,
+        // which carries no identity, so a doubled legacy release would consume a
+        // handle's hold. Leaf lock: never take another lock or wait while holding it.
         private readonly object _transactionEnd = new object();
 
         // The core the running transaction uses; a claim reads its stop even after
@@ -324,8 +345,10 @@ namespace LiteDB
             lock (_transactionEnd)
             {
                 if (!ReferenceEquals(_transactionThread, Thread.CurrentThread)) return;
-                if (!_transactionRunning || _engine == null ||
-                    (!_engine.StorageUncertain && _engine.HasActiveTransaction)) return;
+                // Read once: Dispose past its bound can detach the core concurrently.
+                var engine = _engine;
+                if (!_transactionRunning || engine == null ||
+                    (!engine.StorageUncertain && engine.HasActiveTransaction)) return;
                 claim = this.ClaimTransaction();
             }
             this.ReleaseClaim(claim, releaseHold: true, waitForStopped);
