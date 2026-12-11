@@ -195,6 +195,30 @@ namespace LiteDB.Internals
             new FileInfo(Log).Length.Should().Be(8192);
         }
 
+        // After a validation that still matched: content that appears with unmoved content words was
+        // put there by no coordinated writer. The drain retires, opens nothing and reports nothing.
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Foreign_wal_appearing_after_the_drain_validated_is_neither_opened_nor_reported(bool readOnly)
+        {
+            var table = Idle(readOnly);
+            var events = Listen();
+            var final = new List<string>();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                final.Add(stage);
+                if (stage == "begin") File.WriteAllBytes(Log, new byte[8192]);
+            };
+            LiteDatabase.ReleaseIdle(Filename);
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            table.Closed.Should().BeTrue();
+            final.Should().Contain("retired").And.NotContain("write");
+            events.Skips(Filename).Should().BeEmpty();
+            events.For(Filename).Should().BeEmpty();
+            new FileInfo(Log).Length.Should().Be(8192);
+        }
+
         // Review F-B: a writer that holds the tenure and commits nothing does not turn a foreign
         // overwrite into a coordinated change. Failing-first on b39f7e22f: the drain opened a
         // writable core over the foreign file and retired the authority.

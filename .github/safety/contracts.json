@@ -728,6 +728,18 @@
           "proves": "With Shared linger on, Dispose returns only after the connection's own writer tenure has released its participant reference, so the final close never runs on a holder thread after the last Dispose returned; with linger off Dispose does not wait, as before."
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_that_ran_alone_with_checkpoint_pragma_zero_reports_checkpoint_disabled",
+          "proves": "A sweep that ran alone and whose cold close left committed WAL content (CHECKPOINT = 0) reports checkpoint-disabled, whether this participant committed or only read; the idle step's earlier decision is not the reason.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_whose_cold_close_fails_reports_a_failure",
+          "model": "exception",
+          "proves": "An error thrown in, or returned by the core close of, the sweep's own cold close is raised as IdleCheckpointFailed; two cold reopens read every commit."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Linger_off_runs_no_idle_checkpoint_and_no_sweep",
           "proves": "With shared linger=0 neither the idle checkpoint, the stamp nor the sweep runs, alone or next to another process.",
           "via": [

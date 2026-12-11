@@ -25,7 +25,8 @@ namespace LiteDB.Client.Shared
         internal static readonly TimeSpan BootstrapWait = TimeSpan.FromSeconds(2);
 #endif
 
-        /// <summary>How a sweep ended. Anything but <see cref="Swept"/> and <see cref="Empty"/> leaves WAL content.</summary>
+        /// <summary>How a sweep ended. Anything but <see cref="Swept"/> and <see cref="Empty"/> leaves WAL content.
+        /// After <see cref="Left"/> this process was the last to leave; after the others someone else is.</summary>
         internal enum Result
         {
             /// <summary>Not this participant's: Shared linger off, or it cannot write.</summary>
@@ -38,8 +39,10 @@ namespace LiteDB.Client.Shared
             Peer,
             /// <summary>Another file has the name now: never opened.</summary>
             Declined,
-            /// <summary>The cold open and close ran.</summary>
+            /// <summary>The cold open and close ran alone and the WAL is empty.</summary>
             Swept,
+            /// <summary>The cold open and close ran alone and the WAL still has content; the reason comes with it.</summary>
+            Left,
             /// <summary>An exception, already reported.</summary>
             Failed
         }
@@ -49,8 +52,11 @@ namespace LiteDB.Client.Shared
         /// released) and still holds its native admission. Never throws. A read-only
         /// participant never sweeps: it never writes the database files.
         /// </summary>
-        internal static Result Run(SharedMemoryReaderTable table)
+        /// <param name="left">With <see cref="Result.Left"/>: why the sweep's own close left content
+        /// (one of <see cref="SharedIdleSkip"/>).</param>
+        internal static Result Run(SharedMemoryReaderTable table, out string left)
         {
+            left = null;
             var settings = table.Settings;
             if (settings.SharedLingerMilliseconds <= 0 || settings.ReadOnly || settings.ReadOnlyStorage) return Result.None;
             try
@@ -95,10 +101,21 @@ namespace LiteDB.Client.Shared
                     var cold = settings.Clone();
                     cold.SharedLingerMilliseconds = 0;
                     cold.Upgrade = cold.AutoRebuild = false;
-                    SharedMemoryReaderTable.Open(cold, table.Admission).Release();
+                    var close = SharedFinalCloseResult.Declined;
+                    Exception failure = null;
+                    SharedMemoryReaderTable.Open(cold, table.Admission).ReleaseCold((result, error) => { close = result; failure = error; });
+                    // The cold close's error is this sweep's failure.
+                    if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
                     Reachability.Sometimes("maintenance:linger-sweep");
                     Stage("swept");
-                    return Result.Swept;
+                    // A holder of shared DMS appeared after the probe: not alone after all.
+                    if (close == SharedFinalCloseResult.NotAlone) return Result.Peer;
+                    // The state of the WAL decides, not what the close believes.
+                    log.Refresh();
+                    if (!log.Exists || log.Length == 0) return Result.Swept;
+                    Reachability.Sometimes("refusal:linger-sweep-left-wal");
+                    left = close == SharedFinalCloseResult.CheckpointDisabled ? SharedIdleSkip.CheckpointDisabled : SharedIdleSkip.FinalCloseDeclined;
+                    return Result.Left;
                 }
                 finally { if (held) bootstrap.ReleaseMutex(); }
             }

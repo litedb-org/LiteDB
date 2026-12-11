@@ -35,7 +35,7 @@ namespace LiteDB.Client.Shared
         /// the last to leave. A read-only participant never writes, so when it leaves last the
         /// lapse is only reported. Foreign files are nobody's duty here and are not reported.
         /// </summary>
-        private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep)
+        private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep, string left)
         {
             if (Settings.SharedLingerMilliseconds <= 0) return;
             try
@@ -46,7 +46,7 @@ namespace LiteDB.Client.Shared
                     SharedDiagnostics.Failed(Settings.Filename, failure);
                     return;
                 }
-                var reason = this.SkipReason(close, sweep);
+                var reason = this.SkipReason(close, sweep, left);
                 if (reason == null) return;
                 var log = new System.IO.FileInfo(FileHelper.GetLogFile(Settings.Filename));
                 if (!log.Exists || log.Length == 0) return;
@@ -56,14 +56,19 @@ namespace LiteDB.Client.Shared
             catch (Exception) { /* A report never fails a close. */ }
         }
 
-        private string SkipReason(SharedFinalCloseResult close, SharedLogSweep.Result sweep)
+        private string SkipReason(SharedFinalCloseResult close, SharedLogSweep.Result sweep, string left)
         {
             var decision = IdleDecision;
-            // Its own failure was reported where it happened; foreign files are not ours.
-            if (close == SharedFinalCloseResult.Foreign || decision == IdleFailed) return null;
+            // Its own failure was reported where it happened; foreign files are not ours, and
+            // neither is content next to an idle participant whose content words never moved.
+            if (close == SharedFinalCloseResult.Foreign || close == SharedFinalCloseResult.Unchanged || decision == IdleFailed) return null;
             var readOnly = Settings.ReadOnly || Settings.ReadOnlyStorage;
             if (close == SharedFinalCloseResult.NotAlone)
             {
+                // The sweep ran alone, so this process was the last to leave after all, and its own
+                // cold close left content: report why, whoever committed it. What the idle step
+                // decided before is not the reason.
+                if (sweep == SharedLogSweep.Result.Left) return left;
                 // Someone else is attached. Only a process whose own commits are in the WAL reports
                 // (a participant that cannot write has no sweep result to report).
                 if (!_committed) return null;
@@ -72,17 +77,31 @@ namespace LiteDB.Client.Shared
                     case SharedLogSweep.Result.Timeout: return SharedIdleSkip.SweepTimeout;
                     case SharedLogSweep.Result.Declined: return SharedIdleSkip.FinalCloseDeclined;
                     case SharedLogSweep.Result.Peer:
-                    case SharedLogSweep.Result.Swept:
                         return decision == IdleNoTenure ? SharedIdleSkip.NoTenureNotAlone : decision ?? SharedIdleSkip.SweepOwnedByOther;
                     default: return null;
                 }
             }
-            // Alone: the last to leave.
+            // Alone: the last to leave. The caller reports only if the WAL still has content, and
+            // then it is never silent: disabled by the user, or a close that did not empty it.
             if (readOnly) return SharedIdleSkip.ReadOnlyLastLeaver;
-            if (close == SharedFinalCloseResult.CheckpointDisabled) return SharedIdleSkip.CheckpointDisabled;
-            return close == SharedFinalCloseResult.Declined ? SharedIdleSkip.FinalCloseDeclined : null;
+            return close == SharedFinalCloseResult.CheckpointDisabled ? SharedIdleSkip.CheckpointDisabled : SharedIdleSkip.FinalCloseDeclined;
         }
         internal bool Idle { get { lock (_gate) return _idle; } }
+
+        /// <summary>
+        /// The sweep's cold participant: release its only reference and hand the outcome of its
+        /// final close to the sweep, which is the one that reports. Never lingers, never sweeps.
+        /// </summary>
+        internal void ReleaseCold(Action<SharedFinalCloseResult, Exception> observe)
+        {
+            lock (_gate)
+            {
+                if (--_references != 0) throw new InvalidOperationException("The sweep's cold participant is still referenced.");
+                _closing = true;
+                _closeFromIdle = false;
+            }
+            this.CloseResources(drain: null, stamp: null, sweepAllowed: false, observe: observe);
+        }
 
         /// <summary>
         /// The disposing connection is the participant's last, no result is open, and this

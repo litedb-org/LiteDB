@@ -115,8 +115,12 @@ lingers while the WAL has content.
 | 2 | `IdleCheckpointSkipped` | Informational | file name, reason | nothing failed, the close is over, and `-log` still has content that was this participant's to finish: it committed, or it was the last to leave |
 
 Event 2 follows the outcome, not the skip: a skipped idle checkpoint whose
-ordinary close then completes the file reports nothing. Its reasons are a closed
-set:
+ordinary close then completes the file reports nothing. The state of `-log` when
+the close and its sweep are over decides, not what any step believed: a process
+that was the last to leave, directly or because its sweep ran alone, and still
+finds content there always reports, whether or not it committed, with the reason
+of the close that left it (`checkpoint-disabled`, otherwise
+`final-close-declined`; an error is event 1). Its reasons are a closed set:
 
 | Reason | Meaning | Who completes the file |
 | --- | --- | --- |
@@ -126,14 +130,15 @@ set:
 | `sweep-owned-by-other` | the idle checkpoint ran but could not truncate, and the sweep found another process attached | that process |
 | `sweep-timeout` | the bootstrap mutex stayed busy for the sweep's 2 s bound | its holder, which is attaching or sweeping |
 | `checkpoint-disabled` | `CHECKPOINT = 0` | nobody, by the user's choice; an explicit `Checkpoint()` |
-| `final-close-declined` | the close was alone and left storage as it was: an uncertain image after an earlier failure, the main mutex not available, or another file at the path | the next writable open |
+| `final-close-declined` | the close (the final close, or the cold close of a sweep that ran alone) was alone and did not empty the WAL: an uncertain image after an earlier failure, the main mutex not available, another file at the path, or content that is simply still there afterwards | the next writable open |
 | `read-only-last-leaver` | a read-only participant left last | the next writable open and close |
 
 Next to another attached process expect event 2 on every `Dispose` that wrote; that
 is why it is Informational and has its own id. Events are raised on the closing
 thread while the participant is closing; a listener must not open the same
 database from its callback. Foreign files (a drain that found files it did not
-stamp) are reported by neither event: they are not this participant's to finish.
+stamp, or WAL content next to an idle participant whose content words never moved)
+are reported by neither event: they are not this participant's to finish.
 When two threads dispose the same connection at once, the one that arrives second
 returns as it always did, possibly before the first has completed the file.
 

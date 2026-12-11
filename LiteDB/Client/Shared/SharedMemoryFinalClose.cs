@@ -18,10 +18,13 @@ namespace LiteDB.Client.Shared
         /// another file at the path, a core that closed without publishing, or an error (then
         /// the caller also has the exception).</summary>
         Declined,
-        /// <summary>Alone, storage opened and closed, and CHECKPOINT = 0 (told apart only with Shared linger on).</summary>
+        /// <summary>Alone, storage opened and closed, and CHECKPOINT = 0 (told apart only when the close is reported).</summary>
         CheckpointDisabled,
         /// <summary>An idle drain whose difference no coordinated writer explains: foreign files, untouched.</summary>
-        Foreign
+        Foreign,
+        /// <summary>An idle drain whose content words never moved: no storage opened, authority retired.
+        /// Whatever is in the WAL then was not put there by a coordinated writer.</summary>
+        Unchanged
     }
 
     internal static class SharedMemoryFinalClose
@@ -34,11 +37,13 @@ namespace LiteDB.Client.Shared
         /// authority) or <paramref name="coordinated"/> says a coordinated writer changed them.</param>
         /// <param name="coordinated">The drain's validation found a coordinated mismatch.</param>
         /// <param name="failure">The error that ended the close, if one did; it is never thrown.</param>
+        /// <param name="detailed">Somebody reports this close: tell CHECKPOINT = 0 apart from done.</param>
         internal static SharedFinalCloseResult Run(SharedMemoryReaderTable table, out Exception failure,
-            SharedIdleStamp idle = null, bool coordinated = false)
+            SharedIdleStamp idle = null, bool coordinated = false, bool detailed = false)
         {
             failure = null;
             var disabled = false;
+            var opened = false;
             var authority = table.Authority;
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
                 SharedMemoryAuthority.PathFor(table.Settings.Filename)) + ".Bootstrap");
@@ -72,7 +77,7 @@ namespace LiteDB.Client.Shared
                 // when it landed after a validation that still matched. Not moved although the
                 // validation saw a difference next to a writer in flight: that writer committed
                 // nothing, so the difference is foreign. Never open or retire over foreign files.
-                var storage = idle == null || !idle.SameContent(authority.Map);
+                var storage = opened = idle == null || !idle.SameContent(authority.Map);
                 if (coordinated && !storage)
                 {
                     Reachability.Sometimes("situation:linger-foreign-drain");
@@ -101,7 +106,7 @@ namespace LiteDB.Client.Shared
                         Stage("opened");
                         // CHECKPOINT = 0 leaves the WAL in place by the user's choice; only a
                         // lingering participant reports why.
-                        disabled = table.Settings.SharedLingerMilliseconds > 0 && core.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0;
+                        disabled = detailed && core.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0;
                         var errors = core.Close(final: true);
                         if (errors.Count != 0) failure = errors[0];
                         publish = !core.StorageUncertain && errors.Count == 0;
@@ -134,6 +139,7 @@ namespace LiteDB.Client.Shared
                 finally { if (held) bootstrap.ReleaseMutex(); }
                 // Authority.Dispose returns the slot and DMS after WRITE and main.
             }
+            if (idle != null && !opened) return SharedFinalCloseResult.Unchanged;
             return disabled ? SharedFinalCloseResult.CheckpointDisabled : SharedFinalCloseResult.Done;
         }
 #if DEBUG || TESTING

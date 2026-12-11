@@ -1229,6 +1229,22 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "A close left WAL content that was this participant's to finish (it committed, or it left last): reported once as IdleCheckpointSkipped with a reason from a closed set."
+    },
+    {
+      "name": "refusal:linger-sweep-left-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedLogSweep.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_that_ran_alone_with_checkpoint_pragma_zero_reports_checkpoint_disabled",
+        "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_whose_cold_close_cannot_take_the_main_mutex_reports_declined",
+        "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_that_ran_alone_and_finds_content_afterwards_is_never_silent"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A sweep that ran alone found WAL content after its own cold close: this process was the last to leave, and the lapse is reported with the cold close's reason whoever committed."
     }
   ]
 }

@@ -259,6 +259,25 @@ namespace LiteDB.Internals
             events.Skips(Filename).Should().Equal(SharedIdleSkip.FinalCloseDeclined);
         }
 
+        // Never silent: whatever the final close believes, content that is in the WAL when a
+        // writable last leaver is done is reported.
+        [OneFileFact]
+        public void Final_close_that_ends_with_content_in_the_wal_is_never_silent()
+        {
+            Seed();
+            var events = Listen();
+            var last = LastWithoutTenure(out var table);
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage == "checkpointed") File.WriteAllBytes(Log, new byte[8192]);
+            };
+            last.Dispose();
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeFalse();
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.FinalCloseDeclined);
+        }
+
         // An error that ends the final close is a failure, whether it is thrown or returned by the core's close.
         [OneFileTheory]
         [InlineData(false)]
