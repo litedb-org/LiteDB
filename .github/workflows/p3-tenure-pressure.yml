@@ -3,7 +3,7 @@ name: P3 tenure pressure measurement
 # dispatch.txt: first line is the plan name (tools/TenurePressure/plan-<name>.json).
 on:
   push:
-    branches: ['v6/wip-p3-tenure-pressure']
+    branches: ['v6/wip-p3-tenure-pressure', 'v6/wip-p3-tenure-fix-r1-measure']
     paths: ['tools/TenurePressure/dispatch.txt']
 permissions:
   contents: read

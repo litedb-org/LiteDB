@@ -1,0 +1,129 @@
+{
+  "name": "r1",
+  "question": "Step p3-tenure-fix-r1: writer alone, next to an idle open peer, and next to a peer that attaches every 50 ms (F1 scenario), for phase3 5a4786c65 (p3), the tenure fix merged onto it before this step (r0 a86e0a9fd) and this step's head (r1); the 10,000-insert tail on r1; four processes open-work-dispose per request.",
+  "requests": 2000,
+  "rounds": 3,
+  "libs": {
+    "p3": "5a4786c65ac599928fdce9220e4a30725f6618d1",
+    "r0": "a86e0a9fdedf0eb3f1637ef6dc87768a76e7127f",
+    "r1": "41a9b84c8caad601be8f3b7394541b7a3b891509"
+  },
+  "cells": [
+    {
+      "id": "p3-none",
+      "lib": "p3",
+      "peer": "none"
+    },
+    {
+      "id": "p3-open-idle",
+      "lib": "p3",
+      "peer": "open-idle"
+    },
+    {
+      "id": "r0-none",
+      "lib": "r0",
+      "peer": "none"
+    },
+    {
+      "id": "r0-open-idle",
+      "lib": "r0",
+      "peer": "open-idle"
+    },
+    {
+      "id": "r1-none",
+      "lib": "r1",
+      "peer": "none"
+    },
+    {
+      "id": "r1-open-idle",
+      "lib": "r1",
+      "peer": "open-idle"
+    },
+    {
+      "id": "r1-none-10k",
+      "lib": "r1",
+      "peer": "none",
+      "requests": 10000,
+      "rounds": 2
+    },
+    {
+      "id": "r1-open-idle-10k",
+      "lib": "r1",
+      "peer": "open-idle",
+      "requests": 10000,
+      "rounds": 2
+    },
+    {
+      "id": "p3-attacher",
+      "lib": "p3",
+      "peer": "attacher",
+      "env": {
+        "TENURE_PEER_PERIOD_MS": "50"
+      }
+    },
+    {
+      "id": "r0-attacher",
+      "lib": "r0",
+      "peer": "attacher",
+      "env": {
+        "TENURE_PEER_PERIOD_MS": "50"
+      }
+    },
+    {
+      "id": "r1-attacher",
+      "lib": "r1",
+      "peer": "attacher",
+      "env": {
+        "TENURE_PEER_PERIOD_MS": "50"
+      }
+    },
+    {
+      "id": "p3-four-read",
+      "lib": "p3",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "read",
+      "requests": 50
+    },
+    {
+      "id": "p3-four-insert",
+      "lib": "p3",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "insert",
+      "requests": 20
+    },
+    {
+      "id": "p3-four-mixed",
+      "lib": "p3",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "mixed",
+      "requests": 20
+    },
+    {
+      "id": "r1-four-read",
+      "lib": "r1",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "read",
+      "requests": 50
+    },
+    {
+      "id": "r1-four-insert",
+      "lib": "r1",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "insert",
+      "requests": 20
+    },
+    {
+      "id": "r1-four-mixed",
+      "lib": "r1",
+      "peer": "four",
+      "kind": "four",
+      "scenario": "mixed",
+      "requests": 20
+    }
+  ]
+}

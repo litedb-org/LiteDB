@@ -8,7 +8,7 @@ using LiteDB;
 // p3-tenure-pressure: one writer W (2,000 timed inserts on one retained Shared LiteDatabase) next to a peer P.
 // Arguments: mode root lib peer requests [worker]
 //   mode: seed | writer | verify      lib: label of the library this binary was built against
-//   peer: none | open-never-read | open-idle | cursor | reader (Count) | point-reader (FindById) | writer
+//   peer: none | open-never-read | open-idle | cursor | reader (Count) | point-reader (FindById) | writer | attacher
 //   TENURE_PEER_PERIOD_MS (default 50, 0 = tight loop), TENURE_WRITER_PERIOD_MS (default 0)
 // One source for every library (5.0.21 NuGet, dev, phase2, phase3, instrumented): optional settings and the
 // instrumentation counters are reached through reflection, so nothing here depends on one library's surface.
@@ -90,7 +90,26 @@ else if (mode == "writer")
         var each = new List<double>();
         var count = 0;
         var stale = 0;
-        using (var db = Open(path))
+        var attachFailures = 0;
+        if (peer == "attacher")
+        {
+            // The F1 scenario: a second process attaches (open, then dispose) every period while W writes.
+            // Every attach waits for main, so W must hand off for it; a failed attach is counted, not fatal.
+            File.WriteAllText(Path.Combine(root, "ready-1"), "ready");
+            Barrier();
+            var deadline = Stopwatch.StartNew();
+            while (!File.Exists(done))
+            {
+                if (deadline.Elapsed.TotalSeconds > 900) throw new TimeoutException("writer did not finish");
+                var before = Stopwatch.GetTimestamp();
+                try { using (Open(path)) { } }
+                catch (IOException) { attachFailures++; }
+                each.Add(Stopwatch.GetElapsedTime(before).TotalMilliseconds);
+                count++;
+                if (peerPeriod > 0) Thread.Sleep(peerPeriod);
+            }
+        }
+        else using (var db = Open(path))
         {
             var col = db.GetCollection("docs");
             IEnumerator<BsonDocument>? cursor = null;
@@ -139,6 +158,7 @@ else if (mode == "writer")
         extra["peerRequests"] = count;
         extra["peerWrites"] = peer == "writer" ? count : 0;
         extra["peerStale"] = stale;
+        extra["attachFailures"] = attachFailures;
         extra["peer"] = peer;
         extra["probe"] = ProbeSnapshot();
         Write(1, 0, start, DateTime.UtcNow, extra);
