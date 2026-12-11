@@ -10,6 +10,20 @@ namespace LiteDB.Internals
         internal static readonly TimeSpan StallWindow = TimeSpan.FromSeconds(5);
         internal static readonly TimeSpan SafetyCap = TimeSpan.FromMinutes(2);
 
+        // Runs the watched work, then disposes the child. A cleanup failure (a child that does not
+        // exit within its kill budget) must not replace the watchdog failure and its evidence.
+        internal static void Run(IDisposable child, Func<Task> work)
+        {
+            try { work().GetAwaiter().GetResult(); }
+            catch (Exception failure)
+            {
+                try { child.Dispose(); }
+                catch (Exception cleanup) { throw new AggregateException(failure.Message, failure, cleanup); }
+                throw;
+            }
+            child.Dispose();
+        }
+
         internal static Task Wait(MvccProcess child, int first, int count) =>
             Wait(child.ReadLine, first, count, StallWindow, SafetyCap);
 

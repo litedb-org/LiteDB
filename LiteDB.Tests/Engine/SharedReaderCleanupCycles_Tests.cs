@@ -9,7 +9,7 @@ using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
-    [Collection("SharedReaderCleanup")]
+    [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedReaderCleanupCycles_Tests
     {
         [Theory]
