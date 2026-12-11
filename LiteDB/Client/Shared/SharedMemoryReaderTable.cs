@@ -47,6 +47,9 @@ namespace LiteDB.Client.Shared
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
         public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
         public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
+        private readonly SharedWalReport _walReport = new SharedWalReport();
+        public void WalHeld(long walBytes, long checkpointBytes, int oldestVersion) =>
+            _walReport.Held(Authority, Settings.Filename, walBytes, checkpointBytes, oldestVersion);
         internal void BeginMaintenance()
         {
             lock (_gate)

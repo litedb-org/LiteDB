@@ -19,6 +19,11 @@ namespace LiteDB.Engine
         /// emptied; null leaves the WAL. Held only around the steps that remove WAL data.
         /// </summary>
         System.IDisposable TryEnterReset();
+        /// <summary>
+        /// A waiting checkpoint attempt left a WAL of <paramref name="walBytes"/> in place because
+        /// the snapshot at <paramref name="oldestVersion"/> is still open. May raise a diagnostic event.
+        /// </summary>
+        void WalHeld(long walBytes, long checkpointBytes, int oldestVersion);
     }
 
     /// <summary>

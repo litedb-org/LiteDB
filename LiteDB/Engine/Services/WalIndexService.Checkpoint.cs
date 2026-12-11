@@ -161,6 +161,9 @@ namespace LiteDB.Engine
                 {
                     shared = this.DrainLeases(shared);
                     if (shared == null) { outcome = "unreadable"; return 0; }
+                    // Still leased after the wait: a reader that stays. Writers go on; say so.
+                    if (shared.Length != 0)
+                        mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
                 }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
