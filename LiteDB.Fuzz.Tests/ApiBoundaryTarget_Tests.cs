@@ -36,5 +36,11 @@ public sealed class ApiBoundaryTarget_Tests
         var clean = File.ReadAllLines(Path.Combine(context.DirectoryPath, FuzzOracleState.ConnectionCleanFile));
         Assert.Contains(clean, line => line.Contains("\"CapacityDispose\"", StringComparison.Ordinal));
         Assert.Contains(clean, line => line.Contains("\"CapacityReopenDispose\"", StringComparison.Ordinal));
+        var outcomes = File.ReadAllLines(Path.Combine(context.DirectoryPath, FuzzOracleState.OutcomesFile));
+        foreach (var op in new[] { "CapacityOpen", "CapacityInsert", "CapacityClose", "CapacityDrop", "CapacityReuse", "CapacityReopenClose" })
+            Assert.Contains(outcomes, line => line.Contains($"\"op\":\"{op}\"", StringComparison.Ordinal));
+        // The refused insert is recorded as such, not as a hang or a pass.
+        Assert.Contains(outcomes, line => line.Contains("\"op\":\"CapacityInsert\"", StringComparison.Ordinal) &&
+            !line.Contains("\"outcome\":\"ok\"", StringComparison.Ordinal) && !line.Contains("\"outcome\":\"hang\"", StringComparison.Ordinal));
     }
 }

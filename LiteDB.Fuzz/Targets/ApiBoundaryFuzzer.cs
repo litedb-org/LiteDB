@@ -70,6 +70,9 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
 
     /// <summary>Steps between header-capacity checks (always also on the first step).</summary>
     internal const int CapacityInterval = 64;
+    private const string CapacityDimension = "header-capacity";
+    /// <summary>The capacity scenario's per-operation bound: single-document file operations on a fresh database.</summary>
+    private static readonly TimeSpan CapacityDeadline = TimeSpan.FromSeconds(15);
 
     private static void Names(FuzzContext context, LiteDatabase db)
     {
@@ -109,7 +112,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
         var stem = "cap_" + new string('c', context.Steps % 48) + "_";
         var created = new List<string>();
         LiteException refused = null;
-        var db = new LiteDatabase(file);
+        var db = context.Deadline("CapacityOpen", () => new LiteDatabase(file), CapacityDimension, CapacityDeadline);
         using (db)
         {
             for (var i = 0; i < 10_000 && refused == null; i++)
@@ -117,7 +120,8 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
                 var name = stem + i;
                 try
                 {
-                    db.GetCollection(name).Insert(new BsonDocument { ["_id"] = i });
+                    context.Deadline("CapacityInsert", () => db.GetCollection(name).Insert(new BsonDocument { ["_id"] = i }),
+                        CapacityDimension, CapacityDeadline);
                     created.Add(name);
                 }
                 catch (LiteException error) { refused = error; }
@@ -125,27 +129,40 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
             context.Check(refused?.ErrorCode == LiteException.INVALID_COLLECTION_NAME && created.Count > 0,
                 $"Filling the header with collection names ended with {refused?.ErrorCode.ToString() ?? "no refusal"} " +
                 $"after {created.Count} names, not the documented INVALID_COLLECTION_NAME refusal.");
-            var names = db.GetCollectionNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var names = context.Deadline("CapacityNames", () => db.GetCollectionNames().ToHashSet(StringComparer.OrdinalIgnoreCase),
+                CapacityDimension, CapacityDeadline);
             context.Check(created.All(names.Contains) && !names.Contains(stem + created.Count),
                 "The refused collection was published or an accepted one went missing.");
-            var last = db.GetCollection(created[^1]);
-            last.Insert(new BsonDocument { ["_id"] = -1 });
-            context.Check(last.Count() == 2 && db.GetCollection(created[0]).FindById(0) != null,
-                "The database was unusable after the header filled up.");
+            var usable = context.Deadline("CapacityUse", () =>
+            {
+                var last = db.GetCollection(created[^1]);
+                last.Insert(new BsonDocument { ["_id"] = -1 });
+                return last.Count() == 2 && db.GetCollection(created[0]).FindById(0) != null;
+            }, CapacityDimension, CapacityDeadline);
+            context.Check(usable, "The database was unusable after the header filled up.");
+            context.Deadline("CapacityClose", db.Dispose, CapacityDimension, CapacityDeadline);
         }
         context.ConnectionClean(db, "CapacityDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
-        var reopened = new LiteDatabase(file);
+        var reopened = context.Deadline("CapacityReopen", () => new LiteDatabase(file), CapacityDimension, CapacityDeadline);
         using (reopened)
         {
-            var persisted = reopened.GetCollectionNames().Where(name => name.StartsWith(stem, StringComparison.Ordinal));
-            context.Check(persisted.ToHashSet(StringComparer.Ordinal).SetEquals(created),
+            var persisted = context.Deadline("CapacityReopenNames", () => reopened.GetCollectionNames()
+                .Where(name => name.StartsWith(stem, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal),
+                CapacityDimension, CapacityDeadline);
+            context.Check(persisted.SetEquals(created),
                 "Collection names changed or went missing after the header filled up and the database reopened.");
-            context.Check(reopened.DropCollection(created[0]), "A collection of a full header could not be dropped.");
+            context.Check(context.Deadline("CapacityDrop", () => reopened.DropCollection(created[0]), CapacityDimension, CapacityDeadline),
+                "A collection of a full header could not be dropped.");
             // A different name of the dropped one's length must fit into the freed space.
             var replacement = stem + "z";
-            reopened.GetCollection(replacement).Insert(new BsonDocument { ["_id"] = 1 });
-            context.Check(reopened.CollectionExists(replacement), "Dropping a collection did not free header space.");
+            var reused = context.Deadline("CapacityReuse", () =>
+            {
+                reopened.GetCollection(replacement).Insert(new BsonDocument { ["_id"] = 1 });
+                return reopened.CollectionExists(replacement);
+            }, CapacityDimension, CapacityDeadline);
+            context.Check(reused, "Dropping a collection did not free header space.");
+            context.Deadline("CapacityReopenClose", reopened.Dispose, CapacityDimension, CapacityDeadline);
         }
         context.ConnectionClean(reopened, "CapacityReopenDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
