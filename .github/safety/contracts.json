@@ -601,6 +601,31 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_after_close_waits_for_a_descriptor_that_outlived_the_closer",
+          "model": "exception",
+          "proves": "A retired map whose exclusive DMS outlives its closer (inherited descriptor) is waited for and reopened as the sole participant with the same authority and complete indexed rows; before the fix the open threw Live Shared authority is not Ready."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Other_process_opening_behind_a_final_close_attaches_after_it",
+          "model": "exception",
+          "proves": "A real second process that takes bootstrap between the final close releasing it and the closer returning DMS opens after the closer instead of failing."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_waiting_behind_a_closer_that_dies_after_retiring_recovers",
+          "model": "process-death",
+          "proves": "An opener already waiting behind a closer killed after retiring takes over once the kernel releases DMS and reads every committed row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_holder_that_stays_fails_after_its_budget_and_changes_nothing",
+          "model": "exception",
+          "proves": "A shared DMS holder that stays past the wait budget yields the bounded not-Ready error and leaves the retired map unchanged for the next opener."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map",
+          "model": "exception",
+          "proves": "Bootstrap excludes a peer until the map is Ready; the peer attaches as non-first and never takes the map over."
         }
       ],
       "gaps": [
