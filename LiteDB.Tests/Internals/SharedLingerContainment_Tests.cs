@@ -319,6 +319,32 @@ namespace LiteDB.Internals
             Docs(reopened).Should().Equal("1=saved");
         }
 
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Final_close_never_touches_a_deleted_or_replaced_file(bool replace)
+        {
+            // shared linger=0: the ordinary final close, with WAL content, after the path changed.
+            Seed();
+            var other = Path.Combine(_directory, "other.db");
+            using (var seed = new LiteDatabase(other)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 9, ["value"] = "other" });
+            var replacement = File.ReadAllBytes(other);
+            var db = new LiteDatabase(Connection(0));
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
+            try { File.Delete(Filename); }
+            catch (IOException) when (WindowsFileRelease.IsWindows)
+            {
+                // Windows refuses while the connection is open; nothing to prove there.
+                db.Dispose();
+                return;
+            }
+            if (replace) File.WriteAllBytes(Filename, replacement);
+            db.Dispose();
+            if (replace) TempFile.ReadAllBytesShared(Filename).Should().Equal(replacement, "the old WAL is never checkpointed into another file");
+            else File.Exists(Filename).Should().BeFalse("final close never recreates a deleted file");
+        }
+
         [OneFileFact]
         public void Direct_open_is_still_refused_during_an_ordinary_close()
         {
