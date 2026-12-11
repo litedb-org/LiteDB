@@ -15,7 +15,12 @@ completes within 5 seconds came from the cached snapshot. Otherwise the repro
 reports `INCONCLUSIVE:` and exits 2 rather than testing another path. Cached
 reads need a volume that supports the Shared coordination page (for example
 ext4, XFS, Btrfs, NTFS, APFS; not overlayfs or tmpfs) and
-`LITEDB_DISABLE_SHARED_MAPPED_READS` unset.
+`LITEDB_DISABLE_SHARED_MAPPED_READS` unset. On Windows, coordination also needs a
+database path of at most 239 characters. The runner's own directory nests too
+deeply for that (about 270 characters on a CI checkout), so the repro uses it only
+while the path stays short and otherwise uses a short directory under the
+temporary root. A path that is still too long reports `INCONCLUSIVE:` before the
+scenario runs.
 
 The known-bad engine never releases the abandoned result's reader lease, so
 every `Rebuild()` is refused with "Close shared readers before rebuilding the

@@ -24,13 +24,17 @@ internal static class Program
         var host = ReproHostClient.CreateDefault();
         ReproConfigurationReporter.SendConfiguration(host);
         var context = ReproContext.FromEnvironment();
-        var directory = Path.Combine(context.SharedDatabaseRoot ?? Path.GetTempPath(),
-            "Issue_3135_WarmAbandonedReader-" + Guid.NewGuid().ToString("N"));
+        var directory = ShortDirectory(context.SharedDatabaseRoot);
         Directory.CreateDirectory(directory);
 
         try
         {
-            var outcome = Reproduce(Path.Combine(directory, "repro.db"));
+            var path = Path.Combine(directory, "r.db");
+            // Windows disables Shared coordination, and with it the cached snapshot, for a
+            // database path over 239 characters. Never let a long root change the tested path.
+            var outcome = OperatingSystem.IsWindows() && path.Length > CoordinationPathLimit
+                ? $"INCONCLUSIVE: database path has {path.Length} characters, over the {CoordinationPathLimit}-character Windows coordination limit: {path}"
+                : Reproduce(path);
             Console.WriteLine(outcome);
             var reproduced = outcome.StartsWith("REPRODUCED", StringComparison.Ordinal);
             host.SendResult(reproduced, outcome);
@@ -46,6 +50,20 @@ internal static class Program
         {
             try { Directory.Delete(directory, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private const int CoordinationPathLimit = 239;
+
+    /// <summary>
+    /// The runner's own root nests the repro name and a GUID twice, which puts the database
+    /// near 270 characters on a Windows CI checkout. Use it only while the result stays short;
+    /// otherwise use a short directory under the temporary root.
+    /// </summary>
+    private static string ShortDirectory(string? runnerRoot)
+    {
+        var name = "lr3135-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+        if (runnerRoot != null && Path.Combine(runnerRoot, name, "r.db").Length <= 160) return Path.Combine(runnerRoot, name);
+        return Path.Combine(Path.GetTempPath(), name);
     }
 
     private static string Reproduce(string path)
@@ -65,7 +83,7 @@ internal static class Program
         if (!AbandonFromCachedSnapshot(path, docs))
             return "INCONCLUSIVE: the stream waited for the database mutex, so it did not come from the cached snapshot " +
                 "(cached reads need a volume that supports the coordination page, not overlayfs or tmpfs, " +
-                "and LITEDB_DISABLE_SHARED_MAPPED_READS unset)";
+                $"LITEDB_DISABLE_SHARED_MAPPED_READS unset and on Windows a path of at most 239 characters): {path}";
 
         var watch = Stopwatch.StartNew();
         string refusal = null;
