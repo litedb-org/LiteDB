@@ -40,11 +40,14 @@ namespace LiteDB.Tests.Engine
 
             // The exact public issue repro, with the original owner thread still alive.
             OnThread(db, () => col.Count().Should().Be(1));
-            OnThread(db, () =>
+            OnThread(db, watchdog =>
             {
                 col.Insert(Row(2));
+                watchdog.Step("owner connection inserted 2");
                 using var peer = new LiteDatabase(connection);
+                watchdog.Watch(peer, "peer");
                 peer.GetCollection("docs").Insert(Row(3));
+                watchdog.Step("peer inserted 3");
             });
             db.Dispose();
             Verify(encrypted, 1, 2, 3);
@@ -79,9 +82,10 @@ namespace LiteDB.Tests.Engine
             Ownership(engine, pinned).Should().Be(0);
             db.Commit().Should().BeFalse();
             db.Rollback().Should().BeFalse();
-            OnThread(db, () =>
+            OnThread(db, watchdog =>
             {
                 using var peer = new LiteDatabase(Connection(encrypted));
+                watchdog.Watch(peer, "peer");
                 peer.GetCollection("docs").Insert(Row(2001));
             });
             anchor?.Dispose();
@@ -230,19 +234,17 @@ namespace LiteDB.Tests.Engine
             return reader;
         }
 
-        private static void OnThread(LiteDatabase db, Action action)
+        private static void OnThread(LiteDatabase db, Action action) => OnThread(db, _ => action());
+
+        // The worker must finish while this thread, the transaction's former owner, stays alive.
+        // A stall (no completed step or ownership event for the window) reports who holds the writer.
+        private static void OnThread(LiteDatabase db, Action<SharedWriterWatchdog> action)
         {
-            Exception error = null;
-            var thread = new Thread(() => error = Record.Exception(action)) { IsBackground = true };
-            thread.Start();
-            var completed = thread.Join(TimeSpan.FromSeconds(3));
-            if (!completed)
-            {
-                db.Dispose(); // End the baseline's leaked ownership before failing the test.
-                thread.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
-            }
-            completed.Should().BeTrue("another thread must proceed while the transaction's owner stays alive");
-            error.Should().BeNull();
+            var outcome = SharedWriterWatchdog.Run(db, action);
+            if (!outcome.Completed)
+                outcome.EndedAfterDispose.Should().BeTrue("disposing the owner must end the worker's wait{0}", outcome.Evidence);
+            outcome.Completed.Should().BeTrue("another thread must proceed while the transaction's owner stays alive{0}", outcome.Evidence);
+            outcome.Error.Should().BeNull();
         }
 
         private ConnectionString Connection(bool encrypted) => new ConnectionString
