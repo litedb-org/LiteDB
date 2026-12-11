@@ -191,6 +191,25 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void Retiring_a_run_invalidates_the_cached_measurement()
+    {
+        using var root = new ScratchDirectory();
+        // A refresh interval no poll in this test reaches: only invalidation can make Poll measure again.
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.FromHours(1));
+        Write(Path.Combine(root.Path, "retained"), 200);
+        var retiring = Run(root, "retiring", budget);
+        var running = Run(root, "running", budget);
+        Write(retiring, 900);
+        Write(running, 1000);
+        Assert.True(budget.Exhausted());
+
+        budget.Retire(retiring);
+
+        // Fresh: 1600 accounted, 650 of it the retired run's excess, so 950 fits the limit.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(running));
+    }
+
+    [Fact]
     public void Corpus_runs_share_their_parents_budget_instance()
     {
         using var root = new ScratchDirectory();

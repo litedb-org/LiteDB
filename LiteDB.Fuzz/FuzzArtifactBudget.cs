@@ -117,7 +117,10 @@ internal sealed class FuzzArtifactBudget
         directory = Normalize(directory);
         lock (_sync)
         {
-            if (_active.Remove(directory)) _exempt.Add(directory);
+            if (!_active.Remove(directory)) return;
+            _exempt.Add(directory);
+            // The cached measurement counted it as a candidate without its exemption; measure again.
+            _measuredAt = DateTimeOffset.MinValue;
         }
     }
 
