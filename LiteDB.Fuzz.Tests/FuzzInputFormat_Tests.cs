@@ -313,6 +313,31 @@ public sealed class FuzzInputFormat_Tests
         Assert.Equal(2 * 10 * sizeof(uint), reader.ReadInt64());
     }
 
+    [Fact]
+    public async Task An_undecodable_input_still_gets_its_termination_recorded()
+    {
+        using var directory = new ScratchDirectory();
+        var input = Path.Combine(directory.Path, "rejected.bin");
+        using (var stream = File.Create(input))
+        {
+            FuzzInputFormat.WriteHeader(stream);
+            var record = new byte[FuzzInputFormat.RecordSize];
+            BinaryPrimitives.WriteUInt32LittleEndian(record, 7);
+            stream.Write(record);
+        }
+        var run = Path.Combine(directory.Path, "run");
+
+        await FuzzArtifacts.WriteAbnormalTerminationAsync(run, "value", 1, 3, DateTimeOffset.UtcNow, 134, false,
+            "out", "err", input);
+
+        var replay = FuzzArtifacts.ReadReplay(Path.Combine(run, "replay.json"));
+        Assert.Equal("CHILD_EXIT_VALUE_134", replay.FailureId);
+        Assert.Equal("input.bin", replay.InputFile);
+        Assert.Null(replay.InputHash);
+        Assert.Equal(File.ReadAllBytes(input), File.ReadAllBytes(Path.Combine(run, "input.bin")));
+        Assert.Contains("could not be decoded", File.ReadAllText(Path.Combine(run, "stderr.txt")));
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]

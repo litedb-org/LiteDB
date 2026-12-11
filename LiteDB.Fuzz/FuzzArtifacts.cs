@@ -141,7 +141,17 @@ internal static partial class FuzzArtifacts
         var replayInput = "input.bin";
         var localInput = Path.Combine(directory, replayInput);
         if (input != null && File.Exists(input) && !File.Exists(localInput)) File.Copy(input, localInput, true);
-        var inputHash = File.Exists(localInput) ? FuzzInputFormat.Hash(localInput) : null;
+        string inputHash = null;
+        if (File.Exists(localInput))
+        {
+            // An input the child rejected (an unsupported record, say) must not stop the parent from
+            // recording the termination: keep the input as it is and say why it has no hash.
+            try { inputHash = FuzzInputFormat.Hash(localInput); }
+            catch (InvalidDataException invalid)
+            {
+                error += $"{Environment.NewLine}input.bin could not be decoded: {invalid.Message}{Environment.NewLine}";
+            }
+        }
         var tracePath = Path.Combine(directory, "trace.jsonl");
         var traceHash = File.Exists(tracePath) ? Hash(tracePath) : null;
         var result = new
