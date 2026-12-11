@@ -75,3 +75,22 @@ internal sealed class BudgetHangSelfTestFuzzer : IFuzzTarget
         return Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// Fails after its last step once it ran at least <see cref="ShortestFailingCount"/> steps, so every prefix
+/// from that count on reproduces: minimization runs several reproducing trials (#3032 review).
+/// </summary>
+internal sealed class MinimizationSelfTestFuzzer : IFuzzTarget
+{
+    internal const string TargetName = "minimization-selftest";
+    internal const int ShortestFailingCount = 3;
+    public string Name => TargetName;
+    public string Description => "Fails at the end of any run of three or more steps (self-test only).";
+
+    public Task RunAsync(FuzzContext context)
+    {
+        while (context.Next()) context.Trace("step", context.Random.Next());
+        context.Check(context.Steps < ShortestFailingCount, "Minimization self-test failure reached.");
+        return Task.CompletedTask;
+    }
+}

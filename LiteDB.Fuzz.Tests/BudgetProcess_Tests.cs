@@ -147,4 +147,26 @@ public sealed class BudgetProcess_Tests
         Assert.False(result.BudgetStopped, "a hang must not become a plain budget stop");
         Assert.Equal("HANG_BUDGET-HANG-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
     }
+
+    [Fact]
+    public async Task Minimization_keeps_only_the_shortest_reproducing_trial()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", "0", "--seed", "4", "--count", "20"
+        });
+
+        var result = Assert.Single(await FuzzProcessRunner.RunEpochsAsync(new MinimizationSelfTestFuzzer(), options, 0));
+
+        Assert.False(result.Passed);
+        var minimized = FuzzArtifacts.ReadReplay(Path.Combine(result.Directory, "minimized-replay.json"));
+        Assert.Equal(MinimizationSelfTestFuzzer.ShortestFailingCount, minimized.Count);
+        var trials = Directory.GetDirectories(Path.Combine(result.Directory, "minimization"));
+        // Binary search over 20 steps reproduces at 20, 10, 5 and 3 (and not below 3): several reproducing trials.
+        Assert.True(trials.Length >= 4, string.Join(", ", trials.Select(Path.GetFileName)));
+        var withFiles = trials.Where(trial => Directory.EnumerateFiles(trial, "*", SearchOption.AllDirectories).Any())
+            .Select(Path.GetFileName).ToArray();
+        Assert.Equal(new[] { MinimizationSelfTestFuzzer.ShortestFailingCount.ToString() }, withFiles);
+    }
 }
