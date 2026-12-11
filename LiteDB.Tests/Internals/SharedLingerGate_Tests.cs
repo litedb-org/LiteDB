@@ -47,9 +47,9 @@ namespace LiteDB.Internals
             writer.GetCollection("docs").Insert(Row(1));
             using var releasing = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
-            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            SharedMutexPin.TenureReleaseStage = () =>
             {
-                if (stage != "tenure-releasing" || releasing.IsSet) return;
+                if (releasing.IsSet) return;
                 releasing.Set();
                 resume.Wait(TimeSpan.FromSeconds(20));
             };
@@ -75,7 +75,7 @@ namespace LiteDB.Internals
             finally
             {
                 resume.Set();
-                SharedMemoryFinalClose.FinalCloseStage = null;
+                SharedMutexPin.TenureReleaseStage = null;
             }
             // So the last connection's Dispose is the last reference again: when it returns the
             // participant has closed, or lingers clean after that connection's idle checkpoint.
@@ -98,9 +98,9 @@ namespace LiteDB.Internals
             writer.GetCollection("docs").Insert(Row(1));
             using var releasing = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
-            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            SharedMutexPin.TenureReleaseStage = () =>
             {
-                if (stage != "tenure-releasing" || releasing.IsSet) return;
+                if (releasing.IsSet) return;
                 releasing.Set();
                 resume.Wait(TimeSpan.FromSeconds(30));
             };
@@ -132,7 +132,7 @@ namespace LiteDB.Internals
             {
                 SharedEngine.EndedTenureWaitOverride = null;
                 resume.Set();
-                SharedMemoryFinalClose.FinalCloseStage = null;
+                SharedMutexPin.TenureReleaseStage = null;
             }
             // The final close runs on the holder thread when it gets there, and completes the file.
             SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();

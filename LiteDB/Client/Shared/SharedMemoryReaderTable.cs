@@ -223,7 +223,8 @@ namespace LiteDB.Client.Shared
                     // as a crash does: the next opener validates DB and WAL itself.
                     if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
                     else close = SharedMemoryFinalClose.Run(this, out failure, stamp, coordinated: drain == SharedIdleMismatch.Coordinated,
-                        detailed: observe != null || Settings.SharedLingerMilliseconds > 0);
+                        // The sweep's cold participant keeps the linger setting, so its close is detailed too.
+                        detailed: Settings.SharedLingerMilliseconds > 0);
                 }
                 finally
                 {

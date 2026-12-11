@@ -168,6 +168,20 @@ namespace LiteDB.Client.Shared
         }
 
 #if NET8_0_OR_GREATER
+#if DEBUG || TESTING
+        /// <summary>Test injector: on the holder thread of a writer tenure, after the main mutex was
+        /// released and before the tenure's participant reference is.</summary>
+        internal static Action TenureReleaseStage;
+#endif
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void TenureReleasing()
+        {
+#if DEBUG || TESTING
+            LiteDB.Utils.Reachability.FaultPoint("TenureReleaseStage");
+            TenureReleaseStage?.Invoke();
+#endif
+        }
+
         /// <summary>
         /// Enter a writer tenure only while nothing runs under it and nothing holds it. Takes
         /// this pin's monitor and nothing else: it never waits for another thread or process
@@ -306,8 +320,11 @@ namespace LiteDB.Client.Shared
             catch (Exception ex) { error = error ?? ex; }
 #if NET8_0_OR_GREATER
             // The tenure's participant reference can be the last one: its release then runs the final close here.
-            if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
-            try { _tenure?.Dispose(); }
+            try
+            {
+                try { if (_tenure != null) TenureReleasing(); }
+                finally { _tenure?.Dispose(); }
+            }
             catch (Exception ex) { error = error ?? ex; }
 #endif
             _error = error;

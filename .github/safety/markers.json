@@ -128,6 +128,10 @@
     "SweepStage": {
       "gate": "advisory",
       "reason": "TESTING-only stage injector of the Shared linger post-detach sweep: SharedLingerSweep_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
+    "TenureReleaseStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only interleaving hook on the writer tenure's holder thread: the linger tests hold it to order Dispose against the tenure's reference release. PR fuzz smoke installs no hook."
     }
   },
   "markers": [

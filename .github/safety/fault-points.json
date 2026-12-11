@@ -2414,6 +2414,28 @@
         }
       ],
       "gap": "Process death and exceptions only. The sweep does no I/O of its own: its storage work is the existing bootstrap and final close (FinalCloseStage, BootstrapStage)."
+    },
+    {
+      "name": "TenureReleaseStage",
+      "protocol": "Shared writer tenure holder thread, after the main mutex was released and before the tenure's participant reference is (the release that can run the participant's final close)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing",
+          "model": "interleaving",
+          "proves": "With the holder held at this point, Dispose of the connection (linger on) does not return until the holder resumes; with linger off it returns at once, as before."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_from_inside_a_call_does_not_wait_and_the_call_waits_for_the_releasing_tenure",
+          "model": "interleaving",
+          "proves": "A Dispose from inside a call returns while the holder is held; the call that carries it returns only after the holder resumes."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_stops_waiting_for_a_releasing_tenure_at_its_bound_and_reports",
+          "model": "interleaving",
+          "proves": "With the holder held beyond the bound, Dispose returns at the bound, does not throw and reports tenure-release-timeout; the final close then runs on the holder thread."
+        }
+      ],
+      "gap": "Interleaving only. The hook runs inside a try on the holder thread: a throwing hook becomes the pin's close error, never an unhandled exception."
     }
   ],
   "observers": {
