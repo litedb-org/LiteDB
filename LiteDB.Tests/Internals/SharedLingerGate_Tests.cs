@@ -18,6 +18,73 @@ namespace LiteDB.Internals
     [Collection("SharedOneFileRegistry")]
     public sealed class SharedLingerGate_Tests : SharedLingerDutyFixture
     {
+        // Review round 2, D-3: a Dispose called from inside one of the connection's own calls is
+        // deferred to the end of that call. It never waits itself; the call waits, before it
+        // returns, for a tenure of the connection that is still releasing.
+        [OneFileFact]
+        public void Dispose_from_inside_a_call_does_not_wait_and_the_call_waits_for_the_releasing_tenure()
+        {
+            SharedEngine writerEngine = null;
+            var dispose = false;
+            using var disposedInside = new ManualResetEventSlim();
+            Func<string, BsonValue, BsonValue> transform = (collection, value) =>
+            {
+                if (dispose)
+                {
+                    dispose = false;
+                    writerEngine.Dispose();
+                    disposedInside.Set();
+                }
+                return value;
+            };
+            LiteDB.Engine.EngineSettings Settings() => new LiteDB.Engine.EngineSettings
+            { Filename = Filename, SharedOneFile = true, SharedLinger = Lingering, ReadTransform = transform };
+            var readerEngine = new SharedEngine(Settings());
+            var reader = new LiteDatabase(readerEngine, disposeOnClose: false);
+            writerEngine = new SharedEngine(Settings());
+            var writer = new LiteDatabase(writerEngine, disposeOnClose: false);
+            var table = writerEngine.MappedReaderTable;
+            writer.GetCollection("docs").Insert(Row(1));
+            using var releasing = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "tenure-releasing" || releasing.IsSet) return;
+                releasing.Set();
+                resume.Wait(TimeSpan.FromSeconds(20));
+            };
+            try
+            {
+                // The sibling's read ends the writer connection's tenure; its holder stops before it drops its reference.
+                Docs(reader).Should().Equal("1=saved");
+                releasing.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                writerEngine.Pin.Should().BeNull();
+                dispose = true;
+                var call = new Thread(() =>
+                {
+                    try { Docs(writer); }
+                    catch (Exception) { /* The outer read's fate is the one it has without linger. */ }
+                });
+                call.Start();
+                disposedInside.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("a Dispose from inside a call never waits for a tenure");
+                var returned = call.Join(TimeSpan.FromMilliseconds(300));
+                resume.Set();
+                call.Join(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                returned.Should().BeFalse("the call that carries the deferred Dispose waits for the connection's releasing tenure");
+            }
+            finally
+            {
+                resume.Set();
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            // So the last connection's Dispose is the last reference again: when it returns the
+            // participant has closed, or lingers clean after that connection's idle checkpoint.
+            readerEngine.Dispose();
+            (table.Closed || table.Idle).Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved");
+        }
+
         [OneFileFact]
         public void Drain_under_the_direct_gate_never_sweeps_and_blocks_no_other_database()
         {

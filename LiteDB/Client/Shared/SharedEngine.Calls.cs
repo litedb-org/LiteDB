@@ -81,6 +81,8 @@ namespace LiteDB
                 if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                 {
                     Volatile.Write(ref _disposeAfterCall, null);
+                    // The deferred Dispose completes here, outside the call that carried it.
+                    this.AwaitEndedTenure();
                     this.WaitForAdmittedCalls();
                     this.DisposeOwnedResources();
                 }

@@ -122,8 +122,9 @@ namespace LiteDB
         /// releases the main mutex first and its participant reference afterwards, on its holder
         /// thread. If that reference is the participant's last, the final close runs there, after
         /// this Dispose has returned, and the data file is complete only a moment later.
-        /// Dispose therefore waits for it, as it waits for a tenure it ends itself. Not from
-        /// inside one of the connection's own calls, where that wait could never end.
+        /// Dispose therefore waits for it, as it waits for a tenure it ends itself. A Dispose
+        /// called from inside one of the connection's own calls does not wait: it is deferred,
+        /// and the call that carries it waits here when it completes the Dispose.
         /// </summary>
         private void AwaitEndedTenure()
         {
