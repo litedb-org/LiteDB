@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using LiteDB.Client.Shared;
+using Microsoft.Win32.SafeHandles;
 using static LiteDB.Tests.Engine.SharedWriterWatchdog;
 
 namespace LiteDB.Tests.Engine
@@ -87,23 +89,36 @@ namespace LiteDB.Tests.Engine
             thread == null ? "none" : $"T{thread.ManagedThreadId} '{thread.Name}' alive={thread.IsAlive}";
 
         /// <summary>
-        /// Whether anybody holds the connection's native mutex, probed from a fresh thread so that
-        /// the caller's own ownership is not mistaken for a free mutex. A free mutex is released at once.
+        /// Whether anybody holds the connection's native mutex, read without acquiring it. Acquiring
+        /// would consume an abandoned-owner notification that the next writer relies on (its
+        /// recovery retries), and could take a free mutex ahead of a queued waiter. Windows reports
+        /// the mutant state directly; elsewhere it is not probed and the owner fields stand alone.
         /// </summary>
-        public static string Probe(Mutex mutex) => mutex == null ? "unknown" : OnFreshThread(() =>
+        public static string Probe(Mutex mutex)
         {
+            if (mutex == null) return "unknown";
+            if (!IsWindows) return "not probed (observing it would require acquiring it)";
             try
             {
-                if (!mutex.WaitOne(0)) return "HELD by a thread or process";
+                var status = NtQueryMutant(mutex.SafeWaitHandle, 0, out var info, Marshal.SizeOf<MutantBasicInformation>(), out _);
+                if (status != 0) return $"unavailable (NtQueryMutant status 0x{status:X8})";
+                var state = info.CurrentCount > 0 ? "free" : $"HELD (count {info.CurrentCount})";
+                return info.AbandonedState ? state + ", abandoned" : state;
             }
-            catch (AbandonedMutexException)
-            {
-                mutex.ReleaseMutex();
-                return "was abandoned (now free)";
-            }
-            mutex.ReleaseMutex();
-            return "free";
-        });
+            catch (Exception ex) { return $"unavailable ({ex.GetType().Name}: {ex.Message})"; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MutantBasicInformation
+        {
+            public int CurrentCount;
+            [MarshalAs(UnmanagedType.U1)] public bool OwnedByCaller;
+            [MarshalAs(UnmanagedType.U1)] public bool AbandonedState;
+        }
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtQueryMutant(SafeWaitHandle handle, int informationClass,
+            out MutantBasicInformation information, int length, out int returnLength);
 
         /// <summary>The worker's native state and CPU use, where the platform reports them.</summary>
         public static string NativeThread(int osId)

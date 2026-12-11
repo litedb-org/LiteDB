@@ -38,7 +38,7 @@ namespace LiteDB.Tests.Engine
                 .And.Contain($"owner=T{owner} ").And.Contain("(the test thread)")
                 .And.Contain("transactionRunning=True").And.Contain($"transactionThread=T{owner}")
                 .And.Contain("gate=0").And.Contain("mutexWaiters=1")
-                .And.Contain("native mutex: HELD");
+                .And.Contain(SharedWriterWatchdog.IsWindows ? "native mutex: HELD" : "native mutex: not probed");
 #if NETFRAMEWORK
             // Stack capture is best effort; when it returned a stack, it shows where the worker waits.
             var stack = outcome.Evidence.Substring(outcome.Evidence.IndexOf("Worker stack: ", StringComparison.Ordinal));
@@ -160,6 +160,21 @@ namespace LiteDB.Tests.Engine
             outcome.EndedAfterDispose.Should().BeTrue();
             outcome.Error.Should().NotBeNull("the disposed connection refuses the next call");
             outcome.Evidence.Should().Contain("overall cap").And.Contain("step counted");
+        }
+
+        [Fact]
+        public void Mutex_probe_keeps_the_abandoned_owner_notification()
+        {
+            using var mutex = new Mutex(false);
+            var owner = new Thread(() => mutex.WaitOne());
+            owner.Start();
+            owner.Join();
+
+            SharedWriterDiagnostics.Probe(mutex).Should().NotContain("HELD");
+            // The next waiter must still learn that the previous owner exited without releasing.
+            Action next = () => mutex.WaitOne(TimeSpan.FromSeconds(5));
+            next.Should().Throw<AbandonedMutexException>();
+            mutex.ReleaseMutex();
         }
 
 #if NETFRAMEWORK
