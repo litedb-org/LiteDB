@@ -46,7 +46,6 @@ namespace LiteDB.Tests.Engine
             var writer = new SharedEngine(new EngineSettings { Filename = file.Filename });
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
-            var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
             SharedReaderCleanup cleanup = null;
             var attempts = 0;
             var retry = 0;
@@ -65,15 +64,18 @@ namespace LiteDB.Tests.Engine
                 engine.HasCachedSnapshot.Should().BeTrue("the warm path needs an installed cached snapshot; reason={0}", engine.CoordinationFallbackReason);
                 var readers = (SharedReaderRegistry)Field(typeof(SharedEngine), "_readers").GetValue(engine);
                 readers.LiveVersions().Should().BeEmpty("an idle cached snapshot owns no lease");
-                var idlePins = CachedPins(engine);
-                if (injector != null) reaper.Change(Timeout.Infinite, Timeout.Infinite);
+                // The snapshot's page cache, held weakly: only the product may keep a retired one alive.
+                var pages = CachedPageCache(engine);
+                var idlePins = Pins(pages).Value;
+                // Waits for a timer drain already running, so no periodic drain can take
+                // this test's owner before the injected rejection is observed.
+                if (injector != null) PauseTimerDrain(true);
 
                 var weak = Abandon(engine, kind, injector, out var snapshot);
                 var versions = readers.LiveVersions();
                 versions.Should().HaveCount(1, "the streaming result holds the cached snapshot's lease");
-                if (kind != Result.Retired)
-                    CachedPins(engine).Should().BeGreaterThan(idlePins, "the open cursor pins pages of the cached snapshot");
-                else
+                Pins(pages).Should().BeGreaterThan(idlePins, "the open cursor pins pages of the cached snapshot");
+                if (kind == Result.Retired)
                 {
                     Task.Run(() => writerDb.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue()).GetAwaiter().GetResult();
                     for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1)["value"].AsInt32.Should().Be(1);
@@ -96,8 +98,9 @@ namespace LiteDB.Tests.Engine
                     ReaderCount(engine).Should().Be(1);
                     SharedAbandonedReader_Tests.Collect();
                     Volatile.Read(ref finalized).Should().Be(0, "rejection must retain the pinned resource graph");
+                    Pins(pages).Should().BeGreaterThan(idlePins, "a rejected owner must keep the cursor's pins until its cursor is disposed");
                     Volatile.Write(ref retry, 1);
-                    reaper.Change(20, 20);
+                    PauseTimerDrain(false);
                 }
 
                 var released = SpinWait.SpinUntil(() => ReaderCount(engine) == 0 && readers.LiveVersions()?.Length == 0 &&
@@ -108,15 +111,16 @@ namespace LiteDB.Tests.Engine
                 if (injector != null) Volatile.Read(ref attempts).Should().BeGreaterThan(1);
                 // A wrapper the cleanup cannot see through would leave the cursor to its own
                 // finalizer, which marks it disposed without releasing its enumerator.
-                if (kind != Result.Retired)
-                    CachedPins(engine).Should().Be(idlePins, "the deferred disposal must release the cursor's pages in the cached snapshot");
+                // A released retired snapshot is closed, and its cache may already be collected.
+                if (kind != Result.Retired) Pins(pages).Should().Be(idlePins, "the deferred disposal must release the cursor's pages in the cached snapshot");
+                else (Pins(pages) ?? 0).Should().BeLessThanOrEqualTo(idlePins, "the deferred disposal must release the cursor's pages in the retired snapshot");
                 SharedAbandonedReader_Tests.Collect();
                 Volatile.Read(ref finalized).Should().Be(0);
             }
             finally
             {
                 Volatile.Write(ref retry, 1);
-                reaper.Change(20, 20);
+                PauseTimerDrain(false);
                 try
                 {
                     try { writer.Dispose(); }
@@ -183,14 +187,22 @@ namespace LiteDB.Tests.Engine
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int CachedPins(SharedEngine engine)
+        private static WeakReference CachedPageCache(SharedEngine engine)
         {
             lock (Field(typeof(SharedEngine), "_snapshotGate").GetValue(engine))
             {
                 var snapshot = Field(typeof(SharedEngine), "_cachedSnapshot").GetValue(engine);
                 var cached = (LiteEngine)snapshot.GetType().GetProperty("Engine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(snapshot);
-                return ((DiskService)Field(typeof(LiteEngine), "_disk").GetValue(cached)).Cache.PagesInUse;
+                return new WeakReference(((DiskService)Field(typeof(LiteEngine), "_disk").GetValue(cached)).Cache);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int? Pins(WeakReference cache) => (cache.Target as MemoryCache)?.PagesInUse;
+
+        private static void PauseTimerDrain(bool paused)
+        {
+            lock (SharedReaderCleanup.TimerGate) SharedReaderCleanup.TimerPaused = paused;
         }
 
         private static BsonDocument Row(int id, int value) => new BsonDocument
