@@ -131,9 +131,12 @@ namespace LiteDB.Internals
                 var db = Open(file, mode, out var shared);
                 try
                 {
+                    // The first result is the only one of this thread, which will also run the
+                    // handle's statement: on the lease-file path its cleanup asks that thread's
+                    // pin to end, and the pin is the handle's by then.
                     var kept = new IBsonDataReader[1];
                     var first = SharedAbandonedReader_Tests.Abandon(shared);
-                    KeepOrdinaryResult(shared, kept);
+                    OnOtherThread(() => { KeepOrdinaryResult(shared, kept); return true; });
                     Registrations(shared).Should().Be(2);
 
                     var tx = db.BeginTransaction();
