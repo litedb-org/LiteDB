@@ -37,6 +37,11 @@ namespace LiteDB.Tests.Engine
         private string _lastLabel = "start";
         private Thread _worker;
         private int _workerOsId;
+        private TimeSpan _stallWindow;
+        private TimeSpan _safetyCap;
+        // The first deadline a renewal or the worker's completion found already expired. Polls are
+        // periodic, so a step or completion just after expiry would otherwise hide it; it stays set.
+        private string _expired;
 
         internal sealed class Outcome
         {
@@ -65,9 +70,12 @@ namespace LiteDB.Tests.Engine
         internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action) =>
             Run(owner, action, StallWindow, SafetyCap);
 
-        internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap)
+        internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap) =>
+            Run(owner, action, stallWindow, safetyCap, Poll);
+
+        internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap, TimeSpan poll)
         {
-            var watchdog = new SharedWriterWatchdog(owner);
+            var watchdog = new SharedWriterWatchdog(owner) { _stallWindow = stallWindow, _safetyCap = safetyCap };
             var outcome = new Outcome();
             Action<SharedEngine, LiteEngine, string> stage = watchdog.OnStage;
             Action<Mutex> releasing = watchdog.OnReleasing;
@@ -80,10 +88,11 @@ namespace LiteDB.Tests.Engine
                     if (IsWindows) watchdog._workerOsId = (int)GetCurrentThreadId();
                     try { action(watchdog); }
                     catch (Exception ex) { outcome.Error = ex; }
+                    finally { watchdog.CheckDeadlines("the worker's completion"); }
                 }) { IsBackground = true, Name = "SharedWriterWatchdog worker" };
                 thread.Start();
                 string verdict = null;
-                while (!thread.Join(Poll))
+                while (!thread.Join(poll))
                 {
                     var now = watchdog._clock.Elapsed;
                     TimeSpan gap;
@@ -93,6 +102,7 @@ namespace LiteDB.Tests.Engine
                     else if (now >= safetyCap) verdict = $"overall cap {safetyCap.TotalSeconds:F0} s reached while progressing";
                     if (verdict != null) break;
                 }
+                lock (watchdog._sync) verdict = verdict ?? watchdog._expired;
                 outcome.Completed = verdict == null;
                 outcome.Elapsed = watchdog._clock.Elapsed;
                 if (outcome.Completed) return outcome;
@@ -150,6 +160,21 @@ namespace LiteDB.Tests.Engine
         private string LabelOf(SharedEngine connection)
         {
             lock (_sync) return _watched.FirstOrDefault(x => ReferenceEquals(x.Value, connection)).Key;
+        }
+
+        /// <summary>Latch an expired stall window or cap at this moment.</summary>
+        private void CheckDeadlines(string moment)
+        {
+            lock (_sync)
+            {
+                var now = _clock.Elapsed;
+                var gap = now - _lastProgress;
+                if (_expired != null) return;
+                if (gap >= _stallWindow)
+                    _expired = $"no progress for {gap.TotalMilliseconds:F0} ms before {moment} (stall window {_stallWindow.TotalMilliseconds:F0} ms)";
+                else if (now >= _safetyCap)
+                    _expired = $"overall cap {_safetyCap.TotalSeconds:F0} s reached by {moment}";
+            }
         }
 
         private void Record(string label, bool renew)

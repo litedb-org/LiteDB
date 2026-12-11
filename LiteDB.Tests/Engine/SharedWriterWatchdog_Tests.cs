@@ -146,6 +146,54 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        // A poll interval longer than the action: only the checks at a step and at the worker's
+        // completion can see these deadlines, as when a poll falls just before the expiry.
+        private static readonly TimeSpan NoPoll = TimeSpan.FromSeconds(30);
+
+        [Fact]
+        public void Completion_after_the_window_fails_although_no_poll_saw_it()
+        {
+            using var db = Open();
+            var outcome = SharedWriterWatchdog.Run(db, w => Thread.Sleep(700),
+                TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(60), NoPoll);
+
+            outcome.Completed.Should().BeFalse("the action took longer than the window without a step");
+            outcome.Evidence.Should().Contain("before the worker's completion");
+        }
+
+        [Fact]
+        public void Completion_after_the_cap_fails_although_no_poll_saw_it()
+        {
+            using var db = Open();
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                for (var step = 0; step < 6; step++)
+                {
+                    Thread.Sleep(150);
+                    w.Step("step " + step);
+                }
+            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(700), NoPoll);
+
+            outcome.Completed.Should().BeFalse();
+            outcome.Evidence.Should().Contain("overall cap");
+        }
+
+        [Fact]
+        public void Timely_steps_still_pass_without_polls()
+        {
+            using var db = Open();
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                for (var step = 0; step < 5; step++)
+                {
+                    Thread.Sleep(200);
+                    w.Step("step " + step);
+                }
+            }, TimeSpan.FromMilliseconds(1000), TimeSpan.FromSeconds(60), NoPoll);
+
+            outcome.Completed.Should().BeTrue(outcome.Evidence);
+        }
+
         [Fact]
         public void Overall_cap_bounds_even_progressing_work()
         {
