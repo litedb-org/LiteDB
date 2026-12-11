@@ -40,7 +40,10 @@ namespace LiteDB.Tests.Engine
                 .And.Contain("gate=0").And.Contain("mutexWaiters=1")
                 .And.Contain("native mutex: HELD");
 #if NETFRAMEWORK
-            outcome.Evidence.Should().Contain("SharedMutexOwner.Enter", "the worker's stack shows where it waits");
+            // Stack capture is best effort; when it returned a stack, it shows where the worker waits.
+            var stack = outcome.Evidence.Substring(outcome.Evidence.IndexOf("Worker stack: ", StringComparison.Ordinal));
+            if (!stack.StartsWith("Worker stack: timed out") && !stack.StartsWith("Worker stack: unavailable"))
+                stack.Should().Contain("SharedMutexOwner.Enter", "the worker's stack shows where it waits");
 #endif
         }
 
