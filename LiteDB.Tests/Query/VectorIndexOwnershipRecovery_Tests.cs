@@ -45,7 +45,7 @@ namespace LiteDB.Tests.QueryTest
                 baseline = (data.DurableBytes, log.DurableBytes);
             }
             var previous = VectorIndexService.LevelRandomFactory;
-            VectorIndexService.LevelRandomFactory = () => new Random(731);
+            SeedLevels(731);
             try
             {
                 var writes = RunOwnershipCut(baseline, drop, 0, false);
@@ -61,6 +61,7 @@ namespace LiteDB.Tests.QueryTest
 
         private static int RunOwnershipCut((byte[] Data, byte[] Log) baseline, bool drop, int cut, bool torn)
         {
+            SeedLevels(731); // every cut replays the same level sequence
             using var data = new PromotionPowerLossStream(baseline.Data);
             using var log = new PromotionPowerLossStream(baseline.Log);
             using var db = new LiteDatabase(new LiteEngine(new EngineSettings

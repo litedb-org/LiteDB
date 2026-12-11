@@ -13,7 +13,7 @@ namespace LiteDB.Tests.QueryTest
         [Fact]
         public void Review2_prefix_durable_forced_repair_recovery()
         {
-            VectorIndexService.LevelRandomFactory = () => new Random(71);
+            SeedLevels(71);
             try
             {
                 var writes = Review2RunPrefixPowerCut(0, false);
@@ -71,6 +71,7 @@ namespace LiteDB.Tests.QueryTest
 
         private static int Review2RunPrefixPowerCut(int cut, bool torn)
         {
+            SeedLevels(71); // every cut replays the same level sequence
             using var data = new PromotionPowerLossStream();
             using var log = new PromotionPowerLossStream();
             using var db = new LiteDatabase(new LiteEngine(new EngineSettings

@@ -10,6 +10,41 @@ namespace LiteDB.Tests.QueryTest
 {
     public partial class VectorIndex_Tests
     {
+        // One seeded generator for a scenario. Every engine call asks for a
+        // generator, so handing out a new Random(seed) each time gives every
+        // node the same first draw and the graph a single level.
+        private static void SeedLevels(int seed)
+        {
+            var levels = new Random(seed);
+            VectorIndexService.LevelRandomFactory = () => levels;
+        }
+
+        [Fact]
+        public void Seeded_levels_vary_within_a_scenario_and_repeat_across_runs()
+        {
+            int[] Levels()
+            {
+                SeedLevels(71);
+                using var db = new LiteDatabase(":memory:");
+                var docs = db.GetCollection<VectorDocument>("docs");
+                docs.EnsureIndex("embedding_idx", "$.Embedding", new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
+                for (var id = 1; id <= 64; id++) docs.Insert(new VectorDocument { Id = id, Embedding = new[] { (float)id, 1f } });
+                return InspectVectorIndex(db, "docs", (snapshot, collation, metadata) =>
+                    NodesById(snapshot, metadata).OrderBy(pair => pair.Key).Select(pair =>
+                        (int)snapshot.GetPage<VectorIndexPage>(pair.Value.PageID).GetNode(pair.Value.Index).LevelCount).ToArray());
+            }
+            try
+            {
+                var first = Levels();
+                first.Distinct().Count().Should().BeGreaterThan(1);
+                Levels().Should().Equal(first);
+            }
+            finally
+            {
+                VectorIndexService.LevelRandomFactory = null;
+            }
+        }
+
         [Fact]
         public void Every_service_draws_levels_from_one_process_wide_generator()
         {

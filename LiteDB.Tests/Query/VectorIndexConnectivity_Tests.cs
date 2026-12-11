@@ -44,7 +44,7 @@ namespace LiteDB.Tests.QueryTest
         [InlineData(43, VectorDistanceMetric.DotProduct)]
         public void Seeded_mutations_preserve_connectivity_and_exhaustive_recall(int seed, VectorDistanceMetric metric)
         {
-            VectorIndexService.LevelRandomFactory = () => new Random(seed);
+            SeedLevels(seed);
             try
             {
                 var random = new Random(seed);
@@ -85,7 +85,7 @@ namespace LiteDB.Tests.QueryTest
         [Fact]
         public void Equal_vectors_remain_reachable_after_saturated_neighborhoods_and_root_deletion()
         {
-            VectorIndexService.LevelRandomFactory = () => new Random(43);
+            SeedLevels(43);
             try
             {
                 using var db = new LiteDatabase(":memory:");

@@ -86,7 +86,7 @@ namespace LiteDB.Tests.QueryTest
         private sealed class MutationLevelScope : IDisposable
         {
             private readonly Func<Random> _previous = VectorIndexService.LevelRandomFactory;
-            internal MutationLevelScope() { VectorIndexService.LevelRandomFactory = () => new Random(91731); }
+            internal MutationLevelScope() { SeedLevels(91731); }
             public void Dispose() { VectorIndexService.LevelRandomFactory = _previous; }
         }
     }

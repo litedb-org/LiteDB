@@ -49,7 +49,7 @@ namespace LiteDB.Tests.QueryTest
         {
             // Discover the finite physical-write count of this graph transaction, then
             // cut each write with either no new durable bytes or a torn durable prefix.
-            VectorIndexService.LevelRandomFactory = () => new Random(71);
+            SeedLevels(71);
             try
             {
                 var writes = RunGraphPowerCut(0, false);
@@ -65,6 +65,7 @@ namespace LiteDB.Tests.QueryTest
 
         private static int RunGraphPowerCut(int cut, bool torn)
         {
+            SeedLevels(71); // every cut replays the same level sequence
             using var data = new PromotionPowerLossStream();
             using var log = new PromotionPowerLossStream();
             using var db = new LiteDatabase(new LiteEngine(new EngineSettings

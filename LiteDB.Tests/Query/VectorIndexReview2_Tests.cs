@@ -24,7 +24,7 @@ namespace LiteDB.Tests.QueryTest
             var model = new Dictionary<int, VectorDocument>();
             var random = new Random(seed);
             LiteDatabase db = null;
-            VectorIndexService.LevelRandomFactory = () => new Random(seed);
+            SeedLevels(seed);
             float[] Vector(int id) => Enumerable.Range(0, dimensions)
                 .Select(d => id % 5 == 0 ? 1f : id % 7 == 0 ? 0f : (float)(random.Next(-4, 5))).ToArray();
             try
