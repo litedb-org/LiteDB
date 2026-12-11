@@ -80,6 +80,52 @@ namespace LiteDB.Internals
             }
         }
 
+        [DllImport("libc", SetLastError = true)] private static extern int fork();
+        [DllImport("libc", SetLastError = true)] private static extern int kill(int pid, int signal);
+        [DllImport("libc", SetLastError = true)] private static extern int getpid();
+        [DllImport("libc", SetLastError = true)] private static extern int waitpid(int pid, out int status, int options);
+
+        // A child forked without exec shares every open file description of the
+        // participant. Its locks are unlocked before close, so the child's copies
+        // hold nothing: DMS, admission and the next Shared open are free at once.
+        [OneFileFact]
+        public void Child_forked_without_exec_keeps_no_lock_after_the_participant_closes()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && !RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return;
+            var stop = RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 17 : 19;
+            using var files = new SharedOneFilePublicationFixture();
+            // Bind the stubs before forking: the child runs nothing but kill.
+            kill(getpid(), 0);
+            var child = 0;
+            try
+            {
+                using (var engine = new SharedEngine(files.Settings))
+                using (var db = new LiteDatabase(engine, disposeOnClose: false))
+                {
+                    db.GetCollection("docs").Update(Row(1, 11));
+                    child = fork();
+                    if (child == 0) while (true) kill(getpid(), stop);
+                }
+                child.Should().BeGreaterThan(0);
+                Control(files).Should().Be(0, "the parent's final close retired the map");
+                using (var probe = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename)))
+                    probe.TryExclusiveDms().Should().BeTrue("the child's copy of the closed DMS description holds no lock");
+                using (var direct = new LiteDatabase(new ConnectionString { Filename = files.Filename, Connection = ConnectionType.Direct }))
+                    direct.GetCollection("docs").FindById(1)["value"].AsInt32.Should().Be(11);
+                var stages = new ConcurrentQueue<string>();
+                var open = Task.Run(() =>
+                {
+                    using var engine = OpenWithStages(files, stages, _ => { });
+                    using var db = new LiteDatabase(engine, disposeOnClose: false);
+                    Verify(db, 11);
+                });
+                open.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("a Shared open must not wait for the child");
+                open.GetAwaiter().GetResult();
+                stages.Should().NotContain("dms-share-wait");
+            }
+            finally { if (child > 0) { kill(child, 9); waitpid(child, out _, 0); } }
+        }
+
         // A killed holder's kernel teardown releases DMS before its WRITE
         // descriptor. Two processes model that order: the DMS holder dies while
         // the opener waits, the WRITE holder only once the opener retries WRITE.

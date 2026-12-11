@@ -175,8 +175,20 @@ namespace LiteDB.Client.Shared
 
         public void Dispose()
         {
-            if (_lockHandle != _handle) _lockHandle?.Dispose();
-            _handle.Dispose();
+            try
+            {
+                // A process forked from this one shares our open file descriptions,
+                // and an OFD lock lasts until every copy is closed. Unlock first so
+                // a child that has not exec'd (or never will) keeps none of ours.
+                if (!DatabaseFileIdentity.Windows && _lockHandle != null && !_lockHandle.IsClosed)
+                    this.UnixLock(0, UnlockLock, query: false, length: 0);
+            }
+            catch (IOException) { /* Closing still releases this process's copy. */ }
+            finally
+            {
+                if (_lockHandle != _handle) _lockHandle?.Dispose();
+                _handle.Dispose();
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
