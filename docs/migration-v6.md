@@ -270,6 +270,9 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Pre-existing `ILiteEngine.EnsureVectorIndex` ABI break for 5.0.21-compiled implementers | Recompile implementers/decorators and implement/forward the vector member; unchanged client callers are a separate tested case | [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
 | Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback; read-only legacy access can use `legacy index scan=true` | [Formats](rules/compatibility.md) |
 | Exact numeric equality and corrected index ordering | Use one numeric type per field; compare decimal fields with decimal parameters, and resolve unique collisions before migration | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
+| LINQ lifted `<`, `<=`, `>`, `>=` are false when either operand is null; 5.0.21 returned null rows for `x.N < 5` because BSON null sorts below numbers | Add `\|\| x.N == null` where the old rows were wanted. Nullable `==`/`!=`, SQL, raw `BsonExpression` text and stored index expressions keep total-order null comparison | [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons), [tests](../LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs) |
+| Mapper clones (every database opened without its own mapper clones `BsonMapper.Global`) keep `RegisterIdAttribute`/`RegisterIgnoreAttribute`/`UseDataAnnotations` registrations; a registered ID also keeps `_id` for interface queries. Not in 5.0.21; v6 prereleases lost them for entities not yet mapped on Global | Nothing for 5.x code. Documents a prerelease wrote with a fallback `_id` or an ignored member stay as written: rewrite them | [Clone tests](../LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs), [interface tests](../LiteDB.Tests/Mapper/RegisteredIdInterface_Tests.cs) |
+| Damaged vector index metadata is refused (999) instead of silently changing the metric or skipping index maintenance | Run `Rebuild`, then recreate the reported vector index | [Troubleshooting](#troubleshooting) |
 | `BsonValue` copies CLR containers and hashes their contents | Mutate the BSON container itself; avoid mutating values used as hash keys | [BSON behavior](release-notes.md#bsonvalue-clr-collection-compatibility) |
 | Caller streams remain caller-owned | Dispose streams after database disposal; retain data and log together when using a writable caller log | [Stream ownership](release-notes.md#stream-ownership-change) |
 | Raw equals-sign paths and unknown single `key=value` inputs are filenames | Use a `ConnectionString` object for arbitrary paths; verify option spelling | [Parsing](connection-string-parsing.md) |
@@ -284,6 +287,7 @@ Use the exception message as well as its type/code; admission errors often have
 | Error | Typical migration trigger | Action and supporting contract |
 | --- | --- | --- |
 | 103 `INVALID_DATABASE` | Invalid legacy WAL/header relationship or unsupported input | Preserve data/WAL together, investigate; do not force conversion. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
+| 103 `INVALID_DATABASE` ("log file holds WAL frames of a converted database or an unsupported page format while its data file still has the legacy (v5) header", or "A modern header journal ... cannot repair this primary header") | Data file restored from a pre-upgrade backup beside the newer WAL, a WAL copied from another database, a lost synced write of the cutover header, or a damaged data-file header the journal cannot verify. Refused before replay, repair or truncation; neither file changes | Keep both files. Restore data file and WAL as one pair from the same backup or filesystem snapshot; never delete the WAL to get past the refusal. [Format guards](../LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs), [residual](#known-limits-and-remaining-release-work) |
 | 0 (message-specific) | Read-only index migration required, or migration capacity exceeds LIMIT_SIZE | Open writable once, use read-only legacy scan, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
 | 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
 | 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
@@ -294,6 +298,7 @@ Use the exception message as well as its type/code; admission errors often have
 | `IOException` (no numeric code) | Mixed admission families, live participant during retirement, unknown/aliased remnants, failed deletion, unsupported native volume or terminal I/O failure | Read message/inner exception. Close participants; correct I/O; retry only recognised offline transition. Never delete unknown remnants. [Admission](../LiteDB/Client/Shared/NativeAdmission.cs), [retirement](../LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs) |
 | `PlatformNotSupportedException` (no numeric code) | Explicit mapped request on unsupported target/volume | Use qualified storage/runtime or the v6 legacy opt-out. [Platform policy](shared-one-file-prototype.md) |
 | `InvalidOperationException` (no numeric code) | Incompatible host settings, maintenance with peers, overlapping/completed handle use | Align settings, close peers/results, serialize handle calls. [Host](direct-process-host.md), [handles](transaction-handles.md) |
+| 999 `INVALID_DATAFILE_STATE` ("Vector index ... has no usable metadata ... Rebuild the database before querying or writing") | A collection page's vector section is checksum-valid but cannot be decoded or names the wrong slot, dimensions or metric. Earlier builds could answer a Euclidean query with cosine distance and acknowledge writes without index maintenance | Vector queries (`TopKNear`, `WhereNear`), `DropIndex` and every write to that collection refuse without changing files; other queries still work. As the only participant run `Rebuild`: it records the discarded index in `_rebuild_errors`, keeps documents and healthy indexes; then recreate the vector index. An unmigrated legacy file reports missing vector metadata at its writable open instead: open it with `Auto-Rebuild=true`. [Damage tests](../LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs), [rebuild matrix](../LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs), [format rule](rules/compatibility.md) |
 | `TypeLoadException` | Old `ILiteEngine` implementation lacks vector method | Recompile and implement/forward `EnsureVectorIndex`. [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
 
 ## Known limits and remaining release work
@@ -306,6 +311,15 @@ reader-lease fault-model limits remain. Directory-entry persistence remains
 [3011](https://github.com/litedb-org/LiteDB/issues/3011); ambiguous legacy WAL
 ownership is [3043](https://github.com/litedb-org/LiteDB/issues/3043), and custom
 stream guarantees are bounded by [3044](https://github.com/litedb-org/LiteDB/issues/3044).
+Recovery cannot prove that a data file and a WAL/header journal belong to the
+same database: only page 0 carries identity. A data file whose header and body
+are still entirely 5.x beside a valid modern journal is refused (103) even when it
+is the same database whose header-only cutover write was lost; an ordinary crash
+on storage that honours sync does not produce this. A substituted modern data file
+with a damaged header beside a valid journal is still repaired from the journal,
+as before. Never pair files from different backups or databases. A format-level
+identity is [3154](https://github.com/litedb-org/LiteDB/issues/3154); see
+[legacy identification limits](storage-stack-safety.md#legacy-identification-limits).
 Callbacks can delay database close indefinitely. There is no async/ambient
 transaction API in this stack. See [handle lifetime](transaction-handles/lifetime.md).
 
