@@ -19,28 +19,34 @@ namespace LiteDB.Tests.Engine
     [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedStoppedTransactionCommit_Tests
     {
-        public static TheoryData<bool, bool, bool> Orders()
+        public static TheoryData<bool, bool, bool> Orders() => Rows(oneFile: false);
+
+        private static TheoryData<bool, bool, bool> Rows(bool oneFile)
         {
             var data = new TheoryData<bool, bool, bool>();
-            foreach (var oneFile in new[] { false, true })
-            {
-#if !NET8_0_OR_GREATER
-                if (oneFile) continue;
-#endif
-                foreach (var offThread in new[] { true, false })
-                foreach (var disposeFirst in new[] { true, false })
-                    data.Add(oneFile, offThread, disposeFirst);
-            }
+            foreach (var offThread in new[] { true, false })
+            foreach (var disposeFirst in new[] { true, false })
+                data.Add(oneFile, offThread, disposeFirst);
             return data;
         }
+
+#if NET8_0_OR_GREATER
+        public static TheoryData<bool, bool, bool> OneFileOrders() => Rows(oneFile: true);
+
+        [OneFileTheory]
+        [MemberData(nameof(OneFileOrders))]
+        public void One_file_commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop(bool oneFile, bool offThread, bool disposeFirst) =>
+            this.Commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop(oneFile, offThread, disposeFirst);
+
+        [OneFileFact]
+        public void One_file_commit_that_stops_the_core_reports_its_failure_once() =>
+            this.Commit_that_stops_the_core_reports_its_failure_once(oneFile: true);
+#endif
 
         [Theory]
         [MemberData(nameof(Orders))]
         public void Commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop(bool oneFile, bool offThread, bool disposeFirst)
         {
-#if NET8_0_OR_GREATER
-            if (oneFile && OneFileTestPlatform.Reason != null) return;
-#endif
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
             Thread stopper = null;
@@ -226,14 +232,8 @@ namespace LiteDB.Tests.Engine
         /// </summary>
         [Theory]
         [InlineData(false)]
-#if NET8_0_OR_GREATER
-        [InlineData(true)]
-#endif
         public void Commit_that_stops_the_core_reports_its_failure_once(bool oneFile)
         {
-#if NET8_0_OR_GREATER
-            if (oneFile && OneFileTestPlatform.Reason != null) return;
-#endif
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
             using (var engine = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile }))

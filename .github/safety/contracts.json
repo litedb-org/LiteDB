@@ -662,6 +662,26 @@
           "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#New_transaction_after_an_unreported_loss_commits",
           "model": "exception",
           "proves": "A BeginTrans after an unreported loss supersedes it: the new transaction commits and only its row persists."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_one_file_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "One-file row of the public-API off-thread stop: the owner keeps its transaction until its own completion; skipped (not passed) where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_one_file_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "One-file rows of the forced double end (with and without a victim transaction): the pin hold is returned exactly once; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "One-file rows of the stop report (owner/off thread x result disposed before/after): Commit throws the stop; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "One-file row: a Commit that stops the core reports it once; skipped where ABI-2 is not qualified."
         }
       ],
       "gaps": [

@@ -62,11 +62,14 @@ namespace LiteDB.Tests.Engine
         /// ReadTransform stops the core. The facade transaction must stay with its owner thread,
         /// whose next completion ends it, instead of being ended on the reading thread.
         /// </summary>
+#if NET8_0_OR_GREATER
+        [OneFileFact]
+        public void Core_stopped_by_an_off_thread_read_leaves_the_one_file_transaction_to_its_owner() =>
+            this.Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner(oneFile: true);
+#endif
+
         [Theory]
         [InlineData(false)]
-#if NET8_0_OR_GREATER
-        [InlineData(true)]
-#endif
         public void Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner(bool oneFile)
         {
 #if NET8_0_OR_GREATER

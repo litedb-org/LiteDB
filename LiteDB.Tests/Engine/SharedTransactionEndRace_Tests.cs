@@ -23,18 +23,19 @@ namespace LiteDB.Tests.Engine
     {
         private static readonly TimeSpan Meet = TimeSpan.FromSeconds(2);
 
+#if NET8_0_OR_GREATER
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Racing_ends_of_one_one_file_transaction_return_its_hold_once(bool victim) =>
+            this.Racing_ends_of_one_transaction_return_its_hold_once(oneFile: true, victim);
+#endif
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(false, true)]
-#if NET8_0_OR_GREATER
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-#endif
         public void Racing_ends_of_one_transaction_return_its_hold_once(bool oneFile, bool victim)
         {
-#if NET8_0_OR_GREATER
-            if (oneFile && OneFileTestPlatform.Reason != null) return;
-#endif
             using var file = new TempFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
             var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile };
