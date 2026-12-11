@@ -296,6 +296,42 @@ namespace LiteDB.Internals
             }
         }
 
+        // The decision of one Dispose is not the reason of a later close.
+        [OneFileFact]
+        public void Decision_of_an_earlier_dispose_is_not_reported_by_a_later_close()
+        {
+            Seed();
+            var events = Listen();
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("read");
+            LiteDatabase second = null;
+            IBsonDataReader result = null;
+            SharedMemoryReaderTable table = null;
+            // The first connection is the last one when it is disposed, next to the peer: "peer-attached"
+            // is recorded. Before it closes anything, a second connection joins the participant.
+            IdleStages(() =>
+            {
+                var first = new LiteDatabase(Connection(Lingering));
+                table = Engine(first).MappedReaderTable;
+                first.GetCollection("docs").InsertBulk(Enumerable.Range(2, 150).Select(id => Row(id)));
+                first.Dispose();
+            }, stage => { if (stage == "skip:peer") second = new LiteDatabase(Connection(Lingering)); }).Should().Equal("skip:peer");
+            Engine(second).MappedReaderTable.Should().BeSameAs(table);
+            table.Closed.Should().BeFalse();
+            events.Skips(Filename).Should().BeEmpty("nothing closed yet");
+            // The second connection leaves with a result open: no checkpoint is due at its Dispose,
+            // and the participant closes when the result does, still next to the peer.
+            result = second.Execute("SELECT $ FROM docs");
+            result.Read().Should().BeTrue();
+            IdleStages(() => second.Dispose()).Should().Equal("skip:not-due");
+            result.Dispose();
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepOwnedByOther);
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+        }
+
         // Nothing to report when the close leaves no WAL content, whatever the idle step decided.
         [OneFileFact]
         public void Close_that_completes_the_file_reports_nothing()

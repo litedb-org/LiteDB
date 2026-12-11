@@ -164,9 +164,15 @@ namespace LiteDB.Internals
 
         // A foreign change stays foreign: the reclassification needs a coordinated writer.
         [OneFileFact]
-        public void Foreign_wal_appearing_during_the_drain_validation_is_never_opened()
+        public void Foreign_wal_appearing_during_the_drain_validation_is_never_opened() => ForeignWalAppearing(readOnly: false);
+
+        // A read-only participant that drains over foreign files is not "the last leaver" of them.
+        [OneFileFact]
+        public void Foreign_wal_appearing_is_not_reported_by_a_read_only_participant() => ForeignWalAppearing(readOnly: true);
+
+        private void ForeignWalAppearing(bool readOnly)
         {
-            var table = Idle();
+            var table = Idle(readOnly);
             var events = Listen();
             var final = new List<string>();
             SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
@@ -242,6 +248,9 @@ namespace LiteDB.Internals
                 peer.Do("rollback");
                 peer.Do("close");
                 peer.Exit();
+                // A foreign WAL on top, for the participant that would otherwise report itself as
+                // the last leaver of WAL content: foreign files are reported by nobody.
+                if (readOnly) File.WriteAllBytes(Log, new byte[8192]);
             };
             var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
             SharedIdleStamp.IdleStampStage = null;
@@ -254,6 +263,7 @@ namespace LiteDB.Internals
             sweeps.Should().BeEmpty();
             events.Skips(Filename).Should().BeEmpty();
             events.For(Filename).Should().BeEmpty();
+            if (readOnly) new FileInfo(Log).Length.Should().Be(8192);
             File.ReadAllBytes(Filename).Should().Equal(replacement);
         }
 
