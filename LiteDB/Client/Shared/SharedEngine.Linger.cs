@@ -105,6 +105,33 @@ namespace LiteDB
 #endif
         }
 
+        // With Shared linger on: the tenure of this connection that closed last, which may still be
+        // releasing its participant reference on its holder thread.
+        private volatile SharedMutexPin _endedTenure;
+
+        /// <summary>Runs on the holder thread when a pin starts to close.</summary>
+        private void NoteEndedTenure(SharedMutexPin pin)
+        {
+#if NET8_0_OR_GREATER
+            if (_settings.SharedLinger > 0) _endedTenure = pin;
+#endif
+        }
+
+        /// <summary>
+        /// A tenure that ended on its own (another connection or process asked for the writer)
+        /// releases the main mutex first and its participant reference afterwards, on its holder
+        /// thread. If that reference is the participant's last, the final close runs there, after
+        /// this Dispose has returned, and the data file is complete only a moment later.
+        /// Dispose therefore waits for it, as it waits for a tenure it ends itself. Not from
+        /// inside one of the connection's own calls, where that wait could never end.
+        /// </summary>
+        private void AwaitEndedTenure()
+        {
+#if NET8_0_OR_GREATER
+            _endedTenure?.WaitEnded();
+#endif
+        }
+
 #if NET8_0_OR_GREATER
 #if DEBUG || TESTING
         /// <summary>Test injector: "skip:reason"; "due" once a checkpoint is due and before the tenure is

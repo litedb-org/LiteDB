@@ -404,6 +404,7 @@ namespace LiteDB
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                 return;
             }
+            this.AwaitEndedTenure();
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();

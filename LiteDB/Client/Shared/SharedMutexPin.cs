@@ -248,6 +248,13 @@ namespace LiteDB.Client.Shared
             lock (_sync) return ReferenceEquals(thread, this.Owner) && _operations > 0;
         }
 
+        /// <summary>
+        /// Wait until the holder has released the mutex and its writer tenure. Unlike
+        /// <see cref="WaitReleased"/> it reports nothing: the close error of a pin that ended
+        /// on its own is not this caller's.
+        /// </summary>
+        public void WaitEnded() => _released.Wait();
+
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()
         {
@@ -298,6 +305,8 @@ namespace LiteDB.Client.Shared
             try { _mutex.ReleaseMutex(); }
             catch (Exception ex) { error = error ?? ex; }
 #if NET8_0_OR_GREATER
+            // The tenure's participant reference can be the last one: its release then runs the final close here.
+            if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
             try { _tenure?.Dispose(); }
             catch (Exception ex) { error = error ?? ex; }
 #endif

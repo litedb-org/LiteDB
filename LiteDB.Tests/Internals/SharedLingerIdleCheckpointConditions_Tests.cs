@@ -242,6 +242,55 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=saved");
         }
 
+        // A writer tenure that ended on its own (a sibling asked for the writer) drops its participant
+        // reference on its holder thread, after it released the main mutex. Dispose of that
+        // connection waits for it; otherwise the final close would run on the holder thread after the
+        // last Dispose had returned. Failing-first on 92853eeb6: Dispose returned at once.
+        [OneFileTheory]
+        [InlineData(Lingering)]
+        [InlineData(0)]
+        public void Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing(int linger)
+        {
+            var reader = new LiteDatabase(Connection(linger));
+            var writer = new LiteDatabase(Connection(linger));
+            var table = Engine(writer).MappedReaderTable;
+            writer.GetCollection("docs").Insert(Row(1));
+            using var releasing = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "tenure-releasing" || releasing.IsSet) return;
+                releasing.Set();
+                resume.Wait(TimeSpan.FromSeconds(20));
+            };
+            try
+            {
+                // The read needs the writer: the writer connection's tenure ends for it and its holder stops in the hook.
+                Docs(reader).Should().Equal("1=saved");
+                releasing.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                var disposing = new Thread(() => writer.Dispose());
+                disposing.Start();
+                SpinWait.SpinUntil(() => (disposing.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0,
+                    TimeSpan.FromSeconds(10)).Should().BeTrue();
+                var returned = disposing.Join(TimeSpan.FromMilliseconds(300));
+                resume.Set();
+                disposing.Join(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                // With linger off nothing changed: Dispose does not wait, as in phase 3.
+                returned.Should().Be(linger == 0, "with linger on, Dispose returns only after the connection's tenure has released its participant reference");
+            }
+            finally
+            {
+                resume.Set();
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            // So the last connection's Dispose is the last reference, and the file is complete when it returns.
+            reader.Dispose();
+            if (linger == 0) SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved");
+        }
+
         // K11 through the other re-entrant path: a ReadTransform runs inside a retained result's read.
         [OneFileFact]
         public void Dispose_from_a_read_transform_attempts_nothing()

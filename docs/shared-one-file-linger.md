@@ -86,6 +86,14 @@ with a stamp taken after the truncation. If any condition fails, nothing is
 attempted and the close is the one without linger, which checkpoints when the
 process is alone.
 
+`Dispose` returns only after the connection's own writer tenure has released its
+participant reference, also when that tenure ended on its own shortly before
+(another connection or process asked for the writer): its holder thread releases
+the main mutex first and the reference afterwards, and if `Dispose` did not wait,
+the final close could run on that thread after the last `Dispose` had returned.
+This is the wait `Dispose` already has for a tenure it ends itself, on a thread of
+this process.
+
 What the step can wait for: the engine's exclusive lock against local readers
 (10 ms), and the checkpoint's own I/O. The truncate lease (bootstrap mutex and
 exclusive DMS) is a try without a wait.
