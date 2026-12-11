@@ -25,6 +25,8 @@ internal static class Program
             "Issue_3060_DamagedVectorMetadata-" + Guid.NewGuid().ToString("N") + ".db");
         var engine = typeof(LiteDatabase).Assembly;
         host.SendLog($"LiteDB {engine.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} loaded from {engine.Location}");
+        // A development prerelease build (LITEDB_PREDEV) refuses to open files until this is acknowledged.
+        engine.GetType("LiteDB.LiteDBPragmas")?.GetMethod("I_AM_AWARE_MY_DATABASE_BREAKS_WHEN_I_USE_THIS")?.Invoke(null, null);
 
         try
         {

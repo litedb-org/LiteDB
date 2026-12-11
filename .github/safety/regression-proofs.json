@@ -127,6 +127,26 @@
       ]
     },
     {
+      "repro": "Issue_3060_DamagedVectorMetadata",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "b3c4406231908c6ca29f6d4b2769aa08351d6fc2",
+        "reason": "The regression was confirmed on origin/dev before this fix; no published package contains the affected current-file behavior."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs#Current_file_refuses_damaged_vector_queries_and_writes_without_mutation",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Damaged_metadata_cannot_admit_queries_or_writes",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Healthy_indexes_keep_their_metric_and_maintain_writes",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Legacy_corrupt_metadata_still_allows_read_only_document_inspection",
+        "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Collection_with_an_index_dropped_by_5_0_21_stays_writable",
+        "LiteDB.Tests/Regressions/PrereleaseVectorFile_Tests.cs#Prerelease_vector_indexes_stay_usable_after_the_writable_open",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_keeps_a_healthy_sibling_vector_index",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Refusal_names_the_damaged_index_page_and_failed_check",
+        "LiteDB.Tests/Regressions/VectorMetadataLegacyRead_Tests.cs#Read_only_legacy_vector_query_refuses_damaged_metadata"
+      ]
+    },
+    {
       "repro": "Issue_3059_ReadOnlyStorageNoLog",
       "knownBad": {
         "kind": "package",
@@ -227,54 +247,6 @@
       ]
     },
     {
-      "repro": "Issue_3124_LinqSignedZero",
-      "knownBad": {
-        "kind": "package",
-        "version": "6.0.0-prerelease.355"
-      },
-      "permanentGuard": [
-        "LiteDB.Tests/Mapper/LinqNumericSemantics_Tests.cs#Signed_zero_queries_match_CLR_after_BSON_roundtrip"
-      ]
-    },
-    {
-      "repro": "Issue_3124_LinqLiftedNulls",
-      "knownBad": {
-        "kind": "package",
-        "version": "5.0.21"
-      },
-      "permanentGuard": [
-        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution"
-      ]
-    },
-    {
-      "repro": "Issue_3060_DamagedVectorMetadata",
-      "knownBad": {
-        "kind": "dev-commit",
-        "commit": "b3c4406231908c6ca29f6d4b2769aa08351d6fc2",
-        "reason": "The regression was confirmed on origin/dev before this fix; no published package contains the affected current-file behavior."
-      },
-      "permanentGuard": [
-        "LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs#Current_file_refuses_damaged_vector_queries_and_writes_without_mutation",
-        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Damaged_metadata_cannot_admit_queries_or_writes",
-        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Healthy_indexes_keep_their_metric_and_maintain_writes",
-        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Legacy_corrupt_metadata_still_allows_read_only_document_inspection",
-        "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Collection_with_an_index_dropped_by_5_0_21_stays_writable",
-        "LiteDB.Tests/Regressions/PrereleaseVectorFile_Tests.cs#Prerelease_vector_indexes_stay_usable_after_the_writable_open",
-        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents"
-      ]
-    },
-    {
-      "repro": "Issue_2722_MapperCloneAttributes",
-      "knownBad": {
-        "kind": "package",
-        "version": "6.0.0-prerelease.355"
-      },
-      "permanentGuard": [
-        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
-        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
-      ]
-    },
-    {
       "repro": "Issue_3124_ModernWalLegacyReplay",
       "knownBad": {
         "kind": "package",
@@ -357,6 +329,38 @@
       "permanentGuard": [
         "LiteDB.Tests/Regressions/Review3137i_Tests.cs#Version_and_both_modern_markers_torn_with_valid_same_database_redo_recovers",
         "LiteDB.Tests/Regressions/Review3137iMatrix_Tests.cs#Multifield_and_ciphertext_tear_matrix_recovers_all_committed_data"
+      ]
+    },
+    {
+      "repro": "Issue_3124_LinqSignedZero",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/LinqNumericSemantics_Tests.cs#Signed_zero_queries_match_CLR_after_BSON_roundtrip"
+      ]
+    },
+    {
+      "repro": "Issue_3124_LinqLiftedNulls",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution",
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Computed_lifted_comparisons_compose_inside_logical_predicates"
+      ]
+    },
+    {
+      "repro": "Issue_2722_MapperCloneAttributes",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
       ]
     }
   ]
