@@ -23,31 +23,7 @@ namespace LiteDB.Tests.QueryTest
         public void A_hidden_neighbour_is_relinked_or_reported_without_deferring_the_index(bool replaceable, double pendant)
         {
             using var db = new LiteDatabase(":memory:");
-            // A ring of 69 vectors at 10..350 degrees. Id 100 (0 degrees) is the
-            // only link between id 101 (4 degrees) and id 103 (356 degrees), each
-            // with seven neighbours on its own side, and the only link of id 105.
-            // Half a ring away, no query reaches id 105 to begin with.
-            var ring = ScatteredIds(2, 69);
-            var angles = Enumerable.Range(0, 69).ToDictionary(position => ring[position], position => 5d * (position + 2));
-            var links = RingLinks(ring, closed: false);
-            foreach (var extra in new Dictionary<int, double> { [100] = 0, [101] = 4, [103] = 356, [105] = pendant })
-            {
-                angles.Add(extra.Key, extra.Value);
-                links.Add(extra.Key, new List<int>());
-            }
-            void Link(int left, int right)
-            {
-                links[left].Add(right);
-                links[right].Add(left);
-            }
-            foreach (var near in new[] { 103, 101, 105 }) Link(100, near);
-            for (var i = 0; i < 7; i++)
-            {
-                Link(101, ring[i]);
-                // Adjacent ring neighbours can replace one another; every third cannot.
-                Link(103, ring[68 - (replaceable ? i : 3 * i)]);
-            }
-            var docs = BuildRing(db, angles, links, root: ring[16]);
+            var docs = BuildStrandedNeighbour(db, replaceable, pendant, out var angles);
             var hidden = pendant > 90 ? new[] { 105 } : new int[0];
             HiddenVectors(docs).Should().Equal(hidden);
 
@@ -63,7 +39,7 @@ namespace LiteDB.Tests.QueryTest
                     // Like a new insert: one replaceable link of 103 makes room for a
                     // link to the closest vector its own query reaches.
                     HiddenVectors(docs).Should().Equal(hidden);
-                    listener.Drain().Should().Be(0);
+                    listener.Drain().Should().BeEmpty();
                 }
                 else
                 {
@@ -71,7 +47,7 @@ namespace LiteDB.Tests.QueryTest
                     // behind it have lower recall. That is reported; it is not a reason
                     // to stop using the graph.
                     listener.Reported.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-                    listener.Drain().Should().Be(1);
+                    listener.Drain().Should().ContainSingle().Which.Should().Contain("could not re-link 1 vector(s)");
                     HiddenVectors(docs).Should().Contain(103).And.OnlyContain(id => id == 105 || angles[id] > 300);
                     docs.Query().WhereNear(x => x.Embedding, RingVector(356), double.MaxValue).ToArray().Select(x => x.Id)
                         .Should().BeEquivalentTo(angles.Keys.Where(id => id != 100));
@@ -79,9 +55,8 @@ namespace LiteDB.Tests.QueryTest
             }
             finally { Trace.Listeners.Remove(listener); }
 
-            // `$indexes` counts the report in memory; nothing is persisted for it.
-            db.Execute("SELECT vectorRelinkFailures FROM $indexes WHERE collection = 'docs' AND name = 'embedding_idx'")
-                .Single()["vectorRelinkFailures"].AsInt32.Should().Be(replaceable || pendant < 90 ? 0 : 1);
+            // `$indexes` counts the vector in memory; nothing is persisted for it.
+            RelinkFailures(db).Should().Be(replaceable || pendant < 90 ? 0 : 1);
             // The structural invariants hold either way, and queries keep using the graph.
             docs.Count().Should().Be(72);
             AssertRepairDeferred(db, false);
@@ -91,6 +66,90 @@ namespace LiteDB.Tests.QueryTest
             docs.Query().TopKNear(x => x.Embedding, RingVector(90), 3).ToArray().Select(x => x.Id).Should()
                 .Equal(ComputeExpectedRanking(docs.FindAll(), RingVector(90), VectorDistanceMetric.Cosine, 3).Select(x => x.Id));
         }
+
+        [Fact]
+        public void A_vector_no_delete_could_relink_counts_and_reports_only_when_its_transaction_commits()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var docs = BuildStrandedNeighbour(db, replaceable: false, pendant: 180.5, out _);
+            using var listener = new HiddenVectorListener();
+            Trace.Listeners.Add(listener);
+            try
+            {
+                db.BeginTrans().Should().BeTrue();
+                docs.Delete(100).Should().BeTrue();
+                RelinkFailures(db).Should().Be(0, "an open transaction has published nothing");
+                db.Rollback().Should().BeTrue();
+                // The delete never happened: no count, no warning.
+                listener.Drain().Should().BeEmpty();
+                RelinkFailures(db).Should().Be(0);
+                docs.FindById(100).Should().NotBeNull();
+
+                // One bulk delete, one transaction: the stranding delete, then two more.
+                docs.DeleteMany(x => x.Id == 100 || x.Id == 101 || x.Id == 105).Should().Be(3);
+                listener.Reported.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                listener.Drain().Should().ContainSingle().Which.Should().Contain("could not re-link 1 vector(s)");
+                RelinkFailures(db).Should().Be(1);
+            }
+            finally { Trace.Listeners.Remove(listener); }
+        }
+
+        [Fact]
+        public void Several_vectors_of_one_transaction_are_one_report_per_index()
+        {
+            using var db = new LiteDatabase(":memory:");
+            BuildBridgedRing(db, VectorDistanceMetric.Cosine, 2, null);
+            using var listener = new HiddenVectorListener();
+            Trace.Listeners.Add(listener);
+            try
+            {
+                // Two deletes of one transaction each recorded a vector they could not re-link.
+                InspectVectorIndex(db, "docs", (snapshot, collation, metadata) =>
+                {
+                    snapshot.AddVectorRelinkFailures("embedding_idx", 1);
+                    snapshot.AddVectorRelinkFailures("embedding_idx", 1);
+                    return true;
+                }).Should().BeTrue();
+                listener.Reported.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                listener.Drain().Should().ContainSingle().Which.Should().Contain("could not re-link 2 vector(s)");
+                RelinkFailures(db).Should().Be(2);
+            }
+            finally { Trace.Listeners.Remove(listener); }
+        }
+
+        // A ring of 69 vectors at 10..350 degrees. Id 100 (0 degrees) is the only
+        // link between id 101 (4 degrees) and id 103 (356 degrees), each with seven
+        // neighbours on its own side, and the only link of id 105. At 180.5 degrees
+        // no query reaches id 105 to begin with. The neighbours of id 103 are
+        // adjacent on the ring (they can replace one another) or every third.
+        private static ILiteCollection<VectorDocument> BuildStrandedNeighbour(LiteDatabase db, bool replaceable,
+            double pendant, out Dictionary<int, double> angles)
+        {
+            var ring = ScatteredIds(2, 69);
+            angles = Enumerable.Range(0, 69).ToDictionary(position => ring[position], position => 5d * (position + 2));
+            var links = RingLinks(ring, closed: false);
+            foreach (var extra in new Dictionary<int, double> { [100] = 0, [101] = 4, [103] = 356, [105] = pendant })
+            {
+                angles.Add(extra.Key, extra.Value);
+                links.Add(extra.Key, new List<int>());
+            }
+            void Link(int left, int right)
+            {
+                links[left].Add(right);
+                links[right].Add(left);
+            }
+            foreach (var near in new[] { 103, 101, 105 }) Link(100, near);
+            for (var i = 0; i < 7; i++)
+            {
+                Link(101, ring[i]);
+                Link(103, ring[68 - (replaceable ? i : 3 * i)]);
+            }
+            return BuildRing(db, angles, links, root: ring[16]);
+        }
+
+        private static int RelinkFailures(LiteDatabase db) => db.Execute(
+            "SELECT vectorRelinkFailures FROM $indexes WHERE collection = 'docs' AND name = 'embedding_idx'")
+            .Single()["vectorRelinkFailures"].AsInt32;
 
         [Fact]
         public void Equal_vectors_that_displace_a_neighbour_do_not_trigger_a_relink()
@@ -234,25 +293,25 @@ namespace LiteDB.Tests.QueryTest
 
         private sealed class HiddenVectorListener : TraceListener
         {
-            private int _reports;
+            private readonly List<string> _reports = new List<string>();
             internal ManualResetEventSlim Reported { get; } = new ManualResetEventSlim();
             public override void Write(string message) { }
             public override void WriteLine(string message) { }
             public override void TraceEvent(TraceEventCache cache, string source, TraceEventType type, int id, string message)
             {
                 if (type != TraceEventType.Warning || !message.Contains("'docs.embedding_idx' could not re-link")) return;
-                Interlocked.Increment(ref _reports);
+                lock (_reports) _reports.Add(message);
                 Reported.Set();
             }
 
             // Reports are queued to the thread pool; let anything already queued run.
-            internal int Drain()
+            internal string[] Drain()
             {
                 using var drained = new ManualResetEventSlim();
                 ThreadPool.QueueUserWorkItem(_ => drained.Set());
                 drained.Wait(TimeSpan.FromSeconds(10));
                 Thread.Sleep(100);
-                return Volatile.Read(ref _reports);
+                lock (_reports) return _reports.ToArray();
             }
 
             protected override void Dispose(bool disposing)

@@ -78,12 +78,9 @@ namespace LiteDB.Engine
             // A hidden vector lowers recall for that vector only; the graph stays
             // valid, reciprocal and connected. Report it instead of deferring the
             // whole index to exact scans, as for vectors hidden by other causes.
-            if (unlinked.Any(witness => !this.FindsOwnValue(metadata, witness, vectors)))
-            {
-                var index = this.GetRepairIndex(metadata).Name;
-                _snapshot.VectorRelinkFailures.Add(_snapshot.CollectionName, index);
-                VectorRepairDiagnostics.ReportHidden(_snapshot.CollectionName, index);
-            }
+            // The transaction collects them: only a commit counts and reports.
+            var hidden = unlinked.Count(witness => !this.FindsOwnValue(metadata, witness, vectors));
+            if (hidden > 0) _snapshot.AddVectorRelinkFailures(this.GetRepairIndex(metadata).Name, hidden);
         }
 
         private PageAddress SelectNewRoot(VectorIndexMetadata metadata, PageAddress removed, PageAddress start)

@@ -5,7 +5,8 @@ namespace LiteDB.Engine
 {
     internal partial class Snapshot
     {
-        internal VectorRelinkFailures VectorRelinkFailures => _header.VectorRelinkFailures;
+        internal void AddVectorRelinkFailures(string index, int vectors) =>
+            _transPages.AddVectorRelinkFailures(_collectionName, index, vectors);
 
         // The legacy node format has no index owner. Inspect physical collection
         // pages, including full pages absent from every index's free list.

@@ -1,19 +1,29 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 
 namespace LiteDB.Engine
 {
-    // Deletes, since this engine opened, that left a stored vector hidden and
-    // could not re-link it. In memory only: nothing about it is persisted, and
-    // it restarts at zero with every open. `$indexes` reports it per index.
+    // Vectors that committed deletes left hidden and could not re-link, since
+    // this engine opened. In memory only: nothing about it is persisted, and it
+    // restarts at zero with every open. `$indexes` reports it per index.
+    // A transaction collects its own in TransactionPages; rollback discards them.
     internal sealed class VectorRelinkFailures
     {
         private readonly ConcurrentDictionary<(string Collection, string Index), int> _counts =
             new ConcurrentDictionary<(string Collection, string Index), int>();
 
-        internal void Add(string collection, string index) =>
-            _counts.AddOrUpdate((collection, index), 1, (key, count) => count + 1);
+        // Called once, after the transaction is committed: one count and one
+        // trace warning per index, however many deletes it contained.
+        internal void Publish(Dictionary<(string Collection, string Index), int> committed)
+        {
+            foreach (var pair in committed)
+            {
+                _counts.AddOrUpdate(pair.Key, pair.Value, (key, count) => count + pair.Value);
+                VectorRepairDiagnostics.ReportHidden(pair.Key.Collection, pair.Key.Index, pair.Value);
+            }
+        }
 
         internal int Get(string collection, string index) =>
             _counts.TryGetValue((collection, index), out var count) ? count : 0;
@@ -27,13 +37,13 @@ namespace LiteDB.Engine
                 "queries use exact document scans until repaired.");
         }
 
-        // A delete left a stored vector that bounded queries no longer return
-        // and that no candidate could take a link to. The graph itself is
-        // valid, so the index keeps answering from it.
-        internal static void ReportHidden(string collection, string index)
+        // A committed transaction left stored vectors that bounded queries no
+        // longer return and that no candidate could take a link to. The graph
+        // itself is valid, so the index keeps answering from it.
+        internal static void ReportHidden(string collection, string index, int vectors)
         {
-            Queue($"Vector index '{collection}.{index}' could not re-link a vector hidden by a delete; " +
-                "bounded queries can omit it until Rebuild().");
+            Queue($"Vector index '{collection}.{index}' could not re-link {vectors} vector(s) hidden by deletes " +
+                "in one transaction; bounded queries can omit them until Rebuild().");
         }
 
         private static void Queue(string message)
