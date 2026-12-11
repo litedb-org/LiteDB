@@ -1210,6 +1210,20 @@
       ]
     },
     {
+      "id": "p5-harness-campaign-job-limits",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing fuzz job, tier, timeout or upload setting changes; smoke, nightly, campaign and determinism legs keep their limits and retention rules.",
+      "reason": "The added manual harness tier's job has a 330-minute limit and its replay step a 310-minute limit (two 150-minute runner budgets plus shutdown/upload reserve, see p5-harness-capacity-ipc-and-bounded-campaign). Its artifact upload uses if-no-files-found: error, so a leg that produced no evidence fails instead of passing silently.",
+      "coveredBy": [
+        ".github/workflows/fuzz.yml",
+        ".github/scripts/test_harness_campaign.py"
+      ]
+    },
+    {
       "id": "f-p5-macos-eagain-expanded-native-error-proof",
       "kind": "ci-test-config-changed",
       "subjects": [
