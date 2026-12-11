@@ -242,6 +242,45 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=saved");
         }
 
+        // K11 through the other re-entrant path: a ReadTransform runs inside a retained result's read.
+        [OneFileFact]
+        public void Dispose_from_a_read_transform_attempts_nothing()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            SharedEngine engine = null;
+            var dispose = false;
+            var settings = new LiteDB.Engine.EngineSettings
+            {
+                Filename = Filename, SharedOneFile = true, SharedLinger = Lingering,
+                ReadTransform = (collection, value) =>
+                {
+                    if (dispose)
+                    {
+                        dispose = false;
+                        engine.Dispose();
+                    }
+                    return value;
+                }
+            };
+            engine = new SharedEngine(settings);
+            SharedMemoryReaderTable table = engine.MappedReaderTable;
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                db.GetCollection("docs").Insert(Row(2));
+                dispose = true;
+                try { db.GetCollection("docs").FindAll().ToArray(); }
+                catch (Exception) { /* The outer read's fate is the one it has without linger. */ }
+            });
+            dispose.Should().BeFalse("the transform ran and disposed the connection");
+            // The read whose transform this is holds an open result, so the checkpoint is not even
+            // due; the re-entrancy guard would refuse next.
+            stages.Should().Equal("skip:not-due");
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            using var cold = new LiteDatabase(Filename);
+            Docs(cold).Should().Equal("1=saved", "2=saved");
+        }
+
         [OneFileFact]
         public void Reader_pin_without_writer_tenure_is_never_entered()
         {
