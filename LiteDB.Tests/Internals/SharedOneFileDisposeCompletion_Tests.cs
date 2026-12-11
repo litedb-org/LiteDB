@@ -41,7 +41,8 @@ namespace LiteDB.Internals
                     Holder = Thread.CurrentThread;
                     Reached.Set();
                     atHolder?.Invoke();
-                    if (!Resume.Wait(Long)) throw new TimeoutException("The releasing tenure was not resumed.");
+                    // Never throw on the holder thread: a test that fails to resume lets the holder go after Long.
+                    Resume.Wait(Long);
                 };
             }
             public void Dispose()
