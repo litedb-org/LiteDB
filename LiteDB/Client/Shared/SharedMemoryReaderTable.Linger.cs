@@ -120,6 +120,11 @@ namespace LiteDB.Client.Shared
         /// close already running is waited for, bounded, only when it began from the idle
         /// state; any other close is not waited for, as before linger existed.
         /// <paramref name="known"/> is the caller's own validation of the stamp.
+        /// Without <paramref name="waitForIdleClose"/> the caller holds a process-wide gate
+        /// (native admission inside a Direct attach): the drain then waits for no other process,
+        /// so it does not sweep either. That caller is about to take the files exclusively, in
+        /// which case it recovers the WAL itself, or is refused because another process is
+        /// attached, which then has the duty.
         /// </summary>
         internal bool ReleaseIdle(bool waitForClose = true, SharedIdleMismatch? known = null, bool waitForIdleClose = true)
         {
@@ -147,7 +152,7 @@ namespace LiteDB.Client.Shared
                 if (!_idle) return false;
                 stamp = this.BeginIdleClose();
             }
-            this.CloseResources(this.Drain(stamp, known), stamp);
+            this.CloseResources(this.Drain(stamp, known), stamp, sweepAllowed: waitForIdleClose);
             return true;
         }
 

@@ -151,7 +151,10 @@ Detaching means dropping shared DMS, and among processes that leave one drops it
 last; its sweep finds nobody attached. A sweep runs on the thread that ran the
 final close. It does not run after a foreign drain, after a final close that was
 alone (a failed or disabled checkpoint is not retried from `Dispose`), for a
-read-only participant, or with `shared linger=0`. The sweep is a cold open and
+read-only participant, with `shared linger=0`, or in a drain that native admission
+starts while a Direct open of the same process holds the process-wide Direct gate
+(that opener takes the files exclusively and recovers the WAL itself, or is
+refused because another process is attached). The sweep is a cold open and
 follows a cold opener's rules: it checks that the path still names the admitted
 file, not the idle stamp, so after an in-place overwrite it recovers the WAL into
 whatever is at the path, as the next opener would (a WAL of another salt is
