@@ -80,7 +80,7 @@ internal static class FuzzProcessRunner
 
     private static bool BudgetReached(FuzzOptions options, IFuzzTarget target, int worker)
     {
-        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
+        var budget = options.MaxArtifactBytes > 0 ? FuzzArtifactBudget.For(options, MaxParallelism) : null;
         if (budget == null || !budget.Exhausted()) return false;
         var used = budget.Accounted;
         lock (ConsoleLock)
@@ -137,11 +137,15 @@ internal static class FuzzProcessRunner
         Add("--minimization-timeout", options.MinimizationTimeout.ToString("c", CultureInfo.InvariantCulture));
         if (options.DurationReplay) start.ArgumentList.Add("--duration-mode");
 
+        // A corpus run is tracked under its parent's budget (its bytes are in the same root) but only the
+        // invocation's own runs are polled, stopped and blamed.
         var budget = FuzzArtifactBudget.For(options, MaxParallelism);
-        budget?.Register(directory);
+        var enforced = options.MaxArtifactBytes > 0;
+        budget?.Register(directory, exempt: !enforced);
         try
         {
-            return await RunProcessAsync(target, options, seed, directory, heartbeat, start, duration, input, budget);
+            return await RunProcessAsync(target, options, seed, directory, heartbeat, start, duration, input,
+                enforced ? budget : null);
         }
         finally { budget?.Unregister(directory); }
 

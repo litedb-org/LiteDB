@@ -33,6 +33,9 @@ internal sealed class FuzzArtifactBudget
     private readonly Func<string, long> _size;
     private readonly TimeSpan _refresh;
     private readonly Dictionary<string, long> _activeSizes = new(StringComparer.Ordinal);
+    // Corpus/replay runs: bounded, never stopped or blamed, but their bytes and allowance count like a run's.
+    private readonly HashSet<string> _exempt = new(StringComparer.Ordinal);
+    private long _exemptExcess;
     private DateTimeOffset _measuredAt = DateTimeOffset.MinValue;
     private long _used;
     private long _accounted;
@@ -49,10 +52,19 @@ internal sealed class FuzzArtifactBudget
         _refresh = refresh ?? TimeSpan.FromSeconds(1);
     }
 
-    /// <summary>The invocation's budget for <paramref name="options"/>' artifact root; null when disabled.</summary>
-    internal static FuzzArtifactBudget For(FuzzOptions options, int slots) => options.MaxArtifactBytes <= 0 ? null :
-        Budgets.GetOrAdd(Path.GetFullPath(options.ArtifactDirectory),
-            root => new FuzzArtifactBudget(root, options.MaxArtifactBytes, slots));
+    /// <summary>
+    /// The invocation's budget for <paramref name="options"/>' artifact root: enforced when the options set
+    /// <see cref="FuzzOptions.MaxArtifactBytes"/>, tracked only for a corpus run under its parent's budget
+    /// (<see cref="FuzzOptions.TrackedArtifactBytes"/>); null when neither applies. One instance per
+    /// (root, limit, slots), so every worker of an invocation and its corpus runs share it.
+    /// </summary>
+    internal static FuzzArtifactBudget For(FuzzOptions options, int slots)
+    {
+        var limit = options.MaxArtifactBytes > 0 ? options.MaxArtifactBytes : options.TrackedArtifactBytes;
+        if (limit <= 0) return null;
+        var root = Path.GetFullPath(options.ArtifactDirectory);
+        return Budgets.GetOrAdd($"{root}|{limit}|{slots}", _ => new FuzzArtifactBudget(root, limit, slots));
+    }
 
     internal string Root { get; }
     internal long MaxBytes { get; }
@@ -70,19 +82,28 @@ internal sealed class FuzzArtifactBudget
         get { lock (_sync) return _accounted; }
     }
 
-    /// <summary>The pre-epoch gate: true when the accounted bytes already reach the whole budget.</summary>
+    /// <summary>
+    /// The pre-epoch gate: true when the accounted bytes, apart from running corpus runs' excess, already
+    /// reach the whole budget.
+    /// </summary>
     internal bool Exhausted()
     {
         lock (_sync)
         {
             Measure(force: true);
-            return _accounted >= MaxBytes;
+            return _accounted - _exemptExcess >= MaxBytes;
         }
     }
 
-    internal void Register(string directory)
+    /// <param name="exempt">A corpus or replay run: counted with its allowance, never stopped or blamed.</param>
+    internal void Register(string directory, bool exempt = false)
     {
-        lock (_sync) _active[directory] = FuzzBudgetVerdict.Continue;
+        lock (_sync)
+        {
+            if (exempt) _exempt.Add(directory);
+            else _active[directory] = FuzzBudgetVerdict.Continue;
+            _measuredAt = DateTimeOffset.MinValue;
+        }
     }
 
     /// <summary>Remove a finished run; call it after any cleanup, so the next measurement sees what remains.</summary>
@@ -90,7 +111,7 @@ internal sealed class FuzzArtifactBudget
     {
         lock (_sync)
         {
-            if (_active.Remove(directory)) _measuredAt = DateTimeOffset.MinValue;
+            if (_active.Remove(directory) | _exempt.Remove(directory)) _measuredAt = DateTimeOffset.MinValue;
         }
     }
 
@@ -103,7 +124,9 @@ internal sealed class FuzzArtifactBudget
             // A run that is already being stopped frees its bytes first; judge the root again after that.
             if (_active.Values.Any(value => value != FuzzBudgetVerdict.Continue)) return FuzzBudgetVerdict.Continue;
             Measure(force: false);
-            if (_accounted <= MaxBytes) return FuzzBudgetVerdict.Continue;
+            // Overflow that only exempt corpus runs' excess causes stops nobody: those runs are bounded
+            // replays, and no budgeted run caused it.
+            if (_accounted - _exemptExcess <= MaxBytes) return FuzzBudgetVerdict.Continue;
 
             var largest = _activeSizes
                 .OrderByDescending(item => item.Value)
@@ -128,6 +151,13 @@ internal sealed class FuzzArtifactBudget
             var size = _size(path);
             _activeSizes[path] = size;
             _accounted -= Math.Min(size, RunShare);
+        }
+        _exemptExcess = 0;
+        foreach (var path in _exempt)
+        {
+            var size = _size(path);
+            _accounted -= Math.Min(size, RunShare);
+            _exemptExcess += Math.Max(0, size - RunShare);
         }
         _measuredAt = now;
     }

@@ -99,6 +99,41 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void A_corpus_run_is_tracked_but_never_stopped_or_blamed_for_its_own_bytes()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        var corpus = Path.Combine(root.Path, "corpus");
+        Directory.CreateDirectory(corpus);
+        budget.Register(corpus, exempt: true);
+        var shard = Run(root, "shard", budget);
+        Write(shard, 400);
+        Write(corpus, 1200);
+
+        // 1400 bytes beyond the allowances; without the corpus run's 950 the shard's 150 fit easily. The old
+        // runner counted the corpus run as retained bytes and blamed the shard as ARTIFACT_BUDGET_<shard>.
+        Assert.False(budget.Exhausted(), "a running corpus case must not budget-stop the shard's next epoch");
+        Assert.Equal(1100, budget.Accounted);
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(shard));
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(corpus));
+
+        // A shard whose own excess overflows the limit is still the offender beside a corpus run.
+        Write(shard, 1000);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(shard));
+    }
+
+    [Fact]
+    public void Corpus_runs_share_their_parents_budget_instance()
+    {
+        using var root = new ScratchDirectory();
+        var parent = FuzzOptions.Parse(new[] { "--artifact-dir", root.Path, "--max-artifact-mb", "8" });
+        var corpus = FuzzOptions.FromCorpus(new FuzzCorpusCase("value", 1, 1, "test"), root.Path, parent.MaxArtifactBytes);
+        Assert.Equal(0, corpus.MaxArtifactBytes);
+        Assert.Same(FuzzArtifactBudget.For(parent, 4), FuzzArtifactBudget.For(corpus, 4));
+        Assert.Null(FuzzArtifactBudget.For(FuzzOptions.FromCorpus(new FuzzCorpusCase("value", 1, 1, "test"), root.Path), 4));
+    }
+
+    [Fact]
     public void Hang_dumps_are_mini_dumps()
     {
         // A full dump (~460 MB on the hosted runner) alone filled the 512 MB budget and stopped the shard.

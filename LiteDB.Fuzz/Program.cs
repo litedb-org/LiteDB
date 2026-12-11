@@ -99,7 +99,7 @@ internal static class Program
         {
             var target = selected.Single(item => item.Name == corpusCase.Target);
             runs.Add(FuzzProcessRunner.RunEpochsAsync(target,
-                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory), 0));
+                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0));
         }
         var results = (await Task.WhenAll(runs)).SelectMany(result => result).ToArray();
         // Passed duration epochs were already merged and pruned as they finished.
