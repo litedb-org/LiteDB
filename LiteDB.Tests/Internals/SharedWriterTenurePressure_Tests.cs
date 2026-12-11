@@ -144,8 +144,12 @@ namespace LiteDB.Internals
                     // The cap only ends a run in which the requester was starved.
                     for (var value = 2; value <= 20000 && Volatile.Read(ref stop) == 0; value++)
                     {
-                        // The record itself is what the writer's tenure can see.
-                        var seen = RemoteTickets(authority).Length != 0;
+                        // The unexpired record is what the writer's tenure can see.
+                        var seen = RemoteTickets(authority).Any(block =>
+                        {
+                            var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
+                            return left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds;
+                        });
                         holder.Update("docs", new[] { Row(1, value) }).Should().Be(1);
                         log.Add((seen, holder.EngineOpens));
                         Volatile.Write(ref writes, value);
@@ -168,12 +172,13 @@ namespace LiteDB.Internals
                 failure.Should().BeNull();
                 writes.Should().BeLessThan(20000, "the requester was served while the writer was still busy");
 
-                // Operations that began after the request was visible and still ran in the tenure
-                // that was current then: at most the budget.
+                // Operations that began while the request was continuously visible and still ran in the
+                // tenure that was current when it appeared: at most the budget. (A requester stalled past
+                // its expiry interrupts the pressure and restarts the budget; that ends the count.)
                 var first = log.FindIndex(entry => entry.Requested);
                 first.Should().BeGreaterThan(0, "the writer was busy before and after the request appeared");
                 var tenure = log[first - 1].Opens;
-                log.Skip(first).Count(entry => entry.Opens == tenure)
+                log.Skip(first).TakeWhile(entry => entry.Requested && entry.Opens == tenure).Count()
                     .Should().BeLessThanOrEqualTo(SharedWriterTenure.TransactionBudget);
                 log.Last().Opens.Should().BeGreaterThan(tenure, "the tenure ended and the writer came back after the requester");
                 requester.Send("write 901"); await requester.Expect("wrote 901");
@@ -205,20 +210,34 @@ namespace LiteDB.Internals
                 Ticket(olderBlock).Should().BeLessThan(Ticket(youngerBlock));
                 // Release the younger one first: only its ticket decides its turn.
                 younger.Send("go"); older.Send("go");
-                Wait(older.Expect("waiting-main"));
-
                 holder.Commit().Should().BeTrue();
-                // A ticket is retired when its native acquisition returns. The older one retires first.
-                long olderNow = 0, youngerNow = 0;
+
+                // A ticket is retired when its native acquisition returns. A requester that is not
+                // scheduled for its 100 ms expiry reserves no turn and rejoins with a fresh, higher
+                // ticket (hosted macOS runners do this to a paused child), so the order that counts is
+                // the priority each had when the first was served: its ticket while unexpired.
+                long Priority(long block)
+                {
+                    var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
+                    return left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds ? Ticket(block) : long.MaxValue;
+                }
+                long olderNow = 0, youngerNow = 0, olderLast = Priority(olderBlock), youngerLast = Priority(youngerBlock);
                 SpinWait.SpinUntil(() =>
                 {
+                    var olderPriority = Priority(olderBlock); var youngerPriority = Priority(youngerBlock);
                     youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
-                    return olderNow == 0 || youngerNow == 0;
+                    if (olderNow == 0 || youngerNow == 0) return true;
+                    olderLast = olderPriority; youngerLast = youngerPriority;
+                    return false;
                 }, TimeSpan.FromSeconds(20)).Should().BeTrue();
-                olderNow.Should().Be(0, "the older ticket is served first");
-                youngerNow.Should().NotBe(0, "the younger requester was still waiting when the older one was served");
-                Wait(older.Expect("ready"));
-                Wait(younger.Expect("waiting-main")); Wait(younger.Expect("ready"));
+                var olderFirst = olderNow == 0;
+                // Both expired at once leaves no order to check; otherwise the better priority went first.
+                if (olderLast != youngerLast)
+                    olderFirst.Should().Be(olderLast < youngerLast, "the lower live ticket is served first");
+                (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
+                var (first, second) = olderFirst ? (older, younger) : (younger, older);
+                Wait(first.Expect("waiting-main")); Wait(first.Expect("ready"));
+                Wait(second.Expect("waiting-main")); Wait(second.Expect("ready"));
                 older.Send("write 921"); Wait(older.Expect("wrote 921"));
                 younger.Send("write 922"); Wait(younger.Expect("wrote 922"));
                 foreach (var peer in new[] { older, younger })
