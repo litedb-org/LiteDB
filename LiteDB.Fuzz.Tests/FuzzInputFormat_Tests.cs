@@ -218,6 +218,46 @@ public sealed class FuzzInputFormat_Tests
         Assert.Equal(FuzzInputFormat.Hash(Path.Combine(run, "input.bin")), retained.InputHash);
     }
 
+    [Fact]
+    public void Overlapping_draws_from_two_threads_fail_loudly()
+    {
+        using var directory = new ScratchDirectory();
+        using var random = new FuzzInputRandom(Seed, Path.Combine(directory.Path, "input.bin"), null);
+        var bulk = new byte[1024 * 1024];
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        Exception observed = null;
+        var drawers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested) random.NextBytes(new byte[bulk.Length]);
+            }
+            catch (InvalidOperationException error)
+            {
+                Interlocked.CompareExchange(ref observed, error, null);
+                stop.Cancel();
+            }
+        })).ToArray();
+        Task.WaitAll(drawers);
+
+        Assert.NotNull(observed);
+        Assert.Contains("at once", observed.Message);
+    }
+
+    [Fact]
+    public async Task Sequential_draws_from_different_threads_are_allowed()
+    {
+        using var directory = new ScratchDirectory();
+        using var random = new FuzzInputRandom(Seed, Path.Combine(directory.Path, "input.bin"), null);
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.Run(() => random.NextBytes(new byte[64]));
+            await Task.Yield();
+            random.Next();
+        }
+        Assert.Equal(20 * (64 + 1) * sizeof(uint), random.Position);
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]

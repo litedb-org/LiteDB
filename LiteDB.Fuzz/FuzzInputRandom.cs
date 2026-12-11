@@ -37,6 +37,7 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     private readonly Action _progress;
     private string _hash;
     private ulong _hashWords = ulong.MaxValue;
+    private int _drawing;
 
     /// <param name="progress">Called while a long recording is hashed, so a watchdog sees progress.</param>
     internal FuzzInputRandom(int seed, string outputPath, string replayPath, Action progress = null)
@@ -95,17 +96,23 @@ internal sealed class FuzzInputRandom : Random, IDisposable
         }
     }
 
-    public override int Next() => (int)(NextUInt32() % int.MaxValue);
+    public override int Next()
+    {
+        using var draw = BeginDraw();
+        return (int)(NextUInt32() % int.MaxValue);
+    }
 
     public override int Next(int maxValue)
     {
         if (maxValue < 0) throw new ArgumentOutOfRangeException(nameof(maxValue));
+        using var draw = BeginDraw();
         return maxValue == 0 ? 0 : (int)(NextUInt32() % (uint)maxValue);
     }
 
     public override int Next(int minValue, int maxValue)
     {
         if (minValue > maxValue) throw new ArgumentOutOfRangeException(nameof(minValue));
+        using var draw = BeginDraw();
         var range = (ulong)((long)maxValue - minValue);
         return range == 0 ? minValue : (int)(minValue + (long)(NextUInt32() % range));
     }
@@ -113,30 +120,62 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     public override void NextBytes(byte[] buffer)
     {
         ArgumentNullException.ThrowIfNull(buffer);
+        using var draw = BeginDraw();
         for (var i = 0; i < buffer.Length; i++) buffer[i] = (byte)NextUInt32();
     }
 
     public override void NextBytes(Span<byte> buffer)
     {
+        using var draw = BeginDraw();
         for (var i = 0; i < buffer.Length; i++) buffer[i] = (byte)NextUInt32();
     }
 
-    public override long NextInt64() => (long)(NextUInt64() & long.MaxValue);
+    public override long NextInt64()
+    {
+        using var draw = BeginDraw();
+        return (long)(NextUInt64() & long.MaxValue);
+    }
 
     public override long NextInt64(long maxValue)
     {
         if (maxValue < 0) throw new ArgumentOutOfRangeException(nameof(maxValue));
+        using var draw = BeginDraw();
         return maxValue == 0 ? 0 : (long)(NextUInt64() % (ulong)maxValue);
     }
 
     public override long NextInt64(long minValue, long maxValue)
     {
         if (minValue > maxValue) throw new ArgumentOutOfRangeException(nameof(minValue));
+        using var draw = BeginDraw();
         var range = (ulong)(maxValue - minValue);
         return range == 0 ? minValue : minValue + (long)(NextUInt64() % range);
     }
 
-    protected override double Sample() => NextUInt32() / ((double)uint.MaxValue + 1);
+    protected override double Sample()
+    {
+        using var draw = BeginDraw();
+        return NextUInt32() / ((double)uint.MaxValue + 1);
+    }
+
+    /// <summary>
+    /// Version 2 records only how many words were drawn, assuming they form one xorshift chain. Two threads
+    /// drawing at once would break that silently (version 1 recorded whatever interleaving happened), so an
+    /// overlapping draw throws instead. Sequential draws from different threads (after an await) are fine.
+    /// </summary>
+    private DrawScope BeginDraw()
+    {
+        if (Interlocked.Exchange(ref _drawing, 1) != 0)
+            throw new InvalidOperationException(
+                "Two threads drew from the fuzz input at once; recorded input requires serialized draws.");
+        return new DrawScope(this);
+    }
+
+    private readonly struct DrawScope : IDisposable
+    {
+        private readonly FuzzInputRandom _owner;
+        internal DrawScope(FuzzInputRandom owner) => _owner = owner;
+        public void Dispose() => Volatile.Write(ref _owner._drawing, 0);
+    }
 
     public void Dispose()
     {
