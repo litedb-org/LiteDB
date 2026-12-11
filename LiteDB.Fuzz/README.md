@@ -24,9 +24,10 @@ invariant oracles also write `outcomes.jsonl`, `connection-clean.jsonl`,
 Successful duration-bound epochs are compacted as soon as their isolated process
 exits, not at campaign end: their novelty and coverage are merged into the retained
 corpora first, then `input.bin`, input offsets, `trace.jsonl`, `coverage.xml`, the
-passed oracle evidence files (`outcomes.jsonl`, `connection-clean.jsonl`,
-`quiescent.jsonl`, `faults.jsonl`) and database files are removed. Run metadata,
-input/trace hashes, the seed replay, novelty data and `markers.json` stay; the seed
+merged `interesting.jsonl`, the passed oracle evidence files (`outcomes.jsonl`,
+`connection-clean.jsonl`, `quiescent.jsonl`, `faults.jsonl`) and database files are
+removed. Run metadata, input/trace hashes, the seed replay, the merged novelty corpus,
+coverage novelty and `markers.json` stay; the seed
 replay regenerates everything else (thread-scheduled oracle records only approximately). `retention.json`
 records the applied policy and byte count. Failed, crashed, and hung runs always
 retain their exact recorded input, trace and database state (including `state-*`

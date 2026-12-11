@@ -17,6 +17,8 @@ internal static class FuzzArtifacts
     internal const string InputOffsetsFile = "input-offsets.bin";
     /// <summary>The JSON-lines offsets of recordings made before #3032, still read for their artifacts.</summary>
     internal const string LegacyInputOffsetsFile = "input-offsets.jsonl";
+    // Stands in for a candidate's trace prefix hash until the candidate is kept.
+    private static readonly string PendingTraceHash = new('?', 1);
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 #if NET10_0_OR_GREATER
@@ -103,9 +105,11 @@ internal static class FuzzArtifacts
         // coverage.xml has been folded into coverage-signatures.txt/coverage-novelty.json by now, and
         // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both. The
         // oracle evidence files of a passed run record only checks that passed (#3032: they grew the
-        // root by ~10 MB per concurrent epoch); markers.json keeps its reachability evidence.
+        // root by ~10 MB per concurrent epoch); markers.json keeps its reachability evidence. Its
+        // interesting.jsonl has been merged into interesting-corpus.jsonl (compact-codec writes ~60 MB
+        // of it in 30 seconds).
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" or
+            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" or "interesting.jsonl" or
                 FuzzOracleState.OutcomesFile or FuzzOracleState.ConnectionCleanFile or FuzzOracleState.QuiescentFile or FuzzOracleState.FaultsFile ||
                 path.EndsWith(".db", StringComparison.OrdinalIgnoreCase)))
         {
@@ -122,7 +126,7 @@ internal static class FuzzArtifacts
                 policy = "successful-duration-run",
                 removedFiles,
                 removedBytes,
-                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "novelty data", "coverage novelty", "reachability markers" },
+                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "merged novelty corpus", "coverage novelty", "reachability markers" },
                 failureArtifactsAlwaysRetained = true
             }, JsonOptions));
     }
@@ -198,13 +202,15 @@ internal static class FuzzArtifacts
             var replayPath = Path.Combine(result.Directory, "replay.json");
             if (!File.Exists(replayPath)) continue;
             var replay = ReadReplay(replayPath);
+            var input = Path.Combine(result.Directory, "input.bin");
+            var hasInput = File.Exists(input);
+            var hasTrace = File.Exists(Path.Combine(result.Directory, "trace.jsonl"));
             foreach (var line in File.ReadLines(path))
             {
                 var novelty = FuzzCorpus.ParseInteresting(line);
                 if (novelty?.Signature == null) continue;
                 var relativeInput = Path.Combine("interesting-inputs",
                     $"{Safe(novelty.Target)}-s{novelty.Seed}-{Safe(novelty.Signature)}.bin");
-                var input = Path.Combine(result.Directory, "input.bin");
                 var count = Math.Max(1, novelty.Count);
                 var item = novelty with
                 {
@@ -212,12 +218,14 @@ internal static class FuzzArtifacts
                     Reason = $"Retained semantic-coverage signature {novelty.Signature} from a previous campaign.",
                     DurationBound = replay.DurationBound,
                     OriginalDurationSeconds = replay.OriginalDurationSeconds,
-                    InputFile = File.Exists(input) ? relativeInput.Replace('\\', '/') : null,
+                    InputFile = hasInput ? relativeInput.Replace('\\', '/') : null,
                     InputHash = null,
-                    TraceHash = TracePrefixHash(Path.Combine(result.Directory, "trace.jsonl"), count)
+                    // Selection only asks whether a trace hash exists; the hash itself, which reads the whole
+                    // trace, is computed below for the few kept cases. Doing it per novelty line was quadratic
+                    // (#3032: compact-codec records a signature every step and stalled the runner for hours).
+                    TraceHash = hasTrace ? PendingTraceHash : null
                 };
-                var inputLength = File.Exists(input) ? InputLengthForStep(result.Directory, count) : (long?)null;
-                Add(new InterestingCandidate(item, input, inputLength));
+                Add(new InterestingCandidate(item, hasInput ? input : null, result.Directory));
             }
         }
         Directory.CreateDirectory(root);
@@ -228,10 +236,19 @@ internal static class FuzzArtifacts
             .Select(pair => pair.Value), candidate => candidate.Case);
         foreach (var candidate in kept)
         {
-            if (candidate.SourceInput == null || candidate.Case.InputFile == null || !candidate.InputLength.HasValue) continue;
+            if (candidate.RunDirectory == null) continue;
+            if (ReferenceEquals(candidate.Case.TraceHash, PendingTraceHash))
+            {
+                candidate.Case = candidate.Case with
+                {
+                    TraceHash = TracePrefixHash(Path.Combine(candidate.RunDirectory, "trace.jsonl"), candidate.Case.Count)
+                };
+            }
+            if (candidate.SourceInput == null || candidate.Case.InputFile == null) continue;
             var destination = Path.Combine(root, candidate.Case.InputFile);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            FuzzInputFormat.CopyPrefix(candidate.SourceInput, destination, candidate.InputLength.Value);
+            FuzzInputFormat.CopyPrefix(candidate.SourceInput, destination,
+                InputLengthForStep(candidate.RunDirectory, candidate.Case.Count));
             candidate.Case = candidate.Case with { InputHash = FuzzInputFormat.Hash(destination) };
         }
         File.WriteAllLines(retained, kept.Select(candidate => System.Text.Json.JsonSerializer.Serialize(candidate.Case)));
@@ -417,15 +434,15 @@ internal static class FuzzArtifacts
 
     private sealed class InterestingCandidate
     {
-        internal InterestingCandidate(FuzzCorpusCase item, string sourceInput, long? inputLength)
+        internal InterestingCandidate(FuzzCorpusCase item, string sourceInput, string runDirectory)
         {
             Case = item;
             SourceInput = sourceInput;
-            InputLength = inputLength;
+            RunDirectory = runDirectory;
         }
 
         internal FuzzCorpusCase Case { get; set; }
         internal string SourceInput { get; }
-        internal long? InputLength { get; }
+        internal string RunDirectory { get; }
     }
 }

@@ -187,6 +187,37 @@ public sealed class FuzzInputFormat_Tests
         Assert.Equal(Convert.ToHexString(SHA256.HashData(expected)), retained.InputHash);
     }
 
+    [Fact]
+    public async Task Merging_a_run_with_a_novelty_every_step_stays_linear()
+    {
+        // compact-codec records a new signature on every step; hashing the trace once per novelty line
+        // stalled the runner for hours (#3032). The kept case must still pin the exact trace prefix.
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        const int steps = 20_000;
+        using (var context = new FuzzContext("novelty-probe", 5, steps, null, run, true))
+        {
+            while (context.Next())
+            {
+                context.Trace("draw", context.Random.Next());
+                context.ObserveNovelty("step", context.Steps);
+            }
+            await FuzzArtifacts.WriteResultAsync(context, DateTimeOffset.UtcNow, null);
+        }
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        FuzzArtifacts.MergeInterestingCorpus(new[] { new RunResult("novelty-probe", 5, run, true) }, root.Path);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"merge took {clock.Elapsed}");
+
+        var retained = Assert.Single(FuzzCorpus.LoadInteresting(root.Path));
+        Assert.Equal(steps, retained.Count);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var line in File.ReadLines(Path.Combine(run, "trace.jsonl")))
+            hash.AppendData(System.Text.Encoding.UTF8.GetBytes(line + "\n"));
+        Assert.Equal(Convert.ToHexString(hash.GetHashAndReset()), retained.TraceHash);
+        Assert.Equal(FuzzInputFormat.Hash(Path.Combine(run, "input.bin")), retained.InputHash);
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]
