@@ -18,11 +18,11 @@ namespace LiteDB.Internals
     [Collection("SharedOneFileRegistry")]
     public sealed class SharedLingerDrainRaces_Tests : SharedLingerDutyFixture
     {
-        private SharedMemoryReaderTable Idle()
+        private SharedMemoryReaderTable Idle(bool readOnly = false)
         {
             using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
             SharedMemoryReaderTable table;
-            using (var db = new LiteDatabase(Connection(Lingering)))
+            using (var db = new LiteDatabase(Connection(Lingering, readOnly)))
             {
                 table = Engine(db).MappedReaderTable;
                 Docs(db).Should().Equal("1=saved");
@@ -110,6 +110,7 @@ namespace LiteDB.Internals
         public void Commit_elsewhere_during_the_drain_validation_by_a_process_that_stays_is_its_own_duty()
         {
             var table = Idle();
+            var events = Listen();
             var peer = StartPeer(Lingering);
             var raced = false;
             SharedIdleStamp.IdleStampStage = (stage, _) =>
@@ -126,6 +127,7 @@ namespace LiteDB.Internals
             // Coordinated, not alone: the sweep ran and stopped at the attached process.
             sweeps.Should().Equal("detached", "bootstrap", "peer");
             LogEmpty.Should().BeFalse();
+            events.Skips(Filename).Should().BeEmpty("the commits in the WAL are another process's, and that process is attached");
             peer.Do("close").Should().Be("closed:0");
             peer.Exit();
             DataFileAlone().Should().Equal("1=saved", "2=peer");
@@ -191,9 +193,15 @@ namespace LiteDB.Internals
         // overwrite into a coordinated change. Failing-first on b39f7e22f: the drain opened a
         // writable core over the foreign file and retired the authority.
         [OneFileFact]
-        public void Foreign_overwrite_next_to_a_writer_that_commits_nothing_is_never_opened()
+        public void Foreign_overwrite_next_to_a_writer_that_commits_nothing_is_never_opened() => ForeignOverwriteNextToAWriter(readOnly: false);
+
+        // The same for a read-only participant, which must not report itself as the last leaver of foreign files.
+        [OneFileFact]
+        public void Foreign_overwrite_next_to_a_writer_is_neither_opened_nor_reported_by_a_read_only_participant() => ForeignOverwriteNextToAWriter(readOnly: true);
+
+        private void ForeignOverwriteNextToAWriter(bool readOnly)
         {
-            var table = Idle();
+            var table = Idle(readOnly);
             var other = Path.Combine(_directory, "other.db");
             using (var foreign = new LiteDatabase(other)) foreign.GetCollection("docs").Insert(Row(9, "foreign"));
             var replacement = File.ReadAllBytes(other);

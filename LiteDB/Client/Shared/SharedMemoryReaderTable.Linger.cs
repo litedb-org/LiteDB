@@ -21,7 +21,8 @@ namespace LiteDB.Client.Shared
         /// <summary>
         /// Why the last connection's idle checkpoint was not attempted although it was due: one
         /// of <see cref="SharedIdleSkip"/>, "no-tenure", or <see cref="IdleFailed"/> after its
-        /// failure was reported. Null when it ran or was not due. Read once, by the close.
+        /// failure was reported. Null when it ran, was not due, or found CHECKPOINT = 0 (the
+        /// final close finds that itself). Read once, by the close.
         /// </summary>
         internal volatile string IdleDecision;
         internal const string IdleNoTenure = "no-tenure", IdleFailed = "failed";
@@ -59,12 +60,13 @@ namespace LiteDB.Client.Shared
         {
             var decision = IdleDecision;
             // Its own failure was reported where it happened; foreign files are not ours.
-            if (close == SharedFinalCloseResult.Foreign || decision == IdleFailed || sweep == SharedLogSweep.Result.Failed) return null;
+            if (close == SharedFinalCloseResult.Foreign || decision == IdleFailed) return null;
             var readOnly = Settings.ReadOnly || Settings.ReadOnlyStorage;
             if (close == SharedFinalCloseResult.NotAlone)
             {
-                // Someone else is attached. Only a process whose own commits are in the WAL reports.
-                if (readOnly || !_committed) return null;
+                // Someone else is attached. Only a process whose own commits are in the WAL reports
+                // (a participant that cannot write has no sweep result to report).
+                if (!_committed) return null;
                 switch (sweep)
                 {
                     case SharedLogSweep.Result.Timeout: return SharedIdleSkip.SweepTimeout;

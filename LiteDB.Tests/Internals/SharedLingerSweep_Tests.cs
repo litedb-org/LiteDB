@@ -44,6 +44,7 @@ namespace LiteDB.Internals
             peer.Do("write:2");
             var db = new LiteDatabase(Connection(Lingering));
             db.GetCollection("docs").Insert(Row(3));
+            var events = Listen();
             var final = new List<string>();
             var sweeps = new List<string>();
             string peerClosed = null;
@@ -60,6 +61,8 @@ namespace LiteDB.Internals
             final.TakeWhile(stage => stage != "slot-cleared").Should().NotContain("exclusive", "our own final close was not alone");
             peerClosed.Should().NotBe("closed:0", "the peer could not truncate next to us");
             LogEmpty.Should().BeTrue("the last process to detach empties the WAL");
+            events.Skips(Filename).Should().BeEmpty("the close completed the file: whatever was skipped on the way is not a lapse");
+            events.For(Filename).Should().BeEmpty();
             DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
             // Exactly one sweep did storage work: ours. The peer's stopped at its probe.
             sweeps.Should().Equal("detached", "bootstrap", "alone", "swept"); // S2

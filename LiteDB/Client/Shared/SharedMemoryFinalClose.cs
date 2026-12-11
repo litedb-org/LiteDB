@@ -15,14 +15,13 @@ namespace LiteDB.Client.Shared
         /// <summary>Another process is attached or attaching: nothing done, and not the last to leave.</summary>
         NotAlone,
         /// <summary>Alone, and storage left as it was: uncertain fence, main mutex not available,
-        /// another file at the path, or a core that closed without publishing.</summary>
+        /// another file at the path, a core that closed without publishing, or an error (then
+        /// the caller also has the exception).</summary>
         Declined,
         /// <summary>Alone, storage opened and closed, and CHECKPOINT = 0 (told apart only with Shared linger on).</summary>
         CheckpointDisabled,
         /// <summary>An idle drain whose difference no coordinated writer explains: foreign files, untouched.</summary>
-        Foreign,
-        /// <summary>An error ended it; the caller has the exception.</summary>
-        Failed
+        Foreign
     }
 
     internal static class SharedMemoryFinalClose
@@ -34,7 +33,7 @@ namespace LiteDB.Client.Shared
         /// matched it (nothing was written since: like a read-only participant it only retires the
         /// authority) or <paramref name="coordinated"/> says a coordinated writer changed them.</param>
         /// <param name="coordinated">The drain's validation found a coordinated mismatch.</param>
-        /// <param name="failure">The error behind <see cref="SharedFinalCloseResult.Failed"/>; it is never thrown.</param>
+        /// <param name="failure">The error that ended the close, if one did; it is never thrown.</param>
         internal static SharedFinalCloseResult Run(SharedMemoryReaderTable table, out Exception failure,
             SharedIdleStamp idle = null, bool coordinated = false)
         {
@@ -113,7 +112,7 @@ namespace LiteDB.Client.Shared
                         try { core?.Close(checkpoint: false); }
                         finally { table.ExitWriter(publish); }
                     }
-                    if (!publish) return failure != null ? SharedFinalCloseResult.Failed : SharedFinalCloseResult.Declined;
+                    if (!publish) return SharedFinalCloseResult.Declined;
                 }
                 // Keep valid envelopes/dimensions for P2-G reuse. Not-Ready prevents
                 // admission until an independent next opener validates DB and WAL.
@@ -127,7 +126,7 @@ namespace LiteDB.Client.Shared
             {
                 // Preserve DB/WAL and uncertain fences. Dispose remains best effort.
                 failure = error;
-                return SharedFinalCloseResult.Failed;
+                return SharedFinalCloseResult.Declined;
             }
             finally
             {

@@ -161,10 +161,26 @@ whatever is at the path, as the next opener would (a WAL of another salt is
 rejected).
 
 **Worst case added to `Dispose`.** The idle checkpoint adds one checkpoint, as
-5.0.21 paid on every operation. The sweep adds two lock calls and one mutex when
-another process is attached, a cold open and close when this process is the last
-one out, and at most the 2 s bootstrap wait when another process holds the
-bootstrap mutex for that long.
+5.0.21 paid on every operation. Its cost follows the size of the WAL, not a
+constant: one read of the whole WAL to validate it, one data-page write for every
+distinct page in it (a core does not remember what an earlier core backfilled),
+and three or four syncs. Alone, the `CHECKPOINT` pragma keeps the WAL small and
+this is milliseconds. Next to another attached process the WAL is never truncated
+and grows with every commit (measured on the phase 3 line: 23 MB after 2,000
+single-document inserts, 89 MB after 10,000), so the first `Dispose` after that
+process has left checkpoints all of it and can take seconds. That is also what
+the final close without linger costs in the same situation, plus a reopen; S2
+does not add to it, and does not bound it. `Dispose` does not decline above some
+WAL size: declining in the idle step would only move the same checkpoint into the
+synchronous close, and declining there too would return with an incomplete data
+file and leave the large WAL in place for every later `Dispose`. The bound has to
+come from the WAL not growing next to an attached process, which is a tenure and
+truncation question of its own.
+
+The sweep adds two lock calls and one mutex when another process is attached, a
+cold open and close (the same checkpoint, on the same WAL) when this process is
+the last one out, and at most the 2 s bootstrap wait when another process holds
+the bootstrap mutex for that long.
 
 **Limits until later slices.** Next to another attached process no idle checkpoint
 is attempted, and an idle writable process notices a commit elsewhere only at its

@@ -2365,7 +2365,7 @@
           ]
         }
       ],
-      "gap": "Process death and exceptions only. The checkpoint the step runs is the engine's explicit checkpoint, whose modeled power-loss cuts are covered by fuzz target power-loss; the mapped whole path has no modeled power-loss claim."
+      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close (unhookedTransitions). The mapped whole path has no modelled power-loss claim."
     },
     {
       "name": "SweepStage",
@@ -2413,7 +2413,7 @@
           ]
         }
       ],
-      "gap": "Process death and exceptions only; the storage work of the sweep is the existing bootstrap and final close (FinalCloseStage, BootstrapStage)."
+      "gap": "Process death and exceptions only. The sweep does no I/O of its own: its storage work is the existing bootstrap and final close (FinalCloseStage, BootstrapStage)."
     }
   ],
   "observers": {
