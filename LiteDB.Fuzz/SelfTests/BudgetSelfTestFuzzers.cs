@@ -24,3 +24,34 @@ internal sealed class BudgetFailureSelfTestFuzzer : IFuzzTarget
         return Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// Writes a scratch database for a real process-level artifact-budget test: an even seed grows it every
+/// step without bound, an odd seed stops at <see cref="BoundedBytes"/>, within any run's scratch allowance.
+/// </summary>
+internal sealed class BudgetFillerSelfTestFuzzer : IFuzzTarget
+{
+    internal const string TargetName = "budget-filler-selftest";
+    internal const int BoundedBytes = 512 * 1024;
+    private const int Chunk = 256 * 1024;
+    public string Name => TargetName;
+    public string Description => "Grows a scratch file, unbounded for even seeds (self-test only).";
+
+    public Task RunAsync(FuzzContext context)
+    {
+        var file = context.RegisterFile(Path.Combine(context.DirectoryPath, "filler.db"));
+        var unbounded = context.Seed % 2 == 0;
+        var chunk = new byte[Chunk];
+        while (context.Next())
+        {
+            var length = File.Exists(file) ? new FileInfo(file).Length : 0;
+            if (unbounded || length + Chunk <= BoundedBytes)
+            {
+                using var stream = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                stream.Write(chunk);
+            }
+            Thread.Sleep(50);
+        }
+        return Task.CompletedTask;
+    }
+}

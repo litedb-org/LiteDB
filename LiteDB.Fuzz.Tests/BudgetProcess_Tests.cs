@@ -61,4 +61,32 @@ public sealed class BudgetProcess_Tests
         Assert.Equal(recordedId, again.FailureId);
         Assert.Equal(BudgetFailureSelfTestFuzzer.FailingStep, replayed.Steps);
     }
+
+    [Fact]
+    public async Task Concurrent_child_processes_share_one_budget_and_only_the_offender_is_blamed()
+    {
+        using var root = new ScratchDirectory();
+        // Seed 2: worker 0 (even seed) grows without bound, worker 1 (odd seed) stays within its allowance.
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "20s", "--epoch-duration", "10s", "--workers", "2"
+        });
+        var target = new BudgetFillerSelfTestFuzzer();
+
+        var shards = await Task.WhenAll(
+            FuzzProcessRunner.RunEpochsAsync(target, options, 0, TimeSpan.FromSeconds(10)),
+            FuzzProcessRunner.RunEpochsAsync(target, options, 1, TimeSpan.FromSeconds(10)));
+
+        var offender = Assert.Single(shards[0]);
+        Assert.False(offender.Passed);
+        Assert.False(offender.BudgetStopped);
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", offender.Finding.FailureId);
+        Assert.Contains("scratch allowance", File.ReadAllText(Path.Combine(offender.Directory, "stdout.txt")));
+        Assert.NotEmpty(shards[1]);
+        Assert.All(shards[1], result => Assert.True(result.Passed, $"{result.Directory} did not pass"));
+        // Everything retained afterwards fits the budget.
+        Assert.True(FuzzArtifacts.DirectorySize(root.Path) <= BudgetMb * 1024L * 1024,
+            $"{FuzzArtifacts.DirectorySize(root.Path)} bytes retained");
+    }
 }
