@@ -1,13 +1,14 @@
 using LiteDB.Engine;
+using LiteDB.Fuzz.Targets;
 using LiteDB.Vector;
 
 namespace LiteDB.Fuzz.SelfTests;
 
 /// <summary>
-/// Oracle self-test fixture for the vector search verifier: 72 single-level, two-dimensional cosine
-/// vectors five degrees apart, whose level-zero links are rewritten on the checkpointed file so the
-/// graph does not depend on construction heuristics. Every variant keeps links reciprocal and every
-/// node reachable from the root, so only the search checks can tell them apart.
+/// Oracle self-test fixtures for the vector checks: single-level, two-dimensional cosine vectors on
+/// a ring, in the collection and index the vector target uses, whose level-zero links are rewritten
+/// on the checkpointed file so the graph does not depend on construction heuristics. Unless a shape
+/// says otherwise, links are reciprocal and every node is reachable from the root.
 /// </summary>
 internal static class VectorRingFixture
 {
@@ -15,35 +16,99 @@ internal static class VectorRingFixture
 
     internal enum Shape
     {
-        /// <summary>Each vector linked two steps either way round the whole ring: searchable.</summary>
+        /// <summary>72 vectors five degrees apart, each linked two steps either way: searchable.</summary>
         Closed,
         /// <summary>No link between the last and the first vector: the far end is a detour no search follows.</summary>
         Open,
-        /// <summary>Closed, but one vector hangs off a level-one link only.</summary>
+        /// <summary>Closed, but id 36 hangs off a level-one link only.</summary>
         UpperLevelOnly,
-        /// <summary>Closed, but one vector is linked only to the vector opposite it on the ring.</summary>
-        OneFarLink
+        /// <summary>Closed, but id 36 is linked only to the vector opposite it on the ring.</summary>
+        OneFarLink,
+        /// <summary>Closed, but only id 68 links ids 67 and 69: deleting it must not hide id 67.</summary>
+        Bridged,
+        /// <summary>
+        /// A ring of ids 2..70 at 10..350 degrees, entered at id 18. Id 100 (0 degrees) is the only link
+        /// between id 101 and id 103, and the only link of id 105. After its delete no candidate can
+        /// take a link to id 103: the index counts it as not re-linked.
+        /// </summary>
+        Stranded,
+        /// <summary>Closed, but id 11 does not link back to id 10: deleting id 10 defers repair.</summary>
+        Asymmetric,
+        /// <summary>Closed, but ids 36 and 37 have two levels while the root has one.</summary>
+        RootBelowTop
     }
 
     internal static void Create(string filename, Shape shape)
     {
+        var angles = new Dictionary<int, double>();
+        var links = new Dictionary<int, List<int>>();
+        void Link(int left, int right)
+        {
+            links[left].Add(right);
+            links[right].Add(left);
+        }
+        var stranded = shape == Shape.Stranded;
+        var ring = stranded ? Enumerable.Range(2, 69).ToArray() : Enumerable.Range(1, Count).ToArray();
+        foreach (var id in ring)
+        {
+            angles.Add(id, 5d * id);
+            links.Add(id, new List<int>());
+        }
+        for (var i = 0; i < ring.Length; i++)
+        {
+            for (var step = 1; step <= 2; step++)
+            {
+                if ((stranded || shape == Shape.Open) && i + step >= ring.Length) continue;
+                Link(ring[i], ring[(i + step) % ring.Length]);
+            }
+        }
+        if (stranded)
+        {
+            foreach (var extra in new Dictionary<int, double> { [100] = 0, [101] = 4, [103] = 356, [105] = 180.5 })
+            {
+                angles.Add(extra.Key, extra.Value);
+                links.Add(extra.Key, new List<int>());
+            }
+            foreach (var near in new[] { 103, 101, 105 }) Link(100, near);
+            for (var i = 0; i < 7; i++)
+            {
+                Link(101, 2 + i);
+                Link(103, 70 - 3 * i);
+            }
+        }
+        void Unlink(int left, int right)
+        {
+            links[left].Remove(right);
+            links[right].Remove(left);
+        }
+        if (shape == Shape.Bridged) Unlink(67, 69);
+        if (shape == Shape.Asymmetric) links[11].Remove(10);
+        if (shape is Shape.UpperLevelOnly or Shape.OneFarLink)
+        {
+            foreach (var other in links[36].ToArray()) Unlink(36, other);
+            if (shape == Shape.OneFarLink) Link(36, Count);
+        }
+        Write(filename, angles, links, stranded ? 18 : 1, shape is Shape.UpperLevelOnly or Shape.RootBelowTop ? new[] { 36, 37 } : null);
+    }
+
+    // Insert the root first (single-level nodes never replace it), then install the links by id.
+    private static void Write(string filename, Dictionary<int, double> angles, Dictionary<int, List<int>> links,
+        int root, int[] upper)
+    {
+        static float[] Vector(double degrees) => new[]
+        {
+            (float)Math.Cos(degrees * Math.PI / 180d), (float)Math.Sin(degrees * Math.PI / 180d)
+        };
         var previous = VectorIndexService.LevelRandomFactory;
         VectorIndexService.LevelRandomFactory = () => new SingleLevel();
         try
         {
             using var db = new LiteDatabase(filename);
-            var rows = db.GetCollection("vectors");
-            rows.EnsureIndex("embedding_idx", BsonExpression.Create("$.embedding"),
+            var rows = db.GetCollection<VectorFuzzer.VectorDocument>("vectors");
+            rows.EnsureIndex("embedding_idx", BsonExpression.Create("$.Embedding"),
                 new VectorIndexOptions(2, VectorDistanceMetric.Cosine));
-            for (var id = 1; id <= Count; id++)
-            {
-                var radians = id * 5d * Math.PI / 180d;
-                rows.Insert(new BsonDocument
-                {
-                    ["_id"] = id,
-                    ["embedding"] = new BsonValue(new[] { (float)Math.Cos(radians), (float)Math.Sin(radians) })
-                });
-            }
+            foreach (var id in angles.Keys.OrderBy(id => id == root ? int.MinValue : id))
+                rows.Insert(new VectorFuzzer.VectorDocument { Id = id, Embedding = Vector(angles[id]) });
             db.Checkpoint();
         }
         finally
@@ -61,41 +126,26 @@ internal static class VectorRingFixture
             if (BasePage.ReadPage<BasePage>(buffer).PageType == PageType.VectorIndex)
                 pages.Add((bytes, BasePage.ReadPage<VectorIndexPage>(buffer)));
         }
-        // Ring position 1..72 from the stored direction; the first insert (position 1) is the root.
-        var nodes = pages.SelectMany(page => page.Page.GetNodes()).ToDictionary(node =>
+        // A node is recognised by its stored direction, in tenths of a degree.
+        static int Direction(float[] vector) =>
+            (int)Math.Round((Math.Atan2(vector[1], vector[0]) * 180d / Math.PI + 360d) % 360d * 10d) % 3600;
+        var ids = angles.ToDictionary(pair => Direction(Vector(pair.Value)), pair => pair.Key);
+        var nodes = pages.SelectMany(page => page.Page.GetNodes()).ToDictionary(node => ids[Direction(node.ReadVector())]);
+        if (nodes.Count != angles.Count) throw new InvalidOperationException("The ring fixture lost a vector node.");
+        foreach (var pair in links)
+            nodes[pair.Key].SetNeighbors(0, pair.Value.Select(id => nodes[id].Position).ToArray());
+        if (upper != null)
         {
-            var vector = node.ReadVector();
-            var degrees = Math.Atan2(vector[1], vector[0]) * 180d / Math.PI;
-            return (int)Math.Round((degrees + 360d) % 360d / 5d) is var position && position == 0 ? Count : position;
-        });
-        if (nodes.Count != Count) throw new InvalidOperationException("The ring fixture lost a vector node.");
-        var hanging = shape is Shape.UpperLevelOnly or Shape.OneFarLink ? 36 : 0;
-        foreach (var pair in nodes)
-        {
-            var links = new List<PageAddress>();
-            foreach (var step in new[] { -2, -1, 1, 2 })
-            {
-                var other = pair.Key + step;
-                if (shape == Shape.Open && (other < 1 || other > Count)) continue;
-                other = (other - 1 + Count) % Count + 1;
-                if (pair.Key != hanging && other != hanging) links.Add(nodes[other].Position);
-            }
-            pair.Value.SetNeighbors(0, links);
-        }
-        if (shape == Shape.OneFarLink)
-        {
-            nodes[hanging].SetNeighbors(0, new[] { nodes[Count].Position });
-            nodes[Count].SetNeighbors(0, nodes[Count].GetNeighbors(0).Append(nodes[hanging].Position).ToArray());
-        }
-        else if (hanging != 0)
-        {
-            nodes[hanging].SetLevelCount(2);
-            nodes[hanging + 1].SetLevelCount(2);
-            nodes[hanging].SetNeighbors(1, new[] { nodes[hanging + 1].Position });
-            nodes[hanging + 1].SetNeighbors(1, new[] { nodes[hanging].Position });
+            nodes[upper[0]].SetLevelCount(2);
+            nodes[upper[1]].SetLevelCount(2);
+            nodes[upper[0]].SetNeighbors(1, new[] { nodes[upper[1]].Position });
+            nodes[upper[1]].SetNeighbors(1, new[] { nodes[upper[0]].Position });
         }
         foreach (var page in pages)
         {
+            // The engine opens these files again: keep each rewritten page's checksum valid.
+            var slice = new BufferSlice(page.Bytes, 0, Constants.PAGE_SIZE);
+            if (slice[BasePage.P_PAGE_FORMAT] == PageChecksum.Checksummed) PageChecksum.Write(slice);
             stream.Position = (long)page.Page.PageID * Constants.PAGE_SIZE;
             stream.Write(page.Bytes);
         }

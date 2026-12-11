@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -25,6 +26,9 @@ namespace LiteDB.Engine
             var vectors = new Dictionary<PageAddress, float[]>();
             var witnesses = this.FindExposedNeighbors(metadata, seeds, address, bridges, vectors)
                 .Where(seed => this.FindsOwnValue(metadata, seed, vectors)).ToArray();
+#if DEBUG || TESTING
+            if (SkipNeighborRepair) witnesses = Array.Empty<PageAddress>();
+#endif
             // Planning can safepoint; never retain a borrowed node across it.
             node = this.GetNode(address);
             var start = PageAddress.Empty;

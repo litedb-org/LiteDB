@@ -143,10 +143,13 @@ close (equal vectors, or larger dot products): a bounded top-k of up to eight ca
 then legitimately return those instead. A neighbour found before and hidden
 afterwards is linked the way insertion links a new node: to the closest candidate
 its own query reaches, with the insertion rules for full neighbour lists. Each such
-link is checked by the query and the next candidate tried, because making room in
-a full candidate can drop the link the query reached it through. The pair analysis
-reads at most M nodes and M*M vectors; each exposed neighbour costs two queries,
-and more only when it is re-linked. All of them share one vector cache.
+link is checked by the query, because making room in a full candidate can drop the
+link the query reached it through; an attempt that does not make the neighbour
+findable is undone, including the links dropped for it, before the next candidate
+is tried. The pair analysis reads at most M nodes and M*M vectors; each exposed
+neighbour costs two queries, and a re-link at most 32 candidates with two link
+attempts and one query each. This work is outside the connectivity budget. All of
+it shares one vector cache.
 Measured on hosted runners against the same code without this check (64
 dimensions, median per operation over five rounds of 100): deletes and updates
 are 5% to 34% slower at 10,000 vectors and 7% to 71% slower at 1,000; at 2,000
@@ -158,19 +161,22 @@ removed vector that a bounded query found before.** It is not a promise that eve
 stored vector is returned for its own value. Neighbours that were already hidden,
 and vectors hidden by an insert or by construction, are left as they are; see
 [issue #3156](https://github.com/litedb-org/LiteDB/issues/3156). If no candidate
-can take a link to a hidden neighbour, the mutation still succeeds, the index keeps
-answering from its graph, which is valid, reciprocal and connected, and one trace
-warning is queued for that delete (`... could not re-link a vector hidden by a
-delete; bounded queries can omit it until Rebuild()`). Repair is **not** deferred
-for this: lower recall for one vector does not justify exact scans for the index.
-Such a vector stays stored. Complete evaluation returns it, and so does every
-query after `Rebuild()`; a bounded `TopKNear` can miss it until then. `$indexes`
-reports `vectorRelinkFailures` for each index: the number of deletes and updates
-since this engine opened that left such a vector. The count is kept in memory
-only, is not persisted and restarts at zero on every open (so it stays at zero
-for connections that open the engine per operation). Hosted measurements on
-uniform random 64- and 2048-dimension data saw 0 to 3 such reports per 1,000
-deletes and updates.
+can take a link to a hidden neighbour, the mutation still succeeds and the index
+keeps answering from its graph, which is valid, reciprocal and connected. Repair is
+**not** deferred for this: lower recall for one vector does not justify exact scans
+for the index. Such a vector stays stored. Complete evaluation returns it, and so
+does every query after `Rebuild()`; a bounded `TopKNear` can miss it until then.
+
+The transaction collects these vectors and publishes them only when it commits; a
+rollback discards them. `$indexes` then reports `vectorRelinkFailures` for each
+index: the vectors that committed deletes and updates left hidden since this
+engine opened. One trace warning per index is queued for the transaction, with
+its count (`... could not re-link N vector(s) hidden by deletes in one
+transaction; bounded queries can omit them until Rebuild()`). The count is kept in
+memory only: it is not persisted, restarts at zero on every open (so it stays at
+zero for connections that open the engine per operation) and is lost with the
+process, as is a warning not yet delivered. Hosted measurements on uniform random
+64- and 2048-dimension data saw 0 to 3 such vectors per 1,000 deletes and updates.
 
 Before freeing any node, a separate reverse census checks every allocated vector
 node in the collection at all four levels. An incoming-only edge, or a census
@@ -247,14 +253,18 @@ one tick all got the same level.
 
 `LiteDB.Fuzz` separates structure from quality. The raw integrity verifier checks
 structure exactly, including that every node is reachable from the root at level
-zero. It also replays the search for every stored vector's own value (an evenly
-spaced sample of 2,048 beyond that size) and reports the vectors it does not
-return as `vectorHidden` in the run metrics; that count never fails the integrity
-verdict. The `vector` target asserts what the index can hold: results are live,
+zero and that the root is on the highest level. It also replays the search for
+every stored vector's own value (an evenly spaced sample of 2,048 beyond that
+size) and reports the vectors it does not return as `vectorHidden` in the run
+metrics; that count never fails the integrity verdict. A flagged index is not
+replayed: its retained graph is no longer maintained. The `vector` target runs the
+verifier every 25 steps and asserts what the index can hold: results are live,
 unique, correctly scored and ordered; a query whose exploration factor
-`max(4k, 32)` covers every live vector returns the exact top-k; and a delete or
-update never hides a neighbour of the old vector that a bounded query found
-before. It no longer asserts a recall floor for queries that explore fewer
+`max(4k, 32)` covers every live vector returns the exact top-k; a delete or update
+hides a neighbour of the old vector that a bounded query found before only when it
+counted that vector in `vectorRelinkFailures`; and the index is never flagged at
+these sizes. Each of these checks has a self-test that fails on the injected
+violation. It no longer asserts a recall floor for queries that explore fewer
 candidates than there are vectors (#3156).
 
 ## Legacy v8/v9 migration and vector format 11

@@ -10,6 +10,9 @@ namespace LiteDB.Fuzz.Targets;
 /// for this index (issue #3156): an unrelated insert can displace a weakly attached vector's only
 /// neighbour from the candidate list. A vector counts as found when a Top-8 query for its own value
 /// returns it, or eight results at least as close (equal vectors, or larger dot products).
+/// The index gives one documented way out: when no candidate can take a link to a hidden neighbour,
+/// the mutation commits and counts that vector in <c>$indexes.vectorRelinkFailures</c>. Only that
+/// many hidden neighbours are accepted; any other is a failure.
 /// </summary>
 internal static class VectorNeighborOracle
 {
@@ -21,6 +24,8 @@ internal static class VectorNeighborOracle
     /// <summary>Document ids of the level-zero neighbours of one document's vector node.</summary>
     internal static int[] Neighbors(LiteDatabase db, string collection, string index, int id)
     {
+        // A flagged index retains a graph it no longer maintains: its nodes can point at deleted documents.
+        if (Deferred(db)) return Array.Empty<int>();
         var engine = (LiteEngine)EngineField.GetValue(db);
         return (int[])AutoTransaction.MakeGenericMethod(typeof(int[])).Invoke(engine, new object[]
         {
@@ -47,10 +52,25 @@ internal static class VectorNeighborOracle
         });
     }
 
-    internal static void Verify(FuzzContext context, IEnumerable<int> foundBefore, Func<int, bool> finds, string mutation)
+    internal static bool Deferred(LiteDatabase db) => Index(db)?["vectorRepairDeferred"].AsBoolean ?? false;
+
+    /// <summary>Vectors that committed deletes could not re-link since this engine opened.</summary>
+    internal static int RelinkFailures(LiteDatabase db) => Index(db)?["vectorRelinkFailures"].AsInt32 ?? 0;
+
+    internal static void Verify(FuzzContext context, int[] hidden, int reported, string mutation)
     {
-        var hidden = foundBefore.Where(id => !finds(id)).ToArray();
-        context.Check(hidden.Length == 0,
-            $"Vector {mutation} hid neighbours a bounded query found before it: {string.Join(", ", hidden)}.");
+        context.Check(hidden.Length <= reported,
+            $"Vector {mutation} hid neighbours a bounded query found before it ({reported} reported as not re-linked): " +
+            string.Join(", ", hidden) + ".");
     }
+
+    internal static void VerifyNotDeferred(FuzzContext context, LiteDatabase db, int vectors)
+    {
+        context.Check(!Deferred(db),
+            $"The vector index was flagged for deferred repair at {vectors} vectors, far below the census limit.");
+    }
+
+    private static BsonDocument Index(LiteDatabase db) => db.Execute(
+        "SELECT $ FROM $indexes WHERE collection = 'vectors' AND name = 'embedding_idx'").ToEnumerable()
+        .Select(value => value.AsDocument).SingleOrDefault();
 }

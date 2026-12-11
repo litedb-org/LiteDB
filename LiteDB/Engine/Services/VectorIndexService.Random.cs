@@ -6,6 +6,10 @@ namespace LiteDB.Engine
     {
 #if DEBUG || TESTING
         internal static Func<Random> LevelRandomFactory;
+
+        // Oracle self-tests switch off the neighbour repair of a delete to
+        // produce the defect the oracle exists to catch.
+        internal static bool SkipNeighborRepair;
 #endif
 
         // One generator for the process, used under its own lock. A service
