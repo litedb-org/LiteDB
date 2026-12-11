@@ -49,10 +49,14 @@ namespace LiteDB
                         _localTransaction = pending;
                         pending = null;
                     }
-                    _transactionThread = Thread.CurrentThread;
-                    _transactionRunning = true;
-                    // A pinned transaction keeps the pin until it completes.
-                    _transactionUse = use;
+                    // Published as one step against every claim (see ReconcileTransaction).
+                    lock (_transactionEnd)
+                    {
+                        _transactionThread = Thread.CurrentThread;
+                        _transactionRunning = true;
+                        // A pinned transaction keeps the pin until it completes.
+                        _transactionUse = use;
+                    }
                     use?.ToHold();
                 }
                 // A false join belongs to the surrounding explicit or automatic
@@ -106,6 +110,11 @@ namespace LiteDB
                     this.AdmitLocked();
                 }
                 RejectAbandonedTransaction();
+                // The core may already have discarded the transaction where only this
+                // owner can end it (a core stopped by a read on another thread). Rolling
+                // that back rolls back nothing, as on the thread that stopped it; a
+                // commit still reaches the core and reports the loss.
+                if (!commit) this.ReconcileTransaction();
                 if (!_transactionRunning || _engine == null) return false;
                 try
                 {
@@ -179,21 +188,51 @@ namespace LiteDB
         /// </summary>
         private void EndTransaction(bool releaseHold, bool waitForStopped = true)
         {
-            var use = _transactionUse;
-            var local = Interlocked.Exchange(ref _localTransaction, null);
-            var shared = Interlocked.Exchange(ref _transactionLease, null);
-            var running = _transactionRunning;
+            TransactionClaim claim;
+            lock (_transactionEnd) claim = this.ClaimTransaction();
+            this.ReleaseClaim(claim, releaseHold, waitForStopped);
+        }
+
+        // Serialises every end of a facade transaction (completion, reconcile,
+        // abandon, dispose, pin close): whoever ends it and on whichever thread,
+        // its state is captured and cleared in one step, so its hold is returned once.
+        private readonly object _transactionEnd = new object();
+
+        private struct TransactionClaim
+        {
+            public bool Running;
+            public SharedMutexPin Use;
+            public SharedLocalTransactionOwner.Lease Local;
+            public SharedTransactionOwnership.Lease Shared;
+        }
+
+        /// <summary>Under <see cref="_transactionEnd"/>: take the transaction's state and clear it.</summary>
+        private TransactionClaim ClaimTransaction()
+        {
+            var claim = new TransactionClaim
+            {
+                Use = _transactionUse,
+                Local = Interlocked.Exchange(ref _localTransaction, null),
+                Shared = Interlocked.Exchange(ref _transactionLease, null),
+                Running = _transactionRunning
+            };
+            this.AtOwnershipStage(claim.Running ? "transaction-claim:running" : "transaction-claim:ended");
             _transactionUse = null;
             _transactionRunning = false;
             _transactionThread = null;
+            return claim;
+        }
+
+        private void ReleaseClaim(TransactionClaim claim, bool releaseHold, bool waitForStopped)
+        {
             try
             {
-                if (releaseHold && running) this.CloseDatabase(use, hold: true, waitForStopped: waitForStopped);
+                if (releaseHold && claim.Running) this.CloseDatabase(claim.Use, hold: true, waitForStopped: waitForStopped);
             }
             finally
             {
-                local?.Dispose();
-                shared?.Dispose();
+                claim.Local?.Dispose();
+                claim.Shared?.Dispose();
             }
         }
 
@@ -204,11 +243,28 @@ namespace LiteDB
 
         // Operations can implicitly abort or Stop the core. Reconcile before the
         // operation returns, while its extra native use still protects teardown.
+        // A result can be read or released on any thread, also while the owner is
+        // inside Commit/Rollback or a failed operation: after the core ended the
+        // transaction and before the owner's own EndTransaction. Two rules make that
+        // safe. The check and the claim are one step under _transactionEnd, as is
+        // every other end, so a reconcile and the completion of the same transaction
+        // never both claim it, and a stale check cannot claim a successor. And only
+        // a caller that can return the transaction's hold may claim it: a legacy
+        // (thread-bound) transaction's hold is its owner's mutex recursion, which
+        // SharedMutexOwner.Exit ignores on another thread, so only the owner thread
+        // ends it here. The owner's completion, its next operation, or owner-exit
+        // cleanup (holder or pin) ends it otherwise.
         private void ReconcileTransaction(bool waitForStopped = true)
         {
-            if (!_transactionRunning || _engine == null ||
-                (!_engine.StorageUncertain && _engine.HasActiveTransaction)) return;
-            this.EndTransaction(releaseHold: true, waitForStopped: waitForStopped);
+            TransactionClaim claim;
+            lock (_transactionEnd)
+            {
+                if (!ReferenceEquals(_transactionThread, Thread.CurrentThread)) return;
+                if (!_transactionRunning || _engine == null ||
+                    (!_engine.StorageUncertain && _engine.HasActiveTransaction)) return;
+                claim = this.ClaimTransaction();
+            }
+            this.ReleaseClaim(claim, releaseHold: true, waitForStopped);
         }
 
         #endregion

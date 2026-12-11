@@ -601,6 +601,26 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Lease_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "On the lease-file Shared path a streamed result of an explicit transaction that another thread disposes or reads, or that the abandoned-result reaper releases, inside the owner's Rollback, Commit, failed-operation abort or Dispose (after the core ended the transaction, before the facade did) leaves the transaction to its owner thread: no mutex recursion or engine user remains, a peer facade writes within 10 s, the owner begins and commits again, and a cold Direct open sees exactly the committed rows. Fails before the fix with the owner's leaked recursion."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#One_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "The same off-thread release, read and reaper rows on the one-file tenure path return every pin hold and operation exactly once (holds and operations 0 afterwards), let a peer write and keep the committed rows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "Public API only: a read on another thread whose ReadTransform stops the core does not end the owner's explicit transaction there; the owner's Rollback rolls back nothing (false, repeatable) and returns its ownership, a peer writes and the owner continues, on the lease-file and one-file paths."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "Every claim of a still-running facade transaction is forced to meet a second one before either clears it (OwnershipStage transaction-claim barrier) while another thread releases the transaction's result inside the owner's Rollback and is held before returning the result's own hold; a new legacy transaction then begins on the facade. The transaction's hold is returned exactly once (no second claim meets the barrier; one-file pin holds equal the outstanding holds), the victim keeps writer ownership (a peer write stays blocked until the victim commits) and every hold is gone afterwards, on the lease-file and one-file paths. With both the owner-thread rule and the claim lock removed the one-file rows fail with the doubled release."
         }
       ],
       "gaps": [
