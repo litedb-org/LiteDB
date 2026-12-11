@@ -22,8 +22,9 @@ namespace LiteDB.Engine
             }
             // Each exposed neighbour a query finds now is a witness: the same
             // query must still find it once the node is gone.
-            var witnesses = this.FindExposedNeighbors(metadata, seeds, address, bridges)
-                .Where(seed => this.FindsOwnValue(metadata, seed)).ToArray();
+            var vectors = new Dictionary<PageAddress, float[]>();
+            var witnesses = this.FindExposedNeighbors(metadata, seeds, address, bridges, vectors)
+                .Where(seed => this.FindsOwnValue(metadata, seed, vectors)).ToArray();
             // Planning can safepoint; never retain a borrowed node across it.
             node = this.GetNode(address);
             var start = PageAddress.Empty;
@@ -72,8 +73,8 @@ namespace LiteDB.Engine
 
             foreach (var witness in witnesses)
             {
-                if (this.FindsOwnValue(metadata, witness)) continue;
-                if (this.Relink(metadata, witness) && this.FindsOwnValue(metadata, witness)) continue;
+                if (this.FindsOwnValue(metadata, witness, vectors)) continue;
+                if (this.Relink(metadata, witness, vectors) && this.FindsOwnValue(metadata, witness, vectors)) continue;
                 // The graph is still valid and reciprocal, but it hides a stored
                 // vector: answer from documents until the index is reconstructed.
                 this.DeferRepair(metadata);

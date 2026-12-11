@@ -14,12 +14,14 @@ namespace LiteDB.Engine
         // from it towards another former neighbour, or back: no remaining or
         // planned neighbour is closer. Reads at most M nodes and M*M vectors and
         // compares M*(M-1)/2 pairs; the caller queries only the exposed ones.
+        // Vectors do not change while a node is removed, so every step of one
+        // repair shares one cache: a vector is read once, not once per search.
         private List<PageAddress> FindExposedNeighbors(VectorIndexMetadata metadata, IReadOnlyList<PageAddress> seeds,
-            PageAddress removed, IReadOnlyList<(PageAddress Left, PageAddress Right)> bridges)
+            PageAddress removed, IReadOnlyList<(PageAddress Left, PageAddress Right)> bridges,
+            Dictionary<PageAddress, float[]> cache)
         {
             var exposed = new List<PageAddress>();
             if (seeds.Count < 2) return exposed;
-            var cache = new Dictionary<PageAddress, float[]>();
             var links = seeds.ToDictionary(seed => seed,
                 seed => this.GetNode(seed).GetNeighbors(0).Where(x => x != removed && !x.IsEmpty).ToList());
             foreach (var bridge in bridges)
@@ -67,9 +69,9 @@ namespace LiteDB.Engine
         // Top-K can return, or that many candidates at least as close: equal
         // vectors and (dot product) larger ones legitimately displace it.
         // An undefined vector has no such query and is never hidden.
-        private bool FindsOwnValue(VectorIndexMetadata metadata, PageAddress address)
+        private bool FindsOwnValue(VectorIndexMetadata metadata, PageAddress address, Dictionary<PageAddress, float[]> cache)
         {
-            var found = this.SearchOwnVector(metadata, address, new Dictionary<PageAddress, float[]>(), out var own);
+            var found = this.SearchOwnVector(metadata, address, cache, out var own);
             return double.IsPositiveInfinity(own) || found.Any(x => x.Address == address) ||
                 found.Count(x => x.Distance <= own) >= DefaultEfSearch / 4;
         }
@@ -79,9 +81,8 @@ namespace LiteDB.Engine
         // candidate is expanded by that query, so one link makes it visit the
         // node. Uses the insertion rules for full neighbour lists; false when
         // no candidate can take the link.
-        private bool Relink(VectorIndexMetadata metadata, PageAddress address)
+        private bool Relink(VectorIndexMetadata metadata, PageAddress address, Dictionary<PageAddress, float[]> cache)
         {
-            var cache = new Dictionary<PageAddress, float[]>();
             foreach (var candidate in this.SearchOwnVector(metadata, address, cache, out _))
             {
                 if (candidate.Address == address) continue;
