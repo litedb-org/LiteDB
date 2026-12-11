@@ -86,17 +86,24 @@ namespace LiteDB.Internals
         }
 
         // Lease-file path: an operation blocked waiting for the writer mutex on another thread is
-        // ended by Dispose (ObjectDisposedException) instead of waiting for main forever.
-        [Fact]
-        public void Lease_file_dispose_ends_an_operation_waiting_for_the_writer()
+        // ended by Dispose (ObjectDisposedException) instead of waiting for main forever. Waiting at
+        // main or already at the turnstile (another process queued first), on the calling thread
+        // (scoped) or on the connection's owner thread (a ReadTransform makes the call unscoped).
+        [Theory]
+        [InlineData("main", false)]
+        [InlineData("main", true)]
+        [InlineData("turn", false)]
+        public void Lease_file_dispose_ends_an_operation_waiting_for_the_writer(string gate, bool transform)
         {
             var settings = new EngineSettings { Filename = Filename, SharedOneFile = false };
+            if (transform) settings.ReadTransform = (_, value) => value;
             var engine = new SharedEngine(settings);
             using var held = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             var holder = new Thread(() =>
             {
-                using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(Filename, settings.SharedMutexNameStrategy));
+                var name = SharedMutexNameFactory.Create(Filename, settings.SharedMutexNameStrategy);
+                using var main = SharedMutexFactory.Create(gate == "turn" ? name + ".Turn" : name);
                 try { main.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { }
                 held.Set();
                 release.Wait(TimeSpan.FromSeconds(30));

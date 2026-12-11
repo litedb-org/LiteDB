@@ -368,6 +368,39 @@ namespace LiteDB.Internals
                 _events.Count(e => e.Id == 3 && Equals(e.Payload.FirstOrDefault(), fileName));
         }
 
+        // A second Dispose on the holder thread the first Dispose waits for (code running there) must
+        // not wait for the first: it returns at once, the first completes once the holder resumes.
+        [OneFileFact]
+        public void A_second_dispose_on_the_awaited_holder_thread_does_not_wait_for_the_first()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var sibling = new SharedEngine(files.Settings);
+            var writer = new SharedEngine(files.Settings);
+            var table = writer.MappedReaderTable;
+            using var firstStarted = new ManualResetEventSlim();
+            TimeSpan? onHolder = null;
+            Task first;
+            using (var hold = new ReleasingHold(() =>
+            {
+                firstStarted.Wait(Long);
+                Thread.Sleep(200); // the first Dispose is waiting for this holder now
+                var elapsed = Stopwatch.StartNew();
+                writer.Dispose();
+                onHolder = elapsed.Elapsed;
+            }))
+            {
+                EndWriterTenure(writer, sibling, hold);
+                sibling.Dispose();
+                first = Task.Run(writer.Dispose);
+                firstStarted.Set();
+                SpinWait.SpinUntil(() => onHolder.HasValue, Long).Should().BeTrue();
+                hold.Resume.Set();
+                first.Wait(Long).Should().BeTrue();
+            }
+            onHolder.Value.Should().BeLessThan(TimeSpan.FromSeconds(2), "the holder never waits for a Dispose that waits for it");
+            Observe(files, table, "direct").Should().BeNull();
+        }
+
         // Main held elsewhere (another process's long write); returns a release action.
         private static Action HoldMain(SharedOneFilePublicationFixture files)
         {
