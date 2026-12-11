@@ -231,9 +231,13 @@ namespace LiteDB.Client.Shared
 
         private void Claim()
         {
+            // One deadline for the whole claim, which holds the bootstrap mutex: a slot whose
+            // liveness byte stays held costs at most what is left of it, then the next slot.
+            var claiming = System.Diagnostics.Stopwatch.StartNew();
             for (var slot = 0; slot < Header.Processes; slot++)
             {
-                if (!Locks.TryClaim(slot)) continue;
+                var left = SharedRangeLocks.ClaimWait - claiming.Elapsed;
+                if (!Locks.TryClaim(slot, left > TimeSpan.Zero ? left : TimeSpan.Zero)) continue;
                 Slot = slot;
                 Map.Zero(Block, Header.Stride);
                 Map.Write(Block + 16, Incarnation.ToByteArray());

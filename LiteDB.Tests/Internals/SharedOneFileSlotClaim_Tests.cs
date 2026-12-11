@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using FluentAssertions;
@@ -189,8 +190,8 @@ namespace LiteDB.Internals
             var shm = SharedMemoryAuthority.PathFor(Filename);
             using var stuck = new DatabaseFileLock(shm, false, false);
             stuck.Lock(SharedMemoryLayout.LivenessLocks + 1, true);
-            var bound = SharedRangeLocks.SlotLivenessWait;
-            SharedRangeLocks.SlotLivenessWait = TimeSpan.FromMilliseconds(300);
+            var bound = SharedRangeLocks.ClaimWait;
+            SharedRangeLocks.ClaimWait = TimeSpan.FromMilliseconds(300);
             try
             {
                 var elapsed = Stopwatch.StartNew();
@@ -204,7 +205,73 @@ namespace LiteDB.Internals
                     first.Locks.IsLive(1).Should().BeTrue("a held liveness byte reads as live");
                 }
             }
-            finally { SharedRangeLocks.SlotLivenessWait = bound; }
+            finally { SharedRangeLocks.ClaimWait = bound; }
+        }
+
+        // One deadline for the whole claim (review C1), well under the 5 s other openers wait for the
+        // bootstrap mutex the claim holds: two stuck liveness bytes cost one ClaimWait in total, a
+        // concurrent opener of another process (separate locks) and same-process openers of the
+        // file (registry gate) all get through, and a full map refuses after one ClaimWait.
+        [OneFileFact]
+        public void Stuck_liveness_bytes_cost_the_claim_one_deadline_and_block_no_other_opener()
+        {
+            var settings = Settings(5);
+            using var first = Open(settings);
+            var shm = SharedMemoryAuthority.PathFor(Filename);
+            using var stuck = new DatabaseFileLock(shm, false, false);
+            stuck.Lock(SharedMemoryLayout.LivenessLocks + 1, true);
+            stuck.Lock(SharedMemoryLayout.LivenessLocks + 2, true);
+            var elapsed = Stopwatch.StartNew();
+            SharedMemoryAuthority claimed = null, concurrent = null;
+            Exception otherError = null;
+            var other = new Thread(() =>
+            {
+                try { concurrent = Open(settings); }
+                catch (Exception error) { otherError = error; }
+            }) { IsBackground = true };
+            other.Start();
+            claimed = Open(settings);
+            other.Join(Long).Should().BeTrue();
+            try
+            {
+                otherError.Should().BeNull("an opener of another process must not give up on the bootstrap mutex");
+                elapsed.Elapsed.Should().BeLessThan(SharedRangeLocks.ClaimWait + SharedRangeLocks.ClaimWait + TimeSpan.FromSeconds(1),
+                    "each claim spends at most one ClaimWait on stuck slots, never one per slot");
+                new[] { claimed.Slot, concurrent.Slot }.Should().BeEquivalentTo(new[] { 3, 4 });
+                Action full = () => { using var none = Open(settings); };
+                var refused = Stopwatch.StartNew();
+                full.Should().Throw<IOException>().WithMessage("*capacity*");
+                refused.Elapsed.Should().BeLessThan(SharedRangeLocks.ClaimWait + TimeSpan.FromSeconds(1));
+            }
+            finally { claimed?.Dispose(); concurrent?.Dispose(); }
+            SharedRangeLocks.ClaimWait.Should().BeLessOrEqualTo(TimeSpan.FromSeconds(1), "well under the 5 s bootstrap wait");
+        }
+
+        [OneFileFact]
+        public void Same_process_openers_are_not_stuck_behind_a_slow_claim()
+        {
+            var settings = Settings(256);
+            using var first = Open(settings);
+            using var stuck = new DatabaseFileLock(SharedMemoryAuthority.PathFor(Filename), false, false);
+            stuck.Lock(SharedMemoryLayout.LivenessLocks + 1, true);
+            var elapsed = Stopwatch.StartNew();
+            var engines = new SharedEngine[3];
+            var errors = new Exception[engines.Length];
+            var threads = Enumerable.Range(0, engines.Length).Select(i => new Thread(() =>
+            {
+                try { engines[i] = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true }); }
+                catch (Exception error) { errors[i] = error; }
+            }) { IsBackground = true }).ToArray();
+            foreach (var thread in threads) thread.Start();
+            try
+            {
+                foreach (var thread in threads) thread.Join(Long).Should().BeTrue();
+                elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "the registry gate is held for one bounded claim, not 5 s per slot");
+                errors.Should().OnlyContain(error => error == null);
+                engines.Should().OnlyContain(engine => engine != null);
+                engines.Select(engine => engine.MappedReaderTable.Authority.Slot).Distinct().Should().Equal(2);
+            }
+            finally { foreach (var engine in engines) engine?.Dispose(); }
         }
 
         // A map retired by a build whose probes test the claim byte (capability 1) is reset by the

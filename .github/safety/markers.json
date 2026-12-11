@@ -309,7 +309,7 @@
       "doc": "docs/shared-one-file-prototype.md",
       "gate": "advisory",
       "gateReason": "No PR smoke target holds a free slot's liveness byte past the bound; reached by the listed xUnit test, which does not record markers.",
-      "reason": "A claimer owned a slot's claim byte but its liveness byte stayed held for SlotLivenessWait (a dying owner's lingering lock); it gives the claim byte back and treats the slot as owned (SharedRangeLocks.TryClaim)."
+      "reason": "A claimer owned a slot's claim byte but its liveness byte stayed held for the rest of the claim deadline (ClaimWait) (a dying owner's lingering lock); it gives the claim byte back and treats the slot as owned (SharedRangeLocks.TryClaim)."
     },
     {
       "name": "maintenance:shared-dispose-pin-release-bound",
