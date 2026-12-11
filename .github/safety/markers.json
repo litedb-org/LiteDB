@@ -17,6 +17,10 @@
       "gate": "advisory",
       "reason": "SharedWriterTenureLiveness_Tests installs this per-map seam on a real mapped authority and requires a dropped wake before asserting the bounded handoff. Default-mode fuzz and the shared-wake target do not publish writer requests; whole-path mapped fuzz remains a later-slice gate."
     },
+    "StallRenewal": {
+      "gate": "advisory",
+      "reason": "SharedWriterTenureAttach_Tests installs this process-wide seam only in a child harness process to let an attach request lapse while it waits; default-mode fuzz does not publish writer requests and whole-path mapped fuzz remains a later-slice gate."
+    },
     "RequestStage": {
       "gate": "advisory",
       "reason": "Focused writer-tenure tests hit both request cuts with exceptions and process death/suspension. Default-mode fuzz does not enable the Linux x64 mapped opt-in; mapped whole-path qualification remains a later step."

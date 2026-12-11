@@ -2179,6 +2179,20 @@
       "gap": "Bounded Linux x64 SC/CLR evidence; no ARM or device memory-ordering qualification."
     },
     {
+      "name": "StallRenewal",
+      "protocol": "ABI-2 writer request renewal while the requester waits for main",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim",
+          "model": "interleaving",
+          "proves": "A real attaching child stops renewing its request once admitted, as with a starved thread pool; the parent observes the record expire (not retire) and the attach is still served through the turnstile after the holder's transaction commits.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        }
+      ]
+    },
+    {
       "name": "RequestStage",
       "protocol": "ABI-2 expiring FIFO writer requests before native acquisition",
       "evidence": [

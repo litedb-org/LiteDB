@@ -636,11 +636,36 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Waiter_without_a_request_record_is_seen_at_the_turnstile",
-          "proves": "A waiter that queues at the turnstile without any request record, as a build from before request records does, ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
+          "proves": "A waiter that queues at the turnstile without a live request record (its renewal did not run) ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Attaching_participant_without_a_request_record_is_seen_by_its_new_slot",
-          "proves": "A slot claimed during an idle tenure, with a thread waiting for main itself and no request record or turnstile entry, as a build from before request records attaches, ends the tenure through the holder's participant comparison; the next tenure is kept once the participant is gone."
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits",
+          "proves": "A claimed slot whose attach waits for main at the turnstile with no request record ends an idle tenure through the holder's probe; once served and still Ready it is no longer pressure and the next tenure is kept."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Owner_idle_for_the_whole_time_budget_hands_off_at_once",
+          "proves": "Under pressure, an owner without operations or holds for the whole time budget hands off at its next look instead of spending the budget; idleness alone is not pressure and no budget runs before Ready; through a real pin the owner's next operation is refused and the holder releases once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim",
+          "model": "interleaving",
+          "proves": "A real child process claims its slot, publishes its attach request and stops renewing it while the parent's tenure (begun after the claim) holds a transaction; with the record expired, the attach is served after the commit instead of failing at its five-second limit, and the attached idle child then costs the next tenure nothing (64 commits, one pin, one core, one WRITE acquisition).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Request_record_that_nobody_renews_stops_counting_at_its_expiry",
+          "model": "interleaving",
+          "proves": "A Ready slot with a ticket and no renewal is pressure strictly before its expiry and not at it, an expiry further ahead than one renewal is not trusted, and after expiry the ghost record (still in place) leaves 64 commits in one tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Requester_killed_while_waiting_does_not_keep_the_holder_yielding",
+          "model": "process-death",
+          "proves": "A real attacher killed while queued at the turnstile behind a transaction leaves its slot and an expiry no later than kill + 100 ms; after it, no pressure remains, the turnstile is abandoned rather than held, and after at most one more handoff 64 commits keep one tenure.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
         }
       ],
       "gaps": [
