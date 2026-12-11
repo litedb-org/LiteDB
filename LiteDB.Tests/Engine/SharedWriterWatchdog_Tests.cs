@@ -178,6 +178,29 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Expiry_latched_by_a_late_step_ends_the_run_at_the_next_poll()
+        {
+            using var db = Open();
+            db.GetCollection("docs").Insert(Row(1));
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                // Latched before the first poll at 2 s; the timely steps after it keep the window fresh.
+                Thread.Sleep(700);
+                w.Step("late");
+                while (true)
+                {
+                    Thread.Sleep(100);
+                    db.GetCollection("docs").Count();
+                    w.Step("timely");
+                }
+            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(2));
+
+            outcome.Completed.Should().BeFalse();
+            outcome.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the poll applies the latched expiry, not the cap");
+            outcome.Evidence.Should().Contain("before step 'step late'").And.NotContain("overall cap");
+        }
+
+        [Fact]
         public void Completion_after_the_cap_fails_although_no_poll_saw_it()
         {
             using var db = Open();

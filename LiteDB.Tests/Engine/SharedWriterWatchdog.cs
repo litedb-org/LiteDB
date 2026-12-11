@@ -96,9 +96,16 @@ namespace LiteDB.Tests.Engine
                 {
                     var now = watchdog._clock.Elapsed;
                     TimeSpan gap;
-                    lock (watchdog._sync) gap = now - watchdog._lastProgress;
+                    string expired;
+                    lock (watchdog._sync)
+                    {
+                        gap = now - watchdog._lastProgress;
+                        expired = watchdog._expired;
+                    }
                     if (gap > outcome.LongestGap) outcome.LongestGap = gap;
-                    if (gap >= stallWindow) verdict = $"no progress for {gap.TotalMilliseconds:F0} ms (stall window {stallWindow.TotalMilliseconds:F0} ms)";
+                    // A deadline that a late step latched between polls ends the run with its own reason.
+                    if (expired != null) verdict = expired;
+                    else if (gap >= stallWindow) verdict = $"no progress for {gap.TotalMilliseconds:F0} ms (stall window {stallWindow.TotalMilliseconds:F0} ms)";
                     else if (now >= safetyCap) verdict = $"overall cap {safetyCap.TotalSeconds:F0} s reached while progressing";
                     if (verdict != null) break;
                 }
