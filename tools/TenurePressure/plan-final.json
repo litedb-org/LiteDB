@@ -1,0 +1,79 @@
+{
+ "name": "final",
+ "question": "With truncation next to attached processes on by default (final head of v6/wip-p3-wal-truncate-impl plus counters): the five cells of the baseline table at 100,000 inserts, a cell where a reader of another process holds a lease while the writer crosses the checkpoint threshold (each read compared with the commits acknowledged before it began), and a control cell in which that comparison must fire.",
+ "requests": 100000,
+ "rounds": 1,
+ "libs": {
+  "impl": "HEAD"
+ },
+ "cells": [
+  {
+   "id": "impl-alone-100k",
+   "lib": "impl",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "impl-idle-100k",
+   "lib": "impl",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "impl-reader50-100k",
+   "lib": "impl",
+   "peer": "point-reader",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "TENURE_PEER_PERIOD_MS": "50"
+   }
+  },
+  {
+   "id": "impl-snapshot-100k",
+   "lib": "impl",
+   "peer": "cursor",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "impl-alternate-100k",
+   "lib": "impl",
+   "peer": "alternate",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "impl-lease-100k",
+   "lib": "impl",
+   "peer": "lease",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "TENURE_PEER_PERIOD_MS": "0",
+    "TENURE_LEASE_HOLD_MS": "20"
+   }
+  },
+  {
+   "id": "impl-lease-control-10k",
+   "lib": "impl",
+   "peer": "lease-control",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "TENURE_PEER_PERIOD_MS": "0",
+    "TENURE_LEASE_HOLD_MS": "20"
+   }
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+final
+step p3-wal-truncate-impl: final measurement, one dispatch
