@@ -23,7 +23,19 @@ namespace LiteDB.Client.Shared
         private FileStream _file;
         private bool _disposed;
         internal static string PathFor(string path) => path + "-shm";
+        // Same default TIMEOUT as the shared DMS wait that precedes it.
+        private static TimeSpan NotReadyBudget
+        {
+            get
+            {
 #if DEBUG || TESTING
+                if (NotReadyWait.HasValue) return NotReadyWait.Value;
+#endif
+                return TimeSpan.FromSeconds(60);
+            }
+        }
+#if DEBUG || TESTING
+        [ThreadStatic] internal static TimeSpan? NotReadyWait;
         [ThreadStatic] internal static Action<string> BootstrapStage;
         [ThreadStatic] internal static Func<FileStream, long, int> AllocateFile;
         [ThreadStatic] internal static Func<FileStream, long, SharedMemoryMap> MapFile;
@@ -58,8 +70,22 @@ namespace LiteDB.Client.Shared
                 using (var verify = new DatabaseFileLock(path, false, false))
                     if (verify.Identity != result.Locks.Identity) throw new IOException("Shared pathname replaced during open.");
                 var first = result.Locks.TryExclusiveDms();
+                if (!first)
+                {
+                    Stage("dms-share-wait");
+                    result.Locks.ShareDms();
+                    // Retiring needs exclusive DMS, so a retired or never-Ready map
+                    // with another DMS holder is a holder on its way out: a final
+                    // closer releases bootstrap before its descriptors close, and a
+                    // process forked meanwhile keeps them until exec. Bootstrap is
+                    // ours; once that holder leaves, open as the sole participant.
+                    if (!result.IsReady())
+                    {
+                        Stage("not-ready-wait");
+                        first = result.Locks.WaitExclusiveDms(NotReadyBudget);
+                    }
+                }
                 if (first) result.Locks.EnterWrite();
-                else result.Locks.ShareDms();
                 var old = result.ReadExisting(settings.Filename, identity, first, settings.SharedMutexNameStrategy);
                 var requested = SharedMemoryEnvelope.Create(settings, identity);
                 var reuse = old != null && first && result.CanReuse(old, requested, identity, settings.Filename,
@@ -152,6 +178,15 @@ namespace LiteDB.Client.Shared
             }
             catch { result?.Dispose(); throw; }
             finally { if (held) bootstrap.ReleaseMutex(); }
+        }
+
+        // Control is stored Ready only after both envelopes and storage validation.
+        private bool IsReady()
+        {
+            var length = _file.Length;
+            if (length < SharedMemoryLayout.Blocks || length > SharedMemoryEnvelope.MaximumSize) return false;
+            using var map = new SharedMemoryMap(_file, length);
+            return map.Load(SharedMemoryLayout.Control) == 1 && map.Load(SharedMemoryLayout.Control + 8) != 0;
         }
 
         private SharedMemoryEnvelope ReadExisting(string path, string identity, bool first, SharedMutexNameStrategy strategy)

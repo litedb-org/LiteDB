@@ -71,6 +71,18 @@ namespace LiteDB.Client.Shared
             ExclusiveDms = false;
             _sharedDms = true;
         }
+        // Caller owns bootstrap. Returns false, keeping shared DMS, if another
+        // holder stays past the budget.
+        internal bool WaitExclusiveDms(TimeSpan budget)
+        {
+            var elapsed = Stopwatch.StartNew();
+            while (!this.TryExclusiveDms())
+            {
+                if (elapsed.Elapsed >= budget) return false;
+                Thread.Sleep(1);
+            }
+            return true;
+        }
         internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
         internal bool TryClaim(int slot) => _owner.TryLock(Slot(slot), true);
         internal void ReleaseSlot(int slot) => _owner.Unlock(Slot(slot));
