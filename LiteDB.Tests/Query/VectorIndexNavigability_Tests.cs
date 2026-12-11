@@ -37,23 +37,24 @@ namespace LiteDB.Tests.QueryTest
             // Before the fix the survivors stayed connected the long way round and
             // ids 69..72 were never returned again, not even for their own value.
             HiddenVectors(docs).Should().BeEmpty();
-            NeighborIds(db, 72).Should().Contain(2, "former neighbours with no closer neighbour are linked directly");
             var target = RingVector(357);
             docs.Query().TopKNear(x => x.Embedding, target, 4).ToArray().Select(x => x.Id).Should()
                 .Equal(ComputeExpectedRanking(docs.FindAll(), target, VectorDistanceMetric.Cosine, 4).Select(x => x.Id));
         }
 
-        [Fact]
-        public void A_shortcut_without_a_spare_slot_defers_repair_when_search_cannot_replace_it()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_hidden_neighbour_is_relinked_or_the_index_defers_repair(bool replaceable)
         {
             using var db = new LiteDatabase(":memory:");
             // A ring of 69 vectors at 10..350 degrees. Id 100 (0 degrees) is the
-            // only link between two saturated pairs: 101/102 at 4/6 degrees and
-            // 103/104 at 356/354 degrees. Each of the four has seven other neighbours.
+            // only link between id 101 (4 degrees) and id 103 (356 degrees), each
+            // with seven neighbours on its own side, and the only link of id 105.
             var ring = ScatteredIds(2, 69);
             var angles = Enumerable.Range(0, 69).ToDictionary(position => ring[position], position => 5d * (position + 2));
             var links = RingLinks(ring, closed: false);
-            foreach (var extra in new Dictionary<int, double> { [100] = 0, [101] = 4, [102] = 6, [103] = 356, [104] = 354 })
+            foreach (var extra in new Dictionary<int, double> { [100] = 0, [101] = 4, [103] = 356, [105] = 0.5 })
             {
                 angles.Add(extra.Key, extra.Value);
                 links.Add(extra.Key, new List<int>());
@@ -63,31 +64,39 @@ namespace LiteDB.Tests.QueryTest
                 links[left].Add(right);
                 links[right].Add(left);
             }
-            foreach (var near in new[] { 101, 102, 103, 104 }) Link(100, near);
+            foreach (var near in new[] { 103, 101, 105 }) Link(100, near);
             for (var i = 0; i < 7; i++)
             {
                 Link(101, ring[i]);
-                Link(102, ring[i]);
-                Link(103, ring[68 - i]);
-                Link(104, ring[68 - i]);
+                // Adjacent ring neighbours can replace one another; every third cannot.
+                Link(103, ring[68 - (replaceable ? i : 3 * i)]);
             }
             var docs = BuildRing(db, angles, links, root: ring[16]);
             HiddenVectors(docs).Should().BeEmpty();
 
-            // The freed slots go to the closest owed pairs (101-102, 103-104). The
-            // links across the arc have no slot left and no route the search finds.
+            // Connectivity repair bridges the stranded id 105 into the spare slot of
+            // id 103, whose list is then full. No query reaches 103 and 105 any more.
             docs.Delete(100).Should().BeTrue();
 
+            docs.Count().Should().Be(72);
+            if (replaceable)
+            {
+                // Like a new insert: one replaceable link of 103 makes room for a
+                // link to the closest vector its own query reaches.
+                AssertRepairDeferred(db, false);
+                AssertConnectivity(db, 72);
+                HiddenVectors(docs).Should().BeEmpty();
+                return;
+            }
             AssertRepairDeferred(db, true);
-            docs.Count().Should().Be(73);
             docs.Query().TopKNear(x => x.Embedding, RingVector(356), 1).GetPlan()["index"]["mode"].AsString.Should()
                 .Be("VECTOR EXACT SCAN (REPAIR DEFERRED)");
             HiddenVectors(docs).Should().BeEmpty("a deferred index answers from documents");
 
-            // Seventy-four vectors fit the bounded reconciliation of the next write.
+            // Seventy-three vectors fit the bounded reconciliation of the next write.
             WithSingleLevel(() => docs.Insert(new VectorDocument { Id = 200, Embedding = RingVector(180.5) }));
             AssertRepairDeferred(db, false);
-            AssertConnectivity(db, 74);
+            AssertConnectivity(db, 73);
             HiddenVectors(docs).Should().BeEmpty();
         }
 
@@ -217,24 +226,6 @@ namespace LiteDB.Tests.QueryTest
             .Where(document => docs.Query().TopKNear(x => x.Embedding, document.Embedding, 1).ToArray()
                 .Select(x => x.Id).SingleOrDefault() != document.Id)
             .Select(document => document.Id).OrderBy(id => id).ToArray();
-
-        private static int[] NeighborIds(LiteDatabase db, int id) => InspectVectorIndex(db, "docs", (snapshot, collation, metadata) =>
-        {
-            var lookup = new DatafileLookup(new DataService(snapshot, snapshot.MaxItemsCount), false, null);
-            int Id(VectorIndexNode node) => lookup.Load(node.DataBlock)["_id"].AsInt32;
-            VectorIndexNode Node(PageAddress address) => snapshot.GetPage<VectorIndexPage>(address.PageID).GetNode(address.Index);
-            var visited = new HashSet<PageAddress>();
-            var pending = new Stack<PageAddress>();
-            pending.Push(metadata.Root);
-            while (pending.Count > 0)
-            {
-                var address = pending.Pop();
-                if (!visited.Add(address)) continue;
-                if (Id(Node(address)) == id) return Node(address).GetNeighbors(0).Select(x => Id(Node(x))).ToArray();
-                foreach (var neighbor in Node(address).GetNeighbors(0)) pending.Push(neighbor);
-            }
-            return Array.Empty<int>();
-        });
 
         private static void AssertRepairDeferred(LiteDatabase db, bool expected) =>
             InspectVectorIndex(db, "docs", (snapshot, collation, metadata) =>

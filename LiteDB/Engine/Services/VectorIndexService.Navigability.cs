@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -11,99 +10,88 @@ namespace LiteDB.Engine
         // of its neighbours, they stay connected through an arbitrarily long
         // detour that a best-first search never follows: every detour node is
         // farther from the target than the candidates it already holds.
-        // Two former neighbours therefore get a direct link when the search
-        // could not step from one towards the other (no remaining neighbour is
-        // closer to it). Closest pairs first, add-only, in spare slots.
-        // A link that is owed but has no spare slot must be replaced by a route
-        // the search itself finds between the two; otherwise the result is null
-        // and the caller defers repair. Planning reads at most M nodes and M*M
-        // vectors, compares M*(M-1)/2 pairs, and runs two level-zero searches
-        // for each owed link.
-        private List<(PageAddress Left, PageAddress Right)> PlanLevelZeroShortcuts(
-            VectorIndexMetadata metadata, IReadOnlyList<PageAddress> seeds, PageAddress removed,
-            IReadOnlyList<(PageAddress Left, PageAddress Right)> bridges)
+        // A former neighbour is exposed to that when the search could not step
+        // from it towards another former neighbour, or back: no remaining or
+        // planned neighbour is closer. Reads at most M nodes and M*M vectors and
+        // compares M*(M-1)/2 pairs; the caller queries only the exposed ones.
+        private List<PageAddress> FindExposedNeighbors(VectorIndexMetadata metadata, IReadOnlyList<PageAddress> seeds,
+            PageAddress removed, IReadOnlyList<(PageAddress Left, PageAddress Right)> bridges)
         {
-            var shortcuts = new List<(PageAddress Left, PageAddress Right)>();
-            if (seeds.Count < 2) return shortcuts;
+            var exposed = new List<PageAddress>();
+            if (seeds.Count < 2) return exposed;
             var cache = new Dictionary<PageAddress, float[]>();
-            var links = new Dictionary<PageAddress, List<PageAddress>>();
-            List<PageAddress> Links(PageAddress address)
+            var links = seeds.ToDictionary(seed => seed,
+                seed => this.GetNode(seed).GetNeighbors(0).Where(x => x != removed && !x.IsEmpty).ToList());
+            foreach (var bridge in bridges)
             {
-                if (!links.TryGetValue(address, out var planned))
-                {
-                    links.Add(address, planned = this.GetNode(address).GetNeighbors(0)
-                        .Where(x => x != removed && !x.IsEmpty).ToList());
-                    foreach (var bridge in bridges)
-                    {
-                        if (bridge.Left == address) planned.Add(bridge.Right);
-                        if (bridge.Right == address) planned.Add(bridge.Left);
-                    }
-                }
-                return planned;
+                if (links.TryGetValue(bridge.Left, out var left)) left.Add(bridge.Right);
+                if (links.TryGetValue(bridge.Right, out var right)) right.Add(bridge.Left);
             }
             double Distance(PageAddress left, PageAddress right) => NormalizeDistance(ComputeDistance(
                 this.GetVector(metadata, left, cache), this.GetVector(metadata, right, cache), metadata.Metric, out _));
             bool Stuck(PageAddress from, PageAddress to, double direct) =>
-                !Links(from).Any(next => Distance(next, to) < direct);
-            var pairs = new List<(PageAddress Left, PageAddress Right, double Distance)>();
+                !links[from].Any(next => Distance(next, to) < direct);
             for (var i = 0; i < seeds.Count; i++)
+            {
                 for (var j = i + 1; j < seeds.Count; j++)
-                    pairs.Add((seeds[i], seeds[j], Distance(seeds[i], seeds[j])));
-            _snapshot.Safepoint();
-            var owed = new List<(PageAddress Left, PageAddress Right)>();
-            foreach (var pair in pairs.OrderBy(x => x.Distance))
-            {
-                // Undefined (zero cosine) vectors are never search results.
-                if (double.IsPositiveInfinity(pair.Distance) || Links(pair.Left).Contains(pair.Right)) continue;
-                if (!Stuck(pair.Left, pair.Right, pair.Distance) && !Stuck(pair.Right, pair.Left, pair.Distance)) continue;
-                if (Links(pair.Left).Count >= VectorIndexNode.MaxNeighborsPerLevel ||
-                    Links(pair.Right).Count >= VectorIndexNode.MaxNeighborsPerLevel)
                 {
-                    owed.Add((pair.Left, pair.Right));
-                    continue;
+                    var direct = Distance(seeds[i], seeds[j]);
+                    // Undefined (zero cosine) vectors are never search results, and
+                    // equal vectors answer each other's query without a route.
+                    if (double.IsPositiveInfinity(direct) || links[seeds[i]].Contains(seeds[j]) ||
+                        (direct <= Distance(seeds[i], seeds[i]) && direct <= Distance(seeds[j], seeds[j]))) continue;
+                    if (!Stuck(seeds[i], seeds[j], direct) && !Stuck(seeds[j], seeds[i], direct)) continue;
+                    if (!exposed.Contains(seeds[i])) exposed.Add(seeds[i]);
+                    if (!exposed.Contains(seeds[j])) exposed.Add(seeds[j]);
                 }
-                Links(pair.Left).Add(pair.Right);
-                Links(pair.Right).Add(pair.Left);
-                shortcuts.Add((pair.Left, pair.Right));
             }
-            foreach (var pair in owed)
-            {
-                if (!this.Reaches(pair.Left, pair.Right, Links, Distance) ||
-                    !this.Reaches(pair.Right, pair.Left, Links, Distance)) return null;
-            }
-            return shortcuts;
+            _snapshot.Safepoint();
+            return exposed;
         }
 
-        // The level-zero search of a query for the target's own vector, started
-        // at one node of the planned graph. It also succeeds when the result
-        // list is full of candidates at least as close as the target itself:
-        // duplicates and larger dot products legitimately displace it.
-        private bool Reaches(PageAddress start, PageAddress target,
-            Func<PageAddress, List<PageAddress>> links, Func<PageAddress, PageAddress, double> distance)
+        // The query a caller would run for this node's own vector: root descent,
+        // then the level-zero search at the default exploration factor.
+        private List<NodeDistance> SearchOwnVector(VectorIndexMetadata metadata, PageAddress address,
+            Dictionary<PageAddress, float[]> cache, out double own)
         {
-            var results = new List<NodeDistance>();
-            var candidates = new List<NodeDistance>();
-            var visited = new HashSet<PageAddress> { start };
-            var first = new NodeDistance(start, distance(start, target), double.NaN);
-            results.Add(first);
-            candidates.Add(first);
-            while (candidates.Count > 0)
+            var vector = this.GetVector(metadata, address, cache);
+            own = NormalizeDistance(ComputeDistance(vector, vector, metadata.Metric, out _));
+            if (metadata.Root.IsEmpty || double.IsPositiveInfinity(own)) return new List<NodeDistance>();
+            var entry = metadata.Root;
+            for (var level = this.GetNode(entry).LevelCount - 1; level > 0; level--)
+                entry = this.GreedySearch(metadata, vector, entry, level, cache, null);
+            return this.SearchLayer(metadata, vector, entry, 0, DefaultEfSearch, DefaultEfSearch, null, cache);
+        }
+
+        // True when that query returns the node among the candidates a bounded
+        // Top-K can return, or that many candidates at least as close: equal
+        // vectors and (dot product) larger ones legitimately displace it.
+        // An undefined vector has no such query and is never hidden.
+        private bool FindsOwnValue(VectorIndexMetadata metadata, PageAddress address)
+        {
+            var found = this.SearchOwnVector(metadata, address, new Dictionary<PageAddress, float[]>(), out var own);
+            return double.IsPositiveInfinity(own) || found.Any(x => x.Address == address) ||
+                found.Count(x => x.Distance <= own) >= DefaultEfSearch / 4;
+        }
+
+        // Connect a hidden node the way insertion connects a new one: to a
+        // candidate its own query reaches, closest first. Every returned
+        // candidate is expanded by that query, so one link makes it visit the
+        // node. Uses the insertion rules for full neighbour lists; false when
+        // no candidate can take the link.
+        private bool Relink(VectorIndexMetadata metadata, PageAddress address)
+        {
+            var cache = new Dictionary<PageAddress, float[]>();
+            foreach (var candidate in this.SearchOwnVector(metadata, address, cache, out _))
             {
-                var index = GetMinimumIndex(candidates);
-                var current = candidates[index];
-                candidates.RemoveAt(index);
-                if (results.Count >= DefaultEfSearch && current.Distance > results[results.Count - 1].Distance) continue;
-                foreach (var neighbor in links(current.Address).ToArray())
-                {
-                    if (neighbor == target) return true;
-                    if (!visited.Add(neighbor)) continue;
-                    var candidate = new NodeDistance(neighbor, distance(neighbor, target), double.NaN);
-                    if (InsertOrdered(results, candidate, DefaultEfSearch)) candidates.Add(candidate);
-                }
+                if (candidate.Address == address) continue;
+                this.ConnectLevelZero(metadata, candidate.Address, address, cache);
+                if (!this.GetNode(address).HasNeighbor(0, candidate.Address))
+                    this.ConnectLevelZero(metadata, address, candidate.Address, cache);
+                if (this.GetNode(address).HasNeighbor(0, candidate.Address)) return true;
                 _snapshot.Safepoint();
             }
-            var own = distance(target, target);
-            return results.Count == DefaultEfSearch && results.All(x => x.Distance <= own);
+            return false;
         }
     }
 }

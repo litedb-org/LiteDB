@@ -256,6 +256,14 @@
       "inputHash": "5EE622EAA659938AC8F8BDA43E1E38A31EFCEF2F44B5CCF27C428C3A22A29C38",
       "traceHash": "EA8D2ADB6361BAF9619B26E8E35E29035A77CD74075A63C176D57C9A19419D1C",
       "reason": "Full checkpoint from a published v13 retirement root survives lost/torn writes, failed journal/data/header syncs and two torn repairs while preserving complete documents, indexes, read-only bytes and safe root/salt retirement."
+    },
+    {
+      "target": "vector",
+      "seed": 661989234,
+      "count": 320,
+      "inputHash": "71AC4A943C54EB5428E82473994E13F9844251D220BF0B5A3C5B4CBF0DBF7604",
+      "traceHash": "FE1E671D31A5D6957E3E4B77472B919CD03D02FE3E386D1357B9DE70944C7CDC",
+      "reason": "Two-dimensional cosine churn deletes the only short link between two neighbourhoods (step 222): the graph stayed connected and reciprocal, yet stored vectors were no longer returned for their own value and ANN recall fell to 0% at step 312. Deletion must keep former neighbours searchable."
     }
   ]
 }

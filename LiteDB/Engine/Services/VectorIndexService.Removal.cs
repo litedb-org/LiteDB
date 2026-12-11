@@ -20,13 +20,10 @@ namespace LiteDB.Engine
                 this.DeferRepair(metadata);
                 return;
             }
-            var shortcuts = this.PlanLevelZeroShortcuts(metadata, seeds, address, bridges);
-            if (shortcuts == null)
-            {
-                this.DeferRepair(metadata);
-                return;
-            }
-            bridges.AddRange(shortcuts);
+            // Each exposed neighbour a query finds now is a witness: the same
+            // query must still find it once the node is gone.
+            var witnesses = this.FindExposedNeighbors(metadata, seeds, address, bridges)
+                .Where(seed => this.FindsOwnValue(metadata, seed)).ToArray();
             // Planning can safepoint; never retain a borrowed node across it.
             node = this.GetNode(address);
             var start = PageAddress.Empty;
@@ -72,6 +69,16 @@ namespace LiteDB.Engine
 
             // Reconnection may safepoint and evict the original node buffer.
             this.ReleaseNode(metadata, this.GetNode(address));
+
+            foreach (var witness in witnesses)
+            {
+                if (this.FindsOwnValue(metadata, witness)) continue;
+                if (this.Relink(metadata, witness) && this.FindsOwnValue(metadata, witness)) continue;
+                // The graph is still valid and reciprocal, but it hides a stored
+                // vector: answer from documents until the index is reconstructed.
+                this.DeferRepair(metadata);
+                break;
+            }
         }
 
         private PageAddress SelectNewRoot(VectorIndexMetadata metadata, PageAddress removed, PageAddress start)

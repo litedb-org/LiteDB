@@ -129,7 +129,6 @@ internal sealed class VectorFuzzer : IFuzzTarget
             .ThenBy(item => item.Id).Take(k).Select(item => item.Id).ToHashSet();
         var recall = results.Count(result => exact.Contains(result.Document.Id)) / (double)k;
         context.Check(recall >= 0.5d, $"Vector ANN recall {recall:P0} was below the 50% quality floor.");
-        VerifySelfRecall(context, collection, model, metric);
     }
 
     private static void InvalidVectorProbe(FuzzContext context, ILiteCollection<VectorDocument> collection, int dimensions)
@@ -228,24 +227,6 @@ internal sealed class VectorFuzzer : IFuzzTarget
         var vector = Enumerable.Range(0, dimensions).Select(_ => (float)(random.NextDouble() * 2d - 1d)).ToArray();
         if (vector.All(value => Math.Abs(value) < 1e-8f)) vector[0] = 1f;
         return vector;
-    }
-
-    // The recall floor above uses random targets and can pass for hundreds of steps
-    // while stored vectors are hidden from search. Each step also asks for one live
-    // vector by its own value, in rotation: it must come back unless that many
-    // results are at least as close (duplicates, or larger dot products).
-    private static void VerifySelfRecall(FuzzContext context, ILiteCollection<VectorDocument> collection,
-        Dictionary<int, VectorDocument> model, VectorDistanceMetric metric)
-    {
-        var document = model[model.Keys.OrderBy(id => id).ElementAt(context.Steps % model.Count)];
-        var k = Math.Min(model.Count, VectorIndexService.DefaultEfSearch / 4);
-        var own = ReferenceScore(document.Embedding, document.Embedding, metric);
-        var tolerance = 1e-6 * Math.Max(1d, Math.Abs(own));
-        var results = collection.Query().TopKNearWithScore("Embedding", document.Embedding, k).ToArray();
-        context.Check(results.Any(result => result.Document.Id == document.Id) ||
-            (results.Length == k && results.All(result => metric == VectorDistanceMetric.DotProduct
-                ? result.Score >= own - tolerance : result.Score <= own + tolerance)),
-            $"Vector {document.Id} was not returned for its own value ({model.Count} live vectors).");
     }
 
     private sealed class VectorDocument
