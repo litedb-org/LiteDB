@@ -196,6 +196,20 @@ internal static class FuzzProcessRunner
             if (error.Length != 0) Console.Error.Write(error);
         }
 
+        if (verdict != FuzzBudgetVerdict.Continue && FuzzArtifacts.RecordedFailureId(directory) != null)
+        {
+            // The run had already recorded a failure (and was minimizing it). A budget stop must never erase
+            // or rename a real finding: keep its identity and replayable input, drop only the trials.
+            lock (ConsoleLock)
+            {
+                Console.WriteLine($"ARTIFACT BUDGET {budget.MaxBytes / (1024 * 1024)} MB reached " +
+                    $"({budget.Accounted / (1024 * 1024)} MB accounted); stopped {target.Name} seed={seed} " +
+                    "after it recorded a failure; the failure is kept.");
+            }
+            await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(directory, target.Name, seed, options.Count, started,
+                verdict.ToString(), budget.Accounted, budget.MaxBytes, output, error, input);
+            return new RunResult(target.Name, seed, directory, false, duration.HasValue);
+        }
         if (verdict == FuzzBudgetVerdict.Offender)
         {
             // This run's bytes beyond its allowance overflowed the root: keep its metadata, output and

@@ -21,7 +21,8 @@ internal static class Program
 
     // Oracle self-tests that fail by design: selectable by exact name, never by "all".
     private static readonly IFuzzTarget[] SelfTestTargets =
-        { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer() };
+        { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer(),
+          new SelfTests.BudgetFailureSelfTestFuzzer() };
 
     internal static async Task<int> Main(string[] args)
     {
@@ -202,6 +203,7 @@ internal static class Program
         const int maximumSteps = 100_000;
         var low = 1;
         var high = Math.Min(Math.Max(1, failed.Steps), maximumSteps);
+        string reproducing = null;
         if ((await Replay(high)).FailureId != failureId) return null;
         while (low < high)
         {
@@ -217,6 +219,14 @@ internal static class Program
             var result = await FuzzProcessRunner.RunTrialAsync(target.Name, failed.Seed, count,
                 failed.DurationBound, directory, failed.Input.OutputPath, trialTimeout, parentHeartbeat);
             failed.PulseHeartbeat();
+            // Keep only the shortest reproducing trial (and the record of a timed-out one): every trial
+            // writes its own databases, and a minimizing run must not grow toward the artifact budget (#3032).
+            if (result.FailureId == failureId)
+            {
+                if (reproducing != null) FuzzArtifacts.PruneTrial(reproducing);
+                reproducing = directory;
+            }
+            else FuzzArtifacts.PruneTrial(directory);
             return result;
         }
     }

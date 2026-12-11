@@ -11,7 +11,7 @@ internal sealed record FuzzReplay(string Target, int Seed, int Count, bool Durat
     double? OriginalDurationSeconds = null, string FailureId = null, string InputFile = null,
     string InputHash = null, string TraceHash = null);
 
-internal static class FuzzArtifacts
+internal static partial class FuzzArtifacts
 {
     /// <summary>Step start offsets in the decoded input stream: entry <c>i</c> (a u64) is where step <c>i + 1</c> starts.</summary>
     internal const string InputOffsetsFile = "input-offsets.bin";
@@ -160,27 +160,6 @@ internal static class FuzzArtifacts
         await File.WriteAllTextAsync(Path.Combine(directory, "summary.md"),
             $"# LiteDB fuzz result: {target}\n\n- Status: **{(hung ? "HANG" : "CRASH")}**\n" +
             $"- Seed: `{seed}`\n- Exit code: `{exitCode}`\n- Failure ID: `{failureId}`\n");
-    }
-
-    internal static async Task WriteArtifactBudgetFailureAsync(string directory, string target, int seed, int count,
-        DateTimeOffset started, long size, long accounted, long budget, long runShare, string output, string error,
-        string input)
-    {
-        long removedBytes = 0;
-        foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileName(path) is "coverage.xml" or "hang.dmp"))
-        {
-            try { removedBytes += new FileInfo(path).Length; File.Delete(path); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        var note = $"ARTIFACT BUDGET: the artifact root's accounted bytes reached {accounted} (budget {budget}) because " +
-            $"this run directory held {size} bytes, more than its {runShare}-byte scratch allowance; removed {removedBytes} bytes of databases/coverage. " +
-            "input.bin replays the run.";
-        await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
-            output + Environment.NewLine + note + Environment.NewLine, error, input,
-            $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}");
     }
 
     internal static void MergeInterestingCorpus(IEnumerable<RunResult> results, string root)
