@@ -1,0 +1,4363 @@
+{
+  "Linux x64": {
+    "cells": {
+      "one|read|v5|latencyMs": {
+        "n": 12,
+        "median": 0.11130799999999999,
+        "p25": 0.10979587499999999,
+        "p75": 0.11424725000000001,
+        "low": 0.1066595,
+        "high": 0.2990675,
+        "rep1": 0.11255225,
+        "rep2": 0.110674,
+        "excluded": 0
+      },
+      "one|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 1.2225515,
+        "p25": 1.217949,
+        "p75": 1.225298,
+        "low": 1.166828,
+        "high": 1.247176,
+        "rep1": 1.215486,
+        "rep2": 1.226141,
+        "excluded": 0
+      },
+      "one|read|linger|latencyMs": {
+        "n": 12,
+        "median": 0.1770005,
+        "p25": 0.1734785,
+        "p75": 0.17832575,
+        "low": 0.15673299999999998,
+        "high": 0.18282800000000002,
+        "rep1": 0.17625375,
+        "rep2": 0.17741925,
+        "excluded": 0
+      },
+      "one|read|anchor|latencyMs": {
+        "n": 12,
+        "median": 0.02589675,
+        "p25": 0.025379875,
+        "p75": 0.02614075,
+        "low": 0.0239255,
+        "high": 0.026625,
+        "rep1": 0.0259955,
+        "rep2": 0.025482,
+        "excluded": 0
+      },
+      "one|read|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.0259885,
+        "p25": 0.025411125,
+        "p75": 0.026245749999999998,
+        "low": 0.0247675,
+        "high": 0.0267015,
+        "rep1": 0.02617625,
+        "rep2": 0.02554975,
+        "excluded": 0
+      },
+      "one|read|siblings|latencyMs": {
+        "n": 12,
+        "median": 0.029969500000000003,
+        "p25": 0.028965625,
+        "p75": 0.03085225,
+        "low": 0.0278905,
+        "high": 0.031694,
+        "rep1": 0.03036225,
+        "rep2": 0.02975925,
+        "excluded": 0
+      },
+      "one|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.030362749999999997,
+        "p25": 0.028874125,
+        "p75": 0.030748499999999998,
+        "low": 0.02781,
+        "high": 0.031694,
+        "rep1": 0.030362749999999997,
+        "rep2": 0.02980825,
+        "excluded": 0
+      },
+      "four|read|v5|latencyMs": {
+        "n": 12,
+        "median": 0.9163824999999999,
+        "p25": 0.905371125,
+        "p75": 0.9295018749999999,
+        "low": 0.854038,
+        "high": 0.942491,
+        "rep1": 0.9100705,
+        "rep2": 0.9219695,
+        "excluded": 0
+      },
+      "four|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 5.613778249999999,
+        "p25": 5.444988625000001,
+        "p75": 5.720496625,
+        "low": 5.0663245,
+        "high": 5.84666,
+        "rep1": 5.60465525,
+        "rep2": 5.634079249999999,
+        "excluded": 0
+      },
+      "four|read|linger|latencyMs": {
+        "n": 12,
+        "median": 0.925253,
+        "p25": 0.7489288749999999,
+        "p75": 1.04289225,
+        "low": 0.6417115,
+        "high": 1.2357515000000001,
+        "rep1": 0.75678125,
+        "rep2": 1.044068,
+        "excluded": 0
+      },
+      "four|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.09623525,
+        "p25": 0.09547649999999999,
+        "p75": 0.098331875,
+        "low": 0.092734,
+        "high": 0.10873000000000001,
+        "rep1": 0.09556324999999999,
+        "rep2": 0.09849425,
+        "excluded": 0
+      },
+      "threads4|read|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.0580316875,
+        "p25": 0.057626625,
+        "p75": 0.061454218750000005,
+        "low": 0.054101750000000004,
+        "high": 0.06467487499999999,
+        "rep1": 0.060235374999999994,
+        "rep2": 0.0577298125,
+        "excluded": 0
+      },
+      "one|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 0.3345805,
+        "p25": 0.32705375000000003,
+        "p75": 0.3363645,
+        "low": 0.319631,
+        "high": 0.35495600000000005,
+        "rep1": 0.3345805,
+        "rep2": 0.32992050000000006,
+        "excluded": 0
+      },
+      "one|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 2.4047375,
+        "p25": 2.38555725,
+        "p75": 2.42054,
+        "low": 2.344917,
+        "high": 2.600966,
+        "rep1": 2.4192065,
+        "rep2": 2.3896755,
+        "excluded": 0
+      },
+      "one|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 2.393992,
+        "p25": 2.3862515,
+        "p75": 2.41828775,
+        "low": 2.359294,
+        "high": 2.6119850000000002,
+        "rep1": 2.393992,
+        "rep2": 2.3958445,
+        "excluded": 0
+      },
+      "one|insert|anchor|latencyMs": {
+        "n": 12,
+        "median": 0.210602,
+        "p25": 0.19759824999999998,
+        "p75": 0.21602425,
+        "low": 0.190356,
+        "high": 0.25761500000000004,
+        "rep1": 0.202366,
+        "rep2": 0.21195350000000002,
+        "excluded": 0
+      },
+      "one|insert|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.9788375,
+        "p25": 0.955174,
+        "p75": 0.9966552499999999,
+        "low": 0.9427530000000001,
+        "high": 1.139577,
+        "rep1": 0.9989925,
+        "rep2": 0.9678089999999999,
+        "excluded": 0
+      },
+      "one|insert|siblings|latencyMs": {
+        "n": 12,
+        "median": 2.0489990000000002,
+        "p25": 2.0396739999999998,
+        "p75": 2.0862135000000004,
+        "low": 2.0319909999999997,
+        "high": 2.10679,
+        "rep1": 2.0663065,
+        "rep2": 2.0444325,
+        "excluded": 0
+      },
+      "one|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 2.377929,
+        "p25": 2.366666,
+        "p75": 2.38772175,
+        "low": 2.361452,
+        "high": 2.518758,
+        "rep1": 2.3764054999999997,
+        "rep2": 2.377929,
+        "excluded": 0
+      },
+      "four|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 2.204093125,
+        "p25": 2.153835625,
+        "p75": 2.2281103125,
+        "low": 1.99327625,
+        "high": 2.2423525,
+        "rep1": 2.2191956250000002,
+        "rep2": 2.1666725,
+        "excluded": 0
+      },
+      "four|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 29.009068749999997,
+        "p25": 24.60370875,
+        "p75": 29.3709609375,
+        "low": 23.946305000000002,
+        "high": 29.6172725,
+        "rep1": 24.886995624999997,
+        "rep2": 29.24197875,
+        "excluded": 0
+      },
+      "four|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 29.160734374999997,
+        "p25": 24.7345003125,
+        "p75": 29.5812753125,
+        "low": 24.23197375,
+        "high": 29.9535425,
+        "rep1": 26.915324374999997,
+        "rep2": 29.414753124999997,
+        "excluded": 0
+      },
+      "four|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 27.72317,
+        "p25": 27.2862084375,
+        "p75": 27.927786875000002,
+        "low": 23.01147625,
+        "high": 28.34547,
+        "rep1": 27.46648125,
+        "rep2": 27.8522125,
+        "excluded": 0
+      },
+      "threads4|insert|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 7.9973785,
+        "p25": 7.847687875,
+        "p75": 8.070968625,
+        "low": 7.644438,
+        "high": 8.519392,
+        "rep1": 7.938148,
+        "rep2": 8.04813075,
+        "excluded": 0
+      },
+      "one|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 1.1525995,
+        "p25": 1.13839225,
+        "p75": 1.16310425,
+        "low": 1.130092,
+        "high": 1.174458,
+        "rep1": 1.142848,
+        "rep2": 1.1639845,
+        "excluded": 0
+      },
+      "one|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 2.8878074999999996,
+        "p25": 2.87087175,
+        "p75": 2.90844825,
+        "low": 2.8561840000000003,
+        "high": 2.93055,
+        "rep1": 2.896571,
+        "rep2": 2.8873664999999997,
+        "excluded": 0
+      },
+      "one|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 2.8232085,
+        "p25": 2.8091915,
+        "p75": 2.8533085,
+        "low": 2.791342,
+        "high": 2.904076,
+        "rep1": 2.8341700000000003,
+        "rep2": 2.820299,
+        "excluded": 0
+      },
+      "one|mixed|anchor|latencyMs": {
+        "n": 12,
+        "median": 1.9850975,
+        "p25": 1.9543535,
+        "p75": 1.997591,
+        "low": 1.929598,
+        "high": 2.058926,
+        "rep1": 1.9822064999999998,
+        "rep2": 1.990522,
+        "excluded": 0
+      },
+      "one|mixed|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 2.534468,
+        "p25": 2.51114525,
+        "p75": 2.54508975,
+        "low": 2.445671,
+        "high": 2.634771,
+        "rep1": 2.5422694999999997,
+        "rep2": 2.521256,
+        "excluded": 0
+      },
+      "one|mixed|siblings|latencyMs": {
+        "n": 12,
+        "median": 2.7361240000000002,
+        "p25": 2.7248917500000003,
+        "p75": 2.746513,
+        "low": 2.647959,
+        "high": 2.762079,
+        "rep1": 2.741041,
+        "rep2": 2.7326495,
+        "excluded": 0
+      },
+      "one|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 3.0063195,
+        "p25": 3.0002294999999997,
+        "p75": 3.0166985000000004,
+        "low": 2.9723680000000003,
+        "high": 3.094284,
+        "rep1": 3.007768,
+        "rep2": 3.0043745,
+        "excluded": 0
+      },
+      "four|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 6.532163125,
+        "p25": 6.45952125,
+        "p75": 6.6184375,
+        "low": 6.20996,
+        "high": 6.95229125,
+        "rep1": 6.492035625,
+        "rep2": 6.57530125,
+        "excluded": 0
+      },
+      "four|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 25.160416875000003,
+        "p25": 25.082128125,
+        "p75": 25.797777187500003,
+        "low": 24.476995,
+        "high": 26.75267625,
+        "rep1": 25.592305625,
+        "rep2": 25.14536125,
+        "excluded": 0
+      },
+      "four|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 21.5709125,
+        "p25": 21.345459375,
+        "p75": 21.790090937499997,
+        "low": 20.7705275,
+        "high": 22.762173750000002,
+        "rep1": 21.503168125,
+        "rep2": 21.5709125,
+        "excluded": 0
+      },
+      "four|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 32.345301875,
+        "p25": 31.85941,
+        "p75": 32.60327062499999,
+        "low": 31.543188750000002,
+        "high": 32.70984875,
+        "rep1": 32.4759725,
+        "rep2": 32.152255,
+        "excluded": 0
+      },
+      "threads4|mixed|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 8.34801775,
+        "p25": 8.204733,
+        "p75": 8.445417625,
+        "low": 8.026949,
+        "high": 8.58367,
+        "rep1": 8.41029275,
+        "rep2": 8.26617775,
+        "excluded": 0
+      },
+      "pair|read|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 0.214422,
+        "p25": 0.210571,
+        "p75": 0.218502625,
+        "low": 0.20349,
+        "high": 0.229826,
+        "rep1": 0.21526,
+        "rep2": 0.214422,
+        "excluded": 0
+      },
+      "pair|read|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 1.38705175,
+        "p25": 1.373354875,
+        "p75": 1.393325125,
+        "low": 1.370274,
+        "high": 1.4149115,
+        "rep1": 1.3873575,
+        "rep2": 1.38377725,
+        "excluded": 0
+      },
+      "pair|read|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 0.31879675,
+        "p25": 0.31289449999999996,
+        "p75": 0.32112975,
+        "low": 0.3058265,
+        "high": 0.32633449999999997,
+        "rep1": 0.319565,
+        "rep2": 0.31658625,
+        "excluded": 0
+      },
+      "pair|insert|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 0.459314,
+        "p25": 0.45312875,
+        "p75": 0.4668815,
+        "low": 0.448646,
+        "high": 0.48979,
+        "rep1": 0.46463299999999996,
+        "rep2": 0.45590050000000004,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 2.4920335,
+        "p25": 2.4690417499999997,
+        "p75": 2.5047627500000003,
+        "low": 2.445978,
+        "high": 2.542282,
+        "rep1": 2.4738059999999997,
+        "rep2": 2.500223,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 2.5139265,
+        "p25": 2.49284075,
+        "p75": 2.5257785,
+        "low": 2.4815810000000003,
+        "high": 2.548489,
+        "rep1": 2.51204,
+        "rep2": 2.5173464999999995,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|latencyMs": {
+        "n": 12,
+        "median": 0.20659857499999998,
+        "p25": 0.20398136250000026,
+        "p75": 0.21224872500000005,
+        "low": 0.19913940000000016,
+        "high": 0.2270284500000002,
+        "rep1": 0.2076062250000003,
+        "rep2": 0.20589975000000005,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|medianMs": {
+        "n": 12,
+        "median": 0.1848,
+        "p25": 0.183825,
+        "p75": 0.190025,
+        "low": 0.1772,
+        "high": 0.2031,
+        "rep1": 0.1874,
+        "rep2": 0.1843,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|p99Ms": {
+        "n": 12,
+        "median": 0.2965,
+        "p25": 0.2822,
+        "p75": 0.322625,
+        "low": 0.2632,
+        "high": 0.4349,
+        "rep1": 0.2817,
+        "rep2": 0.30820000000000003,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|latencyMs": {
+        "n": 12,
+        "median": 19.588729999999998,
+        "p25": 19.177732212500015,
+        "p75": 20.136721049999984,
+        "low": 17.483567949999998,
+        "high": 20.453884549999984,
+        "rep1": 19.588729999999998,
+        "rep2": 19.5945787,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|medianMs": {
+        "n": 12,
+        "median": 17.95165,
+        "p25": 17.71405,
+        "p75": 18.336425,
+        "low": 16.2278,
+        "high": 20.1175,
+        "rep1": 17.9424,
+        "rep2": 17.95665,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|p99Ms": {
+        "n": 12,
+        "median": 103.82085000000001,
+        "p25": 97.035175,
+        "p75": 107.722425,
+        "low": 81.5942,
+        "high": 110.1224,
+        "rep1": 105.34535,
+        "rep2": 103.27834999999999,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|latencyMs": {
+        "n": 12,
+        "median": 0.3561485750000002,
+        "p25": 0.35380121249999996,
+        "p75": 0.3698482625000001,
+        "low": 0.35182574999999944,
+        "high": 0.4919194999999995,
+        "rep1": 0.376395975,
+        "rep2": 0.35356282500000025,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|medianMs": {
+        "n": 12,
+        "median": 0.18155,
+        "p25": 0.178225,
+        "p75": 0.1875,
+        "low": 0.176,
+        "high": 0.1941,
+        "rep1": 0.18275,
+        "rep2": 0.18114999999999998,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|p99Ms": {
+        "n": 12,
+        "median": 2.7932,
+        "p25": 2.041175,
+        "p75": 3.9068500000000004,
+        "low": 1.8201,
+        "high": 6.7861,
+        "rep1": 3.9113,
+        "rep2": 1.9932500000000002,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|latencyMs": {
+        "n": 12,
+        "median": 0.3964231000000002,
+        "p25": 0.3745638875000002,
+        "p75": 0.42704223749999976,
+        "low": 0.35754689999999917,
+        "high": 0.46287245000000105,
+        "rep1": 0.428168675,
+        "rep2": 0.382190425,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|medianMs": {
+        "n": 12,
+        "median": 0.18305,
+        "p25": 0.1802,
+        "p75": 0.1879,
+        "low": 0.1769,
+        "high": 0.2013,
+        "rep1": 0.1839,
+        "rep2": 0.18305,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|p99Ms": {
+        "n": 12,
+        "median": 4.42265,
+        "p25": 1.90875,
+        "p75": 4.968475,
+        "low": 1.7742,
+        "high": 6.0969,
+        "rep1": 4.9933499999999995,
+        "rep2": 3.33095,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|latencyMs": {
+        "n": 12,
+        "median": 0.01204367499999983,
+        "p25": 0.011842387499999867,
+        "p75": 0.012146424999999855,
+        "low": 0.011558649999999863,
+        "high": 0.012353999999999856,
+        "rep1": 0.011994599999999833,
+        "rep2": 0.01207187499999983,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|medianMs": {
+        "n": 12,
+        "median": 0.01105,
+        "p25": 0.011,
+        "p75": 0.0111,
+        "low": 0.0108,
+        "high": 0.0115,
+        "rep1": 0.01105,
+        "rep2": 0.01105,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|p99Ms": {
+        "n": 12,
+        "median": 0.0321,
+        "p25": 0.031575000000000006,
+        "p75": 0.03255,
+        "low": 0.0306,
+        "high": 0.0349,
+        "rep1": 0.0322,
+        "rep2": 0.03185,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|latencyMs": {
+        "n": 12,
+        "median": 0.011902849999999823,
+        "p25": 0.011792062499999836,
+        "p75": 0.012064587499999856,
+        "low": 0.011665799999999863,
+        "high": 0.01231644999999987,
+        "rep1": 0.01183942499999991,
+        "rep2": 0.011979374999999844,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|medianMs": {
+        "n": 12,
+        "median": 0.011,
+        "p25": 0.010974999999999999,
+        "p75": 0.011125,
+        "low": 0.0109,
+        "high": 0.0113,
+        "rep1": 0.01105,
+        "rep2": 0.011,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|p99Ms": {
+        "n": 12,
+        "median": 0.03135,
+        "p25": 0.030875,
+        "p75": 0.032174999999999995,
+        "low": 0.0301,
+        "high": 0.0326,
+        "rep1": 0.03075,
+        "rep2": 0.031799999999999995,
+        "excluded": 0
+      }
+    },
+    "questions": {
+      "A linger/v5 read": {
+        "n": 12,
+        "median": 1.5844909311204773,
+        "p25": 1.5452294049812594,
+        "p75": 1.594386856574461,
+        "low": 0.5240723248096165,
+        "high": 1.6300350282640281
+      },
+      "A linger0/v5 read": {
+        "n": 12,
+        "median": 10.999272772798541,
+        "p25": 10.698901203031275,
+        "p75": 11.119455918610829,
+        "low": 3.9015539970073645,
+        "high": 11.480036939981904
+      },
+      "anchor/v5 read": {
+        "n": 12,
+        "median": 0.23029154790063838,
+        "p25": 0.22857298681897947,
+        "p75": 0.2346022944940879,
+        "low": 0.08000033437267506,
+        "high": 0.24345621739568918
+      },
+      "A linger/v5 insert": {
+        "n": 12,
+        "median": 7.275853905002557,
+        "p25": 7.131169017177086,
+        "p75": 7.35463965540734,
+        "low": 7.104118266325888,
+        "high": 7.424891381382307
+      },
+      "A linger0/v5 insert": {
+        "n": 12,
+        "median": 7.265044726663066,
+        "p25": 7.13191268975986,
+        "p75": 7.326279559030686,
+        "low": 7.023652423461887,
+        "high": 7.458564693556835
+      },
+      "anchor/v5 insert": {
+        "n": 12,
+        "median": 0.6283495489986921,
+        "p25": 0.5948222776629104,
+        "p75": 0.6737636926160021,
+        "low": 0.5743622313962105,
+        "high": 0.7470790074368603
+      },
+      "A linger/v5 mixed": {
+        "n": 12,
+        "median": 2.4733584972469296,
+        "p25": 2.419046157198652,
+        "p75": 2.487990991779147,
+        "low": 2.3825977599880117,
+        "high": 2.5225901961964157
+      },
+      "A linger0/v5 mixed": {
+        "n": 12,
+        "median": 2.5018171491620356,
+        "p25": 2.4783203737944484,
+        "p75": 2.5285553018898996,
+        "low": 2.462429605102317,
+        "high": 2.5747355082595043
+      },
+      "anchor/v5 mixed": {
+        "n": 12,
+        "median": 1.7253128792595152,
+        "p25": 1.7028541780982804,
+        "p75": 1.7540653753326187,
+        "low": 1.649880551123606,
+        "high": 1.7835338347819532
+      },
+      "B linger/linger0 insert": {
+        "n": 12,
+        "median": 1.000997194186826,
+        "p25": 0.9961814810406828,
+        "p75": 1.005408947983513,
+        "low": 0.9875851431702994,
+        "high": 1.0149044161481113
+      },
+      "B linger/linger0 mixed": {
+        "n": 12,
+        "median": 0.979205635572445,
+        "p25": 0.9730321546256941,
+        "p75": 0.9874890101500524,
+        "low": 0.9604943441496144,
+        "high": 1.0022629704930321
+      },
+      "B linger/linger0 read": {
+        "n": 12,
+        "median": 0.14428957083559157,
+        "p25": 0.1417795439963904,
+        "p75": 0.1451281016965016,
+        "low": 0.13216288062852452,
+        "high": 0.15117354471236158
+      },
+      "C (anchor+2*probe-plain)/v5 read": {
+        "n": 12,
+        "median": 0.4477908561941061,
+        "p25": 0.4371998265146744,
+        "p75": 0.4545248671424739,
+        "low": 0.15729826878547393,
+        "high": 0.4616301120059638
+      },
+      "C (anchor+2*probe-encrypted)/v5 read": {
+        "n": 12,
+        "median": 0.44766207583806794,
+        "p25": 0.4374566566608751,
+        "p75": 0.4498044446552421,
+        "low": 0.15837728940790832,
+        "high": 0.46530305391801513
+      },
+      "D (siblings-ckpt+2*probe)/v5 insert": {
+        "n": 12,
+        "median": 7.198923467295576,
+        "p25": 7.136951902941928,
+        "p75": 7.4041373184921815,
+        "low": 6.728215046371942,
+        "high": 7.702020746573786
+      },
+      "E anchor-ckpt-anchor ms insert": {
+        "n": 12,
+        "median": 0.753777,
+        "p25": 0.74320725,
+        "p75": 0.8047059999999999,
+        "low": 0.729867,
+        "high": 0.881962
+      },
+      "E gap ms insert": {
+        "n": 12,
+        "median": 1.9074436499999998,
+        "p25": 1.8929731749999994,
+        "p75": 1.9144294749999995,
+        "low": 1.8557862999999994,
+        "high": 2.0477521999999997
+      },
+      "F siblings-ckpt-anchor-ckpt ms insert": {
+        "n": 12,
+        "median": 1.41234,
+        "p25": 1.3728159999999998,
+        "p75": 1.4261344999999999,
+        "low": 1.225526,
+        "high": 1.5150910000000002
+      },
+      "G siblings/siblings-ckpt insert": {
+        "n": 12,
+        "median": 0.85817280986532,
+        "p25": 0.8556161452205309,
+        "p75": 0.8702883478061989,
+        "low": 0.8364400232177923,
+        "high": 0.8861454847164676
+      },
+      "D (siblings-ckpt+2*probe)/v5 mixed": {
+        "n": 12,
+        "median": 2.6411699854884194,
+        "p25": 2.6086133293241858,
+        "p75": 2.6676083135879796,
+        "low": 2.5676707894194593,
+        "high": 2.7189211505379243
+      },
+      "E anchor-ckpt-anchor ms mixed": {
+        "n": 12,
+        "median": 0.5247620000000001,
+        "p25": 0.5049757500000001,
+        "p75": 0.5770847500000003,
+        "low": 0.451133,
+        "high": 0.7051730000000003
+      },
+      "E gap ms mixed": {
+        "n": 12,
+        "median": 1.3020264999999998,
+        "p25": 1.2869143999999995,
+        "p75": 1.3383582499999997,
+        "low": 1.2539344999999995,
+        "high": 1.3979891999999994
+      },
+      "F siblings-ckpt-anchor-ckpt ms mixed": {
+        "n": 12,
+        "median": 0.4765704999999998,
+        "p25": 0.46000574999999966,
+        "p75": 0.5130100000000004,
+        "low": 0.37046699999999966,
+        "high": 0.6339610000000002
+      },
+      "G siblings/siblings-ckpt mixed": {
+        "n": 12,
+        "median": 0.9087847969505047,
+        "p25": 0.9000542295316378,
+        "p75": 0.9125391440370582,
+        "low": 0.8635236484569494,
+        "high": 0.9214268679568963
+      },
+      "H open-idle/none medianMs": {
+        "n": 12,
+        "median": 96.69268627325488,
+        "p25": 93.00017390564386,
+        "p75": 100.18265102070862,
+        "low": 80.8852781880847,
+        "high": 108.97887323943662
+      },
+      "H request-linger/request-linger0 medianMs": {
+        "n": 12,
+        "median": 1.0130029829906069,
+        "p25": 0.9918325574099476,
+        "p75": 1.0297520591680085,
+        "low": 0.9389596602972399,
+        "high": 1.0928338762214984
+      },
+      "H request-linger0/none medianMs": {
+        "n": 12,
+        "median": 0.9775477852119224,
+        "p25": 0.954744472005141,
+        "p75": 1.0147887323943663,
+        "low": 0.8690300344657803,
+        "high": 1.0491891891891891
+      },
+      "H open-idle/none latencyMs": {
+        "n": 12,
+        "median": 94.58394167447315,
+        "p25": 89.74202159960552,
+        "p75": 98.70447128601343,
+        "low": 78.56605262468193,
+        "high": 99.81297115672105
+      },
+      "H request-linger/request-linger0 latencyMs": {
+        "n": 12,
+        "median": 1.0817331173171572,
+        "p25": 1.0081696494918226,
+        "p75": 1.1131567496227124,
+        "low": 0.9409516191165455,
+        "high": 1.262690677677215
+      },
+      "H request-linger0/none latencyMs": {
+        "n": 12,
+        "median": 1.73681242598628,
+        "p25": 1.717309932237617,
+        "p75": 1.7953583057425717,
+        "low": 1.571587393562348,
+        "high": 2.3779873520644954
+      },
+      "H open-idle/none p99Ms": {
+        "n": 12,
+        "median": 337.7549538741987,
+        "p25": 307.5542327215126,
+        "p75": 369.0334238931959,
+        "low": 227.67278672032194,
+        "high": 411.76481762917933
+      },
+      "H request-linger/request-linger0 p99Ms": {
+        "n": 12,
+        "median": 1.07300698971676,
+        "p25": 0.9866714418087754,
+        "p75": 1.6192697585970328,
+        "low": 0.41778157533784543,
+        "high": 2.3491731609960085
+      },
+      "H request-linger0/none p99Ms": {
+        "n": 12,
+        "median": 8.006514921197665,
+        "p25": 6.3088266139941895,
+        "p75": 13.302351093935957,
+        "low": 5.561116700201207,
+        "high": 25.7830547112462
+      },
+      "I 2*probe-plain/v5 read": {
+        "n": 12,
+        "median": 0.21487142718659358,
+        "p25": 0.2103151015408484,
+        "p75": 0.21896151858558785,
+        "low": 0.07729793441279888,
+        "high": 0.22905882738996228
+      },
+      "I 2*probe-encrypted/v5 read": {
+        "n": 12,
+        "median": 0.2136080134138903,
+        "p25": 0.20885819287681232,
+        "p75": 0.21685582621364802,
+        "low": 0.07837695503523325,
+        "high": 0.23094895438287014
+      },
+      "J pair linger/linger0 read": {
+        "n": 12,
+        "median": 0.22966758325948325,
+        "p25": 0.22648227374248694,
+        "p75": 0.23128706211107738,
+        "low": 0.22125871476767273,
+        "high": 0.23460344427464871
+      },
+      "J pair linger/v5 read": {
+        "n": 12,
+        "median": 1.4671133873486257,
+        "p25": 1.4600342522205527,
+        "p75": 1.5021713545203554,
+        "low": 1.4094949561475723,
+        "high": 1.5315399439258126
+      },
+      "J pair linger0/v5 read": {
+        "n": 12,
+        "median": 6.4429862557765105,
+        "p25": 6.329321448759626,
+        "p75": 6.604442395478198,
+        "low": 6.019009670585395,
+        "high": 6.788099692957206
+      },
+      "J pair linger/linger0 insert": {
+        "n": 12,
+        "median": 1.0113207368255437,
+        "p25": 1.0073313912828619,
+        "p75": 1.0118778014415053,
+        "low": 0.9908761710743877,
+        "high": 1.026477752457299
+      },
+      "J pair linger/v5 insert": {
+        "n": 12,
+        "median": 5.45290726791001,
+        "p25": 5.413446544833848,
+        "p75": 5.527558712834486,
+        "low": 5.133863492517201,
+        "high": 5.571473417990166
+      },
+      "J pair linger0/v5 insert": {
+        "n": 12,
+        "median": 5.431494485781943,
+        "p25": 5.308885631729569,
+        "p75": 5.495724656714608,
+        "low": 5.115984401478185,
+        "high": 5.505190860908747
+      },
+      "K four linger0/v5 read": {
+        "n": 12,
+        "median": 6.097963031063096,
+        "p25": 5.928559329015082,
+        "p75": 6.197373080417538,
+        "low": 5.375461940750628,
+        "high": 6.845901470426375
+      },
+      "K four linger/v5 read": {
+        "n": 12,
+        "median": 1.0363073564650611,
+        "p25": 0.8307910400256227,
+        "p75": 1.121994526675624,
+        "low": 0.698985307629173,
+        "high": 1.3652118050492064
+      },
+      "K four siblings-ckpt/v5 read": {
+        "n": 12,
+        "median": 0.1057760732351958,
+        "p25": 0.10487060638723847,
+        "p75": 0.1070823601476018,
+        "low": 0.10138148591319483,
+        "high": 0.11843433146907915
+      },
+      "L threads4/siblings-ckpt one read": {
+        "n": 12,
+        "median": 1.9688149279176954,
+        "p25": 1.8795363304014492,
+        "p75": 2.023374743011329,
+        "low": 1.8446827475231906,
+        "high": 2.1651392655083526
+      },
+      "L threads4/v5 four read": {
+        "n": 12,
+        "median": 0.0630538582197245,
+        "p25": 0.06224272358253473,
+        "p75": 0.0670304083069983,
+        "low": 0.05976957970418882,
+        "high": 0.07142941947953337
+      },
+      "K four linger0/v5 insert": {
+        "n": 12,
+        "median": 13.245252244446277,
+        "p25": 11.191051374532918,
+        "p75": 13.482285839625073,
+        "low": 10.800639060986175,
+        "high": 13.698036386400835
+      },
+      "K four linger/v5 insert": {
+        "n": 12,
+        "median": 13.290552438827863,
+        "p25": 11.938386203868458,
+        "p75": 13.37304450280005,
+        "low": 11.06897499389592,
+        "high": 14.017100031478996
+      },
+      "K four siblings-ckpt/v5 insert": {
+        "n": 12,
+        "median": 12.587280788316345,
+        "p25": 12.510744154911329,
+        "p75": 12.832396080754172,
+        "low": 10.262202865071393,
+        "high": 13.696198657862901
+      },
+      "L threads4/siblings-ckpt one insert": {
+        "n": 12,
+        "median": 3.3383016043697706,
+        "p25": 3.261808498729665,
+        "p75": 3.394481146116525,
+        "low": 3.1814324123967768,
+        "high": 3.585199811300666
+      },
+      "L threads4/v5 four insert": {
+        "n": 12,
+        "median": 3.624999256865352,
+        "p25": 3.555808956038864,
+        "p75": 3.7422380335531393,
+        "low": 3.4995661171647847,
+        "high": 4.040405515879108
+      },
+      "K four linger0/v5 mixed": {
+        "n": 12,
+        "median": 3.861967918818742,
+        "p25": 3.8327720088693975,
+        "p75": 3.8876318280098614,
+        "low": 3.7894487722542567,
+        "high": 4.296687901371346
+      },
+      "K four linger/v5 mixed": {
+        "n": 12,
+        "median": 3.2910266273378683,
+        "p25": 3.2189201226919133,
+        "p75": 3.3578802416445646,
+        "low": 3.1191251157666904,
+        "high": 3.570733547398051
+      },
+      "K four siblings-ckpt/v5 mixed": {
+        "n": 12,
+        "median": 4.911735020376787,
+        "p25": 4.806104825233793,
+        "p75": 5.011942655074744,
+        "low": 4.704901963075842,
+        "high": 5.247673294191911
+      },
+      "L threads4/siblings-ckpt one mixed": {
+        "n": 12,
+        "median": 2.776635708325548,
+        "p25": 2.7352379503144446,
+        "p75": 2.804224156335631,
+        "low": 2.6077111861742486,
+        "high": 2.8697804242274167
+      },
+      "L threads4/v5 four mixed": {
+        "n": 12,
+        "median": 1.2740021914698862,
+        "p25": 1.2331496422292672,
+        "p75": 1.30381492347376,
+        "low": 1.1874779849663117,
+        "high": 1.35329760578168
+      }
+    },
+    "idle": {
+      "one read v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger": {
+        "idleAfterLoop": 12,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger": {
+        "idleAfterLoop": 48,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 read threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 insert threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 mixed threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger": {
+        "idleAfterLoop": 24,
+        "processes": 24,
+        "pairIdle": 2400,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-none": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-open-idle": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 12,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 210,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 221,
+        "peerIdle": 100
+      },
+      "probe probe probe-plain": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "probe probe probe-encrypted": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      }
+    },
+    "excluded": []
+  },
+  "Windows x64": {
+    "cells": {
+      "one|read|v5|latencyMs": {
+        "n": 12,
+        "median": 0.413487,
+        "p25": 0.41123587500000003,
+        "p75": 0.41658612500000003,
+        "low": 0.40718400000000005,
+        "high": 0.496458,
+        "rep1": 0.4152635,
+        "rep2": 0.412269,
+        "excluded": 0
+      },
+      "one|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 3.815606,
+        "p25": 3.779025,
+        "p75": 3.84006075,
+        "low": 3.7509989999999998,
+        "high": 3.8539654999999997,
+        "rep1": 3.78780725,
+        "rep2": 3.8311,
+        "excluded": 0
+      },
+      "one|read|linger|latencyMs": {
+        "n": 12,
+        "median": 0.99771825,
+        "p25": 0.9927554999999999,
+        "p75": 1.011957375,
+        "low": 0.9888325,
+        "high": 1.026224,
+        "rep1": 1.0058517500000002,
+        "rep2": 0.992536,
+        "excluded": 0
+      },
+      "one|read|anchor|latencyMs": {
+        "n": 12,
+        "median": 0.02733,
+        "p25": 0.0271205,
+        "p75": 0.028042625,
+        "low": 0.025771000000000002,
+        "high": 0.0286595,
+        "rep1": 0.028026750000000003,
+        "rep2": 0.027270750000000003,
+        "excluded": 0
+      },
+      "one|read|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.02775275,
+        "p25": 0.0273155,
+        "p75": 0.027835000000000002,
+        "low": 0.0265295,
+        "high": 0.028859499999999996,
+        "rep1": 0.0276155,
+        "rep2": 0.027785749999999998,
+        "excluded": 0
+      },
+      "one|read|siblings|latencyMs": {
+        "n": 12,
+        "median": 0.031602000000000005,
+        "p25": 0.031357875,
+        "p75": 0.032550625,
+        "low": 0.0301545,
+        "high": 0.036686,
+        "rep1": 0.0315555,
+        "rep2": 0.0316975,
+        "excluded": 0
+      },
+      "one|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.03140925,
+        "p25": 0.03123125,
+        "p75": 0.031545625,
+        "low": 0.030911499999999998,
+        "high": 0.0319115,
+        "rep1": 0.03148975,
+        "rep2": 0.0311875,
+        "excluded": 0
+      },
+      "four|read|v5|latencyMs": {
+        "n": 12,
+        "median": 1.95536925,
+        "p25": 1.925631625,
+        "p75": 1.96911575,
+        "low": 1.884474,
+        "high": 2.07696,
+        "rep1": 1.93723725,
+        "rep2": 1.9686595,
+        "excluded": 0
+      },
+      "four|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 112.0577215,
+        "p25": 110.88330525,
+        "p75": 112.988621875,
+        "low": 109.6927905,
+        "high": 114.9967295,
+        "rep1": 112.47069375000001,
+        "rep2": 111.22441900000001,
+        "excluded": 0
+      },
+      "four|read|linger|latencyMs": {
+        "n": 12,
+        "median": 4.59581575,
+        "p25": 4.200223625,
+        "p75": 5.152333625,
+        "low": 3.642282,
+        "high": 5.86924,
+        "rep1": 4.929879,
+        "rep2": 4.3022,
+        "excluded": 0
+      },
+      "four|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.22358699999999998,
+        "p25": 0.197306625,
+        "p75": 0.34820450000000003,
+        "low": 0.1171305,
+        "high": 0.562464,
+        "rep1": 0.27695825,
+        "rep2": 0.22358699999999998,
+        "excluded": 0
+      },
+      "threads4|read|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.05389693749999999,
+        "p25": 0.05286090625,
+        "p75": 0.054438437500000006,
+        "low": 0.039897999999999996,
+        "high": 0.06354775,
+        "rep1": 0.05419537499999999,
+        "rep2": 0.0530339375,
+        "excluded": 0
+      },
+      "one|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 8.073732499999998,
+        "p25": 7.92214625,
+        "p75": 8.83621975,
+        "low": 7.585531,
+        "high": 14.582982999999999,
+        "rep1": 7.981569,
+        "rep2": 8.4495355,
+        "excluded": 0
+      },
+      "one|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 31.199317999999998,
+        "p25": 30.36381825,
+        "p75": 32.39151675,
+        "low": 29.208424,
+        "high": 37.789753,
+        "rep1": 31.766664,
+        "rep2": 31.036266,
+        "excluded": 0
+      },
+      "one|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 30.931235,
+        "p25": 30.220854000000003,
+        "p75": 31.72642475,
+        "low": 28.413121999999998,
+        "high": 33.297939,
+        "rep1": 30.356088500000002,
+        "rep2": 31.7599405,
+        "excluded": 0
+      },
+      "one|insert|anchor|latencyMs": {
+        "n": 12,
+        "median": 3.294114,
+        "p25": 3.134398,
+        "p75": 3.3212797500000004,
+        "low": 2.975636,
+        "high": 3.365276,
+        "rep1": 3.192468,
+        "rep2": 3.3112120000000003,
+        "excluded": 0
+      },
+      "one|insert|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 19.0449105,
+        "p25": 17.69836425,
+        "p75": 20.401532500000002,
+        "low": 16.615583,
+        "high": 25.684061999999997,
+        "rep1": 17.6086005,
+        "rep2": 19.171967000000002,
+        "excluded": 0
+      },
+      "one|insert|siblings|latencyMs": {
+        "n": 12,
+        "median": 15.1939495,
+        "p25": 14.9195785,
+        "p75": 15.938979750000001,
+        "low": 13.934273000000001,
+        "high": 18.456767,
+        "rep1": 15.1939495,
+        "rep2": 15.116533,
+        "excluded": 0
+      },
+      "one|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 29.531856500000004,
+        "p25": 27.89498425,
+        "p75": 30.4781365,
+        "low": 26.687671,
+        "high": 32.040927,
+        "rep1": 29.5404495,
+        "rep2": 29.294083,
+        "excluded": 0
+      },
+      "four|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 27.768516249999998,
+        "p25": 27.3199696875,
+        "p75": 29.1845684375,
+        "low": 26.693255,
+        "high": 40.37476875,
+        "rep1": 28.557595625,
+        "rep2": 27.710316874999997,
+        "excluded": 0
+      },
+      "four|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 187.770134375,
+        "p25": 180.01101968749998,
+        "p75": 201.1245540625,
+        "low": 174.9501825,
+        "high": 1055.29205,
+        "rep1": 195.87726625,
+        "rep2": 181.60643937499998,
+        "excluded": 0
+      },
+      "four|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 192.448434375,
+        "p25": 183.12652187499998,
+        "p75": 201.788754375,
+        "low": 175.96098125,
+        "high": 234.1796175,
+        "rep1": 188.682285625,
+        "rep2": 197.381241875,
+        "excluded": 0
+      },
+      "four|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 139.83590125,
+        "p25": 135.3264821875,
+        "p75": 147.6384709375,
+        "low": 133.18927875,
+        "high": 192.55010375,
+        "rep1": 137.012396875,
+        "rep2": 142.18399625,
+        "excluded": 0
+      },
+      "threads4|insert|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 123.17823924999999,
+        "p25": 121.923389125,
+        "p75": 124.581456875,
+        "low": 117.871533,
+        "high": 129.62851650000002,
+        "rep1": 123.14152924999999,
+        "rep2": 123.43573599999999,
+        "excluded": 0
+      },
+      "one|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 9.265025,
+        "p25": 8.9753165,
+        "p75": 9.93174975,
+        "low": 8.902135,
+        "high": 10.266670999999999,
+        "rep1": 9.174407500000001,
+        "rep2": 9.4223795,
+        "excluded": 0
+      },
+      "one|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 26.8196565,
+        "p25": 26.479630750000002,
+        "p75": 27.21171625,
+        "low": 25.516751,
+        "high": 28.724103,
+        "rep1": 26.8196565,
+        "rep2": 26.861698500000003,
+        "excluded": 0
+      },
+      "one|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 26.678638,
+        "p25": 26.15221875,
+        "p75": 27.8997745,
+        "low": 25.064498,
+        "high": 28.862889,
+        "rep1": 26.287830999999997,
+        "rep2": 27.310921999999998,
+        "excluded": 0
+      },
+      "one|mixed|anchor|latencyMs": {
+        "n": 12,
+        "median": 4.673908,
+        "p25": 4.52879125,
+        "p75": 5.0318635,
+        "low": 4.315851,
+        "high": 5.560200999999999,
+        "rep1": 4.595553000000001,
+        "rep2": 4.7552245,
+        "excluded": 0
+      },
+      "one|mixed|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 15.44697,
+        "p25": 15.1949215,
+        "p75": 15.8762905,
+        "low": 14.44318,
+        "high": 18.877834,
+        "rep1": 15.4281575,
+        "rep2": 15.5701185,
+        "excluded": 0
+      },
+      "one|mixed|siblings|latencyMs": {
+        "n": 12,
+        "median": 14.76052,
+        "p25": 14.548610499999999,
+        "p75": 15.0642745,
+        "low": 14.131715,
+        "high": 15.505443,
+        "rep1": 14.791578999999999,
+        "rep2": 14.6064805,
+        "excluded": 0
+      },
+      "one|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 25.332527,
+        "p25": 25.06041425,
+        "p75": 26.050865,
+        "low": 24.149594999999998,
+        "high": 27.635517,
+        "rep1": 25.2216595,
+        "rep2": 26.051196,
+        "excluded": 0
+      },
+      "four|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 38.250850625,
+        "p25": 37.855534375000005,
+        "p75": 39.7106884375,
+        "low": 36.993865,
+        "high": 49.9078025,
+        "rep1": 38.250850625,
+        "rep2": 38.699375625,
+        "excluded": 0
+      },
+      "four|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 244.787920625,
+        "p25": 238.5240990625,
+        "p75": 247.18564781249998,
+        "low": 236.374505,
+        "high": 260.804305,
+        "rep1": 240.999421875,
+        "rep2": 245.7032075,
+        "excluded": 0
+      },
+      "four|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 197.293390625,
+        "p25": 193.7211034375,
+        "p75": 201.748458125,
+        "low": 181.9926375,
+        "high": 207.11106875000002,
+        "rep1": 196.85576375,
+        "rep2": 197.293390625,
+        "excluded": 0
+      },
+      "four|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 200.38507125,
+        "p25": 198.004585,
+        "p75": 202.279825625,
+        "low": 191.31049875,
+        "high": 226.58521374999998,
+        "rep1": 197.9336,
+        "rep2": 200.921060625,
+        "excluded": 0
+      },
+      "threads4|mixed|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 130.55372350000002,
+        "p25": 128.73583000000002,
+        "p75": 134.470676125,
+        "low": 126.41448150000001,
+        "high": 170.656123,
+        "rep1": 129.30585425,
+        "rep2": 136.68792025,
+        "excluded": 0
+      },
+      "pair|read|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 0.60311425,
+        "p25": 0.591276625,
+        "p75": 0.6111430000000001,
+        "low": 0.5658125,
+        "high": 0.645342,
+        "rep1": 0.5966745,
+        "rep2": 0.6091825,
+        "excluded": 0
+      },
+      "pair|read|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 4.19020675,
+        "p25": 4.175818124999999,
+        "p75": 4.23288375,
+        "low": 4.1251165,
+        "high": 4.4593430000000005,
+        "rep1": 4.189095999999999,
+        "rep2": 4.20459025,
+        "excluded": 0
+      },
+      "pair|read|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 1.26052425,
+        "p25": 1.2455728750000001,
+        "p75": 1.268793,
+        "low": 1.2382295,
+        "high": 1.294435,
+        "rep1": 1.2617232500000002,
+        "rep2": 1.25919275,
+        "excluded": 0
+      },
+      "pair|insert|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 8.259466,
+        "p25": 7.916785749999999,
+        "p75": 8.4556845,
+        "low": 6.930588,
+        "high": 9.105423,
+        "rep1": 8.037868499999998,
+        "rep2": 8.413349499999999,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 30.7404195,
+        "p25": 29.646073,
+        "p75": 32.08966575,
+        "low": 28.659509999999997,
+        "high": 34.394155,
+        "rep1": 29.5694505,
+        "rep2": 31.444258,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 30.106428,
+        "p25": 29.5308185,
+        "p75": 30.455803,
+        "low": 28.833261999999998,
+        "high": 34.256844,
+        "rep1": 29.695881,
+        "rep2": 30.294218,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|latencyMs": {
+        "n": 12,
+        "median": 3.310178949999998,
+        "p25": 3.242799162499999,
+        "p75": 3.5165243625000056,
+        "low": 3.097632499999999,
+        "high": 3.8788797499999954,
+        "rep1": 3.241651075,
+        "rep2": 3.5626663750000054,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|medianMs": {
+        "n": 12,
+        "median": 2.8517,
+        "p25": 2.7658500000000004,
+        "p75": 3.065525,
+        "low": 2.7367,
+        "high": 3.2302,
+        "rep1": 2.7654,
+        "rep2": 3.08915,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|p99Ms": {
+        "n": 12,
+        "median": 15.0367,
+        "p25": 11.64035,
+        "p75": 16.104075,
+        "low": 7.5688,
+        "high": 22.517,
+        "rep1": 14.50655,
+        "rep2": 15.756350000000001,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|latencyMs": {
+        "n": 12,
+        "median": 32.677235675000055,
+        "p25": 32.25857601249999,
+        "p75": 33.04324748749999,
+        "low": 31.72248265000001,
+        "high": 37.48042499999999,
+        "rep1": 32.578716975000034,
+        "rep2": 32.72215490000001,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|medianMs": {
+        "n": 12,
+        "median": 27.31465,
+        "p25": 27.13475,
+        "p75": 27.430325,
+        "low": 26.7065,
+        "high": 28.6788,
+        "rep1": 27.2467,
+        "rep2": 27.45795,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|p99Ms": {
+        "n": 12,
+        "median": 226.2064,
+        "p25": 225.228225,
+        "p75": 231.5852,
+        "low": 219.9604,
+        "high": 240.5171,
+        "rep1": 225.8526,
+        "rep2": 228.52805,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|latencyMs": {
+        "n": 12,
+        "median": 16.242725625000013,
+        "p25": 15.666397050000015,
+        "p75": 17.18487053750001,
+        "low": 15.077194100000009,
+        "high": 19.601255699999992,
+        "rep1": 15.778804000000008,
+        "rep2": 16.571793150000005,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|medianMs": {
+        "n": 12,
+        "median": 5.190250000000001,
+        "p25": 5.126025,
+        "p75": 5.3598,
+        "low": 5.0022,
+        "high": 5.7264,
+        "rep1": 5.13805,
+        "rep2": 5.27885,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|p99Ms": {
+        "n": 12,
+        "median": 123.3776,
+        "p25": 122.70045,
+        "p75": 125.59502499999999,
+        "low": 120.274,
+        "high": 153.3862,
+        "rep1": 123.3776,
+        "rep2": 124.16125,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|latencyMs": {
+        "n": 12,
+        "median": 19.10077855000001,
+        "p25": 18.28822688750002,
+        "p75": 19.612662012500003,
+        "low": 17.309370049999995,
+        "high": 20.211976300000014,
+        "rep1": 18.221064749999996,
+        "rep2": 19.449508200000007,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|medianMs": {
+        "n": 12,
+        "median": 6.18325,
+        "p25": 6.06405,
+        "p75": 6.414075,
+        "low": 5.8717,
+        "high": 6.5332,
+        "rep1": 6.13575,
+        "rep2": 6.431,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|p99Ms": {
+        "n": 12,
+        "median": 132.84895,
+        "p25": 126.0304,
+        "p75": 136.939775,
+        "low": 123.3525,
+        "high": 139.4521,
+        "rep1": 128.2749,
+        "rep2": 136.11315000000002,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|latencyMs": {
+        "n": 12,
+        "median": 0.05229392499999988,
+        "p25": 0.05184483749999999,
+        "p75": 0.052418499999999923,
+        "low": 0.05157830000000013,
+        "high": 0.05397284999999995,
+        "rep1": 0.05232429999999988,
+        "rep2": 0.05208564999999994,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|medianMs": {
+        "n": 12,
+        "median": 0.04875,
+        "p25": 0.048475000000000004,
+        "p75": 0.049025,
+        "low": 0.048,
+        "high": 0.0493,
+        "rep1": 0.04875,
+        "rep2": 0.048600000000000004,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|p99Ms": {
+        "n": 12,
+        "median": 0.09004999999999999,
+        "p25": 0.088125,
+        "p75": 0.09085,
+        "low": 0.0813,
+        "high": 0.0962,
+        "rep1": 0.08979999999999999,
+        "rep2": 0.09004999999999999,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|latencyMs": {
+        "n": 12,
+        "median": 0.05232482500000003,
+        "p25": 0.05204014999999991,
+        "p75": 0.05266003749999992,
+        "low": 0.05188859999999998,
+        "high": 0.056056350000000005,
+        "rep1": 0.052290899999999946,
+        "rep2": 0.05241052500000001,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|medianMs": {
+        "n": 12,
+        "median": 0.0488,
+        "p25": 0.0486,
+        "p75": 0.049125,
+        "low": 0.0485,
+        "high": 0.0497,
+        "rep1": 0.0488,
+        "rep2": 0.04885,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|p99Ms": {
+        "n": 12,
+        "median": 0.0912,
+        "p25": 0.09032499999999999,
+        "p75": 0.093975,
+        "low": 0.0896,
+        "high": 0.0968,
+        "rep1": 0.09104999999999999,
+        "rep2": 0.09185,
+        "excluded": 0
+      }
+    },
+    "questions": {
+      "A linger/v5 read": {
+        "n": 12,
+        "median": 2.4268742640206096,
+        "p25": 2.3874904315390806,
+        "p75": 2.465119291635486,
+        "low": 2.0010484270572735,
+        "high": 2.478954621601089
+      },
+      "A linger0/v5 read": {
+        "n": 12,
+        "median": 9.18812813907899,
+        "p25": 9.14456194995371,
+        "p75": 9.290468818343735,
+        "low": 7.746609985134694,
+        "high": 9.436776824596564
+      },
+      "anchor/v5 read": {
+        "n": 12,
+        "median": 0.06649521637812461,
+        "p25": 0.06554485606080757,
+        "p75": 0.06747018888767894,
+        "low": 0.05255026608494576,
+        "high": 0.07013557497002178
+      },
+      "A linger/v5 insert": {
+        "n": 12,
+        "median": 3.7625986108601115,
+        "p25": 3.4824395943861726,
+        "p75": 3.9189872520481837,
+        "low": 2.283342098115317,
+        "high": 4.105155987102288
+      },
+      "A linger0/v5 insert": {
+        "n": 12,
+        "median": 3.884328081545213,
+        "p25": 3.522599337886393,
+        "p75": 4.048818531113513,
+        "low": 2.1523723232756975,
+        "high": 4.596339057083887
+      },
+      "anchor/v5 insert": {
+        "n": 12,
+        "median": 0.39220476673945404,
+        "p25": 0.3768254313686058,
+        "p75": 0.41049040008706233,
+        "low": 0.21574371992342034,
+        "high": 0.441083162141187
+      },
+      "A linger/v5 mixed": {
+        "n": 12,
+        "median": 2.8729642650565603,
+        "p25": 2.7641014349404163,
+        "p75": 2.943133004800278,
+        "low": 2.624468242919248,
+        "high": 3.1450723741001863
+      },
+      "A linger0/v5 mixed": {
+        "n": 12,
+        "median": 2.8728938474433314,
+        "p25": 2.727447587398986,
+        "p75": 2.9355178068033956,
+        "low": 2.631100653526039,
+        "high": 3.0587895555889384
+      },
+      "anchor/v5 mixed": {
+        "n": 12,
+        "median": 0.5130333182598767,
+        "p25": 0.47929580660910714,
+        "p75": 0.5176967454343315,
+        "low": 0.43616240637368875,
+        "high": 0.6125639147676769
+      },
+      "B linger/linger0 insert": {
+        "n": 12,
+        "median": 0.9816518379641744,
+        "p25": 0.966580299827977,
+        "p75": 1.0111541659902643,
+        "low": 0.8013942298061595,
+        "high": 1.0608490331451097
+      },
+      "B linger/linger0 mixed": {
+        "n": 12,
+        "median": 1.0171054741377121,
+        "p25": 0.9767845684386974,
+        "p75": 1.0459025958169357,
+        "low": 0.9264506876442122,
+        "high": 1.0632526705194851
+      },
+      "B linger/linger0 read": {
+        "n": 12,
+        "median": 0.2638109727037161,
+        "p25": 0.259626157175451,
+        "p75": 0.2655097011993241,
+        "low": 0.2582201910802552,
+        "high": 0.269802989532299
+      },
+      "C (anchor+2*probe-plain)/v5 read": {
+        "n": 12,
+        "median": 0.31877187505687754,
+        "p25": 0.3165680613612376,
+        "p75": 0.3224451017074761,
+        "low": 0.2634627702645537,
+        "high": 0.3264731336386167
+      },
+      "C (anchor+2*probe-encrypted)/v5 read": {
+        "n": 12,
+        "median": 0.31813295248741463,
+        "p25": 0.3171214178084479,
+        "p75": 0.32175873884130773,
+        "low": 0.2754972223229352,
+        "high": 0.3442023753389131
+      },
+      "D (siblings-ckpt+2*probe)/v5 insert": {
+        "n": 12,
+        "median": 3.578448690955941,
+        "p25": 3.19355697185937,
+        "p75": 3.8443297503798464,
+        "low": 2.092089053385031,
+        "high": 4.106528732134903
+      },
+      "E anchor-ckpt-anchor ms insert": {
+        "n": 12,
+        "median": 15.811766500000001,
+        "p25": 14.43636725,
+        "p75": 17.070668750000003,
+        "low": 13.596249,
+        "high": 22.359246
+      },
+      "E gap ms insert": {
+        "n": 12,
+        "median": 16.4663036,
+        "p25": 14.962971500000002,
+        "p75": 18.627338725,
+        "low": 8.634424600000003,
+        "high": 20.006391200000007
+      },
+      "F siblings-ckpt-anchor-ckpt ms insert": {
+        "n": 12,
+        "median": 10.256881499999999,
+        "p25": 9.359648,
+        "p75": 10.996145250000001,
+        "low": 4.764326000000004,
+        "high": 13.770906
+      },
+      "G siblings/siblings-ckpt insert": {
+        "n": 12,
+        "median": 0.5297480203650675,
+        "p25": 0.5239566160192995,
+        "p75": 0.5441067455168657,
+        "low": 0.44882512966923677,
+        "high": 0.6067101869560101
+      },
+      "D (siblings-ckpt+2*probe)/v5 mixed": {
+        "n": 12,
+        "median": 2.7237683589644717,
+        "p25": 2.670814919231276,
+        "p75": 2.7761121248562066,
+        "low": 2.5373454390901102,
+        "high": 3.0801292723599456
+      },
+      "E anchor-ckpt-anchor ms mixed": {
+        "n": 12,
+        "median": 10.676812499999999,
+        "p25": 10.30479225,
+        "p75": 11.227564749999999,
+        "low": 9.841609,
+        "high": 14.288298999999999
+      },
+      "E gap ms mixed": {
+        "n": 12,
+        "median": 11.502656250000001,
+        "p25": 10.851309925,
+        "p75": 11.715827374999996,
+        "low": 10.416850699999998,
+        "high": 14.066524100000006
+      },
+      "F siblings-ckpt-anchor-ckpt ms mixed": {
+        "n": 12,
+        "median": 9.902370000000001,
+        "p25": 9.540945250000002,
+        "p75": 10.225421500000001,
+        "low": 6.272086999999999,
+        "high": 12.469485000000002
+      },
+      "G siblings/siblings-ckpt mixed": {
+        "n": 12,
+        "median": 0.5843396569495868,
+        "p25": 0.5650985639692037,
+        "p75": 0.5981150878872713,
+        "low": 0.5235546344220736,
+        "high": 0.6209559933321941
+      },
+      "H open-idle/none medianMs": {
+        "n": 12,
+        "median": 9.723841245536526,
+        "p25": 8.777714991702904,
+        "p75": 9.883342146371522,
+        "low": 8.48143401887854,
+        "high": 9.941937369824972
+      },
+      "H request-linger/request-linger0 medianMs": {
+        "n": 12,
+        "median": 1.1917584620557664,
+        "p25": 1.1218834336101313,
+        "p75": 1.2428920035939206,
+        "low": 1.075678606408283,
+        "high": 1.2691880083481246
+      },
+      "H request-linger0/none medianMs": {
+        "n": 12,
+        "median": 1.8470668039510425,
+        "p25": 1.758719401202757,
+        "p75": 1.871721264401764,
+        "low": 1.590579483653185,
+        "high": 2.02927105850668
+      },
+      "H open-idle/none latencyMs": {
+        "n": 12,
+        "median": 9.876120239022798,
+        "p25": 9.26374577059328,
+        "p75": 10.242127809347807,
+        "low": 8.312152677586884,
+        "high": 11.54010322055749
+      },
+      "H request-linger/request-linger0 latencyMs": {
+        "n": 12,
+        "median": 1.1347878729858545,
+        "p25": 1.108042172630289,
+        "p75": 1.2146573859277896,
+        "low": 0.9654091395787472,
+        "high": 1.2838694072957388
+      },
+      "H request-linger0/none latencyMs": {
+        "n": 12,
+        "median": 4.869660480938485,
+        "p25": 4.708435909340666,
+        "p75": 5.039616379273594,
+        "low": 4.10350034697519,
+        "high": 6.035164063122039
+      },
+      "H open-idle/none p99Ms": {
+        "n": 12,
+        "median": 15.04663554482033,
+        "p25": 14.273163896836863,
+        "p75": 20.114553334954884,
+        "low": 10.09936936536839,
+        "high": 29.537641369834056
+      },
+      "H request-linger/request-linger0 p99Ms": {
+        "n": 12,
+        "median": 1.0504932080475617,
+        "p25": 0.9885427503233697,
+        "p75": 1.0944386674419555,
+        "low": 0.8802662821036051,
+        "high": 1.1302027445399347
+      },
+      "H request-linger0/none p99Ms": {
+        "n": 12,
+        "median": 8.485447154125197,
+        "p25": 7.786891387639789,
+        "p75": 11.361601305194167,
+        "low": 5.439756628325266,
+        "high": 15.890762075890498
+      },
+      "I 2*probe-plain/v5 read": {
+        "n": 12,
+        "median": 0.25251955389341085,
+        "p25": 0.25125526419187655,
+        "p75": 0.2541371470539243,
+        "low": 0.210912504179608,
+        "high": 0.2591406845475657
+      },
+      "I 2*probe-encrypted/v5 read": {
+        "n": 12,
+        "median": 0.25300225520108616,
+        "p25": 0.2511823172321649,
+        "p75": 0.25428604362920143,
+        "low": 0.22294695623798946,
+        "high": 0.27533670281739947
+      },
+      "J pair linger/linger0 read": {
+        "n": 12,
+        "median": 0.29909145670038945,
+        "p25": 0.29533895735030224,
+        "p75": 0.30308108957467716,
+        "low": 0.2792330619106895,
+        "high": 0.30873354337172804
+      },
+      "J pair linger/v5 read": {
+        "n": 12,
+        "median": 2.0825058435242774,
+        "p25": 2.05382988151996,
+        "p75": 2.1173453322060203,
+        "low": 1.9572467001992744,
+        "high": 2.2877454987297026
+      },
+      "J pair linger0/v5 read": {
+        "n": 12,
+        "median": 7.056225376792101,
+        "p25": 6.826973612473843,
+        "p75": 7.199751933358796,
+        "low": 6.475875582249411,
+        "high": 7.410096984425052
+      },
+      "J pair linger/linger0 insert": {
+        "n": 12,
+        "median": 0.981919536417212,
+        "p25": 0.9526039860557757,
+        "p75": 1.0092375323658465,
+        "low": 0.8537078465803274,
+        "high": 1.1283893337423052
+      },
+      "J pair linger/v5 insert": {
+        "n": 12,
+        "median": 3.6577115257992823,
+        "p25": 3.528833154528158,
+        "p75": 3.8416147462748165,
+        "low": 3.3251389015915596,
+        "high": 4.342043993958377
+      },
+      "J pair linger0/v5 insert": {
+        "n": 12,
+        "median": 3.7681818383083265,
+        "p25": 3.550605556137712,
+        "p75": 3.985807880992229,
+        "low": 3.3050230464877237,
+        "high": 4.516606671757144
+      },
+      "K four linger0/v5 read": {
+        "n": 12,
+        "median": 57.529160613309756,
+        "p25": 56.272452392384885,
+        "p75": 58.65689233484167,
+        "low": 54.429923782836454,
+        "high": 59.54137829266715
+      },
+      "K four linger/v5 read": {
+        "n": 12,
+        "median": 2.3516022914014947,
+        "p25": 2.1044361235345894,
+        "p75": 2.7182503030013256,
+        "low": 1.8714743013343882,
+        "high": 2.987607458990796
+      },
+      "K four siblings-ckpt/v5 read": {
+        "n": 12,
+        "median": 0.11462555473863217,
+        "p25": 0.10027187883268326,
+        "p75": 0.17981413506003127,
+        "low": 0.06107758483584524,
+        "high": 0.29847267725635906
+      },
+      "L threads4/siblings-ckpt one read": {
+        "n": 12,
+        "median": 1.7094836192524845,
+        "p25": 1.6951730671475997,
+        "p75": 1.7281788949383738,
+        "low": 1.2502702787396391,
+        "high": 2.0433360128617366
+      },
+      "L threads4/v5 four read": {
+        "n": 12,
+        "median": 0.02722866829574009,
+        "p25": 0.02703310446904357,
+        "p75": 0.028532606489224725,
+        "low": 0.02090028153933313,
+        "high": 0.030596520876665895
+      },
+      "K four linger0/v5 insert": {
+        "n": 12,
+        "median": 6.62882071086532,
+        "p25": 6.3694237091976085,
+        "p75": 7.170926721226523,
+        "low": 6.268607763647327,
+        "high": 26.137414099740198
+      },
+      "K four linger/v5 insert": {
+        "n": 12,
+        "median": 6.726758633213668,
+        "p25": 6.486238469242577,
+        "p75": 6.986558687791198,
+        "low": 5.564336514001706,
+        "high": 8.444861044566432
+      },
+      "K four siblings-ckpt/v5 insert": {
+        "n": 12,
+        "median": 4.920451874694354,
+        "p25": 4.831034961116392,
+        "p75": 5.198297268027729,
+        "low": 4.375709668592968,
+        "high": 6.476302043663398
+      },
+      "L threads4/siblings-ckpt one insert": {
+        "n": 12,
+        "median": 4.240820939619711,
+        "p25": 4.008421354433276,
+        "p75": 4.389377356295874,
+        "low": 3.8622474767384407,
+        "high": 4.622399965137459
+      },
+      "L threads4/v5 four insert": {
+        "n": 12,
+        "median": 4.319377705409979,
+        "p25": 4.249374445280504,
+        "p75": 4.502961465406542,
+        "low": 3.0554005216438545,
+        "high": 4.674594744590815
+      },
+      "K four linger0/v5 mixed": {
+        "n": 12,
+        "median": 6.332467144524334,
+        "p25": 6.061910577412668,
+        "p75": 6.39716266765876,
+        "low": 5.225722070211366,
+        "high": 6.617873556486945
+      },
+      "K four linger/v5 mixed": {
+        "n": 12,
+        "median": 5.129754516446155,
+        "p25": 4.795563773729424,
+        "p75": 5.203611356687237,
+        "low": 3.9513914682979676,
+        "high": 5.4559074576339395
+      },
+      "K four siblings-ckpt/v5 mixed": {
+        "n": 12,
+        "median": 5.170906026479017,
+        "p25": 5.060172945856685,
+        "p75": 5.288072400692733,
+        "low": 4.540075948044396,
+        "high": 5.4747165228490005
+      },
+      "L threads4/siblings-ckpt one mixed": {
+        "n": 12,
+        "median": 5.187924969086502,
+        "p25": 5.090891712635834,
+        "p75": 5.280295384083043,
+        "low": 4.694215379163635,
+        "high": 6.8485597191039504
+      },
+      "L threads4/v5 four mixed": {
+        "n": 12,
+        "median": 3.382250183895964,
+        "p25": 3.2970292530842906,
+        "p75": 3.513933169168882,
+        "low": 2.589537637927456,
+        "high": 4.541422994456716
+      }
+    },
+    "idle": {
+      "one read v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger": {
+        "idleAfterLoop": 12,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger": {
+        "idleAfterLoop": 48,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 read threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 insert threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 mixed threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger": {
+        "idleAfterLoop": 24,
+        "processes": 24,
+        "pairIdle": 2400,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-none": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-open-idle": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 12,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 2489,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 2761,
+        "peerIdle": 117
+      },
+      "probe probe probe-plain": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "probe probe probe-encrypted": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      }
+    },
+    "excluded": []
+  },
+  "macOS ARM64": {
+    "cells": {
+      "one|read|v5|latencyMs": {
+        "n": 12,
+        "median": 0.16289900000000002,
+        "p25": 0.138745125,
+        "p75": 0.18435050000000003,
+        "low": 0.128067,
+        "high": 0.6761885,
+        "rep1": 0.18013625,
+        "rep2": 0.15334475,
+        "excluded": 0
+      },
+      "one|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 3.5294007499999998,
+        "p25": 2.9536049999999996,
+        "p75": 4.37968175,
+        "low": 2.4908085,
+        "high": 5.999907500000001,
+        "rep1": 3.634763,
+        "rep2": 3.5294007499999998,
+        "excluded": 0
+      },
+      "one|read|linger|latencyMs": {
+        "n": 12,
+        "median": 0.8936597500000001,
+        "p25": 0.6938623749999999,
+        "p75": 1.048152875,
+        "low": 0.5387895,
+        "high": 2.257209,
+        "rep1": 0.903911,
+        "rep2": 0.8474092500000001,
+        "excluded": 0
+      },
+      "one|read|anchor|latencyMs": {
+        "n": 12,
+        "median": 0.020802,
+        "p25": 0.019665125000000002,
+        "p75": 0.024436625,
+        "low": 0.0188865,
+        "high": 0.0306045,
+        "rep1": 0.021187499999999998,
+        "rep2": 0.02063525,
+        "excluded": 0
+      },
+      "one|read|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.021013249999999997,
+        "p25": 0.020118125,
+        "p75": 0.0249045,
+        "low": 0.018665499999999998,
+        "high": 0.0363285,
+        "rep1": 0.02441875,
+        "rep2": 0.020763749999999997,
+        "excluded": 0
+      },
+      "one|read|siblings|latencyMs": {
+        "n": 12,
+        "median": 0.023799,
+        "p25": 0.0225395,
+        "p75": 0.026144,
+        "low": 0.021484,
+        "high": 0.0395045,
+        "rep1": 0.025654999999999997,
+        "rep2": 0.02304325,
+        "excluded": 0
+      },
+      "one|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.0249195,
+        "p25": 0.023398125,
+        "p75": 0.025454375,
+        "low": 0.021129,
+        "high": 0.052821,
+        "rep1": 0.02518275,
+        "rep2": 0.0238065,
+        "excluded": 0
+      },
+      "four|read|v5|latencyMs": {
+        "n": 12,
+        "median": 0.960868,
+        "p25": 0.843229875,
+        "p75": 1.2221221249999998,
+        "low": 0.6244965,
+        "high": 2.2822180000000003,
+        "rep1": 0.90127325,
+        "rep2": 1.21768175,
+        "excluded": 0
+      },
+      "four|read|linger0|latencyMs": {
+        "n": 12,
+        "median": 12.52674075,
+        "p25": 8.148024875,
+        "p75": 24.114479250000002,
+        "low": 5.163194999999999,
+        "high": 113.3965665,
+        "rep1": 8.7618065,
+        "rep2": 18.607866,
+        "excluded": 0
+      },
+      "four|read|linger|latencyMs": {
+        "n": 12,
+        "median": 4.751367999999999,
+        "p25": 3.3384148750000002,
+        "p75": 5.523771625,
+        "low": 3.2662655,
+        "high": 7.931352,
+        "rep1": 5.263543500000001,
+        "rep2": 3.399202,
+        "excluded": 0
+      },
+      "four|read|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 0.395964,
+        "p25": 0.340859625,
+        "p75": 0.46141437500000004,
+        "low": 0.2209185,
+        "high": 0.856709,
+        "rep1": 0.3587875,
+        "rep2": 0.40285625,
+        "excluded": 0
+      },
+      "threads4|read|threads4-siblings-ckpt|latencyMs": {
+        "n": 11,
+        "median": 0.08911775000000001,
+        "p25": 0.06741150000000001,
+        "p75": 0.13686862500000002,
+        "low": 0.041321,
+        "high": 0.5754287499999999,
+        "rep1": 0.0680238125,
+        "rep2": 0.135034125,
+        "excluded": 1
+      },
+      "one|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 1.6773775,
+        "p25": 0.96157525,
+        "p75": 1.99874325,
+        "low": 0.716437,
+        "high": 3.802294,
+        "rep1": 1.5463095,
+        "rep2": 1.8454605000000002,
+        "excluded": 0
+      },
+      "one|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 9.7944545,
+        "p25": 7.823817249999999,
+        "p75": 10.84938225,
+        "low": 6.2586829999999996,
+        "high": 32.857742,
+        "rep1": 8.325185000000001,
+        "rep2": 10.0547065,
+        "excluded": 0
+      },
+      "one|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 8.881674499999999,
+        "p25": 8.1063935,
+        "p75": 10.27552,
+        "low": 6.285214,
+        "high": 12.536636000000001,
+        "rep1": 8.41565,
+        "rep2": 9.973334000000001,
+        "excluded": 0
+      },
+      "one|insert|anchor|latencyMs": {
+        "n": 12,
+        "median": 1.1097955000000002,
+        "p25": 1.0036995,
+        "p75": 1.320655,
+        "low": 0.6838549999999999,
+        "high": 2.147134,
+        "rep1": 1.0369454999999999,
+        "rep2": 1.1205275000000001,
+        "excluded": 0
+      },
+      "one|insert|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 5.939977,
+        "p25": 4.671818750000001,
+        "p75": 6.339326,
+        "low": 3.733821,
+        "high": 7.255992,
+        "rep1": 5.117486,
+        "rep2": 5.939977,
+        "excluded": 0
+      },
+      "one|insert|siblings|latencyMs": {
+        "n": 12,
+        "median": 10.522592,
+        "p25": 8.131689,
+        "p75": 10.978679000000001,
+        "low": 6.269704000000001,
+        "high": 13.791495,
+        "rep1": 10.522592,
+        "rep2": 9.8352425,
+        "excluded": 0
+      },
+      "one|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 12.366953000000002,
+        "p25": 11.7371195,
+        "p75": 13.402918,
+        "low": 10.17445,
+        "high": 16.913507,
+        "rep1": 12.44752,
+        "rep2": 12.366953000000002,
+        "excluded": 0
+      },
+      "four|insert|v5|latencyMs": {
+        "n": 12,
+        "median": 6.20817625,
+        "p25": 5.105113125,
+        "p75": 6.4560365625,
+        "low": 4.09528,
+        "high": 12.40646125,
+        "rep1": 5.379228749999999,
+        "rep2": 6.278545000000001,
+        "excluded": 0
+      },
+      "four|insert|linger0|latencyMs": {
+        "n": 12,
+        "median": 185.50491562500002,
+        "p25": 160.9259946875,
+        "p75": 263.408736875,
+        "low": 16.02116375,
+        "high": 349.45004,
+        "rep1": 175.32671875,
+        "rep2": 201.256855,
+        "excluded": 0
+      },
+      "four|insert|linger|latencyMs": {
+        "n": 12,
+        "median": 181.13885625,
+        "p25": 152.6072509375,
+        "p75": 198.42402218750001,
+        "low": 20.72194375,
+        "high": 352.52388625000003,
+        "rep1": 164.287365625,
+        "rep2": 187.880843125,
+        "excluded": 0
+      },
+      "four|insert|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 65.590406875,
+        "p25": 61.782248124999995,
+        "p75": 69.0333871875,
+        "low": 59.2966675,
+        "high": 88.98924375,
+        "rep1": 64.45617874999999,
+        "rep2": 67.146061875,
+        "excluded": 0
+      },
+      "threads4|insert|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 83.73464299999999,
+        "p25": 76.244924375,
+        "p75": 85.84599624999998,
+        "low": 49.700528000000006,
+        "high": 90.6461915,
+        "rep1": 79.52680850000002,
+        "rep2": 85.05480275,
+        "excluded": 0
+      },
+      "one|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 2.5193465,
+        "p25": 2.15792375,
+        "p75": 2.93055375,
+        "low": 1.623986,
+        "high": 3.707106,
+        "rep1": 2.215998,
+        "rep2": 2.745946,
+        "excluded": 0
+      },
+      "one|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 8.499932000000001,
+        "p25": 7.945551750000001,
+        "p75": 11.2439265,
+        "low": 6.50958,
+        "high": 12.868281,
+        "rep1": 8.004843000000001,
+        "rep2": 9.188582,
+        "excluded": 0
+      },
+      "one|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 9.968775,
+        "p25": 8.3819845,
+        "p75": 11.020052,
+        "low": 6.347454,
+        "high": 12.59183,
+        "rep1": 9.436069,
+        "rep2": 11.050355999999999,
+        "excluded": 0
+      },
+      "one|mixed|anchor|latencyMs": {
+        "n": 12,
+        "median": 2.4668704999999997,
+        "p25": 1.9057252500000001,
+        "p75": 2.613087,
+        "low": 1.721602,
+        "high": 3.744545,
+        "rep1": 1.9542545,
+        "rep2": 2.61124,
+        "excluded": 0
+      },
+      "one|mixed|anchor-ckpt|latencyMs": {
+        "n": 12,
+        "median": 6.226163,
+        "p25": 5.09136375,
+        "p75": 6.8595145,
+        "low": 4.452729,
+        "high": 8.582485,
+        "rep1": 5.953132999999999,
+        "rep2": 6.6625645,
+        "excluded": 0
+      },
+      "one|mixed|siblings|latencyMs": {
+        "n": 12,
+        "median": 12.3913485,
+        "p25": 11.832086,
+        "p75": 12.802855500000001,
+        "low": 7.050398,
+        "high": 13.791808000000001,
+        "rep1": 11.7172485,
+        "rep2": 12.759866500000001,
+        "excluded": 0
+      },
+      "one|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 12.7094195,
+        "p25": 12.42323275,
+        "p75": 13.362115249999999,
+        "low": 9.43117,
+        "high": 15.582289000000001,
+        "rep1": 12.4730205,
+        "rep2": 12.954939,
+        "excluded": 0
+      },
+      "four|mixed|v5|latencyMs": {
+        "n": 12,
+        "median": 14.0986975,
+        "p25": 12.000005,
+        "p75": 17.3641671875,
+        "low": 8.7069325,
+        "high": 24.827109999999998,
+        "rep1": 11.97545875,
+        "rep2": 15.3796425,
+        "excluded": 0
+      },
+      "four|mixed|linger0|latencyMs": {
+        "n": 12,
+        "median": 154.97849250000002,
+        "p25": 77.1249290625,
+        "p75": 197.27714656250004,
+        "low": 19.59888875,
+        "high": 258.96646499999997,
+        "rep1": 162.77093,
+        "rep2": 135.636274375,
+        "excluded": 0
+      },
+      "four|mixed|linger|latencyMs": {
+        "n": 12,
+        "median": 111.00204375000001,
+        "p25": 90.8996515625,
+        "p75": 166.75762218749998,
+        "low": 21.54654625,
+        "high": 271.542295,
+        "rep1": 111.00204375000001,
+        "rep2": 110.82329625,
+        "excluded": 0
+      },
+      "four|mixed|siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 115.10013437500001,
+        "p25": 108.1418796875,
+        "p75": 122.648395625,
+        "low": 86.75966125000001,
+        "high": 137.975645,
+        "rep1": 108.194149375,
+        "rep2": 115.76460250000001,
+        "excluded": 0
+      },
+      "threads4|mixed|threads4-siblings-ckpt|latencyMs": {
+        "n": 12,
+        "median": 87.37649149999999,
+        "p25": 84.33923425,
+        "p75": 90.71263287500003,
+        "low": 50.3444045,
+        "high": 94.545914,
+        "rep1": 85.6234675,
+        "rep2": 89.55056175000001,
+        "excluded": 0
+      },
+      "pair|read|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 0.93832575,
+        "p25": 0.817994375,
+        "p75": 0.95921375,
+        "low": 0.5366664999999999,
+        "high": 1.0782705,
+        "rep1": 0.8867747500000001,
+        "rep2": 0.9393747499999999,
+        "excluded": 0
+      },
+      "pair|read|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 5.12064925,
+        "p25": 4.792509375,
+        "p75": 5.487516375,
+        "low": 3.4790195,
+        "high": 7.365069999999999,
+        "rep1": 4.96651975,
+        "rep2": 5.12064925,
+        "excluded": 0
+      },
+      "pair|read|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 2.4892607499999997,
+        "p25": 2.16332375,
+        "p75": 2.8140915,
+        "low": 1.838931,
+        "high": 3.0119365,
+        "rep1": 2.2151615,
+        "rep2": 2.7634172500000003,
+        "excluded": 0
+      },
+      "pair|insert|pair-v5|latencyMs": {
+        "n": 12,
+        "median": 2.7180605,
+        "p25": 2.4000825,
+        "p75": 2.8527602499999998,
+        "low": 1.281187,
+        "high": 3.895751,
+        "rep1": 2.7180605,
+        "rep2": 2.6306450000000003,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger0|latencyMs": {
+        "n": 12,
+        "median": 10.496998999999999,
+        "p25": 9.903972000000001,
+        "p75": 11.018564999999999,
+        "low": 7.598421,
+        "high": 22.35266,
+        "rep1": 9.8408605,
+        "rep2": 10.798782,
+        "excluded": 0
+      },
+      "pair|insert|pair-linger|latencyMs": {
+        "n": 12,
+        "median": 10.2950915,
+        "p25": 7.553062250000001,
+        "p75": 12.489064,
+        "low": 6.457198,
+        "high": 17.505895,
+        "rep1": 7.809270000000001,
+        "rep2": 10.6764795,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|latencyMs": {
+        "n": 12,
+        "median": 0.7714822749999999,
+        "p25": 0.6368327125,
+        "p75": 0.9394877750000012,
+        "low": 0.6078915000000018,
+        "high": 1.0627555499999992,
+        "rep1": 0.6725608500000002,
+        "rep2": 0.9363994000000013,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|medianMs": {
+        "n": 12,
+        "median": 0.6738999999999999,
+        "p25": 0.5978,
+        "p75": 0.865775,
+        "low": 0.5796,
+        "high": 0.9021,
+        "rep1": 0.61745,
+        "rep2": 0.86775,
+        "excluded": 0
+      },
+      "writer|insert|writer-none|p99Ms": {
+        "n": 12,
+        "median": 2.20745,
+        "p25": 1.816825,
+        "p75": 2.7726499999999996,
+        "low": 1.5297,
+        "high": 4.3299,
+        "rep1": 2.1193,
+        "rep2": 2.23915,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|latencyMs": {
+        "n": 12,
+        "median": 45.27942532500002,
+        "p25": 41.41075566249997,
+        "p75": 47.133695500000016,
+        "low": 39.83301560000002,
+        "high": 56.35622509999995,
+        "rep1": 43.05216559999999,
+        "rep2": 46.105439050000044,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|medianMs": {
+        "n": 12,
+        "median": 39.6713,
+        "p25": 38.060475,
+        "p75": 43.723425,
+        "low": 37.6205,
+        "high": 51.3837,
+        "rep1": 39.6713,
+        "rep2": 40.620450000000005,
+        "excluded": 0
+      },
+      "writer|insert|writer-open-idle|p99Ms": {
+        "n": 12,
+        "median": 235.25465,
+        "p25": 215.34584999999998,
+        "p75": 255.0329,
+        "low": 200.3338,
+        "high": 294.5796,
+        "rep1": 219.81005,
+        "rep2": 245.4756,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|latencyMs": {
+        "n": 12,
+        "median": 2.482252199999993,
+        "p25": 2.4008893749999967,
+        "p75": 2.8823646375,
+        "low": 1.3920281500000005,
+        "high": 4.642036100000007,
+        "rep1": 2.482252199999993,
+        "rep2": 2.619933125,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|medianMs": {
+        "n": 12,
+        "median": 0.6713,
+        "p25": 0.5389,
+        "p75": 0.734875,
+        "low": 0.4721,
+        "high": 0.8772,
+        "rep1": 0.6015,
+        "rep2": 0.6977,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger0|p99Ms": {
+        "n": 12,
+        "median": 63.0929,
+        "p25": 42.066725,
+        "p75": 95.6059,
+        "low": 7.163,
+        "high": 158.4287,
+        "rep1": 52.07555,
+        "rep2": 83.7247,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|latencyMs": {
+        "n": 12,
+        "median": 2.728424450000004,
+        "p25": 2.408772500000003,
+        "p75": 3.387610674999995,
+        "low": 1.9895217500000029,
+        "high": 5.053079950000001,
+        "rep1": 2.6345084000000023,
+        "rep2": 3.0326159749999997,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|medianMs": {
+        "n": 12,
+        "median": 0.7132000000000001,
+        "p25": 0.5557000000000001,
+        "p75": 0.82555,
+        "low": 0.507,
+        "high": 1.0537,
+        "rep1": 0.5513,
+        "rep2": 0.7764500000000001,
+        "excluded": 0
+      },
+      "writer|insert|writer-request-linger|p99Ms": {
+        "n": 12,
+        "median": 96.01145,
+        "p25": 67.14525,
+        "p75": 119.13487500000001,
+        "low": 23.3092,
+        "high": 158.7667,
+        "rep1": 86.68709999999999,
+        "rep2": 107.63705,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|latencyMs": {
+        "n": 12,
+        "median": 0.022465325000000022,
+        "p25": 0.02082241249999989,
+        "p75": 0.024662525000000036,
+        "low": 0.01951284999999986,
+        "high": 0.026581850000000105,
+        "rep1": 0.023660974999999983,
+        "rep2": 0.021617424999999996,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|medianMs": {
+        "n": 12,
+        "median": 0.02105,
+        "p25": 0.0192,
+        "p75": 0.0214,
+        "low": 0.019,
+        "high": 0.0224,
+        "rep1": 0.0212,
+        "rep2": 0.02015,
+        "excluded": 0
+      },
+      "probe|probe|probe-plain|p99Ms": {
+        "n": 12,
+        "median": 0.0356,
+        "p25": 0.029900000000000003,
+        "p75": 0.06665,
+        "low": 0.0241,
+        "high": 0.1093,
+        "rep1": 0.053750000000000006,
+        "rep2": 0.03175,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|latencyMs": {
+        "n": 12,
+        "median": 0.02283910000000003,
+        "p25": 0.021442224999999954,
+        "p75": 0.023520574999999967,
+        "low": 0.019713749999999843,
+        "high": 0.026617150000000016,
+        "rep1": 0.02320345000000003,
+        "rep2": 0.022287400000000075,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|medianMs": {
+        "n": 12,
+        "median": 0.0209,
+        "p25": 0.020075,
+        "p75": 0.0212,
+        "low": 0.019,
+        "high": 0.0217,
+        "rep1": 0.020999999999999998,
+        "rep2": 0.020749999999999998,
+        "excluded": 0
+      },
+      "probe|probe|probe-encrypted|p99Ms": {
+        "n": 12,
+        "median": 0.0347,
+        "p25": 0.026949999999999998,
+        "p75": 0.054474999999999996,
+        "low": 0.0244,
+        "high": 0.137,
+        "rep1": 0.03635,
+        "rep2": 0.03245,
+        "excluded": 0
+      }
+    },
+    "questions": {
+      "A linger/v5 read": {
+        "n": 12,
+        "median": 5.139544611973142,
+        "p25": 3.925714904014401,
+        "p75": 6.359236673608248,
+        "low": 1.205351022680806,
+        "high": 11.941167290473608
+      },
+      "A linger0/v5 read": {
+        "n": 12,
+        "median": 21.38980788186324,
+        "p25": 18.187814723200646,
+        "p75": 27.310438909934845,
+        "low": 4.828280131945456,
+        "high": 37.997906916358986
+      },
+      "anchor/v5 read": {
+        "n": 12,
+        "median": 0.13899030324474673,
+        "p25": 0.11462793955306677,
+        "p75": 0.15271828071543359,
+        "low": 0.037483630673991054,
+        "high": 0.21660111167837548
+      },
+      "A linger/v5 insert": {
+        "n": 12,
+        "median": 5.9027373517849835,
+        "p25": 5.4008480933885075,
+        "p75": 8.637108703261813,
+        "low": 2.1039369917213135,
+        "high": 10.467008447112576
+      },
+      "A linger0/v5 insert": {
+        "n": 12,
+        "median": 6.456300829701207,
+        "p25": 5.691654951116494,
+        "p75": 8.322783160640373,
+        "low": 4.105266922777441,
+        "high": 10.333677947192266
+      },
+      "anchor/v5 insert": {
+        "n": 12,
+        "median": 0.844057298215338,
+        "p25": 0.6104353978319426,
+        "p75": 0.988858209443236,
+        "low": 0.20068279833174393,
+        "high": 1.312712242981763
+      },
+      "A linger/v5 mixed": {
+        "n": 12,
+        "median": 3.822103109543088,
+        "p25": 3.3157414292661342,
+        "p75": 4.2478802084110505,
+        "low": 2.3857235041949716,
+        "high": 5.31422824479543
+      },
+      "A linger0/v5 mixed": {
+        "n": 12,
+        "median": 3.698133053048184,
+        "p25": 3.2343774810194144,
+        "p75": 4.04195038972842,
+        "low": 2.2465804080068192,
+        "high": 5.273649974371059
+      },
+      "anchor/v5 mixed": {
+        "n": 12,
+        "median": 0.9289066399738253,
+        "p25": 0.8519380928661511,
+        "p75": 1.080850594920016,
+        "low": 0.6768099547911072,
+        "high": 1.24891671139406
+      },
+      "B linger/linger0 insert": {
+        "n": 12,
+        "median": 1.0085707960267043,
+        "p25": 0.8821993213389976,
+        "p75": 1.0786866726832476,
+        "low": 0.24346733868687628,
+        "high": 1.2167019225921472
+      },
+      "B linger/linger0 mixed": {
+        "n": 12,
+        "median": 0.9897409621123575,
+        "p25": 0.9170003123852049,
+        "p75": 1.153737949255655,
+        "low": 0.8515956330399186,
+        "high": 1.3584866383780159
+      },
+      "B linger/linger0 read": {
+        "n": 12,
+        "median": 0.24877357609763756,
+        "p25": 0.22554381495366088,
+        "p75": 0.27804335097202637,
+        "low": 0.16204833157844517,
+        "high": 0.3935139151471135
+      },
+      "C (anchor+2*probe-plain)/v5 read": {
+        "n": 12,
+        "median": 0.43162457426094986,
+        "p25": 0.36454908996291063,
+        "p75": 0.477952359410955,
+        "low": 0.10464981288501636,
+        "high": 0.5161304605022036
+      },
+      "C (anchor+2*probe-encrypted)/v5 read": {
+        "n": 12,
+        "median": 0.4161578517594242,
+        "p25": 0.37227163869888885,
+        "p75": 0.48578693596139855,
+        "low": 0.10013272926114504,
+        "high": 0.5007356060660499
+      },
+      "D (siblings-ckpt+2*probe)/v5 insert": {
+        "n": 12,
+        "median": 7.766109652852865,
+        "p25": 6.5405345976612965,
+        "p75": 11.160402071670319,
+        "low": 4.458785065016015,
+        "high": 16.391137113242337
+      },
+      "E anchor-ckpt-anchor ms insert": {
+        "n": 12,
+        "median": 4.457316499999999,
+        "p25": 3.4859590000000007,
+        "p75": 5.15376325,
+        "low": 2.4135060000000004,
+        "high": 6.492937
+      },
+      "E gap ms insert": {
+        "n": 12,
+        "median": 10.44951805,
+        "p25": 10.011146974999999,
+        "p75": 10.853387625,
+        "low": 8.806352,
+        "high": 12.1542277
+      },
+      "F siblings-ckpt-anchor-ckpt ms insert": {
+        "n": 12,
+        "median": 7.164580500000001,
+        "p25": 6.4357162500000005,
+        "p75": 8.3910485,
+        "low": 3.47572,
+        "high": 9.925778
+      },
+      "G siblings/siblings-ckpt insert": {
+        "n": 12,
+        "median": 0.7764069304571422,
+        "p25": 0.6756095219931286,
+        "p75": 0.8813528409784417,
+        "low": 0.5157157530960315,
+        "high": 0.979061826898095
+      },
+      "D (siblings-ckpt+2*probe)/v5 mixed": {
+        "n": 12,
+        "median": 5.332426260657645,
+        "p25": 4.118563171646138,
+        "p75": 5.818734703575677,
+        "low": 3.3503947164293137,
+        "high": 7.606704799179305
+      },
+      "E anchor-ckpt-anchor ms mixed": {
+        "n": 12,
+        "median": 3.9361109999999995,
+        "p25": 3.1997552500000004,
+        "p75": 4.100375999999999,
+        "low": 2.1822209999999993,
+        "high": 4.83794
+      },
+      "E gap ms mixed": {
+        "n": 12,
+        "median": 9.357811750000002,
+        "p25": 8.845526225,
+        "p75": 9.903739775000002,
+        "low": 5.23616,
+        "high": 10.4350379
+      },
+      "F siblings-ckpt-anchor-ckpt ms mixed": {
+        "n": 12,
+        "median": 6.966362000000001,
+        "p25": 6.467548250000001,
+        "p75": 7.3790995,
+        "low": 3.4207660000000004,
+        "high": 8.033228000000001
+      },
+      "G siblings/siblings-ckpt mixed": {
+        "n": 12,
+        "median": 0.9701061053975549,
+        "p25": 0.8426270024314773,
+        "p75": 0.9956944993371579,
+        "low": 0.5726128326743514,
+        "high": 1.0624197236551534
+      },
+      "H open-idle/none medianMs": {
+        "n": 12,
+        "median": 62.053449472762466,
+        "p25": 50.1576447837553,
+        "p75": 64.90733556751144,
+        "low": 43.48193185729035,
+        "high": 70.55293148427846
+      },
+      "H request-linger/request-linger0 medianMs": {
+        "n": 12,
+        "median": 1.1260625079432323,
+        "p25": 0.9871797383552409,
+        "p75": 1.2186148545322353,
+        "low": 0.6385088919288646,
+        "high": 2.07728800158134
+      },
+      "H request-linger0/none medianMs": {
+        "n": 12,
+        "median": 0.8679362454694548,
+        "p25": 0.763762305494873,
+        "p75": 1.021213696194056,
+        "low": 0.668789071544339,
+        "high": 1.2127986348122868
+      },
+      "H open-idle/none latencyMs": {
+        "n": 12,
+        "median": 60.204350146242774,
+        "p25": 51.210375796635766,
+        "p75": 65.9867406847401,
+        "low": 43.86321812198493,
+        "high": 70.36136141642064
+      },
+      "H request-linger/request-linger0 latencyMs": {
+        "n": 12,
+        "median": 1.154087983168386,
+        "p25": 0.9895354003267129,
+        "p75": 1.323683267830619,
+        "low": 0.533943156219835,
+        "high": 1.840690971999861
+      },
+      "H request-linger0/none latencyMs": {
+        "n": 12,
+        "median": 3.5550377445746486,
+        "p25": 2.6049229005099486,
+        "p75": 3.965041845492993,
+        "low": 2.2088481621350637,
+        "high": 4.36792458999627
+      },
+      "H open-idle/none p99Ms": {
+        "n": 12,
+        "median": 102.17426436494375,
+        "p25": 86.11531198608088,
+        "p75": 128.68219132078792,
+        "low": 59.897110787778004,
+        "high": 141.37875918912897
+      },
+      "H request-linger/request-linger0 p99Ms": {
+        "n": 12,
+        "median": 1.572539322421893,
+        "p25": 0.9550391261036806,
+        "p75": 2.3737203052811533,
+        "low": 0.20511204993255094,
+        "high": 6.227837498254921
+      },
+      "H request-linger0/none p99Ms": {
+        "n": 12,
+        "median": 30.963242263328127,
+        "p25": 16.185596744162506,
+        "p75": 42.608228927719566,
+        "low": 3.512652020400157,
+        "high": 50.367115015097454
+      },
+      "I 2*probe-plain/v5 read": {
+        "n": 12,
+        "median": 0.2818495441044955,
+        "p25": 0.2467760230496608,
+        "p75": 0.30893811270592325,
+        "low": 0.06716618221102531,
+        "high": 0.365778973257741
+      },
+      "I 2*probe-encrypted/v5 read": {
+        "n": 12,
+        "median": 0.27443422744416623,
+        "p25": 0.24931259657805116,
+        "p75": 0.3344398554462563,
+        "low": 0.06264909858715399,
+        "high": 0.35778504387099835
+      },
+      "J pair linger/linger0 read": {
+        "n": 12,
+        "median": 0.511692804205953,
+        "p25": 0.44911711063423543,
+        "p75": 0.5619044890475974,
+        "low": 0.24968275929488792,
+        "high": 0.626001952561634
+      },
+      "J pair linger/v5 read": {
+        "n": 12,
+        "median": 2.6857014054000796,
+        "p25": 2.50846721248618,
+        "p75": 2.912858002022812,
+        "low": 1.855127187914084,
+        "high": 5.231646655790888
+      },
+      "J pair linger0/v5 read": {
+        "n": 12,
+        "median": 5.47059538251011,
+        "p25": 5.2922405911278485,
+        "p75": 7.568596275391778,
+        "low": 3.6751280055015694,
+        "high": 8.837698086241643
+      },
+      "J pair linger/linger0 insert": {
+        "n": 12,
+        "median": 0.8962721721069626,
+        "p25": 0.7971873727868881,
+        "p75": 1.046428282916989,
+        "low": 0.7047466541803422,
+        "high": 1.2419351499271585
+      },
+      "J pair linger/v5 insert": {
+        "n": 12,
+        "median": 4.078433608551275,
+        "p25": 2.88246412874077,
+        "p75": 4.69758618423402,
+        "low": 2.3080817558469673,
+        "high": 6.162844299856305
+      },
+      "J pair linger0/v5 insert": {
+        "n": 12,
+        "median": 3.9290733640176874,
+        "p25": 3.525885985528838,
+        "p75": 5.111666800650273,
+        "low": 2.745162988754479,
+        "high": 8.447714502254549
+      },
+      "K four linger0/v5 read": {
+        "n": 12,
+        "median": 10.477881241256021,
+        "p25": 7.9513811748797245,
+        "p75": 19.954763354656507,
+        "low": 6.435700051441184,
+        "high": 120.64420690788792
+      },
+      "K four linger/v5 read": {
+        "n": 12,
+        "median": 4.58972147071103,
+        "p25": 3.6386809381726613,
+        "p75": 5.444549285418143,
+        "low": 1.5096971454961794,
+        "high": 9.352972917921129
+      },
+      "K four siblings-ckpt/v5 read": {
+        "n": 12,
+        "median": 0.395268248254119,
+        "p25": 0.285037187706235,
+        "p75": 0.4816138386848995,
+        "low": 0.21887479636038273,
+        "high": 0.7583884834514237
+      },
+      "L threads4/siblings-ckpt one read": {
+        "n": 11,
+        "median": 3.5803201960547995,
+        "p25": 2.9225194417450915,
+        "p75": 5.59753614920022,
+        "low": 1.4145214295495,
+        "high": 10.89393896366975
+      },
+      "L threads4/v5 four read": {
+        "n": 11,
+        "median": 0.07783355757335184,
+        "p25": 0.06465383496148822,
+        "p75": 0.10655340252762359,
+        "low": 0.04396199486023094,
+        "high": 0.667070184936374
+      },
+      "K four linger0/v5 insert": {
+        "n": 12,
+        "median": 31.01146342673986,
+        "p25": 26.736235278492902,
+        "p75": 42.56463565482226,
+        "low": 3.5550001733546908,
+        "high": 51.359332198025385
+      },
+      "K four linger/v5 insert": {
+        "n": 12,
+        "median": 30.058719276205807,
+        "p25": 24.908445045469147,
+        "p75": 33.12456305238124,
+        "low": 4.5980750695152315,
+        "high": 51.314375804578994
+      },
+      "K four siblings-ckpt/v5 insert": {
+        "n": 12,
+        "median": 11.157493924107271,
+        "p25": 10.142079811368324,
+        "p75": 12.22471529442126,
+        "low": 7.172814387341918,
+        "high": 15.690609372252938
+      },
+      "L threads4/siblings-ckpt one insert": {
+        "n": 12,
+        "median": 6.447713254496202,
+        "p25": 5.045907537708396,
+        "p75": 7.2308958546542605,
+        "low": 4.792789030010792,
+        "high": 7.66355223241378
+      },
+      "L threads4/v5 four insert": {
+        "n": 12,
+        "median": 13.498537925366152,
+        "p25": 13.058070920311145,
+        "p75": 16.35047171285531,
+        "low": 6.157251730423935,
+        "high": 19.900421737291367
+      },
+      "K four linger0/v5 mixed": {
+        "n": 12,
+        "median": 10.585840608698893,
+        "p25": 3.8028292893488818,
+        "p75": 13.032360062905992,
+        "low": 1.3603306311424408,
+        "high": 16.27539653999809
+      },
+      "K four linger/v5 mixed": {
+        "n": 12,
+        "median": 8.487288582496735,
+        "p25": 6.06355411165151,
+        "p75": 12.026300568950829,
+        "low": 1.4955147321402233,
+        "high": 19.613175334711734
+      },
+      "K four siblings-ckpt/v5 mixed": {
+        "n": 12,
+        "median": 7.941134453483276,
+        "p25": 6.700789447454769,
+        "p75": 8.666135135511531,
+        "low": 5.48455065853416,
+        "high": 11.99387563529532
+      },
+      "L threads4/siblings-ckpt one mixed": {
+        "n": 12,
+        "median": 6.749312333299072,
+        "p25": 6.061213012755738,
+        "p75": 7.057483990193369,
+        "low": 4.922854216406866,
+        "high": 7.751312553561589
+      },
+      "L threads4/v5 four mixed": {
+        "n": 12,
+        "median": 5.8266642849081505,
+        "p25": 4.416504896935103,
+        "p75": 6.923295317180316,
+        "low": 3.4159215067722344,
+        "high": 9.965155868613888
+      }
+    },
+    "idle": {
+      "one read v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read linger": {
+        "idleAfterLoop": 12,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read linger": {
+        "idleAfterLoop": 48,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four read siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 read threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 11,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four insert siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 insert threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed anchor-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "one mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed v5": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger0": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed linger": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "four mixed siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 48,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "threads4 mixed threads4-siblings-ckpt": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair read pair-linger": {
+        "idleAfterLoop": 24,
+        "processes": 24,
+        "pairIdle": 2400,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-v5": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "pair insert pair-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-none": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "writer insert writer-open-idle": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 12,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger0": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 210,
+        "peerIdle": 0
+      },
+      "writer insert writer-request-linger": {
+        "idleAfterLoop": 0,
+        "processes": 24,
+        "pairIdle": 0,
+        "peerRequests": 222,
+        "peerIdle": 51
+      },
+      "probe probe probe-plain": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      },
+      "probe probe probe-encrypted": {
+        "idleAfterLoop": 0,
+        "processes": 12,
+        "pairIdle": 0,
+        "peerRequests": 0,
+        "peerIdle": 0
+      }
+    },
+    "excluded": [
+      "2/2 threads4 read threads4-siblings-ckpt: worker failed before barrier"
+    ]
+  }
+}
