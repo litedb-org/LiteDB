@@ -36,6 +36,36 @@ internal static partial class FuzzArtifacts
             (File.Exists(Path.Combine(directory, "failure-before-minimization.txt")) ? "" : null);
     }
 
+    /// <summary>
+    /// Written after a campaign's final corpus merge when no run of it was budget-stopped: the retained
+    /// corpus is complete and may be carried to the next campaign (the nightly saves its cache on it).
+    /// </summary>
+    internal const string CorpusCompleteFile = "corpus-complete.json";
+
+    internal static void ClearCorpusComplete(string root)
+    {
+        var path = Path.Combine(root, CorpusCompleteFile);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <returns>True when the marker was written.</returns>
+    internal static bool MarkCorpusComplete(string root, IReadOnlyCollection<RunResult> results)
+    {
+        var budgetStops = results.Count(result => result.BudgetStopped);
+        if (budgetStops != 0)
+        {
+            Console.WriteLine($"CORPUS: not marked complete; {budgetStops} run(s) were budget-stopped.");
+            return false;
+        }
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, CorpusCompleteFile), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, mergedUtc = DateTimeOffset.UtcNow, runs = results.Count,
+            failedRuns = results.Count(result => !result.Passed)
+        }, JsonOptions));
+        return true;
+    }
+
     /// <summary>The failure ID the child wrote before anything else about its failure (<see cref="FailureIdFile"/>).</summary>
     internal const string FailureIdFile = "failure.id";
 

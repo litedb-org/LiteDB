@@ -88,6 +88,9 @@ internal static class Program
             Console.WriteLine($"TOTAL BUDGET {options.Duration.Value:c}: {requestedRuns} runs, " +
                 $"{parallel} slots, {allocatedDuration.Value:c} per target/worker shard");
         }
+        // Only a campaign that finishes its final corpus merge below marks the corpus complete (the nightly
+        // saves its cache on that marker); a stale marker must not survive into this campaign.
+        if (!replaying) FuzzArtifacts.ClearCorpusComplete(options.ArtifactDirectory);
         // Read every corpus before any worker starts: passed epochs rewrite the interesting and
         // coverage files as they finish, which these reads would otherwise race.
         var corpusCases = replaying ? new List<FuzzCorpusCase>() : FuzzCorpus.Load()
@@ -110,6 +113,7 @@ internal static class Program
         if (options.CoverageGuided) FuzzArtifacts.MergeCoverageCorpus(pending, options.ArtifactDirectory);
         foreach (var result in pending.Where(item => item.Passed && item.PruneSuccessfulArtifacts))
             FuzzArtifacts.PruneSuccessfulDurationRun(result.Directory);
+        if (!replaying) FuzzArtifacts.MarkCorpusComplete(options.ArtifactDirectory, results);
         var failed = results.Count(result => result.BlocksBuild);
         var recorded = results.Count(result => !result.Passed && !result.BlocksBuild);
         Console.WriteLine($"FUZZ SUMMARY: {results.Count(result => result.Passed)} passed, " +

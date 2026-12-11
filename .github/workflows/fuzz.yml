@@ -288,16 +288,19 @@ jobs:
       - run: dotnet restore LiteDB.Fuzz/LiteDB.Fuzz.csproj
       - run: dotnet tool restore
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f "${{ matrix.framework }}" --no-restore -p:TestingEnabled=true
-      - uses: actions/cache@v4
+      # The retained corpus is carried between nights. The list and the inputs its cases replay travel
+      # together; the key's version tag (v2: compact inputs with their list) keeps another layout from
+      # being restored into a run that would misread it.
+      - name: Restore retained corpus
+        uses: actions/cache/restore@v4
         with:
-          # The retained interesting cases replay their recorded inputs: cache the list and its inputs together.
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
             artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
-          key: fuzz-corpus-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ matrix.shard }}-${{ matrix.framework }}-
+          key: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-
       - name: Run rotating nightly shard
         id: fuzz
         continue-on-error: true
@@ -314,6 +317,18 @@ jobs:
       - name: Classify findings by canonical fingerprint
         if: always()
         run: python3 scripts/summarize-fuzz-artifacts.py artifacts/fuzz --output artifacts/fuzz/failure-groups.json --github-summary
+      # Saved whenever the harness finished its final corpus merge (corpus-complete.json), also on a night
+      # that findings make red; never after a cancelled, killed or budget-stopped campaign.
+      - name: Save retained corpus
+        if: always() && hashFiles('artifacts/fuzz/corpus-complete.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
+            artifacts/fuzz/coverage-corpus.jsonl
+            artifacts/fuzz/coverage-signatures.txt
+          key: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -433,16 +448,16 @@ jobs:
       - run: dotnet restore LiteDB.Fuzz/LiteDB.Fuzz.csproj
       - run: dotnet tool restore
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 --no-restore -p:TestingEnabled=true
-      - uses: actions/cache@v4
+      - name: Restore retained corpus
+        uses: actions/cache/restore@v4
         with:
-          # The retained interesting cases replay their recorded inputs: cache the list and its inputs together.
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
             artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
-          key: fuzz-corpus-campaign-${{ github.run_id }}
-          restore-keys: fuzz-corpus-campaign-
+          key: fuzz-corpus-v2-campaign-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v2-campaign-
       - name: Run bounded campaign
         env:
           FUZZ_TARGETS: ${{ inputs.target }}
@@ -453,6 +468,16 @@ jobs:
           --target "$FUZZ_TARGETS" --seed "$FUZZ_SEED"
           --duration "$FUZZ_DURATION" --workers 4 --epoch-duration 2m
           --coverage-guided --artifact-dir artifacts/fuzz
+      - name: Save retained corpus
+        if: always() && hashFiles('artifacts/fuzz/corpus-complete.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
+            artifacts/fuzz/coverage-corpus.jsonl
+            artifacts/fuzz/coverage-signatures.txt
+          key: fuzz-corpus-v2-campaign-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

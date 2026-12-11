@@ -269,7 +269,12 @@ harness executes the `netstandard2.0` BSON/index/sort paths under NLS. Scheduled
 nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget under
 execution-coverage collection, bounded by the three-hour shard timeout; the v5
 differential also runs nightly. Failures are grouped by stable ID, summarized, and
-open or update one upstream issue while retaining raw artifacts. A manual `campaign` dispatch
+open or update one upstream issue while retaining raw artifacts. The retained corpus
+(`interesting-corpus.jsonl` with the `interesting-inputs/` its cases replay, and the coverage
+corpus) travels between nights through `actions/cache`: it is restored before the run under a
+versioned key (`fuzz-corpus-v2-...`) and saved whenever the campaign finished its final corpus
+merge without a budget stop (`corpus-complete.json`), also on a night that findings make red.
+A restored case whose input is missing is dropped and reported in the run summary. A manual `campaign` dispatch
 accepts hour/day durations and requires a self-hosted runner labeled
 `self-hosted`, `linux`, `x64`, and `litedb-fuzz`; it is intentionally never
 scheduled because GitHub-hosted jobs cannot complete 24–72 hour campaigns.

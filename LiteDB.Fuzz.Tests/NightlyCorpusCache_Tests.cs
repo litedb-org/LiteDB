@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using LiteDB.Fuzz.SelfTests;
 using Xunit;
 
 namespace LiteDB.Fuzz.Tests;
@@ -26,6 +27,58 @@ public sealed class NightlyCorpusCache_Tests
         Assert.NotEmpty(caches);
         foreach (var paths in caches.Where(set => set.Contains("artifacts/fuzz/interesting-corpus.jsonl")))
             Assert.Contains("artifacts/fuzz/interesting-inputs", paths);
+    }
+
+    [Fact]
+    public void The_corpus_is_saved_after_its_merge_also_on_a_red_night_under_a_versioned_key()
+    {
+        var steps = CacheSteps(out var lines);
+        // No combined restore-and-save step: its save runs only after a green job.
+        Assert.DoesNotContain(steps, step => step.Uses.StartsWith("actions/cache@", StringComparison.Ordinal));
+        var restores = steps.Where(step => step.Uses.StartsWith("actions/cache/restore@", StringComparison.Ordinal)).ToList();
+        var saves = steps.Where(step => step.Uses.StartsWith("actions/cache/save@", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, restores.Count); // nightly and campaign
+        Assert.Equal(restores.Count, saves.Count);
+        foreach (var (restore, save) in restores.Zip(saves))
+        {
+            Assert.True(restore.Line < save.Line);
+            Assert.True(restore.Paths.SetEquals(save.Paths), "restore and save must carry the same paths");
+            Assert.Equal(restore.Key, save.Key);
+            Assert.Matches(@"^fuzz-corpus-v\d+-", restore.Key);
+            Assert.StartsWith(restore.RestoreKeys, restore.Key, StringComparison.Ordinal);
+            Assert.Matches(@"^fuzz-corpus-v\d+-", restore.RestoreKeys);
+            // Saved whenever the harness finished its corpus merge, red or green; never otherwise.
+            Assert.NotNull(save.If);
+            Assert.Contains("always()", save.If);
+            Assert.Contains($"hashFiles('artifacts/fuzz/{FuzzArtifacts.CorpusCompleteFile}') != ''", save.If);
+            // After the step that runs the campaign into artifacts/fuzz.
+            var campaign = Array.FindLastIndex(lines, save.Line, save.Line - restore.Line,
+                line => line.Contains("--artifact-dir artifacts/fuzz", StringComparison.Ordinal));
+            Assert.True(campaign > restore.Line, "the save step must follow the campaign");
+        }
+    }
+
+    [Fact]
+    public async Task A_campaign_marks_its_corpus_complete_only_after_its_final_merge_without_budget_stops()
+    {
+        using var green = new ScratchDirectory();
+        Assert.Equal(0, await Program.Main(new[]
+        {
+            "--target", BudgetFillerSelfTestFuzzer.TargetName, "--seed", "3", "--count", "2",
+            "--max-artifact-mb", "0", "--artifact-dir", green.Path
+        }));
+        Assert.True(File.Exists(Path.Combine(green.Path, FuzzArtifacts.CorpusCompleteFile)));
+
+        // A budget-stopped campaign leaves no marker, and a stale one from an earlier campaign is cleared.
+        using var stopped = new ScratchDirectory();
+        File.WriteAllText(Path.Combine(stopped.Path, FuzzArtifacts.CorpusCompleteFile), "{}");
+        File.WriteAllBytes(Path.Combine(stopped.Path, "retained.bin"), new byte[2 * 1024 * 1024]);
+        Assert.NotEqual(0, await Program.Main(new[]
+        {
+            "--target", BudgetFillerSelfTestFuzzer.TargetName, "--seed", "3", "--count", "2",
+            "--max-artifact-mb", "1", "--artifact-dir", stopped.Path
+        }));
+        Assert.False(File.Exists(Path.Combine(stopped.Path, FuzzArtifacts.CorpusCompleteFile)));
     }
 
     [Fact]
@@ -173,33 +226,50 @@ public sealed class NightlyCorpusCache_Tests
         }
     }
 
+    /// <summary>One actions/cache step of fuzz.yml: its action, paths, keys, condition and position.</summary>
+    private sealed record CacheStep(string Uses, HashSet<string> Paths, string Key, string RestoreKeys, string If, int Line);
+
     /// <summary>The path lists of every actions/cache step in fuzz.yml.</summary>
-    private static List<HashSet<string>> CachedPathSets()
+    private static List<HashSet<string>> CachedPathSets() => CacheSteps(out _).Select(step => step.Paths).ToList();
+
+    private static List<CacheStep> CacheSteps(out string[] lines)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory != null && !File.Exists(Path.Combine(directory.FullName, ".github", "workflows", "fuzz.yml")))
             directory = directory.Parent;
         Assert.NotNull(directory);
-        var lines = File.ReadAllLines(Path.Combine(directory.FullName, ".github", "workflows", "fuzz.yml"));
-        var sets = new List<HashSet<string>>();
-        for (var i = 0; i < lines.Length; i++)
+        var workflow = File.ReadAllLines(Path.Combine(directory.FullName, ".github", "workflows", "fuzz.yml"));
+        lines = workflow;
+        var steps = new List<CacheStep>();
+        for (var i = 0; i < workflow.Length; i++)
         {
-            if (!lines[i].Contains("uses: actions/cache@", StringComparison.Ordinal)) continue;
-            var block = i + 1;
-            while (block < lines.Length && !Regex.IsMatch(lines[block], @"^\s+path:\s*\|")) block++;
+            var uses = Regex.Match(workflow[i], @"uses:\s*(actions/cache[^\s]*)");
+            if (!uses.Success) continue;
+            // The step's own lines: back to its "- " start, forward to the next step.
+            var start = i;
+            while (start > 0 && !workflow[start].TrimStart().StartsWith("- ", StringComparison.Ordinal)) start--;
+            var end = i + 1;
+            while (end < workflow.Length && !workflow[end].TrimStart().StartsWith("- ", StringComparison.Ordinal) &&
+                !Regex.IsMatch(workflow[end], @"^\s{0,2}\S")) end++;
+            string Value(string name) => workflow[start..end].Select(line => Regex.Match(line, $@"^\s+-?\s*{name}:\s*(.+)$"))
+                .Where(match => match.Success).Select(match => match.Groups[1].Value.Trim()).FirstOrDefault();
             var paths = new HashSet<string>(StringComparer.Ordinal);
-            var indent = -1;
-            for (var j = block + 1; j < lines.Length; j++)
+            var block = Array.FindIndex(workflow, start, end - start, line => Regex.IsMatch(line, @"^\s+path:\s*\|"));
+            if (block >= 0)
             {
-                var text = lines[j].TrimStart();
-                var width = lines[j].Length - text.Length;
-                if (text.StartsWith('#')) continue;
-                if (indent < 0) indent = width;
-                if (width != indent || text.Length == 0 || text.Contains(':')) break;
-                paths.Add(text.Trim());
+                var indent = -1;
+                for (var j = block + 1; j < end; j++)
+                {
+                    var text = workflow[j].TrimStart();
+                    var width = workflow[j].Length - workflow.Length;
+                    if (text.StartsWith('#')) continue;
+                    if (indent < 0) indent = width;
+                    if (width != indent || text.Length == 0 || text.Contains(':')) break;
+                    paths.Add(text.Trim());
+                }
             }
-            sets.Add(paths);
+            steps.Add(new CacheStep(uses.Groups[1].Value, paths, Value("key"), Value("restore-keys"), Value("if"), i));
         }
-        return sets;
+        return steps;
     }
 }
