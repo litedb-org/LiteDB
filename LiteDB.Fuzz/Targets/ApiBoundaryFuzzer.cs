@@ -114,9 +114,12 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
         var stem = "cap_" + new string('c', context.Steps % 48) + "_";
         var created = new List<string>();
         LiteException refused = null;
-        var db = context.Deadline("CapacityOpen", () => new LiteDatabase(file), CapacityDimension, CapacityDeadline);
-        using (db)
+        // Each connection is captured inside its Deadline call and disposed in finally: an open that
+        // finishes after its deadline still returns its connection to cleanup before the failure propagates.
+        LiteDatabase db = null;
+        try
         {
+            context.Deadline("CapacityOpen", () => { db = new LiteDatabase(file); }, CapacityDimension, CapacityDeadline);
             for (var i = 0; i < 10_000 && refused == null; i++)
             {
                 var name = stem + i;
@@ -145,11 +148,13 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
             context.Check(usable, "The database was unusable after the header filled up.");
             context.Deadline("CapacityClose", db.Dispose, CapacityDimension, CapacityDeadline);
         }
+        finally { db?.Dispose(); }
         context.ConnectionClean(db, "CapacityDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
-        var reopened = context.Deadline("CapacityReopen", () => new LiteDatabase(file), CapacityDimension, CapacityDeadline);
-        using (reopened)
+        LiteDatabase reopened = null;
+        try
         {
+            context.Deadline("CapacityReopen", () => { reopened = new LiteDatabase(file); }, CapacityDimension, CapacityDeadline);
             var persisted = context.Deadline("CapacityReopenNames", () => reopened.GetCollectionNames()
                 .Where(name => name.StartsWith(stem, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal),
                 CapacityDimension, CapacityDeadline);
@@ -168,6 +173,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
             Reachability.Sometimes("situation:api-boundary-header-space-reused");
             context.Deadline("CapacityReopenClose", reopened.Dispose, CapacityDimension, CapacityDeadline);
         }
+        finally { reopened?.Dispose(); }
         context.ConnectionClean(reopened, "CapacityReopenDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
         context.Metrics["apiBoundaryHeaderCapacity"] = created.Count;
