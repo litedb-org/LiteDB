@@ -92,8 +92,13 @@ namespace LiteDB.Client.Shared
         /// </summary>
         private bool Drain(SharedIdleStamp stamp, SharedIdleMismatch? known)
         {
-            var mismatch = known ?? stamp?.Validate(this) ?? SharedIdleMismatch.Foreign;
-            return mismatch != SharedIdleMismatch.Foreign;
+            // Runs after BeginIdleClose: whatever happens, CloseResources must follow.
+            try
+            {
+                var mismatch = known ?? stamp?.Validate(this) ?? SharedIdleMismatch.Foreign;
+                return mismatch != SharedIdleMismatch.Foreign;
+            }
+            catch (Exception) { return false; }
         }
 
         /// <summary>

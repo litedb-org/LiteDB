@@ -45,7 +45,7 @@ namespace LiteDB.Internals
         public void Failed_probe_at_idle_entry_closes_synchronously()
         {
             Seed();
-            SharedIdleStamp.IdleStampStage = stage => { if (stage == "capture") throw new IOException("injected header read failure"); };
+            SharedIdleStamp.IdleStampStage = (stage, _) => { if (stage == "capture") throw new IOException("injected header read failure"); };
             SharedMemoryReaderTable table;
             try { table = ReadAndLinger(60000); }
             finally { SharedIdleStamp.IdleStampStage = null; }
@@ -62,7 +62,7 @@ namespace LiteDB.Internals
             table.Closed.Should().BeFalse();
             var storage = 0;
             SharedMemoryFinalClose.FinalCloseStage = stage => { if (stage == "exclusive") Interlocked.Increment(ref storage); };
-            SharedIdleStamp.IdleStampStage = stage => { if (stage == "validate") throw new IOException("injected header read failure"); };
+            SharedIdleStamp.IdleStampStage = (stage, _) => { if (stage == "validate") throw new IOException("injected header read failure"); };
             try
             {
                 using var db = new LiteDatabase(Connection(60000));
@@ -76,6 +76,31 @@ namespace LiteDB.Internals
                 SharedIdleStamp.IdleStampStage = null;
                 SharedMemoryFinalClose.FinalCloseStage = null;
             }
+        }
+
+        [OneFileTheory]
+        [InlineData("capture")]
+        [InlineData("validate")]
+        public async Task Unexpected_probe_failure_never_leaves_the_participant_closing(string stage)
+        {
+            Seed();
+            SharedMemoryReaderTable table = null;
+            SharedIdleStamp.IdleStampStage = (current, _) => { if (current == stage) throw new InvalidOperationException("injected unexpected failure"); };
+            try
+            {
+                // Bounded: a participant left closing would make the next open wait forever.
+                var run = Task.Run(() =>
+                {
+                    table = ReadAndLinger(60000);
+                    if (stage == "validate") LiteDatabase.ReleaseIdle(Filename);
+                    using var db = new LiteDatabase(Connection(60000));
+                    return Docs(db);
+                });
+                (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(run, "the participant must not stay closing");
+                (await run).Should().Equal("1=saved");
+            }
+            finally { SharedIdleStamp.IdleStampStage = null; }
+            table.Closed.Should().BeTrue("a failed capture never lingers; a failed validation is a foreign drain");
         }
 
         [OneFileFact]

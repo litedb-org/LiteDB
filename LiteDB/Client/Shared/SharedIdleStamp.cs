@@ -30,7 +30,7 @@ namespace LiteDB.Client.Shared
         private readonly DateTime _modified;
         private readonly byte[] _header;
 
-        private SharedIdleStamp(Words words, Files files)
+        private SharedIdleStamp(Words words, Probe files)
         {
             _words = words;
             _data = files.Data;
@@ -50,8 +50,8 @@ namespace LiteDB.Client.Shared
                 var settings = table.Settings;
                 // Caller streams are not the files at the path: never linger on them.
                 if (!NativeAdmission.IsFile(settings)) return Refuse();
-                var files = Files.Read(settings.Filename, "capture");
-                if (files == null) return Refuse();
+                var files = Probe.Read(settings.Filename, "capture");
+                if (!files.LogEmpty) return Refuse();
                 if (files.Data != table.Admission.Identity || files.Shm != table.Authority.Locks.Identity)
                     return Refuse();
                 if (!Checksummed(settings, files)) return Refuse();
@@ -60,8 +60,10 @@ namespace LiteDB.Client.Shared
                 Reachability.Sometimes("situation:linger-stamp-captured");
                 return new SharedIdleStamp(words, files);
             }
-            catch (Exception error) when (Unreadable(error))
+            catch (Exception)
             {
+                // Any failure, expected (I/O) or not, means "do not linger". Release() must
+                // still drop its reference, so nothing may escape from here.
                 return Refuse();
             }
         }
@@ -78,8 +80,8 @@ namespace LiteDB.Client.Shared
             try
             {
                 if (!this.SameContent(table.Authority.Map)) return Coordinated();
-                var files = Files.Read(table.Settings.Filename, "validate");
-                if (files == null) return Foreign();
+                var files = Probe.Read(table.Settings.Filename, "validate");
+                if (!files.LogEmpty) return Foreign();
                 if (files.Data != _data) return Foreign();
                 if (files.Shm != _shm) return Foreign();
                 if (files.Length != _length || files.Modified != _modified || !files.Header.AsSpan().SequenceEqual(_header))
@@ -87,8 +89,10 @@ namespace LiteDB.Client.Shared
                 Reachability.Sometimes("situation:linger-stamp-valid");
                 return SharedIdleMismatch.None;
             }
-            catch (Exception error) when (Unreadable(error))
+            catch (Exception)
             {
+                // Any failure, expected (I/O) or not, is a foreign mismatch: a drain that
+                // began must always reach CloseResources, or the participant stays closing.
                 return Foreign();
             }
         }
@@ -122,7 +126,7 @@ namespace LiteDB.Client.Shared
         /// The WAL-salt marker of the logical header page. An encrypted header is read
         /// through the engine's own decrypting stream; the stream is read-only.
         /// </summary>
-        private static bool Checksummed(EngineSettings settings, Files files)
+        private static bool Checksummed(EngineSettings settings, Probe files)
         {
             var header = files.Header;
             if (header.Length < PAGE_SIZE) return false;
@@ -136,11 +140,6 @@ namespace LiteDB.Client.Shared
             }
             return BitConverter.ToUInt32(header, WalChecksum.MarkerPosition) == WalChecksum.HeaderMarker;
         }
-
-        // Missing, replaced, denied, shared, short or undecryptable: all mean "not the stamped files".
-        private static bool Unreadable(Exception error) =>
-            error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
-            error is NotSupportedException || error is LiteException || error is System.Security.Cryptography.CryptographicException;
 
         private static SharedIdleStamp Refuse()
         {
@@ -160,20 +159,20 @@ namespace LiteDB.Client.Shared
             return SharedIdleMismatch.Foreign;
         }
 
-        private sealed class Files
+        /// <summary>What one probe of the files at the path found.</summary>
+        internal sealed class Probe
         {
+            internal bool LogEmpty;
             internal string Data, Shm;
             internal long Length;
             internal DateTime Modified;
             internal byte[] Header;
 
-            /// <summary>Null when the WAL has content.</summary>
-            internal static Files Read(string filename, string stage)
+            internal static Probe Read(string filename, string stage)
             {
-                Stage(stage);
+                var files = new Probe();
                 var log = new FileInfo(FileHelper.GetLogFile(filename));
-                if (log.Exists && log.Length != 0) return null;
-                var files = new Files();
+                files.LogEmpty = !log.Exists || log.Length == 0;
                 using (var data = DatabaseFileIdentity.Open(filename, readOnly: true, create: false))
                 {
                     files.Data = DatabaseFileIdentity.Read(data);
@@ -194,20 +193,21 @@ namespace LiteDB.Client.Shared
                 }
                 using (var shm = DatabaseFileIdentity.Open(SharedMemoryAuthority.PathFor(filename), readOnly: true, create: false))
                     files.Shm = DatabaseFileIdentity.Read(shm);
+                Stage(stage, files);
                 return files;
             }
         }
 
 #if DEBUG || TESTING
-        /// <summary>Test injector: throw to make the probe of the files fail at "capture" or "validate".</summary>
-        internal static Action<string> IdleStampStage;
+        /// <summary>Test injector after each probe ("capture" or "validate"): throw to fail it, or change one field.</summary>
+        internal static Action<string, Probe> IdleStampStage;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
-        private static void Stage(string stage)
+        private static void Stage(string stage, Probe probe)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("IdleStampStage");
-            IdleStampStage?.Invoke(stage);
+            IdleStampStage?.Invoke(stage, probe);
 #endif
         }
     }
