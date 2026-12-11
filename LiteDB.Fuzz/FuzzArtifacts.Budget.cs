@@ -19,22 +19,18 @@ internal static partial class FuzzArtifacts
     }
 
     /// <summary>
-    /// The failure ID a run's child already recorded (its <c>run.json</c>), or a placeholder when the child
-    /// had begun recording one (<c>failure-before-minimization.txt</c>) but not finished; null for no failure.
+    /// The failure ID a run's child already recorded (its <c>run.json</c>, or its <c>replay.json</c> when
+    /// <c>run.json</c> is being rewritten), or a placeholder when the child had begun recording one
+    /// (<c>failure-before-minimization.txt</c>) but not finished; null for no failure.
     /// </summary>
     internal static string RecordedFailureId(string directory)
     {
-        var run = Path.Combine(directory, "run.json");
-        if (File.Exists(run))
+        foreach (var (file, property) in new[] { ("run.json", "failureId"), ("replay.json", "FailureId") })
         {
-            try
-            {
-                using var document = JsonDocument.Parse(File.ReadAllText(run));
-                if (document.RootElement.TryGetProperty("failureId", out var id) && id.ValueKind == JsonValueKind.String)
-                    return id.GetString();
-            }
-            catch (JsonException) { }
-            catch (IOException) { }
+            using var document = ReadJson(Path.Combine(directory, file));
+            if (document != null && document.RootElement.TryGetProperty(property, out var id) &&
+                id.ValueKind == JsonValueKind.String)
+                return id.GetString();
         }
         return File.Exists(Path.Combine(directory, "failure-before-minimization.txt")) ? "" : null;
     }
@@ -67,6 +63,22 @@ internal static partial class FuzzArtifacts
         using var run = ReadJson(Path.Combine(directory, "run.json"));
         if (run == null)
         {
+            // Killed while rewriting run.json after minimization: the replay written with the original
+            // result is still complete. Keep it and rebuild run.json from it instead of replacing both.
+            var kept = ReadReplayOrNull(Path.Combine(directory, "replay.json"));
+            if (kept?.FailureId != null)
+            {
+                await File.WriteAllTextAsync(Path.Combine(directory, "run.json"), System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1, status = "failed", target = kept.Target, seed = kept.Seed, count = kept.Count,
+                    steps = kept.Count, durationBound = kept.DurationBound,
+                    requestedDurationSeconds = kept.OriginalDurationSeconds, failureId = kept.FailureId,
+                    inputHash = kept.InputHash, traceHash = kept.TraceHash, startedUtc = started,
+                    finishedUtc = DateTimeOffset.UtcNow,
+                    note = "Rebuilt from replay.json: the budget stopped the child while it rewrote run.json."
+                }, JsonOptions));
+                return;
+            }
             await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false, output, error, input);
             return;
         }
@@ -88,6 +100,15 @@ internal static partial class FuzzArtifacts
             File.Exists(Path.Combine(directory, "input.bin")) ? "input.bin" : null,
             OptionalString(root, "inputHash"), OptionalString(root, "traceHash"));
         await File.WriteAllTextAsync(replayPath, System.Text.Json.JsonSerializer.Serialize(replay, JsonOptions));
+    }
+
+    private static FuzzReplay ReadReplayOrNull(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return ReadReplay(path); }
+        catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+        catch (InvalidDataException) { return null; }
     }
 
     private static JsonDocument ReadJson(string path)

@@ -134,6 +134,35 @@ public sealed class CompactFailureReplay_Tests
         Assert.Equal(failedAt, replayed.Steps);
     }
 
+    [Fact]
+    public async Task A_failure_stopped_while_rewriting_its_result_keeps_its_complete_replay()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        string failureId;
+        using (var context = new FuzzContext(Target, 3032, 100_000, TimeSpan.FromMinutes(5), run))
+        {
+            var error = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(context));
+            failureId = error.FailureId;
+            await FuzzArtifacts.WriteResultAsync(context, DateTimeOffset.UtcNow, error);
+        }
+        // After minimization the child rewrites run.json; the budget killed it half way.
+        var runPath = Path.Combine(run, "run.json");
+        var result = File.ReadAllText(runPath);
+        File.WriteAllText(runPath, result[..(result.Length / 2)]);
+        var replayPath = Path.Combine(run, "replay.json");
+        var replay = File.ReadAllText(replayPath);
+
+        Assert.Equal(failureId, FuzzArtifacts.RecordedFailureId(run));
+        await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(run, Target, 3032, 1, DateTimeOffset.UtcNow,
+            "Exhausted", 2, 1, "", "", null);
+
+        Assert.Equal(replay, File.ReadAllText(replayPath));
+        using (var rebuilt = System.Text.Json.JsonDocument.Parse(File.ReadAllText(runPath)))
+            Assert.Equal(failureId, rebuilt.RootElement.GetProperty("failureId").GetString());
+        Assert.Equal(failureId, FuzzFindingRegistry.Classify(new RunResult(Target, 3032, run, false, true)).Finding.FailureId);
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {
