@@ -184,6 +184,7 @@ namespace LiteDB.Tests.Engine
                 var now = _clock.Elapsed;
                 if (renew)
                 {
+                    this.CheckDeadlines($"step '{label}'");
                     _lastProgress = now;
                     _lastLabel = label;
                 }

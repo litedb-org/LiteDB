@@ -162,6 +162,22 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Late_step_keeps_the_expired_window()
+        {
+            using var db = Open();
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                Thread.Sleep(700);
+                w.Step("late");
+                Thread.Sleep(100);
+                w.Step("prompt");
+            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(60), NoPoll);
+
+            outcome.Completed.Should().BeFalse("a step that renews an already expired window does not erase the stall");
+            outcome.Evidence.Should().Contain("before step 'step late'");
+        }
+
+        [Fact]
         public void Completion_after_the_cap_fails_although_no_poll_saw_it()
         {
             using var db = Open();
