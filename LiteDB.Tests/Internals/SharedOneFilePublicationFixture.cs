@@ -73,6 +73,27 @@ namespace LiteDB.Internals
         }
         internal void WriteIsFree() => WriteIsFree(false);
 
+        /// <summary>After a kill: wait (Windows only, bounded) until the dead process's WRITE lock is released.</summary>
+        internal void WaitForDeadWriteRelease()
+        {
+            using var probe = new SharedRangeLocks(SharedMemoryAuthority.PathFor(Filename));
+            WindowsFileRelease.WaitForDeadOwnerRelease(() =>
+            {
+                try { probe.EnterWrite(false); }
+                catch (IOException) { return false; }
+                probe.ExitWrite();
+                return true;
+            }, "WRITE");
+        }
+
+        /// <summary>After a kill: wait (Windows only, bounded) until no process slot but this participant's is live.</summary>
+        internal static void WaitForDeadSlotRelease(SharedMemoryReaderTable table)
+        {
+            var authority = table.Authority;
+            WindowsFileRelease.WaitForDeadOwnerRelease(() => Enumerable.Range(0, authority.Header.Processes)
+                .All(slot => slot == authority.Slot || !authority.Locks.IsLive(slot)), "process slots");
+        }
+
         internal void WriteIsFree(bool abandonedOwner)
         {
             using var probe = new SharedRangeLocks(SharedMemoryAuthority.PathFor(Filename));

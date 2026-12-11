@@ -84,6 +84,7 @@ namespace LiteDB.Internals
             db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
             db.Checkpoint();
             await child.Kill(sharedFilesRemainOpen: true);
+            WaitForDeadSlotRelease(engine.MappedReaderTable);
             engine.MappedReaderTable.LiveVersions().Should().BeEmpty("dead mapped records are ignored only after kernel proof");
             for (var recovery = 0; recovery < 2; recovery++) { db.Checkpoint(); Verify(db, 1); }
         }
