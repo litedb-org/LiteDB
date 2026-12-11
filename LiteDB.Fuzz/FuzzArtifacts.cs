@@ -101,9 +101,12 @@ internal static class FuzzArtifacts
         var removedFiles = 0;
         long removedBytes = 0;
         // coverage.xml has been folded into coverage-signatures.txt/coverage-novelty.json by now, and
-        // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both.
+        // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both. The
+        // oracle evidence files of a passed run record only checks that passed (#3032: they grew the
+        // root by ~10 MB per concurrent epoch); markers.json keeps its reachability evidence.
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" ||
+            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" or
+                FuzzOracleState.OutcomesFile or FuzzOracleState.ConnectionCleanFile or FuzzOracleState.QuiescentFile or FuzzOracleState.FaultsFile ||
                 path.EndsWith(".db", StringComparison.OrdinalIgnoreCase)))
         {
             removedBytes += new FileInfo(path).Length;
@@ -119,7 +122,7 @@ internal static class FuzzArtifacts
                 policy = "successful-duration-run",
                 removedFiles,
                 removedBytes,
-                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "novelty data", "coverage novelty" },
+                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "novelty data", "coverage novelty", "reachability markers" },
                 failureArtifactsAlwaysRetained = true
             }, JsonOptions));
     }
@@ -156,7 +159,7 @@ internal static class FuzzArtifacts
     }
 
     internal static async Task WriteArtifactBudgetFailureAsync(string directory, string target, int seed, int count,
-        DateTimeOffset started, long size, long rootUsed, long budget, long runShare, string output, string error,
+        DateTimeOffset started, long size, long accounted, long budget, long runShare, string output, string error,
         string input)
     {
         long removedBytes = 0;
@@ -168,8 +171,8 @@ internal static class FuzzArtifacts
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        var note = $"ARTIFACT BUDGET: the artifact root reached {rootUsed} bytes (budget {budget}) while this run " +
-            $"directory held {size} bytes (share {runShare}); removed {removedBytes} bytes of databases/coverage. " +
+        var note = $"ARTIFACT BUDGET: the artifact root's accounted bytes reached {accounted} (budget {budget}) because " +
+            $"this run directory held {size} bytes, more than its {runShare}-byte scratch allowance; removed {removedBytes} bytes of databases/coverage. " +
             "input.bin replays the run.";
         await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
             output + Environment.NewLine + note + Environment.NewLine, error, input,

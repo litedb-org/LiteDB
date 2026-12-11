@@ -82,7 +82,7 @@ internal static class FuzzProcessRunner
     {
         var budget = FuzzArtifactBudget.For(options, MaxParallelism);
         if (budget == null || !budget.Exhausted()) return false;
-        var used = budget.Used;
+        var used = budget.Accounted;
         lock (ConsoleLock)
         {
             Console.WriteLine($"ARTIFACT BUDGET {options.MaxArtifactBytes / (1024 * 1024)} MB reached " +
@@ -198,21 +198,22 @@ internal static class FuzzProcessRunner
 
         if (verdict == FuzzBudgetVerdict.Offender)
         {
-            // This run held more than its share when the root filled: keep its metadata, output and
+            // This run's bytes beyond its allowance overflowed the root: keep its metadata, output and
             // replay input, drop the bulk, and fail loudly so the offending target gets fixed.
             await FuzzArtifacts.WriteArtifactBudgetFailureAsync(directory, target.Name, seed, options.Count,
-                started, FuzzArtifacts.DirectorySize(directory), budget.Used, budget.MaxBytes, budget.RunShare,
+                started, FuzzArtifacts.DirectorySize(directory), budget.Accounted, budget.MaxBytes, budget.RunShare,
                 output, error, input);
             return new RunResult(target.Name, seed, directory, false, duration.HasValue);
         }
         if (verdict == FuzzBudgetVerdict.Exhausted)
         {
-            // Retained evidence filled the root while this run stayed within its share. Its partial epoch
+            // Retained evidence filled the root; this run's excess did not cause it. Its partial epoch
             // is not a finding; free its bytes and stop the shard like an epoch that could not start.
             lock (ConsoleLock)
             {
                 Console.WriteLine($"ARTIFACT BUDGET {budget.MaxBytes / (1024 * 1024)} MB reached " +
-                    $"({budget.Used / (1024 * 1024)} MB in {budget.Root}); stopped {target.Name} seed={seed} within its share.");
+                    $"({budget.Accounted / (1024 * 1024)} MB accounted, {budget.Used / (1024 * 1024)} MB in {budget.Root}); " +
+                    $"stopped {target.Name} seed={seed}, which did not cause it.");
             }
             try { Directory.Delete(directory, true); }
             catch (IOException) { }

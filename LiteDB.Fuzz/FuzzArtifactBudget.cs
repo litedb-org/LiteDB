@@ -7,18 +7,21 @@ internal enum FuzzBudgetVerdict
     /// <summary>The run may keep writing.</summary>
     Continue,
 
-    /// <summary>The root is over budget and this run holds more than its fair share: an ARTIFACT_BUDGET finding.</summary>
+    /// <summary>The root is over budget because of this run's bytes beyond its scratch allowance: an ARTIFACT_BUDGET finding.</summary>
     Offender,
 
-    /// <summary>The root is over budget although this run stayed within its share: stop it like a budget-stopped epoch.</summary>
+    /// <summary>The root is over budget although this run's excess did not cause it: stop it like a budget-stopped epoch.</summary>
     Exhausted
 }
 
 /// <summary>
-/// One artifact budget for a whole fuzz invocation. It measures the artifact root, including every run that
-/// is still writing, so concurrent runs cannot each grow to the full limit. When the root exceeds the limit,
-/// the largest active run is stopped first, one run at a time; it is reported as the offender only if it holds
-/// more than <see cref="RunShare"/> (the limit divided by the process slots that can run at once).
+/// One artifact budget for a whole fuzz invocation, measured over the artifact root including every run that
+/// is still writing, so concurrent runs cannot each grow to the full limit. Each active run has a scratch
+/// allowance of <see cref="RunShare"/> (the limit divided by the process slots that can run at once) for the
+/// databases a step works on; everything retained plus every active run's bytes beyond its allowance must fit
+/// the limit. The root therefore never holds much more than the limit plus one allowance per slot. When the
+/// accounted bytes exceed the limit, the largest active run is stopped first, one run at a time. It is reported
+/// as the offender only if its own excess is what overflows the limit.
 /// </summary>
 internal sealed class FuzzArtifactBudget
 {
@@ -29,8 +32,10 @@ internal sealed class FuzzArtifactBudget
     private readonly Dictionary<string, FuzzBudgetVerdict> _active = new(StringComparer.Ordinal);
     private readonly Func<string, long> _size;
     private readonly TimeSpan _refresh;
+    private readonly Dictionary<string, long> _activeSizes = new(StringComparer.Ordinal);
     private DateTimeOffset _measuredAt = DateTimeOffset.MinValue;
     private long _used;
+    private long _accounted;
 
     internal FuzzArtifactBudget(string root, long maxBytes, int slots,
         Func<string, long> size = null, TimeSpan? refresh = null)
@@ -59,13 +64,19 @@ internal sealed class FuzzArtifactBudget
         get { lock (_sync) return _used; }
     }
 
-    /// <summary>The pre-epoch gate: true when the root already holds the whole budget.</summary>
+    /// <summary>Bytes the limit applies to: <see cref="Used"/> minus each active run's scratch allowance.</summary>
+    internal long Accounted
+    {
+        get { lock (_sync) return _accounted; }
+    }
+
+    /// <summary>The pre-epoch gate: true when the accounted bytes already reach the whole budget.</summary>
     internal bool Exhausted()
     {
         lock (_sync)
         {
             Measure(force: true);
-            return _used >= MaxBytes;
+            return _accounted >= MaxBytes;
         }
     }
 
@@ -92,14 +103,15 @@ internal sealed class FuzzArtifactBudget
             // A run that is already being stopped frees its bytes first; judge the root again after that.
             if (_active.Values.Any(value => value != FuzzBudgetVerdict.Continue)) return FuzzBudgetVerdict.Continue;
             Measure(force: false);
-            if (_used <= MaxBytes) return FuzzBudgetVerdict.Continue;
+            if (_accounted <= MaxBytes) return FuzzBudgetVerdict.Continue;
 
-            var largest = _active.Keys
-                .Select(path => (Path: path, Size: _size(path)))
-                .OrderByDescending(item => item.Size)
-                .ThenBy(item => item.Path, StringComparer.Ordinal)
+            var largest = _activeSizes
+                .OrderByDescending(item => item.Value)
+                .ThenBy(item => item.Key, StringComparer.Ordinal)
                 .First();
-            _active[largest.Path] = largest.Size > RunShare ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
+            var excess = Math.Max(0, largest.Value - RunShare);
+            _active[largest.Key] = excess > 0 && _accounted - excess <= MaxBytes
+                ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
             return _active[directory];
         }
     }
@@ -109,6 +121,14 @@ internal sealed class FuzzArtifactBudget
         var now = DateTimeOffset.UtcNow;
         if (!force && now - _measuredAt < _refresh) return;
         _used = _size(Root);
+        _accounted = _used;
+        _activeSizes.Clear();
+        foreach (var path in _active.Keys)
+        {
+            var size = _size(path);
+            _activeSizes[path] = size;
+            _accounted -= Math.Min(size, RunShare);
+        }
         _measuredAt = now;
     }
 }

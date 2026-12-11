@@ -9,21 +9,24 @@ public sealed class FuzzArtifactBudget_Tests
     public void Concurrent_runs_cannot_each_grow_to_the_whole_budget()
     {
         using var root = new ScratchDirectory();
-        var budget = new FuzzArtifactBudget(root.Path, 1000, 2, refresh: TimeSpan.Zero);
+        // Four slots: each active run has a 250-byte scratch allowance.
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
         var first = Run(root, "first", budget);
         var second = Run(root, "second", budget);
 
-        // Each run is below the limit on its own (the old per-run check passed both); together they exceed it.
-        Write(first, 600);
-        Write(second, 550);
+        // Each run is below the limit on its own (the old per-run check passed both); together their
+        // bytes beyond the allowances (650 + 600) exceed it.
+        Write(first, 900);
+        Write(second, 850);
         Assert.True(FuzzArtifacts.DirectorySize(first) < budget.MaxBytes);
         Assert.True(FuzzArtifacts.DirectorySize(second) < budget.MaxBytes);
 
         var verdicts = new[] { budget.Poll(first), budget.Poll(second) };
 
-        // Exactly one run is stopped: the larger, which holds more than its share (1000 / 2 slots).
+        // Exactly one run is stopped: the larger, whose excess alone overflows the limit.
         Assert.Equal(FuzzBudgetVerdict.Offender, verdicts[0]);
         Assert.Equal(FuzzBudgetVerdict.Continue, verdicts[1]);
+        Assert.Equal(1250, budget.Accounted);
         // While that stop is pending, the other run is not stopped for the same bytes.
         Write(second, 100);
         Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(second));
@@ -36,34 +39,52 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
-    public void A_run_within_its_share_is_stopped_as_exhaustion_not_as_an_offender()
+    public void Scratch_databases_within_the_allowance_do_not_count()
     {
         using var root = new ScratchDirectory();
         var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
-        // Evidence retained from an earlier failure: not an active run.
+        // Four active runs at their 250-byte allowance plus 900 retained bytes: 1900 bytes on disk.
         Write(Path.Combine(root.Path, "retained"), 900);
+        var runs = Enumerable.Range(0, 4).Select(index => Run(root, $"run{index}", budget)).ToArray();
+        foreach (var run in runs) Write(run, 250);
+
+        Assert.All(runs, run => Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(run)));
+        Assert.Equal(1900, budget.Used);
+        Assert.Equal(900, budget.Accounted);
+        Assert.False(budget.Exhausted());
+    }
+
+    [Fact]
+    public void A_run_that_did_not_cause_the_overflow_is_stopped_as_exhaustion_not_as_an_offender()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        // Evidence retained from earlier failures already exceeds the limit.
+        Write(Path.Combine(root.Path, "retained"), 1020);
         var small = Run(root, "small", budget);
         var smaller = Run(root, "smaller", budget);
-        Write(small, 120);
+        Write(small, 270);
         Write(smaller, 30);
 
-        // The root holds 1050 bytes: the largest active run is stopped, but 120 bytes is within its
-        // 250-byte share, so it is not blamed with an ARTIFACT_BUDGET finding.
+        // 1040 accounted bytes: the largest run is stopped, but without its 20-byte excess the root would
+        // still be over the limit, so it is not blamed with an ARTIFACT_BUDGET finding.
         Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(smaller));
         Assert.Equal(FuzzBudgetVerdict.Exhausted, budget.Poll(small));
         Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(smaller));
     }
 
     [Fact]
-    public void The_gate_counts_active_runs()
+    public void The_gate_counts_active_runs_beyond_their_allowance()
     {
         using var root = new ScratchDirectory();
         var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
         var active = Run(root, "active", budget);
-        Assert.False(budget.Exhausted());
         Write(active, 1000);
+        Assert.False(budget.Exhausted());
+        Write(active, 250);
         Assert.True(budget.Exhausted());
-        Assert.Equal(1000, budget.Used);
+        Assert.Equal(1250, budget.Used);
+        Assert.Equal(1000, budget.Accounted);
     }
 
     [Fact]

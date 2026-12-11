@@ -23,9 +23,11 @@ invariant oracles also write `outcomes.jsonl`, `connection-clean.jsonl`,
 
 Successful duration-bound epochs are compacted as soon as their isolated process
 exits, not at campaign end: their novelty and coverage are merged into the retained
-corpora first, then `input.bin`, input offsets, `trace.jsonl`, `coverage.xml` and
-database files are removed. Run metadata, input/trace hashes, the seed replay and
-novelty data stay; the seed replay regenerates everything else. `retention.json`
+corpora first, then `input.bin`, input offsets, `trace.jsonl`, `coverage.xml`, the
+passed oracle evidence files (`outcomes.jsonl`, `connection-clean.jsonl`,
+`quiescent.jsonl`, `faults.jsonl`) and database files are removed. Run metadata,
+input/trace hashes, the seed replay, novelty data and `markers.json` stay; the seed
+replay regenerates everything else (thread-scheduled oracle records only approximately). `retention.json`
 records the applied policy and byte count. Failed, crashed, and hung runs always
 retain their exact recorded input, trace and database state (including `state-*`
 copies of registered databases, which passing runs no longer make).
@@ -35,15 +37,18 @@ step's database and its `-log`/`-tmp`/`-backup` companions are deleted when the 
 step starts, so a failing step keeps its own files while a long run holds one step's.
 
 `--max-artifact-mb` (default 512, `0` disables) bounds the whole artifact root,
-including every run that is still writing (#3032). Before each epoch the runner stops
-scheduling further epochs for that target/worker once the root holds the budget
-(`ARTIFACT BUDGET ... reached`). While runs execute, a root over budget stops the
-largest active run first, one at a time. If that run holds more than its share (the
-budget divided by the process slots), its databases are dropped and it fails as
-`ARTIFACT_BUDGET_<TARGET>` with its replay input, so an artifact regression is fixed
-rather than silently filling the disk; otherwise retained evidence filled the root, and
-the run is discarded and reported as budget-stopped. Replays and corpus cases are not
-budgeted, but their bytes count toward the root.
+including every run that is still writing (#3032). Each active run has a scratch
+allowance of the budget divided by the process slots for the databases its steps work
+on; everything retained plus every active run's bytes beyond that allowance must fit the
+budget, so the root holds at most about the budget plus one allowance per slot. Before
+each epoch the runner stops scheduling further epochs for that target/worker once the
+accounted bytes reach the budget (`ARTIFACT BUDGET ... reached`). While runs execute,
+an overflow stops the largest active run first, one at a time. If its own excess caused
+the overflow, its databases are dropped and it fails as `ARTIFACT_BUDGET_<TARGET>` with
+its replay input, so an artifact regression is fixed rather than silently filling the
+disk; otherwise retained evidence filled the root, and the run is discarded and reported
+as budget-stopped. Replays and corpus cases are not budgeted, but their bytes count
+toward the root.
 Novel state signatures and their replayable seeds are retained in
 `interesting.jsonl`; the parent runner deduplicates them across isolated target
 processes into `interesting-corpus.jsonl`. Existing entries are preserved and
