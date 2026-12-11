@@ -23,6 +23,8 @@ namespace LiteDB.Internals
         internal readonly string Password;
         internal readonly List<string> Outcomes = new List<string>();
         internal Action<string> Stage;
+        /// <summary>Drain deadline of this process's waiting attempts; null is the product's.</summary>
+        internal int? Drain;
         private readonly List<IDisposable> _owned = new List<IDisposable>();
 
         internal SharedOneFileTruncateFixture(string password = null, bool legacy = false)
@@ -43,6 +45,7 @@ namespace LiteDB.Internals
             settings.SharedTruncateWithPeers = on;
             settings.CheckpointOutcome = outcome => { lock (Outcomes) Outcomes.Add(outcome); };
             settings.CheckpointStage = stage => Stage?.Invoke(stage);
+            settings.CheckpointDrainMilliseconds = Drain;
             return settings;
         }
 
@@ -61,11 +64,19 @@ namespace LiteDB.Internals
             lock (Outcomes) return Outcomes.Count == 0 ? "none" : Outcomes[Outcomes.Count - 1];
         }
 
-        internal async Task<MvccProcess> Child(string stage = null, bool on = true)
+        internal async Task<MvccProcess> Child(string stage = null, bool on = true, int? drain = null)
         {
-            var child = new MvccProcess("one-file-truncate", Filename, Password, stage ?? "-", testingHook: on ? "on" : "off");
-            _owned.Add(child);
+            var child = this.Start(stage, on, drain);
             await child.Expect("ready");
+            return child;
+        }
+
+        /// <summary>A child that may not get as far as "ready" yet: one paused in, or blocked by, its attach.</summary>
+        internal MvccProcess Start(string stage = null, bool on = true, int? drain = null)
+        {
+            var child = new MvccProcess("one-file-truncate", Filename, Password, stage ?? "-",
+                testingHook: (on ? "on" : "off") + (drain.HasValue ? ":" + drain.Value : ""));
+            _owned.Add(child);
             return child;
         }
 

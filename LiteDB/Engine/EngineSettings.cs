@@ -23,6 +23,9 @@ namespace LiteDB.Engine
         // What each checkpoint attempt of this engine did: "truncated", "partial:<why>",
         // "backfilled:<why>", "refused:<why>", "nothing:<why>" or "unreadable".
         internal Action<string> CheckpointOutcome { get; set; }
+        // Replaces the drain deadline of a waiting checkpoint attempt, so a test can decide
+        // inside the wait what the readers do without racing the clock.
+        internal int? CheckpointDrainMilliseconds { get; set; }
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif

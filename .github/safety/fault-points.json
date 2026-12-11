@@ -22,12 +22,23 @@
           "proves": "At the stage (validation, backfill and both syncs are behind it) another thread takes the bootstrap mutex without waiting; at before-reclaim and after-reclaim it cannot, and after the checkpoint it can again."
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Busy_bootstrap_ends_as_a_complete_backfill_and_the_next_attempt_truncates",
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaches_while_a_checkpoint_validates_and_backfills",
           "model": "interleaving",
-          "proves": "With the bootstrap mutex held elsewhere the attempt ends as a complete backfill with the WAL in place and readable data; the next attempt truncates."
+          "proves": "With a real writer process paused at the stage, another process claims its slot under the bootstrap mutex; the writer then truncates and the attacher reads the committed value.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Writer_killed_at_each_truncation_step_leaves_attached_processes_a_complete_database",
+          "model": "process-death",
+          "proves": "A writer process killed at the stage (backfill synced, WAL in place) leaves an attached process and a third one the committed value, twice, and a later truncation.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
         }
       ],
-      "gap": "Interleaving only: a process death at this stage leaves the state of a partial checkpoint after its data sync, which the partial-checkpoint cuts already cover; no separate death or power-loss claim."
+      "gap": "Interleaving and process death; no modeled power loss at this stage: the files are those of a partial checkpoint after its data sync."
     },
     {
       "family": "checkpoint-stage",

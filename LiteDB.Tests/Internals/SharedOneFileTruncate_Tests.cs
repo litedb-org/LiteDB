@@ -151,6 +151,8 @@ namespace LiteDB.Internals
         public async Task Lease_released_during_the_drain_lets_the_same_attempt_truncate(string password)
         {
             using var fixture = new SharedOneFileTruncateFixture(password);
+            // The test decides inside the wait what the readers do: no race with the 10 ms deadline.
+            fixture.Drain = 30000;
             var engine = fixture.Open();
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
@@ -206,6 +208,8 @@ namespace LiteDB.Internals
         public async Task Read_that_starts_during_the_drain_waits_and_sees_the_latest_commit()
         {
             using var fixture = new SharedOneFileTruncateFixture();
+            // The test decides inside the wait what the readers do: no race with the 10 ms deadline.
+            fixture.Drain = 30000;
             var engine = fixture.Open();
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;

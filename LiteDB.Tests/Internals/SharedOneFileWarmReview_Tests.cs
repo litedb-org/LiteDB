@@ -176,7 +176,7 @@ namespace LiteDB.Internals
             table.Closed.Should().BeTrue();
         }
 
-        private static async Task AwaitCleanup(Func<bool> condition, string because)
+        internal static async Task AwaitCleanup(Func<bool> condition, string because)
         {
             var deadline = Environment.TickCount64 + 10_000;
             while (!condition() && Environment.TickCount64 < deadline)
@@ -187,7 +187,7 @@ namespace LiteDB.Internals
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference AbandonWarmStream(SharedEngine engine)
+        internal static WeakReference AbandonWarmStream(SharedEngine engine)
         {
             var hits = engine.CoordinatedReadHits;
             var reader = engine.Query("docs", new Query());

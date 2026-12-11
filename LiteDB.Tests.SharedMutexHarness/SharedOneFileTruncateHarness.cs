@@ -4,13 +4,14 @@ using LiteDB.Engine;
 
 // A participant that another test process drives line by line: commit, checkpoint (reporting
 // what the attempt did), hold and release a reader lease, and pause at one named stage.
-// mvcc one-file-truncate <file> <password|-> [stage|-] [on|off]
+// mvcc one-file-truncate <file> <password|-> [stage|attach:<bootstrap stage>|-] [on|off][:<drain ms>]
 internal static class SharedOneFileTruncateHarness
 {
     internal static bool TryRun(string mode, string filename, string[] args)
     {
         if (mode != "one-file-truncate") return false;
         var stage = args.Length > 4 ? args[4] : "-";
+        var options = (args.Length > 5 ? args[5] : "on").Split(':');
         var armed = false;
         var outcomes = new List<string>();
         Action<string> pause = at =>
@@ -22,10 +23,20 @@ internal static class SharedOneFileTruncateHarness
         var settings = new EngineSettings
         {
             Filename = filename, SharedOneFile = true, Password = args[3] == "-" ? null : args[3],
-            SharedTruncateWithPeers = args.Length <= 5 || args[5] != "off",
+            SharedTruncateWithPeers = options[0] != "off",
             CheckpointStage = pause,
-            CheckpointOutcome = outcome => { lock (outcomes) outcomes.Add(outcome); }
+            CheckpointOutcome = outcome => { lock (outcomes) outcomes.Add(outcome); },
+            CheckpointDrainMilliseconds = options.Length > 1 ? int.Parse(options[1]) : (int?)null
         };
+        // Pause this process's own attach at one bootstrap stage (see SharedMemoryAuthority.Open).
+        if (stage.StartsWith("attach:", StringComparison.Ordinal))
+            SharedMemoryAuthority.BootstrapStage = at =>
+            {
+                if (at != stage.Substring(7)) return;
+                SharedMemoryAuthority.BootstrapStage = null;
+                Console.WriteLine("cut");
+                Console.ReadLine();
+            };
         using var engine = new SharedEngine(settings) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
         using var db = new LiteDatabase(engine, disposeOnClose: false);
         IBsonDataReader reader = null;

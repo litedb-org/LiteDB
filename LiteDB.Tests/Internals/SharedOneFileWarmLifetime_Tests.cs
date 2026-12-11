@@ -238,7 +238,7 @@ namespace LiteDB.Internals
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference Abandon(SharedEngine engine)
+        internal static WeakReference Abandon(SharedEngine engine)
         {
             var reader = engine.Query("docs", new Query());
             reader.Read().Should().BeTrue();
@@ -262,7 +262,7 @@ namespace LiteDB.Internals
             released().Should().BeTrue("deferred cleanup must release the retired generation within five seconds");
         }
 
-        private static void Collect()
+        internal static void Collect()
         {
             for (var i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
         }

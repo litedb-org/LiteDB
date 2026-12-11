@@ -38,6 +38,9 @@ namespace LiteDB.Engine
         private int[] DrainLeases(int[] shared)
         {
             var deadline = DrainMilliseconds(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold());
+#if DEBUG || TESTING
+            deadline = _disk.DrainOverride ?? deadline;
+#endif
             var waited = Stopwatch.StartNew();
             while (shared != null && shared.Length != 0 && waited.ElapsedMilliseconds < deadline)
             {
