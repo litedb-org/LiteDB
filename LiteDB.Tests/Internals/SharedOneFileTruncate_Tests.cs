@@ -270,6 +270,37 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData(null)]
         [InlineData("secret")]
+        public async Task Drain_itself_requires_sole_access_next_to_an_attached_process(string password)
+        {
+            // A drain empties the WAL for a format conversion. Its caller takes the exclusive lease
+            // first, so the drain's own requirement is never the one that refuses; ask it directly.
+            using var fixture = new SharedOneFileTruncateFixture(password);
+            var engine = fixture.Open();
+            engine.PinIdleLimit = TimeSpan.FromMinutes(10);
+            engine.PinHoldLimit = TimeSpan.FromMinutes(10);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            var peer = await fixture.Child();
+            db.GetCollection("docs").Update(Row(1, 2));
+            var core = SharedOneFilePublicationFixture.Core(engine);
+            core.Should().NotBeNull("the writer keeps its engine and its tenure between operations");
+            var wal = SharedOneFilePublicationFixture.Field<WalIndexService>(core, "_walIndex");
+            lock (fixture.Outcomes) fixture.Outcomes.Clear();
+            wal.TryDrain().Should().BeFalse("another process is attached: a drain is not the checkpoint's truncation");
+            lock (fixture.Outcomes) fixture.Outcomes.Should().Equal("refused:gate");
+            fixture.LogLength.Should().BeGreaterThan(fixture.EmptyLength);
+            Verify(db, 2);
+            peer.Send("exit");
+            await peer.Finish();
+            SharedOneFilePublicationFixture.Core(engine).Should().BeSameAs(core);
+            wal.TryDrain().Should().BeTrue("alone, the drain empties the WAL");
+            fixture.LogLength.Should().Be(fixture.EmptyLength);
+            Verify(db, 2);
+        }
+
+        [OneFileTheory]
+        [InlineData(null)]
+        [InlineData("secret")]
         public async Task Legacy_WAL_conversion_stays_sole_next_to_an_attached_process(string password)
         {
             using var fixture = new SharedOneFileTruncateFixture(password);

@@ -260,6 +260,13 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Reader_with_a_current_cache_is_held_off_by_the_fence_until_the_truncation_is_done",
+          "proves": "With a writer process paused after its lease scan, after its backfill and before its reset, a reader whose cache is current (a warm read was just served from it) is not admitted for 400 ms, does not use the cache, and after the truncation reads all 160 rows under the main mutex. Without the structural fence it would be admitted.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Remote_truncation_at_every_admission_load_never_hands_out_a_removed_frame",
           "proves": "A commit and a truncation by another process at each of the five admission loads of a warm read: the read returns the new row and never a frame of the emptied WAL.",
           "via": [
@@ -778,6 +785,13 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileEmptyLog_Tests.cs#Scan_skips_a_slot_without_a_ready_block_only_when_asked_to",
           "proves": "A live slot that is blank (block word 0, no generation word) is skipped by the writer's scan and refused by the full scan; the same live slot with a generation word and no ready block makes both scans unknown; without the liveness lock it is ignored."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Drain_itself_requires_sole_access_next_to_an_attached_process",
+          "proves": "Called directly on the writer's engine next to an attached process, a drain is refused at the exclusive gate (outcome refused:gate, WAL in place) and empties the WAL once the process has left: the drain does not take the checkpoint's rule.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Legacy_WAL_conversion_stays_sole_next_to_an_attached_process",

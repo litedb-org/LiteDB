@@ -136,6 +136,15 @@ namespace LiteDB.Internals
             claimer.TryClaim(authority.Slot + 3).Should().BeTrue();
             SharedMemoryReaderTable.Scan(authority).Should().BeNull("the full scan refuses a live slot it cannot read");
             SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeEmpty("a blank slot publishes no generation, whoever holds its lock");
+            // The writer's own scan is the one that skips: a process that is attaching does not
+            // make a checkpoint give up.
+            engine.MappedReaderTable.LiveVersions().Should().BeEmpty();
+            db.CheckpointSize = 0;
+            db.GetCollection("docs").Update(Row(1, 1));
+            fixture.Checkpoint(db).Should().Be("truncated");
+            // End the tenure so the map is quiet for the direct scans below.
+            var pin = engine.Pin;
+            if (pin != null) { pin.RequestRelease(force: false); pin.WaitReleased(); }
             // The same live slot with a generation word but no ready block is damage, not a free
             // slot: nothing may be concluded from it, with either scan.
             var word = SharedMemoryLayout.Blocks + (long)(authority.Slot + 3) * authority.Header.Stride +

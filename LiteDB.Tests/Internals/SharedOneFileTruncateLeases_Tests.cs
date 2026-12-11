@@ -59,6 +59,52 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
+        // Inside the writer's attempt: after its lease scan, and when the backfill is done and
+        // only the reset is left. The reader's cache is current: nothing but the fence stops it.
+        [InlineData("before-commit-lock")]
+        [InlineData("before-reset-lease")]
+        [InlineData("before-reclaim")]
+        public async Task Reader_with_a_current_cache_is_held_off_by_the_fence_until_the_truncation_is_done(string stage)
+        {
+            using var fixture = new SharedOneFileTruncateFixture();
+            var engine = fixture.Open();
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var writer = await fixture.Child(stage);
+            (await Ask(writer, "pragma 0", "pragma-set")).Should().BeEmpty();
+            (await Ask(writer, "commit 1", "committed")).Should().BeEmpty();
+            // A cache installed after the writer's last commit: version and epochs stay equal
+            // until the truncation publishes, so a warm read is admitted unless the fence is open.
+            for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1).As<object>().Should().BeEquivalentTo(Row(1, 1));
+            engine.HasCachedSnapshot.Should().BeTrue();
+            var hits = engine.CoordinatedReadHits;
+            db.GetCollection("docs").FindById(1).As<object>().Should().BeEquivalentTo(Row(1, 1));
+            engine.CoordinatedReadHits.Should().Be(hits + 1, "the control: this cache serves a warm read while no checkpoint runs");
+            hits = engine.CoordinatedReadHits;
+
+            writer.Send("checkpoint");
+            (await writer.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("cut");
+            // The writer has scanned the leases and found none. A reader admitted now would hold
+            // a snapshot of a WAL that is about to be emptied.
+            var read = Task.Run(() =>
+            {
+                using var reader = engine.Query("docs", new Query());
+                var rows = 0;
+                var first = -1;
+                while (reader.Read()) { if (rows++ == 0) first = reader.Current["value"].AsInt32; }
+                return (rows, first);
+            });
+            read.Wait(TimeSpan.FromMilliseconds(400)).Should().BeFalse("no read is admitted between the writer's lease scan and its truncation");
+            engine.CoordinatedReadHits.Should().Be(hits, "the cache was not used");
+            writer.Send("continue");
+            (await writer.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("checkpointed:truncated");
+            var (count, value) = await read.WaitAsync(TimeSpan.FromSeconds(20));
+            count.Should().Be(160);
+            value.Should().Be(1);
+            engine.CoordinatedReadHits.Should().Be(hits, "the read ran under the main mutex, after the truncation");
+            Verify(db, 1);
+        }
+
+        [OneFileTheory]
         [InlineData("read-sequence")]
         [InlineData("read-authority")]
         [InlineData("read-fields")]
