@@ -283,6 +283,43 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public async Task Wait_for_an_idle_close_is_bounded()
+        {
+            Seed();
+            var table = ReadAndLinger(50);
+            using var reached = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "exclusive" || reached.IsSet) return;
+                reached.Set();
+                resume.Wait(TimeSpan.FromSeconds(20));
+            };
+            var bound = SharedMemoryReaderTable.IdleCloseWait;
+            SharedMemoryReaderTable.IdleCloseWait = TimeSpan.FromMilliseconds(300);
+            try
+            {
+                reached.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var direct = Task.Run(() => new LiteDatabase(Filename).Dispose());
+                (await Task.WhenAny(direct, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(direct, "the wait is bounded");
+                watch.Stop();
+                Func<Task> refused = () => direct;
+                await refused.Should().ThrowAsync<IOException>("an idle close that outlives the bound leaves the opener refused");
+                watch.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(250));
+            }
+            finally
+            {
+                SharedMemoryReaderTable.IdleCloseWait = bound;
+                resume.Set();
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            using var reopened = new LiteDatabase(Filename);
+            Docs(reopened).Should().Equal("1=saved");
+        }
+
+        [OneFileFact]
         public void Direct_open_is_still_refused_during_an_ordinary_close()
         {
             Seed();

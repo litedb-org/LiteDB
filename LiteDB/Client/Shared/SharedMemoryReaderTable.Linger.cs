@@ -18,7 +18,11 @@ namespace LiteDB.Client.Shared
         private Thread _closeThread;
         internal bool Idle { get { lock (_gate) return _idle; } }
         // Same-process exclusive openers wait this long for a close that began from idle.
+#if DEBUG || TESTING
+        internal static TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5); // tests shorten the bound
+#else
         internal static readonly TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5);
+#endif
 
         /// <summary>
         /// Release an idle participant synchronously. Without <paramref name="waitForClose"/> a
