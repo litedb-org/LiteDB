@@ -326,9 +326,9 @@ namespace LiteDB.Internals
         {
             // shared linger=0: the ordinary final close, with WAL content, after the path changed.
             Seed();
-            var other = Path.Combine(_directory, "other.db");
-            using (var seed = new LiteDatabase(other)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 9, ["value"] = "other" });
-            var replacement = File.ReadAllBytes(other);
+            // A byte copy of the same database carries the same WAL salt: without the identity
+            // guard the retained WAL would replay into it.
+            var replacement = TempFile.ReadAllBytesShared(Filename);
             var db = new LiteDatabase(Connection(0));
             db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
             File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
