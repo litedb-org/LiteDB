@@ -19,7 +19,11 @@ workflow runs on Linux only, so that crash is guarded by
 Controls: a database in the qualified directory must attach coordination, and the
 same tmpfs directory spelled by its real path must not, in both states.
 Known-bad: dev commit `e80e43e6ed1d` (exit 0). Candidate: exit 1. Unexpected
-outcomes exit 2. Linux with `/dev/shm` only.
+outcomes exit 2. Linux with `/dev/shm` only. The qualified directory is the
+runner's shared database root, which ReproRunner creates under its build output in
+the checkout (or `$TMPDIR` when the repro runs standalone). Run from a checkout on
+ext2/3/4, XFS or Btrfs: on tmpfs or overlayfs the positive control cannot attach
+coordination and the repro exits 2.
 
 The package variant needs the known-bad commit packed into a local feed first
 (see `docs/rules/safety-evidence.md`); the Regression proof workflow does this itself:
