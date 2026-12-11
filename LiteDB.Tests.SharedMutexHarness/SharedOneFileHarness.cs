@@ -14,21 +14,6 @@ internal static class SharedOneFileHarness
         if (SharedOneFileWarmHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileOwnershipHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileReuseHarness.TryRun(mode, filename, args)) return true;
-        if (mode == "one-file-open-behind-close")
-        {
-            // Reports reaching the shared DMS wait, then the outcome of the open.
-            SharedMemoryAuthority.BootstrapStage = stage => { if (stage == "dms-share-wait") Console.WriteLine("sharing"); };
-            try
-            {
-                using var engine = new SharedEngine(new LiteDB.Engine.EngineSettings
-                { Filename = filename, SharedOneFile = true, Password = args[3] == "-" ? null : args[3] });
-                using var db = new LiteDatabase(engine, disposeOnClose: false);
-                Console.WriteLine("opened:" + db.GetCollection("docs").Count());
-            }
-            catch (IOException error) { Console.WriteLine("failed:" + error.Message); }
-            finally { SharedMemoryAuthority.BootstrapStage = null; }
-            return true;
-        }
         if (mode == "one-file-mutation-cut")
         {
             using var engine = new SharedEngine(new LiteDB.Engine.EngineSettings

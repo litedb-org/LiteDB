@@ -129,7 +129,7 @@ namespace LiteDB.Internals
                     SharedMemoryFinalClose.FinalCloseStage = stage =>
                     {
                         if (stage != "slot-cleared" || Thread.CurrentThread != closer || child != null) return;
-                        child = new MvccProcess("one-file-open-behind-close", files.Filename, "secret");
+                        child = new MvccProcess("request-open-behind-close", files.Filename, "secret");
                         Task.Run(() => child.Expect("sharing")).GetAwaiter().GetResult();
                     };
                     try { engine.Dispose(); }
