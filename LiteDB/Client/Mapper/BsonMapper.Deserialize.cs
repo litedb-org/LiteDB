@@ -341,6 +341,14 @@ namespace LiteDB
                 return resolvedValue;
             }
 
+            foreach (var legacyFieldName in this.GetLegacyFieldNames(fieldName))
+            {
+                if (value.TryGetValue(legacyFieldName, out var legacyValue))
+                {
+                    return legacyValue;
+                }
+            }
+
             return value[fieldName];
         }
 
@@ -382,7 +390,7 @@ namespace LiteDB
             var constructed = GetConstructorMembers(obj);
             foreach (var member in entity.Members.Where(x => x.Setter != null))
             {
-                if (!value.TryGetValue(member.FieldName, out var val)) continue;
+                if (!this.TryGetMemberValue(entity, member, value, out var val)) continue;
 
                 if (constructed != null && constructed.TryGetArgument(member, value, out var item))
                 {
@@ -395,6 +403,28 @@ namespace LiteDB
 
                 this.SetMember(type, member, obj, item, val);
             }
+        }
+
+        private bool TryGetMemberValue(EntityMapper entity, MemberMapper member, BsonDocument document, out BsonValue value)
+        {
+            if (document.TryGetValue(member.FieldName, out value)) return true;
+
+            if (member.FieldName != "_id" && !member.HasExplicitFieldName)
+            {
+                foreach (var legacyFieldName in this.GetLegacyFieldNames(member.MemberName))
+                {
+                    if (entity.Members.Any(other =>
+                        other != member && StringComparer.OrdinalIgnoreCase.Equals(other.FieldName, legacyFieldName)))
+                    {
+                        continue;
+                    }
+
+                    if (document.TryGetValue(legacyFieldName, out value)) return true;
+                }
+            }
+
+            value = BsonValue.Null;
+            return false;
         }
 
         private object DeserializeAnonymousType(Type type, BsonDocument value)
