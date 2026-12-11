@@ -1,7 +1,9 @@
 {
   "id": "SharedSymlinkedTmpfsCoordination",
   "title": "A tmpfs database reached through a symlinked directory attaches mapped Shared coordination",
-  "issues": [],
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3157"
+  ],
   "failingSince": "0.0.0-knownbad.e80e43e6ed1d",
   "timeoutSeconds": 120,
   "requiresParallel": false,
