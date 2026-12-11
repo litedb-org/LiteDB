@@ -76,21 +76,46 @@ namespace LiteDB.Engine
         // candidate its own query reaches, closest first, with the insertion
         // rules for full neighbour lists. A link usually makes that query visit
         // the node, but making room in a full candidate can drop the very link
-        // the query reached it through, so each link is checked by the query
-        // and the next candidate tried. False when the node stays hidden.
+        // the query reached it through, so each link is checked by the query.
+        // An attempt that does not help is undone, including the links dropped
+        // to make room for it, before the next candidate is tried: a failed
+        // re-link leaves the graph as it found it. At most 32 candidates, each
+        // two link attempts and one query. False when the node stays hidden.
         private bool Relink(VectorIndexMetadata metadata, PageAddress address, Dictionary<PageAddress, float[]> cache)
         {
             foreach (var candidate in this.SearchOwnVector(metadata, address, cache, out _))
             {
                 if (candidate.Address == address) continue;
+                var own = this.GetNode(address).GetNeighbors(0).ToArray();
+                var theirs = this.GetNode(candidate.Address).GetNeighbors(0).ToArray();
                 this.ConnectLevelZero(metadata, candidate.Address, address, cache);
                 if (!this.GetNode(address).HasNeighbor(0, candidate.Address))
                     this.ConnectLevelZero(metadata, address, candidate.Address, cache);
-                if (this.GetNode(address).HasNeighbor(0, candidate.Address) &&
-                    this.FindsOwnValue(metadata, address, cache)) return true;
+                if (!this.GetNode(address).HasNeighbor(0, candidate.Address)) continue;
+                if (this.FindsOwnValue(metadata, address, cache)) return true;
+                this.RestoreNeighbors(address, own);
+                this.RestoreNeighbors(candidate.Address, theirs);
                 _snapshot.Safepoint();
             }
             return false;
+        }
+
+        // Undo what a link attempt changed around one of its two ends: remove
+        // the links it added, then give back the ones it dropped. The third
+        // node of a dropped link kept its free slot, so both always fit.
+        private void RestoreNeighbors(PageAddress address, PageAddress[] before)
+        {
+            var after = this.GetNode(address).GetNeighbors(0).ToArray();
+            foreach (var added in after.Except(before))
+            {
+                this.GetNode(address).RemoveNeighbor(0, added);
+                this.GetNode(added).RemoveNeighbor(0, address);
+            }
+            foreach (var dropped in before.Except(after))
+            {
+                this.GetNode(address).TryAddNeighbor(0, dropped);
+                this.GetNode(dropped).TryAddNeighbor(0, address);
+            }
         }
     }
 }

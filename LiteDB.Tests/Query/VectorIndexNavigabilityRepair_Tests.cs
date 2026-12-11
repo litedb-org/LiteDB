@@ -232,10 +232,11 @@ namespace LiteDB.Tests.QueryTest
             docs.Delete(2).Should().BeTrue();
 
             // The first link (to id 3) costs id 3 its link to id 100, the only way the
-            // query reached it; the origin stays hidden until id 100 takes a link too.
+            // query reached it, and the origin stays hidden. That attempt is undone,
+            // so id 3 keeps its list, and id 100 takes the link instead.
             Nearest().Should().Be(1);
-            NeighborIds(db, 1).Should().Equal(3, 5, 100);
-            NeighborIds(db, 3).Should().NotContain(100);
+            NeighborIds(db, 1).Should().Equal(5, 100);
+            NeighborIds(db, 3).Should().Equal(4, 5, 6, 7, 8, 9, 10, 100);
             AssertConnectivity(db, 45);
         }
 
