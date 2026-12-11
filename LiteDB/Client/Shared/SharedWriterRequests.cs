@@ -135,11 +135,11 @@ namespace LiteDB.Client.Shared
                 if (slot == _authority.Slot) continue;
                 var block = SharedMemoryLayout.Blocks + (long)slot * _authority.Header.Stride;
                 if (_authority.Map.Load(block) != 1) continue;
-                // Expired/dead requests never reserve a turn. An attached live peer
-                // still enables bounded tenure, even if it currently only reads.
+                // Expired/dead requests never reserve a turn. Attachment alone is
+                // not pressure: every blocking wait for main publishes a request
+                // first, so a participant that asked for nothing is owed no handoff.
                 if (_authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0 &&
                     Unexpired(block, now)) return true;
-                if (_authority.Locks.IsLive(slot)) return true;
             }
             return false;
         }
