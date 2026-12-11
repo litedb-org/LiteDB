@@ -640,6 +640,11 @@
           "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
           "model": "exception",
           "proves": "Lease-file: another thread disposing the owner's mutex-retaining result is paused between checking that no transaction runs and forgetting the ended transaction's thread while the owner begins a new transaction; the owner keeps its live transaction (no \"owner thread exited\"), commits, returns its recursion and a peer writes."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedRetainedReadReconcile_Tests.cs#Owner_read_that_stops_the_core_releases_the_tenure_before_the_result_is_disposed",
+          "model": "exception",
+          "proves": "One-file: when the owner's own read of its transaction's result stops the core, that read ends the transaction and forces the tenure to end at once: a peer writes before the owner disposes the result or calls again, and the owner's Commit then throws the stop."
         }
       ],
       "gaps": [
