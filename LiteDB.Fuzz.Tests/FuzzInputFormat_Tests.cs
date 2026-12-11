@@ -291,6 +291,28 @@ public sealed class FuzzInputFormat_Tests
         Assert.Null(violation);
     }
 
+    [Fact]
+    public void The_step_offset_a_novelty_needs_survives_a_killed_child()
+    {
+        using var directory = new ScratchDirectory();
+        var run = Path.Combine(directory.Path, "run");
+        using var context = new FuzzContext("offsets-probe", 1, 100, null, run);
+        for (var step = 1; step <= 4; step++)
+        {
+            context.Next();
+            context.Random.NextBytes(new byte[10]);
+            if (step == 2) context.ObserveNovelty("probe", step);
+        }
+
+        // Not disposed, as after a kill: the entry for step 3, where the step-2 novelty's prefix ends, is on disk.
+        using var offsets = new FileStream(Path.Combine(run, FuzzArtifacts.InputOffsetsFile), FileMode.Open,
+            FileAccess.Read, FileShare.ReadWrite);
+        Assert.True(offsets.Length >= 3 * sizeof(long), $"{offsets.Length} bytes of offsets on disk");
+        using var reader = new BinaryReader(offsets);
+        offsets.Position = 2 * sizeof(long);
+        Assert.Equal(2 * 10 * sizeof(uint), reader.ReadInt64());
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]

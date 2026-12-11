@@ -13,6 +13,7 @@ internal sealed class FuzzContext : IDisposable
     private readonly HashSet<string> _novelty = new(StringComparer.Ordinal);
     private readonly StreamWriter _interesting;
     private readonly BinaryWriter _inputOffsets;
+    private bool _offsetNeeded;
 
     private readonly string _heartbeatPath;
     private DateTimeOffset _lastHeartbeat;
@@ -97,6 +98,13 @@ internal sealed class FuzzContext : IDisposable
         DeleteStepFiles();
         _steps++;
         _inputOffsets.Write(Input.Position);
+        // The entry a retained novelty prefix needs (the step after the novelty) reaches the file at once,
+        // so a killed child still leaves it; other entries are flushed with the heartbeat.
+        if (_offsetNeeded)
+        {
+            _inputOffsets.Flush();
+            _offsetNeeded = false;
+        }
         TouchHeartbeat(false);
         return true;
     }
@@ -124,6 +132,7 @@ internal sealed class FuzzContext : IDisposable
         var value = System.Text.Json.JsonSerializer.Serialize(new { category, features });
         var signature = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16];
         if (!_novelty.Add(signature)) return;
+        _offsetNeeded = true;
         _interesting.WriteLine(System.Text.Json.JsonSerializer.Serialize(
             new { Target, Seed, step = _steps, category, signature, features }));
         Metrics["novelStates"] = _novelty.Count;
@@ -209,6 +218,7 @@ internal sealed class FuzzContext : IDisposable
         var now = DateTimeOffset.UtcNow;
         if (!force && now - _lastHeartbeat < TimeSpan.FromSeconds(1)) return;
         File.WriteAllText(_heartbeatPath, $"{now:O} step={_steps}");
+        _inputOffsets?.Flush();
         _lastHeartbeat = now;
     }
 }
