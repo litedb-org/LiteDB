@@ -8,6 +8,7 @@ using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Tests;
 using Xunit;
+using Xunit.Abstractions;
 using static LiteDB.Internals.SharedOneFilePublicationFixture;
 
 namespace LiteDB.Internals
@@ -18,6 +19,8 @@ namespace LiteDB.Internals
     public class SharedWriterTenurePressure_Tests
     {
         private const int Operations = 64;
+        private readonly ITestOutputHelper _output;
+        public SharedWriterTenurePressure_Tests(ITestOutputHelper output) => _output = output;
 
         [OneFileTheory]
         [InlineData("attached")] [InlineData("read")] [InlineData("cursor")]
@@ -242,6 +245,11 @@ namespace LiteDB.Internals
                     return olderNow == 0 || youngerNow == 0;
                 }, TimeSpan.FromSeconds(20)).Should().BeTrue();
                 var olderFirst = olderNow == 0;
+                // Say which it was: a run in which a record lapsed checks no order and must not
+                // read as a pass of the FIFO claim.
+                _output.WriteLine(lapsed
+                    ? $"ORDER NOT CHECKED: a request record lapsed or was republished (older first: {olderFirst})"
+                    : $"order checked: tickets {olderTicket} < {youngerTicket}, older first: {olderFirst}");
                 if (!lapsed) olderFirst.Should().BeTrue("the lower live ticket is served first");
                 (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
                 var (first, second) = olderFirst ? (older, younger) : (younger, older);

@@ -233,7 +233,8 @@ main: operations, cold reads, writer tenures, and an attaching participant
 from the moment it has claimed its slot and released bootstrap. A stopped or
 starved waiter still holds it, so no timer in the waiting process has to run;
 a dead one leaves it abandoned, which the probe does not count. The attach
-waits at the turnstile and for main within one five-second limit, so it is
+has one five-second limit, counted from its claim, for its request's turn, the
+turnstile and main together; refused, it retires its request. So it is
 contention only while it attaches: once validated, an attached participant
 that asks for nothing is not. A record republished by renewal after it lapsed
 wakes the holder as its first publication did.
@@ -269,7 +270,7 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 | A tenure that ends at an operation boundary is released at once | No wait for the holder's timed wake | `SharedWriterTenureLiveness_Tests.Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer`; `Boundary_end_wakes_the_holder_for_a_remote_requester` |
 | A request whose wake was lost is still served | Seen within one un-pressured holder wait (20 ms), then the budget | `SharedWriterTenureLiveness_Tests.Request_published_without_a_wake_is_seen_within_one_idle_wait` |
 | A waiter whose request record lapsed (or that has none) is still served | Seen by the turnstile probe within two un-pressured holder waits (20 ms each), then the budget | `SharedWriterTenureLiveness_Tests.Waiter_without_a_request_record_is_seen_at_the_turnstile` |
-| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close; all within the attach's own five-second limit. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits` |
+| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one five-second limit counted from its claim; past it the open fails with `IOException` and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
 | A request record that nobody renews (dead, stopped or starved requester) stops counting | At its expiry, at most 100 ms after its last renewal; an expiry further ahead is not trusted; a dead turnstile waiter is not counted. A waiter the holder saw while it was alive costs at most one more handoff | `SharedWriterTenureAttach_Tests.Request_record_that_nobody_renews_stops_counting_at_its_expiry`; `Requester_killed_while_waiting_does_not_keep_the_holder_yielding` |
 | An idle owner hands off without spending its budget | An owner with no operation and no hold for the whole time budget (1 ms) ends the tenure at the holder's first look at the contention | `SharedWriterTenureLiveness_Tests.Owner_idle_for_the_whole_time_budget_hands_off_at_once` |
 | Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence among the requests already visible: two requests published at the same moment are not ordered between themselves (a sequence number is taken before its record is stored), and both then meet at the turnstile | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_reenters_after_the_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
@@ -287,7 +288,11 @@ futex wait refuses a changed word, and the Windows event and the macOS
 semaphore keep a signal that arrives before the wait. Only a record with no
 wake at all (a requester stopped between publishing and waking) and a waiter
 whose record lapsed rely on the timed wait, which is the 20 ms bound above (on
-macOS, the holder's thread-pool timer, see above). One
+macOS, the holder's thread-pool timer, see above). Request expiry compares
+`Environment.TickCount64` across processes, a system-wide monotonic clock; processes in
+different Linux time namespaces would see every record as expired or far ahead and ignore it,
+leaving only the turnstile probe (liveness kept, ticket order lost). That configuration is not
+supported. One
 holder waits at a time, because only the owner of main does, so no other
 waiter can consume the signal.
 

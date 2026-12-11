@@ -658,6 +658,28 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_waiting_for_its_request_turn_fails_at_its_limit_and_leaves_no_request",
+          "proves": "A real child attaching behind an older live request and an open transaction fails with the attach's IOException at its one five-second limit instead of waiting for its turn without limit, and its request record (ticket and expiry) is retired.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_gives_the_turnstile_and_main_only_what_its_request_wait_left",
+          "proves": "After 2 s waiting for its request's turn and 2.5 s behind another turnstile waiter, a real attach gives main only the time left and fails at five seconds, not after separate limits per wait (7 s or more).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_takes_an_abandoned_turnstile_as_its_own",
+          "model": "process-death",
+          "proves": "A process killed while queued at the turnstile leaves it abandoned; a real attach takes it as its own and attaches.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Request_record_that_nobody_renews_stops_counting_at_its_expiry",
           "proves": "A Ready slot with a ticket and no renewal is pressure strictly before its expiry and not at it, an expiry further ahead than one renewal is not trusted, and after expiry the ghost record (still in place) leaves 64 commits in one tenure."
         },
