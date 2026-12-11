@@ -90,6 +90,45 @@ namespace LiteDB.Tests.QueryTest
         }
 
         [Fact]
+        public void Equal_vectors_that_displace_a_neighbour_do_not_trigger_a_relink()
+        {
+            using var db = new LiteDatabase(":memory:");
+            // Ring ids 2..70 at 10..350 degrees. Id 1 and ids 201..209 are the same
+            // vector (0 degrees). Id 1 is reached only through id 100 (2 degrees);
+            // its other link goes to id 36, half a ring away. The nine copies hang
+            // off id 2 in a chain.
+            var ring = Enumerable.Range(2, 69).ToArray();
+            var angles = ring.ToDictionary(id => id, id => 5d * id);
+            var links = RingLinks(ring, closed: false);
+            foreach (var id in new[] { 1, 100 }.Concat(Enumerable.Range(201, 9)))
+            {
+                angles.Add(id, id == 100 ? 2 : 0);
+                links.Add(id, new List<int>());
+            }
+            void Link(int left, int right)
+            {
+                links[left].Add(right);
+                links[right].Add(left);
+            }
+            Link(100, 1);
+            Link(100, 2);
+            Link(1, 36);
+            Link(2, 201);
+            for (var id = 201; id < 209; id++) Link(id, id + 1);
+            var docs = BuildRing(db, angles, links, root: 18);
+
+            docs.Delete(100).Should().BeTrue();
+
+            // Its own query no longer visits id 1, but returns eight vectors that are
+            // equally close. That is a tie a bounded query may break either way, not
+            // a hidden vector, and nothing is re-linked.
+            NeighborIds(db, 1).Should().Equal(36);
+            AssertConnectivity(db, 79);
+            docs.Query().TopKNear(x => x.Embedding, RingVector(0), 8).ToArray()
+                .Should().OnlyContain(x => x.Embedding[0] == 1f && x.Embedding[1] == 0f);
+        }
+
+        [Fact]
         public void A_relink_the_query_does_not_reach_tries_the_next_candidate()
         {
             using var db = new LiteDatabase(":memory:");
@@ -136,6 +175,58 @@ namespace LiteDB.Tests.QueryTest
             NeighborIds(db, 1).Should().Equal(3, 5, 100);
             NeighborIds(db, 3).Should().NotContain(100);
             AssertConnectivity(db, 45);
+        }
+
+        [Fact]
+        public void Neighbours_already_hidden_before_a_delete_are_left_alone()
+        {
+            using var db = new LiteDatabase(":memory:");
+            // The open ring of the legacy case: 71 vectors at 5..355 degrees with no
+            // link across 0 degrees, so its far end is hidden. Id 100 (356 degrees)
+            // links id 71 (355) and id 101 (358), which also hangs off id 68.
+            var ids = Enumerable.Range(1, 71).ToArray();
+            var angles = ids.ToDictionary(id => id, id => 5d * id);
+            var links = RingLinks(ids, closed: false);
+            angles.Add(100, 356);
+            angles.Add(101, 358);
+            links.Add(100, new List<int> { 71, 101 });
+            links.Add(101, new List<int> { 100, 68 });
+            links[71].Add(100);
+            links[68].Add(101);
+            var docs = BuildRing(db, angles, links, root: 18);
+            var hidden = HiddenVectors(docs);
+            hidden.Should().Contain(new[] { 71, 100, 101 });
+
+            docs.Delete(100).Should().BeTrue();
+
+            // The delete hid nothing that a query found before, so it changes nothing
+            // else: an old graph is repaired by Rebuild, not piecemeal by later writes.
+            HiddenVectors(docs).Should().Equal(hidden.Where(id => id != 100));
+            NeighborIds(db, 71).Should().Equal(69, 70);
+            NeighborIds(db, 101).Should().Equal(68);
+            AssertConnectivity(db, 72);
+        }
+
+        [Fact]
+        public void A_neighbour_that_only_the_other_one_cannot_step_towards_is_still_checked()
+        {
+            using var db = new LiteDatabase(":memory:");
+            // The bridged ring, but id 1 links only ids 3 and 72, in that order. Id 3
+            // can step towards id 72 through id 2; id 72 has no neighbour closer to id 3.
+            var links = RingLinks(Enumerable.Range(1, 72).ToArray(), closed: true);
+            foreach (var id in new[] { 2, 71, 72 }) links[id].Remove(1);
+            links[72].Remove(2);
+            links[2].Remove(72);
+            links[1] = new List<int> { 3, 72 };
+            links[72].Add(1);
+            var docs = BuildGraph(db, Enumerable.Range(1, 72).ToDictionary(id => id, id => RingVector(5d * (id - 1))),
+                links, root: 19, VectorDistanceMetric.Cosine);
+            HiddenVectors(docs).Should().BeEmpty();
+
+            docs.Delete(1).Should().BeTrue();
+
+            HiddenVectors(docs).Should().BeEmpty();
+            AssertConnectivity(db, 71);
         }
 
         private sealed class HiddenVectorListener : TraceListener
