@@ -5,10 +5,11 @@ using System.Diagnostics.Tracing;
 namespace LiteDB.Client.Shared
 {
     /// <summary>
-    /// Diagnostic events of mapped Shared mode with Shared linger on, on the
+    /// Diagnostic events of mapped Shared mode, raised only with Shared linger on, on the
     /// <c>LiteDB.Shared</c> event source. They say why the data file alone was not complete
-    /// when a process closed its participant: <c>Dispose</c> never throws for that, and a
-    /// non-empty <c>-log</c> after the last <c>Dispose</c> is the exact signal.
+    /// when a process closed its participant: <c>Dispose</c> never throws for that, and with
+    /// linger on a non-empty <c>-log</c> after the last <c>Dispose</c> is the exact signal.
+    /// With linger off nothing is raised and nothing is promised about that moment.
     /// Events are raised on the closing thread while the participant is closing: a listener
     /// must not open the same database from its callback.
     /// </summary>
@@ -72,6 +73,9 @@ namespace LiteDB.Client.Shared
         internal const string SweepOwnedByOther = "sweep-owned-by-other";
         /// <summary>The bootstrap mutex stayed busy for the sweep's bound: its holder is attaching or sweeping.</summary>
         internal const string SweepTimeout = "sweep-timeout";
+        /// <summary>Dispose stopped waiting for a writer tenure of its connection that was still releasing on its
+        /// holder thread. The participant is not closed yet; its final close runs on that thread.</summary>
+        internal const string TenureReleaseTimeout = "tenure-release-timeout";
     }
 }
 #endif

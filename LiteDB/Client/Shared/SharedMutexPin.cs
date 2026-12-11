@@ -249,11 +249,11 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// Wait until the holder has released the mutex and its writer tenure. Unlike
-        /// <see cref="WaitReleased"/> it reports nothing: the close error of a pin that ended
-        /// on its own is not this caller's.
+        /// Wait, at most <paramref name="bound"/>, until the holder has released the mutex and
+        /// its writer tenure. Unlike <see cref="WaitReleased"/> it reports nothing: the close
+        /// error of a pin that ended on its own is not this caller's. False at the bound.
         /// </summary>
-        public void WaitEnded() => _released.Wait();
+        public bool WaitEnded(TimeSpan bound) => _released.Wait(bound);
 
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()

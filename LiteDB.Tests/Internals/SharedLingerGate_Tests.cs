@@ -85,6 +85,61 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved");
         }
 
+        // Review round 2: the wait for a releasing tenure has the bound Dispose already gives calls
+        // of other threads. At the bound Dispose reports, does not throw, and returns.
+        [OneFileFact]
+        public void Dispose_stops_waiting_for_a_releasing_tenure_at_its_bound_and_reports()
+        {
+            SharedEngine.EndedTenureWait.Should().Be(SharedEngine.DisposeCallWait, "one bound for what Dispose waits for");
+            var events = Listen();
+            var reader = new LiteDatabase(Connection(Lingering));
+            var writer = new LiteDatabase(Connection(Lingering));
+            var table = Engine(writer).MappedReaderTable;
+            writer.GetCollection("docs").Insert(Row(1));
+            using var releasing = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "tenure-releasing" || releasing.IsSet) return;
+                releasing.Set();
+                resume.Wait(TimeSpan.FromSeconds(30));
+            };
+            SharedEngine.EndedTenureWaitOverride = TimeSpan.FromMilliseconds(400);
+            try
+            {
+                Docs(reader).Should().Equal("1=saved");
+                releasing.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                reader.Dispose();
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                Exception thrown = null;
+                var disposing = new Thread(() =>
+                {
+                    try { writer.Dispose(); }
+                    catch (Exception error) { thrown = error; }
+                });
+                disposing.Start();
+                disposing.Join(TimeSpan.FromSeconds(10)).Should().BeTrue("the wait is bounded: the holder is still held");
+                elapsed.Stop();
+                thrown.Should().BeNull("Dispose never throws because of this wait");
+                elapsed.Elapsed.Should().BeGreaterThan(TimeSpan.FromMilliseconds(350));
+                events.Skips(Filename).Should().Equal(SharedIdleSkip.TenureReleaseTimeout);
+                // The holder still has its reference: the participant is attached, the WAL authoritative.
+                table.Closed.Should().BeFalse();
+                table.Idle.Should().BeFalse();
+                LogEmpty.Should().BeFalse();
+            }
+            finally
+            {
+                SharedEngine.EndedTenureWaitOverride = null;
+                resume.Set();
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            // The final close runs on the holder thread when it gets there, and completes the file.
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            using (var next = new LiteDatabase(Connection(Lingering))) Docs(next).Should().Equal("1=saved");
+        }
+
         [OneFileFact]
         public void Drain_under_the_direct_gate_never_sweeps_and_blocks_no_other_database()
         {

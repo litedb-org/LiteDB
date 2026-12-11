@@ -126,12 +126,30 @@ namespace LiteDB
         /// called from inside one of the connection's own calls does not wait: it is deferred,
         /// and the call that carries it waits here when it completes the Dispose.
         /// </summary>
+        /// <remarks>
+        /// Bounded like Dispose's wait for calls of other threads (<see cref="DisposeCallWait"/>).
+        /// At the bound Dispose neither waits on nor throws: it reports
+        /// <see cref="SharedIdleSkip.TenureReleaseTimeout"/> and goes on. The holder thread then
+        /// still holds its participant reference, so this Dispose does not close the
+        /// participant: the final close runs on that thread when it gets there, and reports as
+        /// any close does. Until then the WAL is authoritative and any open recovers it.
+        /// </remarks>
         private void AwaitEndedTenure()
         {
 #if NET8_0_OR_GREATER
-            _endedTenure?.WaitEnded();
+            var ended = _endedTenure;
+            if (ended == null || ended.WaitEnded(EndedTenureWait)) return;
+            Reachability.Sometimes("refusal:linger-tenure-release-timeout");
+            SharedDiagnostics.Skipped(_settings.Filename, SharedIdleSkip.TenureReleaseTimeout);
 #endif
         }
+
+#if DEBUG || TESTING
+        internal static TimeSpan? EndedTenureWaitOverride; // tests shorten the bound
+        internal static TimeSpan EndedTenureWait => EndedTenureWaitOverride ?? DisposeCallWait;
+#else
+        private static TimeSpan EndedTenureWait => DisposeCallWait;
+#endif
 
 #if NET8_0_OR_GREATER
 #if DEBUG || TESTING

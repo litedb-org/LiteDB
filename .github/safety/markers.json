@@ -1245,6 +1245,20 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "A sweep that ran alone found WAL content after its own cold close: this process was the last to leave, and the lapse is reported with the cold close's reason whoever committed."
+    },
+    {
+      "name": "refusal:linger-tenure-release-timeout",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_stops_waiting_for_a_releasing_tenure_at_its_bound_and_reports"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Dispose reached the bound of its wait for a writer tenure that was still releasing: it reports tenure-release-timeout, does not throw, and returns with the participant still attached through the holder thread."
     }
   ]
 }
