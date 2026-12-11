@@ -17,6 +17,8 @@ internal static partial class FuzzArtifacts
     internal const string InputOffsetsFile = "input-offsets.bin";
     /// <summary>The JSON-lines offsets of recordings made before #3032, still read for their artifacts.</summary>
     internal const string LegacyInputOffsetsFile = "input-offsets.jsonl";
+    /// <summary>The started-step count (a little-endian u64, memory-mapped by the child so a kill cannot lose it).</summary>
+    internal const string StepsFile = "steps.bin";
     // Stands in for a candidate's trace prefix hash until the candidate is kept.
     private static readonly string PendingTraceHash = new('?', 1);
 

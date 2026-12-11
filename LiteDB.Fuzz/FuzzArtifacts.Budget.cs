@@ -152,12 +152,26 @@ internal static partial class FuzzArtifacts
             $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}", durationBound);
     }
 
-    /// <summary>Steps a killed child started: one offset entry per step, or its last heartbeat if later.</summary>
+    /// <summary>
+    /// Steps a killed child started: its mapped step counter, which a kill cannot leave behind; the offset
+    /// entries and the last heartbeat (both written lazily) only for directories without one.
+    /// </summary>
     internal static int ExecutedSteps(string directory)
     {
         var steps = 0L;
+        var counter = Path.Combine(directory, StepsFile);
+        if (File.Exists(counter))
+        {
+            using var stream = new FileStream(counter, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> value = stackalloc byte[sizeof(long)];
+            if (stream.Length >= sizeof(long))
+            {
+                stream.ReadExactly(value);
+                steps = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(value);
+            }
+        }
         var offsets = Path.Combine(directory, InputOffsetsFile);
-        if (File.Exists(offsets)) steps = new FileInfo(offsets).Length / sizeof(long);
+        if (File.Exists(offsets)) steps = Math.Max(steps, new FileInfo(offsets).Length / sizeof(long));
         var heartbeat = Path.Combine(directory, "heartbeat.txt");
         if (File.Exists(heartbeat))
         {

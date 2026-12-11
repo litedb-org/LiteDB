@@ -1,3 +1,4 @@
+using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,6 +14,8 @@ internal sealed class FuzzContext : IDisposable
     private readonly HashSet<string> _novelty = new(StringComparer.Ordinal);
     private readonly StreamWriter _interesting;
     private readonly BinaryWriter _inputOffsets;
+    private readonly MemoryMappedFile _stepsMap;
+    private readonly MemoryMappedViewAccessor _stepsView;
     private bool _offsetNeeded;
 
     private readonly string _heartbeatPath;
@@ -30,6 +33,14 @@ internal sealed class FuzzContext : IDisposable
         DirectoryPath = directory;
         Directory.CreateDirectory(directory);
         _heartbeatPath = heartbeatPath;
+        // The started-step count in a mapped file: a write reaches the OS at once, so a child the runner
+        // kills (artifact budget) still leaves the exact number of steps its replay must run.
+        var steps = new FileStream(Path.Combine(directory, FuzzArtifacts.StepsFile), FileMode.Create,
+            FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        steps.SetLength(sizeof(long));
+        _stepsMap = MemoryMappedFile.CreateFromFile(steps, null, sizeof(long), MemoryMappedFileAccess.ReadWrite,
+            HandleInheritability.None, leaveOpen: false);
+        _stepsView = _stepsMap.CreateViewAccessor(0, sizeof(long));
         Input = new FuzzInputRandom(seed, Path.Combine(directory, "input.bin"), inputPath,
             () => TouchHeartbeat(false));
         Random = Input;
@@ -97,6 +108,7 @@ internal sealed class FuzzContext : IDisposable
         // The previous step passed, so its scratch databases are no longer evidence.
         DeleteStepFiles();
         _steps++;
+        _stepsView.Write(0, (long)_steps);
         _inputOffsets.Write(Input.Position);
         // The entry a retained novelty prefix needs (the step after the novelty) reaches the file at once,
         // so a killed child still leaves it; other entries are flushed with the heartbeat.
@@ -202,6 +214,8 @@ internal sealed class FuzzContext : IDisposable
         oracles?.Dispose();
         _interesting.Dispose();
         _inputOffsets.Dispose();
+        _stepsView.Dispose();
+        _stepsMap.Dispose();
         _trace.Dispose();
         Input.Dispose();
     }

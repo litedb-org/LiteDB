@@ -16,7 +16,7 @@ dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build -- \
 ```
 
 Every run writes `run.json`, `summary.md`, `trace.jsonl`, `input.bin`,
-`input-offsets.bin`, `replay.json` and `markers.json`; targets that apply the
+`input-offsets.bin`, `steps.bin` (the started-step count, kept by a killed child), `replay.json` and `markers.json`; targets that apply the
 invariant oracles also write `outcomes.jsonl`, `connection-clean.jsonl`,
 `quiescent.jsonl` and `faults.jsonl` (see
 [Invariant oracles](#invariant-oracles) and [Reachability markers](#reachability-markers)).

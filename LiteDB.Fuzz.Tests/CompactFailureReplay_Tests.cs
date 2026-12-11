@@ -163,6 +163,20 @@ public sealed class CompactFailureReplay_Tests
         Assert.Equal(failureId, FuzzFindingRegistry.Classify(new RunResult(Target, 3032, run, false, true)).Finding.FailureId);
     }
 
+    [Fact]
+    public void A_killed_child_leaves_the_exact_number_of_steps_it_started()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        // No novelty and no heartbeat: the lazily written offsets are still buffered, as when the runner
+        // kills a child between heartbeats. The context is not disposed.
+        var context = new FuzzContext("steps-probe", 5, 1, TimeSpan.FromMinutes(5), run);
+        for (var i = 0; i < 25 && context.Next(); i++) context.Random.NextBytes(new byte[16]);
+
+        Assert.Equal(25, FuzzArtifacts.ExecutedSteps(run));
+        context.Dispose();
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {
