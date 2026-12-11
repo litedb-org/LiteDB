@@ -71,7 +71,9 @@ namespace LiteDB.Tests.Engine
                 // this test's owner before the injected rejection is observed.
                 if (injector != null) PauseTimerDrain(true);
 
-                var weak = Abandon(engine, kind, injector, out var snapshot);
+                // Held strongly until the checks below that need the open result: a background
+                // GC must not let the reaper release it before the test drops it on purpose.
+                var held = Abandon(engine, kind, injector, out var snapshot, out var weak);
                 var versions = readers.LiveVersions();
                 versions.Should().HaveCount(1, "the streaming result holds the cached snapshot's lease");
                 Pins(pages).Should().BeGreaterThan(idlePins, "the open cursor pins pages of the cached snapshot");
@@ -83,6 +85,7 @@ namespace LiteDB.Tests.Engine
                     readers.LiveVersions().Should().Equal(versions, "only the abandoned result still holds a lease");
                 }
 
+                held[0] = null;
                 SharedAbandonedReader_Tests.Collect();
                 weak.IsAlive.Should().BeFalse();
                 if (injector != null)
@@ -147,7 +150,8 @@ namespace LiteDB.Tests.Engine
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference Abandon(SharedEngine engine, Result kind, Func<WaitCallback, object, bool> injector, out WeakReference snapshot)
+        private static object[] Abandon(SharedEngine engine, Result kind, Func<WaitCallback, object, bool> injector,
+            out WeakReference snapshot, out WeakReference weak)
         {
             snapshot = new WeakReference(CachedSnapshot(engine));
             var hits = engine.CoordinatedReadHits;
@@ -166,7 +170,8 @@ namespace LiteDB.Tests.Engine
                 cleanup.Should().NotBeNull("every streamed Shared result owns a deferred cleanup");
                 cleanup.DispatchOverride = injector;
             }
-            return new WeakReference(reader);
+            weak = new WeakReference(reader);
+            return new object[] { reader };
         }
 
         // The owner a finalizer published, found by the injector it carries.
