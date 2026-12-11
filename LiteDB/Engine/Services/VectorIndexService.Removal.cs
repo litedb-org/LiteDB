@@ -20,6 +20,13 @@ namespace LiteDB.Engine
                 this.DeferRepair(metadata);
                 return;
             }
+            var shortcuts = this.PlanLevelZeroShortcuts(metadata, seeds, address, bridges);
+            if (shortcuts == null)
+            {
+                this.DeferRepair(metadata);
+                return;
+            }
+            bridges.AddRange(shortcuts);
             // Planning can safepoint; never retain a borrowed node across it.
             node = this.GetNode(address);
             var start = PageAddress.Empty;

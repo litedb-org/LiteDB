@@ -9,7 +9,7 @@ namespace LiteDB.Engine
     internal sealed partial class VectorIndexService
     {
         private const int EfConstruction = 24;
-        private const int DefaultEfSearch = 32;
+        internal const int DefaultEfSearch = 32;
 
         private readonly Snapshot _snapshot;
         private readonly Collation _collation;

@@ -46,6 +46,8 @@ internal static class DatabaseVectorIntegrityVerifier
         foreach (var page in vectorPages)
             context.Check(listedPages.Contains(page.PageID) == (page.PageListSlot == 0),
                 $"Vector page {page.PageID} free-list membership is inconsistent.");
+        foreach (var pair in collection.GetVectorIndexes())
+            DatabaseVectorSearchVerifier.Verify(context, pair.Index, pair.Metadata, nodes, dataBlocks);
         return external;
     }
 
