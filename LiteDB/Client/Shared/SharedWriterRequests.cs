@@ -85,6 +85,8 @@ namespace LiteDB.Client.Shared
             {
                 // A lapsed record rejoins at the back. Wake the holder as the first publication
                 // did, so the republished record does not wait for the holder's timed wait.
+                // Without this wake it is still found within one un-pressured wait (20 ms), or on
+                // macOS when the holder's thread-pool timer runs; no test tells the two apart.
                 Publish();
                 _authority.Map.Wake();
             }

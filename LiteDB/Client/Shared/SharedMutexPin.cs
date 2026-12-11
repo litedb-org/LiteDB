@@ -164,6 +164,8 @@ namespace LiteDB.Client.Shared
 #if NET8_0_OR_GREATER
                     // As in Exit: a tenure holder sleeps on the mapped wake word, not on _signal.
                     // Wake it while still accepting; close may detach the participant afterwards.
+                    // The holder is in its pressured wait here, so this saves at most one timer tick
+                    // (about 15.6 ms on Windows); no test tells the two apart.
                     _tenure?.Wake();
 #endif
                     _accepting = false;
