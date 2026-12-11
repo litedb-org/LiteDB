@@ -2238,6 +2238,17 @@
       ]
     },
     {
+      "name": "SimulateLostWake",
+      "protocol": "Mapped Shared writer wake after request publication",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Request_published_without_a_wake_is_seen_within_one_idle_wait",
+          "model": "interleaving",
+          "proves": "With every wake dropped (no sequence increment, no native signal) on the platform's own wait primitive, an idle holder finds a published request without starting a second un-pressured wait, releases WRITE and main, and sibling and returning writers still proceed; cold data is exact."
+        }
+      ]
+    },
+    {
       "name": "MaintenanceStage",
       "protocol": "Mapped Shared sole-participant maintenance and rekey",
       "evidence": [

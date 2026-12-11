@@ -140,8 +140,14 @@ isolated. The unmapped path retains its previous scoped/pinned behavior.
 The existing pin gate serializes operation entry and handoff. It counts at most
 eight completed outer operations (therefore no more than eight transactions) or
 one monotonic millisecond after observing contention. `SharedWriterTenure`
-contains the internal budgets. An attached live process also enables the budget,
-even without a writer request. A budget never interrupts a transaction or a
+contains the internal budgets. Contention is a participant that asked: a local
+queued caller, an unexpired request record of another process, or a waiter the
+holder found queued at the turnstile. An attached process that asked for nothing
+is not contention; a writer next to idle peers keeps its tenure exactly as a
+writer alone does. The budget starts no earlier than the moment the tenure's
+core is open and counted: contention seen while the owner is still reopening
+the engine starts it then, so a reopen longer than the budget cannot spend it
+before the first operation. A budget never interrupts a transaction or a
 stream still retaining the writable core. New top-level calls stop entering at
 exhaustion; the holder closes under main, ends WRITE exactly once, then releases
 main. Mapped tenure close does not checkpoint, including a newcomer wake: the
@@ -209,8 +215,15 @@ control+1024. Request publication increments the mapped wake sequence before
 waking the holder. The holder samples the word, rechecks pressure and waits on
 that sampled value, so publication racing wait cannot lose the wake. A 20 ms
 maximum wait checks application-owner death; under contention it waits at most
-1 ms. This is a scheduling/liveness bound, not a real-time OS guarantee. Local
-forced drain wakes the same futex. No holder probes the turnstile while alone.
+1 ms. This is a scheduling/liveness bound, not a real-time OS guarantee: a
+Windows or macOS timed wait can take most of a scheduler tick longer. Local
+forced drain wakes the same futex, and so does an operation that ends its own
+tenure at a boundary, so the release does not wait for the holder's timer.
+At most once per 20 ms the holder also probes the turnstile on its own thread,
+as the unmapped pin does. A queued waiter is contention for the rest of the
+tenure whether or not it published a request. This serves a participant built
+before request records (it shares the mapped ABI and waits silently) and a
+request whose renewal stalled past its expiry.
 The full mapping stays pinned through native holder release and request lease disposal;
 both edges retain their own participant reference, independently of facade disposal.
 
@@ -222,6 +235,37 @@ semaphore (`sem_open`/`sem_post`/`sem_wait`) with a bounded monotonic timer;
 Darwin's inconsistent `sem_timedwait` availability is not assumed. Both signals
 are recreated by authority UUID and never rely on unlinking while participants
 are live. .NET Framework continues to refuse mapped mode.
+
+### Fairness and liveness properties
+
+These are the bounds a participant may rely on. "Operation in flight" is never
+bounded by tenure: a transaction or a retained streaming result is not
+interrupted. Times are nominal; OS timer granularity and scheduling add to them.
+
+| Property | Bound | Enforced by |
+| --- | --- | --- |
+| An attached participant that asked for nothing does not end a tenure | Any number of operations keep one pin, one core and one WRITE acquisition | `SharedWriterTenurePressure_Tests.Attached_idle_peer_does_not_end_a_busy_writer_tenure` (never read, read once, open cursor) |
+| A participant that publishes a request ends a busy tenure | At most 8 completed operations or 1 ms of the owner's work after the request is seen, then the operation in flight and the close | `SharedWriterTenurePressure_Tests.Published_request_ends_a_busy_tenure_within_the_operation_budget`; `SharedWriterTenure_Tests.Transaction_budget_and_time_budget_are_independent_and_reset_when_alone` |
+| The budget is not spent by the reopen | Budgets count from the ready core | `SharedWriterTenureLiveness_Tests.Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure`; `Pressured_tenure_completes_its_operation_budget_after_a_slow_open` |
+| A tenure that ends at an operation boundary is released at once | No wait for the holder's timed wake | `SharedWriterTenureLiveness_Tests.Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer` |
+| A request whose wake was lost is still served | Seen within one un-pressured holder wait (20 ms), then the budget | `SharedWriterTenureLiveness_Tests.Request_published_without_a_wake_is_seen_within_one_idle_wait` |
+| A waiter without a request record is still served | Seen by the turnstile probe within two un-pressured holder waits (20 ms each), then the budget | `SharedWriterTenureLiveness_Tests.Waiter_without_a_request_record_is_seen_at_the_turnstile` |
+| Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_reenters_after_the_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
+| A reader that needs main after a peer's commit gets it and sees that commit | No read returns data older than the last commit acknowledged before the read began, including directly after a handoff | `SharedWriterTenurePressure_Tests.Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit` |
+
+Why a wake cannot be lost beyond the 20 ms wait. Pressure is level-triggered:
+it is the request record, which stays published and renewed until the
+requester's native acquisition returns; the wake only shortens the holder's
+sleep. A requester publishes its record, then increments the wake sequence,
+then signals. A holder samples the sequence, rechecks pressure, then sleeps on
+the sampled value. A record published before the recheck is seen by it. A
+record published after it is followed by an increment the sleep observes: the
+futex wait refuses a changed word, and the Windows event and the macOS
+semaphore keep a signal that arrives before the wait. Only a record with no
+wake at all (a requester stopped between publishing and waking, or a renewal
+after expiry) relies on the timed wait, which is the 20 ms bound above. One
+holder waits at a time, because only the owner of main does, so no other
+waiter can consume the signal.
 
 Native reference semantics: [Linux futex](https://man7.org/linux/man-pages/man2/futex.2.html)
 uses an aligned shared 32-bit word; [Windows WaitOnAddress](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress)

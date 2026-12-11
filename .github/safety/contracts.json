@@ -535,6 +535,42 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Attached_idle_peer_does_not_end_a_busy_writer_tenure",
+          "proves": "A real attached process that never read, read once, or holds an open cursor does not end the tenure: 64 commits keep one pin, one core and one WRITE acquisition; the cursor drains its exact old snapshot, and the peer's next read ends the tenure and returns the last commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit",
+          "proves": "A cross-process read after each acknowledged commit takes the core away and returns that commit, in strict alternation and under a writer that never pauses (value bounded by the last acknowledged and the last started commit, monotonic)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Published_request_ends_a_busy_tenure_within_the_operation_budget",
+          "proves": "With a real requester's record visible, a busy writer completes at most eight more operations in the current tenure, the requester attaches while the writer keeps asking, and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requesters_are_served_in_the_order_of_their_tickets",
+          "proves": "Two real requesters released in reverse order are served by ticket: the older record retires while the younger is still published."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure",
+          "proves": "Pressure observed during an open longer than the time budget spends none of it; operation and time budgets both count from Ready and reset without pressure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Pressured_tenure_completes_its_operation_budget_after_a_slow_open",
+          "proves": "A real pin and holder thread under a request published before the tenure complete exactly the operation budget after Ready, then refuse entry and release once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer",
+          "proves": "A holder sleeping for a minute on the native wait primitive is released at once by the operation that ends its own tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Request_published_without_a_wake_is_seen_within_one_idle_wait",
+          "proves": "With every wake dropped, the bounded un-pressured wait alone finds the request: at most one such wait after publication, WRITE and main released, later waiters proceed."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Waiter_without_a_request_record_is_seen_at_the_turnstile",
+          "proves": "A waiter that queues at the turnstile without any request record, as a build from before request records does, ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
         }
       ],
       "gaps": [
