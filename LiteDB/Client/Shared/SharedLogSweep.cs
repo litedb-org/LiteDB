@@ -73,8 +73,10 @@ namespace LiteDB.Client.Shared
                     Stage("alone");
                     // The existing first-opener bootstrap recovers; its last release is the
                     // existing final close, which checkpoints, truncates and retires.
+                    // Like final close's own core, it never upgrades or rebuilds from here.
                     var cold = settings.Clone();
                     cold.SharedLingerMilliseconds = 0;
+                    cold.Upgrade = cold.AutoRebuild = false;
                     SharedMemoryReaderTable.Open(cold, table.Admission).Release();
                     Reachability.Sometimes("maintenance:linger-sweep");
                     Stage("swept");

@@ -185,7 +185,8 @@ namespace LiteDB.Internals
                 _process.Finish().GetAwaiter().GetResult();
             }
 
-            internal void Kill() => _process.Kill().GetAwaiter().GetResult();
+            /// <summary>Kill the child. <paramref name="othersAttached"/>: another process still has the files open.</summary>
+            internal void Kill(bool othersAttached = false) => _process.Kill(sharedFilesRemainOpen: othersAttached).GetAwaiter().GetResult();
 
             private InvalidOperationException Stalled(string expected, string received, Exception error) => new InvalidOperationException(
                 $"Peer process: expected '{expected}', received '{received ?? "<nothing>"}'. Last completed step '{_last}' at {_completedAt}; " +

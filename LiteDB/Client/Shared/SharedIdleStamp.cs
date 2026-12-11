@@ -83,14 +83,18 @@ namespace LiteDB.Client.Shared
                 Stage("validating", null);
                 var map = table.Authority.Map;
                 if (!this.SameContent(map)) return Coordinated();
-                Stage("probing", null);
-                var files = Probe.Read(table.Settings.Filename, "validate");
-                if (files.LogEmpty && files.Data == _data && files.Shm == _shm && files.Length == _length &&
-                    files.Modified == _modified && files.Changed == _changed && files.Header.AsSpan().SequenceEqual(_header))
+                try
                 {
-                    Reachability.Sometimes("situation:linger-stamp-valid");
-                    return SharedIdleMismatch.None;
+                    Stage("probing", null);
+                    var files = Probe.Read(table.Settings.Filename, "validate");
+                    if (files.LogEmpty && files.Data == _data && files.Shm == _shm && files.Length == _length &&
+                        files.Modified == _modified && files.Changed == _changed && files.Header.AsSpan().SequenceEqual(_header))
+                    {
+                        Reachability.Sometimes("situation:linger-stamp-valid");
+                        return SharedIdleMismatch.None;
+                    }
                 }
+                catch (Exception) { /* A probe that cannot be read is a difference like any other. */ }
                 // A coordinated writer that started after the words were read explains the
                 // difference: its commit is finished through final close, not left behind.
                 return Quiet(map, out var now) && now.Equals(_words) ? Foreign() : Coordinated();

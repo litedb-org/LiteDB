@@ -296,8 +296,8 @@ namespace LiteDB.Internals
                 // Not alone at the final close; alone, on another file, by the time the sweep probes.
                 try
                 {
-                    File.Delete(Filename);
-                    File.WriteAllBytes(Filename, replacement);
+                    // One step, so a refusal leaves the admitted file in place.
+                    File.Move(other, Filename, overwrite: true);
                     replaced = true;
                 }
                 catch (Exception error) when (WindowsFileRelease.IsWindows && (error is IOException || error is UnauthorizedAccessException))

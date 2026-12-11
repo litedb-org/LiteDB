@@ -56,7 +56,8 @@ namespace LiteDB.Internals
             }
             // The write request checkpointed at Dispose (S2): its participant lingers clean, or
             // has already expired. Either way the WAL is gone when Dispose returns.
-            System.IO.File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
+            var log = new System.IO.FileInfo(FileHelper.GetLogFile(Filename));
+            (!log.Exists || log.Length == 0).Should().BeTrue();
             using (var engine = new SharedEngine(Settings(100)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {

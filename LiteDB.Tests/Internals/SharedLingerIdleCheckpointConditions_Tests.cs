@@ -201,7 +201,7 @@ namespace LiteDB.Internals
                 var peer = StartPeer(0);
                 peer.Do("open");
                 peer.Do("read");
-                peer.Kill();
+                peer.Kill(othersAttached: true);
                 db.GetCollection("docs").Insert(Row(2));
             });
             stages.Should().Equal("due", "entered", "checkpointed");

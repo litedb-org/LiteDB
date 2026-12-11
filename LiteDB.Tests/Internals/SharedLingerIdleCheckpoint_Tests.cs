@@ -39,7 +39,7 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").EnsureIndex("value");
                 LogEmpty.Should().BeFalse("the commits are in the WAL while the connection is open");
             });
-            File.Exists(Log).Should().BeFalse("the idle checkpoint truncated the WAL and the tenure's close removed it");
+            LogEmpty.Should().BeTrue("the idle checkpoint truncated the WAL; the tenure's close removes the empty file");
             table.Idle.Should().BeTrue("a write request lingers once its commits are in the data file");
             DataFileAlone(password).Should().Equal("1=saved", "2=saved");
             stages.Should().Equal("due", "entered", "checkpointed");
@@ -178,7 +178,10 @@ namespace LiteDB.Internals
             peer.Do("read").Should().Be("read:1");
             SharedMemoryReaderTable table = null;
             var elapsed = new Stopwatch();
-            var stages = IdleStages(() =>
+            var final = new List<string>();
+            List<string> sweeps = null;
+            SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
+            var stages = IdleStages(() => sweeps = SweepStages(() =>
             {
                 var db = new LiteDatabase(Connection(Lingering));
                 table = Engine(db).MappedReaderTable;
@@ -186,9 +189,10 @@ namespace LiteDB.Internals
                 elapsed.Start();
                 db.Dispose();
                 elapsed.Stop();
-            });
+            }));
+            SharedMemoryFinalClose.FinalCloseStage = null;
             stages.Should().Equal("skip:peer");
-            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1.5), "Dispose waits for nobody");
+            WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Closed.Should().BeTrue("the participant is not clean, so it does not linger");
             LogEmpty.Should().BeFalse("nobody can truncate next to an attached process");
             // The duty is the peer's when it leaves.
@@ -196,6 +200,18 @@ namespace LiteDB.Internals
             peer.Do("close").Should().Be("closed:0");
             peer.Exit();
             DataFileAlone().Should().Equal("1=saved", "2=saved");
+        }
+
+        /// <summary>
+        /// Dispose next to a live process entered nothing that can wait for it: the final close
+        /// never became exclusive (so it never waited for the main mutex), and its sweep got the
+        /// bootstrap mutex and stopped at the attached process. The time bound is a backstop only.
+        /// </summary>
+        private static void WaitedForNobody(List<string> final, List<string> sweeps, TimeSpan elapsed)
+        {
+            final.Should().NotContain("exclusive").And.NotContain("main");
+            sweeps.Should().Equal("detached", "bootstrap", "peer");
+            elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "Dispose waits for nobody");
         }
 
         // K5: a kill at each cut of the checkpoint that Dispose runs, and at the step's own stages.
@@ -257,7 +273,10 @@ namespace LiteDB.Internals
             var peer = StartPeer(0);
             SharedMemoryReaderTable table = null;
             var elapsed = new Stopwatch();
-            var stages = IdleStages(() =>
+            var final = new List<string>();
+            List<string> sweeps = null;
+            SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
+            var stages = IdleStages(() => sweeps = SweepStages(() =>
             {
                 var db = new LiteDatabase(Connection(Lingering));
                 table = Engine(db).MappedReaderTable;
@@ -265,7 +284,7 @@ namespace LiteDB.Internals
                 Action dispose = () => db.Dispose();
                 dispose.Should().NotThrow();
                 elapsed.Stop();
-            }, stage =>
+            }), stage =>
             {
                 if (stage != "due") return;
                 // Between "no other process" and entering: the peer attaches, which ends our
@@ -274,8 +293,9 @@ namespace LiteDB.Internals
                 peer.Do("begin");
                 elapsed.Start();
             });
+            SharedMemoryFinalClose.FinalCloseStage = null;
             stages.Should().Equal("due", "skip:no-tenure");
-            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1.5), "Dispose never waits for another process");
+            WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue("the participant does not linger");
             peer.Do("rollback");

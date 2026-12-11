@@ -97,7 +97,8 @@ namespace LiteDB.Internals
             }
             // Only a clean participant lingers: the last connection checkpoints inside its
             // writer tenure first (S2), so the data file alone is complete when Dispose returns.
-            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
+            var log = new FileInfo(FileHelper.GetLogFile(Filename));
+            (!log.Exists || log.Length == 0).Should().BeTrue();
             table.Idle.Should().BeTrue();
             using var reopened = new LiteDatabase(Filename);
             reopened.GetCollection("docs").FindOne(Query.EQ("value", "saved"))["_id"].AsInt32.Should().Be(1);

@@ -84,6 +84,27 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=peer");
         }
 
+        // The probe itself fails after the commit landed: still coordinated, never left behind.
+        [OneFileFact]
+        public void Probe_failure_during_a_raced_commit_is_still_coordinated()
+        {
+            var table = Idle();
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage != "validate" || raced) return;
+                raced = true;
+                CommitElsewhereAndLeave();
+                throw new IOException("injected probe failure");
+            };
+            LiteDatabase.ReleaseIdle(Filename);
+            SharedIdleStamp.IdleStampStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
         // The same race with the other process still attached: the duty moves to it.
         [OneFileFact]
         public void Commit_elsewhere_during_the_drain_validation_by_a_process_that_stays_is_its_own_duty()

@@ -12,8 +12,10 @@ handoff is a later slice. No performance measurement or qualification is claimed
 
 A participant lingers only while its database is clean: the WAL is empty or
 absent, no writer tenure or recovery owner is set and the fence is even, and the
-data file carries the checksummed header marker. A write request therefore closes
-synchronously, as with `shared linger=0`, until the idle checkpoint (S2) exists.
+data file carries the checksummed header marker. A write request reaches that
+state through the idle checkpoint (slice S2, below); when that checkpoint cannot
+run or leaves WAL content, the request closes synchronously, as with
+`shared linger=0`.
 
 Entering idle records a stamp: data-file identity, length, modification time,
 change time (Unix `st_ctim`, Windows `ChangeTime`),
@@ -32,7 +34,90 @@ caches and releases mapping and admission without opening storage or retiring
 the authority, and the opener bootstraps from the files as they are now. A drain
 whose stamp still matches opens no storage either: like a read-only participant's
 final close it only retires the authority under exclusive DMS, so a zero-length
-`-log` present at idle is left for the next writable close to remove.
+`-log` present at idle is left for the next writable close to remove. That close
+compares the content words with the stamp once more after it has become
+exclusive: a process that committed and left in between could not truncate next
+to this one, so its WAL is checkpointed and truncated here instead of being
+retired over. A difference the probe finds while a coordinated writer holds the
+tenure, or after the content words moved, is a coordinated mismatch, not a
+foreign one.
+
+## Idle checkpoint and truncation duty (slice S2)
+
+Contract: when the last `LiteDatabase` of a process is disposed and no other
+process has the database open, every acknowledged commit is in the data file and
+`-log` is empty or absent, unless a checkpoint failed. `Dispose` never throws
+because of this and never waits for another process or thread because of the
+checkpoint.
+
+**Idle checkpoint.** `SharedEngine.Dispose` runs it on the disposing thread, before
+the connection is marked disposed, and only when all of these hold:
+
+- `SharedLinger > 0` and the connection has a mapped participant;
+- the dispose is not made from inside one of the connection's own calls;
+- it is the participant's last connection, no streaming result is open, and this
+  process committed since the participant last became active;
+- `-log` has content;
+- no other live process is attached (idle peers are told apart in slice S3b);
+- the connection holds a writer tenure that is idle and can be entered without
+  waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting);
+- the `CHECKPOINT` pragma is above zero.
+
+It then validates the mapped authority and calls the engine's explicit checkpoint
+inside that tenure. Alone, this truncates the WAL and rotates its salt; the
+tenure's ordinary close removes the empty `-log`, and the participant goes idle
+with a stamp taken after the truncation. If any condition fails, nothing is
+attempted and the close is the one without linger, which checkpoints when the
+process is alone.
+
+What the step can wait for: the engine's exclusive lock against local readers
+(10 ms), and the checkpoint's own I/O. The truncate lease (bootstrap mutex and
+exclusive DMS) is a try without a wait.
+
+**Failures.** The whole step is one `try`. Any exception means "not clean": the
+participant does not linger, the WAL stays authoritative and the next opener
+recovers it. The exact signal is a non-empty `-log` after the last `Dispose`. The
+cause is raised as event `IdleCheckpointFailed` (file name, exception type,
+message; level Warning) on the `EventSource` named `LiteDB.Shared`. A caller that
+needs a hard guarantee calls `Checkpoint()` itself, which throws normally. There
+is no setting to turn the idle checkpoint off; `CHECKPOINT = 0` disables it as it
+disables close checkpoints, and then nothing lingers while the WAL has content.
+
+**Post-detach sweep.** A final close tries the bootstrap mutex and exclusive DMS
+once, without waiting, while it is still attached. Two processes that leave
+together can both fail, and then nobody truncates. A writable participant with
+`SharedLinger > 0` whose final close was not alone therefore checks once more
+after it has detached (slot cleared, mapping unmapped, DMS released, native
+admission still held):
+
+1. `-log` absent or empty: stop.
+2. Take the bootstrap mutex, waiting at most 2 s. On timeout stop and raise the
+   event: the holder is attaching or sweeping.
+3. With a descriptor of its own on `-shm`, try exclusive DMS without waiting.
+   Failure means another process is attached: stop; the duty is that process's
+   when it leaves.
+4. Verify that the file at the path is still the one this process was admitted
+   to, then open the participant cold with linger disabled and release it: the
+   existing bootstrap recovers, the existing final close checkpoints, truncates
+   and retires.
+
+Detaching means dropping shared DMS, and among processes that leave one drops it
+last; its sweep finds nobody attached. A sweep runs on the thread that ran the
+final close. It does not run after a foreign drain, after a final close that was
+alone (a failed or disabled checkpoint is not retried from `Dispose`), for a
+read-only participant, or with `shared linger=0`.
+
+**Worst case added to `Dispose`.** The idle checkpoint adds one checkpoint, as
+5.0.21 paid on every operation. The sweep adds two lock calls and one mutex when
+another process is attached, a cold open and close when this process is the last
+one out, and at most the 2 s bootstrap wait when another process holds the
+bootstrap mutex for that long.
+
+**Limits until later slices.** Next to another live process no idle checkpoint is
+attempted, and an idle process notices a commit elsewhere only at its next use or
+deadline, so with several processes `.db` alone can lag for up to one interval
+(S3b). A process killed between its detach and its sweep, or a sweep that times
+out, leaves the WAL to the next opener, as a crash does.
 
 The stamp is taken when the last reference is released, so a change to the files
 made while a `LiteDatabase` was still open (before `Dispose`) is part of the stamp
@@ -67,9 +152,10 @@ participant, but must still reject a mismatch against active facades/results.
 Capture settings before publishing the participant; never reuse facade callbacks.
 
 `LiteDatabase.ReleaseIdle(filename)` and `ReleaseAllIdle()` synchronously release
-idle participants. Process exit performs the same best-effort cleanup. Release
-must run the existing final-close checkpoint, including pending WAL work, before
-closing mapping and admission. Preserve uncertain fences and recoverable WAL on
+idle participants. Process exit performs the same best-effort cleanup. A release
+after a coordinated mismatch runs the existing final-close checkpoint, including
+pending WAL work, before closing mapping and admission; a clean one has nothing
+to checkpoint. Preserve uncertain fences and recoverable WAL on
 failure. Timer exceptions cannot escape to the runtime. Explicit release must
 not silently hide an unexpected teardown failure.
 
