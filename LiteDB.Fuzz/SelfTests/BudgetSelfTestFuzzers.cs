@@ -15,6 +15,8 @@ internal sealed class BudgetFailureSelfTestFuzzer : IFuzzTarget
     public Task RunAsync(FuzzContext context)
     {
         var bytes = new byte[4096];
+        // Scratch that makes this the largest run under a test's small budget, so it is the budget's victim.
+        File.WriteAllBytes(context.RegisterFile(Path.Combine(context.DirectoryPath, "scratch.db")), new byte[768 * 1024]);
         while (context.Next())
         {
             context.Random.NextBytes(bytes);

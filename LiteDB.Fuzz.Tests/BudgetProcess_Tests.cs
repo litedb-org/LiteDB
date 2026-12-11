@@ -169,4 +169,46 @@ public sealed class BudgetProcess_Tests
             .Select(Path.GetFileName).ToArray();
         Assert.Equal(new[] { MinimizationSelfTestFuzzer.ShortestFailingCount.ToString() }, withFiles);
     }
+
+    [Fact]
+    public async Task A_budget_stop_during_minimization_keeps_the_failure_while_other_workers_share_the_budget()
+    {
+        using var root = new ScratchDirectory();
+        var failing = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "3032",
+            "--duration", "90s", "--epoch-duration", "90s"
+        });
+        // Odd seeds: two fillers that stay within their allowance and poll the same budget every 2 s.
+        var filling = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "60s", "--epoch-duration", "60s", "--workers", "4"
+        });
+        var failure = FuzzProcessRunner.RunEpochsAsync(new BudgetFailureSelfTestFuzzer(), failing, 0, TimeSpan.FromSeconds(90));
+        var fillers = new[] { 1, 3 }.Select(worker =>
+            FuzzProcessRunner.RunEpochsAsync(new BudgetFillerSelfTestFuzzer(), filling, worker, TimeSpan.FromSeconds(30))).ToArray();
+
+        string recordedId = null;
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (recordedId == null && !failure.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100);
+            recordedId = Directory.EnumerateDirectories(root.Path)
+                .Where(path => Directory.Exists(Path.Combine(path, "minimization")))
+                .Select(FuzzArtifacts.RecordedFailureId).FirstOrDefault(id => !string.IsNullOrEmpty(id));
+        }
+        Assert.False(string.IsNullOrEmpty(recordedId), "the child never recorded a failure and began minimizing");
+        File.WriteAllBytes(Path.Combine(root.Path, "retained.bin"), new byte[2 * BudgetMb * 1024 * 1024]);
+
+        var result = Assert.Single(await failure);
+        var others = (await Task.WhenAll(fillers)).SelectMany(item => item).ToArray();
+
+        Assert.False(result.BudgetStopped, "a recorded failure must not become a plain budget stop");
+        Assert.Equal(recordedId, result.Finding.FailureId);
+        Assert.True(File.Exists(Path.Combine(result.Directory, "budget-stop.json")));
+        Assert.Equal(recordedId, FuzzArtifacts.ReadReplay(Path.Combine(result.Directory, "replay.json")).FailureId);
+        // The fillers stayed within their allowance: they pass or stop with the budget, but are never blamed.
+        Assert.All(others, item => Assert.True(item.Passed || item.BudgetStopped, item.Directory));
+    }
 }
