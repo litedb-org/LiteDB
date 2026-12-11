@@ -724,6 +724,10 @@
           "proves": "An error thrown in, or returned by the core close of, the final close of a lingering participant is reported as IdleCheckpointFailed and never thrown; two cold reopens read every commit."
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing",
+          "proves": "With Shared linger on, Dispose returns only after the connection's own writer tenure has released its participant reference, so the final close never runs on a holder thread after the last Dispose returned; with linger off Dispose does not wait, as before."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Linger_off_runs_no_idle_checkpoint_and_no_sweep",
           "proves": "With shared linger=0 neither the idle checkpoint, the stamp nor the sweep runs, alone or next to another process.",
           "via": [
