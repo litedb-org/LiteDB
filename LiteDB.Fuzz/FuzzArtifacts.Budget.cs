@@ -61,10 +61,45 @@ internal static partial class FuzzArtifacts
             note = "The artifact budget stopped this run after it recorded its failure; minimization was interrupted. " +
                 "The failure, its replay.json and input.bin are kept unchanged."
         }, JsonOptions));
-        // The child had not finished writing run.json: record what the parent knows, keeping the evidence.
-        if (!File.Exists(Path.Combine(directory, "run.json")))
+        // The child may have been killed while writing its result. Without a complete run.json, record what
+        // the parent knows (keeping the evidence). With one, rebuild a missing or truncated replay.json from
+        // it, so the failure stays classifiable and replayable under its own ID.
+        using var run = ReadJson(Path.Combine(directory, "run.json"));
+        if (run == null)
+        {
             await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false, output, error, input);
+            return;
+        }
+        var failureId = run.RootElement.GetProperty("failureId").GetString();
+        var replayPath = Path.Combine(directory, "replay.json");
+        using (var existing = ReadJson(replayPath))
+        {
+            if (existing != null && existing.RootElement.TryGetProperty("FailureId", out var id) && id.GetString() == failureId)
+                return;
+        }
+        var root = run.RootElement;
+        var durationBound = root.TryGetProperty("durationBound", out var bound) && bound.ValueKind == JsonValueKind.True;
+        var recordedCount = root.GetProperty("count").GetInt32();
+        var steps = root.TryGetProperty("steps", out var executed) ? executed.GetInt32() : recordedCount;
+        double? requested = root.TryGetProperty("requestedDurationSeconds", out var seconds) &&
+            seconds.ValueKind == JsonValueKind.Number ? seconds.GetDouble() : null;
+        var replay = new FuzzReplay(root.GetProperty("target").GetString(), root.GetProperty("seed").GetInt32(),
+            durationBound ? Math.Max(1, steps) : recordedCount, durationBound, requested, failureId,
+            File.Exists(Path.Combine(directory, "input.bin")) ? "input.bin" : null,
+            OptionalString(root, "inputHash"), OptionalString(root, "traceHash"));
+        await File.WriteAllTextAsync(replayPath, System.Text.Json.JsonSerializer.Serialize(replay, JsonOptions));
     }
+
+    private static JsonDocument ReadJson(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return JsonDocument.Parse(File.ReadAllText(path)); }
+        catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+    }
+
+    private static string OptionalString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     /// <param name="durationBound">
     /// A stopped duration epoch: its replay runs the steps it executed in duration mode, not the campaign's

@@ -95,6 +95,45 @@ public sealed class CompactFailureReplay_Tests
         Assert.Equal("input.bin", FuzzArtifacts.ReadReplay(Path.Combine(run, "replay.json")).InputFile);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failure_stopped_while_writing_its_replay_is_repaired_from_its_result(bool truncate)
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        int failedAt;
+        string failureId;
+        using (var context = new FuzzContext(Target, 3032, 100_000, TimeSpan.FromMinutes(5), run))
+        {
+            var error = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(context));
+            failedAt = context.Steps;
+            failureId = error.FailureId;
+            await FuzzArtifacts.WriteResultAsync(context, DateTimeOffset.UtcNow, error);
+        }
+        // The budget killed the child after run.json was complete, while replay.json was being written.
+        var replayPath = Path.Combine(run, "replay.json");
+        var complete = File.ReadAllText(replayPath);
+        if (truncate) File.WriteAllText(replayPath, complete[..(complete.Length / 2)]);
+        else File.Delete(replayPath);
+
+        await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(run, Target, 3032, 100_000, DateTimeOffset.UtcNow,
+            "Exhausted", 2, 1, "", "", null);
+
+        var classified = FuzzFindingRegistry.Classify(new RunResult(Target, 3032, run, false, true));
+        Assert.Equal(failureId, classified.Finding.FailureId);
+        var replay = FuzzArtifacts.ReadReplay(replayPath);
+        Assert.Equal(System.Text.Json.JsonSerializer.Deserialize<FuzzReplay>(complete,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }), replay);
+        var options = FuzzOptions.FromReplay(replay, Path.Combine(root.Path, "replays"), replayPath,
+            TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30));
+        using var replayed = new FuzzContext(Target, options.Seed + 1, options.Count, null,
+            Path.Combine(root.Path, "replayed"), options.DurationReplay, options.InputFile);
+        var again = await Assert.ThrowsAsync<FuzzFailureException>(() => FailOnBulkBytes(replayed));
+        Assert.Equal(failureId, again.FailureId);
+        Assert.Equal(failedAt, replayed.Steps);
+    }
+
     /// <summary>Draws 64 KiB per step and fails once a step's bytes hash below a threshold.</summary>
     private static Task FailOnBulkBytes(FuzzContext context)
     {
