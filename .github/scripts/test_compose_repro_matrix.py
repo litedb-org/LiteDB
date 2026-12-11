@@ -48,8 +48,13 @@ class ReproMatrixTests(unittest.TestCase):
         retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
         platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
-        self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_3082_AllocationPublication",
-                          "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore"},
+        self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
+                          "Issue_3082_AllocationPublication",
+                          "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
+                          "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
+                          "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
+                          "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
+                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):
@@ -126,6 +131,24 @@ class ReproMatrixTests(unittest.TestCase):
                     for label in labels}
         self.assertEqual(expected, {(entry["repro"], entry["os"]) for entry in entries})
         self.assertEqual(len(expected), len(entries))
+        self.assertEqual([], skipped)
+
+    def test_damaged_vector_metadata_repro_has_matrix_guards_and_remains_manually_runnable(self):
+        name = "Issue_3060_DamagedVectorMetadata"
+        policy = json.loads((ROOT / ".github/repro-ci.json").read_text())
+        self.assertIn(
+            "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Damaged_metadata_cannot_admit_queries_or_writes",
+            policy[name]["tests"])
+        self.assertIn(
+            "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Healthy_indexes_keep_their_metric_and_maintain_writes",
+            policy[name]["tests"])
+        entries, skipped, _ = self.compose([repro for repro in self.inventory() if repro["name"] == name])
+        self.assertEqual([], entries)
+        self.assertEqual([name], [entry.split(" (", 1)[0] for entry in skipped])
+        entries, skipped, _ = self.compose(
+            [repro for repro in self.inventory() if repro["name"] == name], include_retired=True)
+        self.assertTrue(entries)
+        self.assertEqual({name}, {entry["repro"] for entry in entries})
         self.assertEqual([], skipped)
 
     def test_new_repros_are_not_silently_retired(self):

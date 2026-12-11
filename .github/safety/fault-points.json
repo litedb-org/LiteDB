@@ -1687,6 +1687,22 @@
   ],
   "injectors": [
     {
+      "name": "DispatchOverride",
+      "protocol": "abandoned Shared reader cleanup dispatch",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/SharedReaderCleanupDispatch_Tests.cs#Rejected_dispatch_retries_from_timer_and_releases_real_reader_pins_and_lease",
+          "model": "exception",
+          "proves": "False and OutOfMemoryException submission failures retain cursor pins, lease and root until timer retry releases them; checkpoint/reopen preserves data and indexes."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedReaderCleanupDispatch_Tests.cs#False_after_queueing_and_retry_callbacks_dispose_each_owner_once",
+          "model": "exception",
+          "proves": "False after queueing plus retry and a delayed duplicate callback preserves exactly-once disposal and root freeing with reader/release exceptions."
+        }
+      ]
+    },
+    {
       "name": "SimulateDiskWriteFail",
       "protocol": "WAL page writes",
       "evidence": [
@@ -1819,6 +1835,7 @@
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",
     "BeforePageRead": "Observes page reads (position, origin) to force read interleavings; faults use SimulateDiskReadFail.",
     "BeforeReadLength": "Interleaving hook before a file length is read; no persistent state changes.",
+    "BeforeValidationOpen": "Interleaving hook before a short WAL is opened read-only for format inspection (a peer deleting it); no persistent state changes.",
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",
     "CoreStage": "Ownership observer: reports the opened/closing/closed lifecycle of each Shared core that requires writer exclusion; it never injects a fault.",
     "CoordinationStage": "Observes in-process Shared admission stages (opening, lease-published, admitted, expiring); lease-file persistence is listed under unhookedTransitions.",
