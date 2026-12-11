@@ -22,7 +22,7 @@ namespace LiteDB.Client.Shared
         private readonly int _transactionBudget, _millisecondBudget;
         private long _pressureAt = -1;
         private int _transactions;
-        private bool _ready, _pressured;
+        private bool _ready, _pressured, _queued;
         internal SharedWriterTenure(SharedMemoryAuthority authority,
             int transactionBudget = TransactionBudget, int millisecondBudget = MillisecondBudget)
         {
@@ -46,6 +46,14 @@ namespace LiteDB.Client.Shared
                 _pressureAt = _pressured ? Stopwatch.GetTimestamp() : -1;
             }
         }
+        /// <summary>
+        /// The holder saw a participant queued at the turnstile. It waits for this tenure whether
+        /// or not it published a request, so it is pressure until the tenure ends.
+        /// </summary>
+        internal void WaiterQueued()
+        {
+            lock (_gate) _queued = true;
+        }
         internal bool ShouldEnd(bool boundary = false)
         {
             lock (_gate)
@@ -54,7 +62,7 @@ namespace LiteDB.Client.Shared
                 // one-millisecond tenure budget needs the monotonic performance
                 // counter; request lease deadlines still use their own clock.
                 var now = Stopwatch.GetTimestamp();
-                if (!_authority.Requests.HasPressure(Environment.TickCount64))
+                if (!_queued && !_authority.Requests.HasPressure(Environment.TickCount64))
                 {
                     _pressured = false;
                     _pressureAt = -1;
