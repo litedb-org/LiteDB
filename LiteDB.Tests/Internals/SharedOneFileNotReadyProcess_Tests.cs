@@ -16,7 +16,8 @@ using static LiteDB.Internals.SharedOneFilePublicationFixture;
 namespace LiteDB.Internals
 {
     // Not-Ready opens whose other party is a real process: a closer, a killed
-    // holder, or a forked child.
+    // holder, or a forked child. Kills made while this process has the files
+    // open must not wait for Windows to grant exclusive access to them.
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileNotReadyProcess_Tests
     {
@@ -72,7 +73,7 @@ namespace LiteDB.Internals
             Control(files).Should().Be(0);
             var stages = new ConcurrentQueue<string>();
             using (var engine = OpenWithStages(files, stages, stage =>
-                { if (stage == "bootstrap-wait") Task.Run(() => child.Kill()).GetAwaiter().GetResult(); }))
+                { if (stage == "bootstrap-wait") Task.Run(() => child.Kill(sharedFilesRemainOpen: true)).GetAwaiter().GetResult(); }))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 stages.Should().Contain(new[] { "bootstrap-wait", "ready" });
@@ -143,11 +144,11 @@ namespace LiteDB.Internals
             var retried = false;
             await Task.Run(() =>
             {
-                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
+                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill(sharedFilesRemainOpen: true)).GetAwaiter().GetResult(); } };
                 try
                 {
                     using var engine = OpenWithStages(files, stages, stage =>
-                        { if (stage == "dms-share-wait") Task.Run(() => dms.Kill()).GetAwaiter().GetResult(); });
+                        { if (stage == "dms-share-wait") Task.Run(() => dms.Kill(sharedFilesRemainOpen: true)).GetAwaiter().GetResult(); });
                     using var db = new LiteDatabase(engine, disposeOnClose: false);
                     Verify(db, 11);
                 }
@@ -174,7 +175,7 @@ namespace LiteDB.Internals
             var retried = false;
             await Task.Run(() =>
             {
-                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
+                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill(sharedFilesRemainOpen: true)).GetAwaiter().GetResult(); } };
                 try
                 {
                     using var engine = new SharedEngine(files.Settings);
