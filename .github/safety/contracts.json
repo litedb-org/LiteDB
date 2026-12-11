@@ -625,6 +625,16 @@
           "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_transaction_return_its_hold_once",
           "model": "exception",
           "proves": "Every claim of a still-running facade transaction is forced to meet a second one before either clears it (OwnershipStage transaction-claim barrier) while another thread releases the transaction's result inside the owner's Rollback and is held before returning the result's own hold; a new legacy transaction then begins on the facade. The transaction's hold is returned exactly once (no second claim meets the barrier; one-file pin holds equal the outstanding holds), the victim keeps writer ownership (a peer write stays blocked until the victim commits) and every hold is gone afterwards, on the lease-file and one-file paths. With both the owner-thread rule and the claim lock removed the one-file rows fail with the doubled release."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "A read whose ReadTransform stops the core discards the owner's explicit transaction; the owner's Commit throws that stop failure on the lease-file and one-file paths whether the read ran on the owner thread or another one and whether the owner disposed the result before or after Commit (it never returns false for lost work); Rollback then returns false, the loss is reported once, a peer writes, the owner commits a new transaction and a cold open shows only that commit."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_to_the_owner_thread_only",
+          "model": "exception",
+          "proves": "Another thread's Commit and Rollback neither see nor consume the owner's lost transaction; the owner's next Commit throws once and the one after returns false."
         }
       ],
       "gaps": [

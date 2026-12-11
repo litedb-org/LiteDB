@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -56,6 +58,9 @@ namespace LiteDB
                         _transactionRunning = true;
                         // A pinned transaction keeps the pin until it completes.
                         _transactionUse = use;
+                        _transactionCore = _engine;
+                        // A new transaction supersedes an unreported loss of this thread's last one.
+                        if (ReferenceEquals(_lostThread, Thread.CurrentThread)) { _lostThread = null; _lostFailure = null; }
                     }
                     use?.ToHold();
                 }
@@ -93,6 +98,7 @@ namespace LiteDB
             var pinned = pin != null && pin.TryEnter();
             if (!pinned && !_owner.TryEnter(out _))
             {
+                if (ReportLost(this.TakeLostTransaction(), commit)) return false;
                 // Rolling back nothing is safe and must not replace the error a catch block is handling.
                 if (!_transactionRunning || !commit) return false;
                 Reachability.Sometimes("refusal:shared-commit-foreign-thread");
@@ -110,11 +116,14 @@ namespace LiteDB
                     this.AdmitLocked();
                 }
                 RejectAbandonedTransaction();
-                // The core may already have discarded the transaction where only this
-                // owner can end it (a core stopped by a read on another thread). Rolling
-                // that back rolls back nothing, as on the thread that stopped it; a
-                // commit still reaches the core and reports the loss.
-                if (!commit) this.ReconcileTransaction();
+                // The core may already have discarded the transaction: an implicit abort,
+                // or a stopped core, also one a read on another thread stopped, which
+                // leaves the transaction to this owner. End it here first. Rolling it
+                // back rolls back nothing. A commit of work a stopped core discarded
+                // throws that stop's failure, whoever ended the facade transaction and
+                // whenever: "my writes are gone" never reads as "nothing to commit".
+                this.ReconcileTransaction();
+                if (ReportLost(this.TakeLostTransaction(), commit)) return false;
                 if (!_transactionRunning || _engine == null) return false;
                 try
                 {
@@ -132,6 +141,8 @@ namespace LiteDB
                 finally
                 {
                     this.EndTransaction(releaseHold: true);
+                    // This completion reports its own failure.
+                    this.TakeLostTransaction();
                 }
             }
             finally
@@ -198,6 +209,15 @@ namespace LiteDB
         // its state is captured and cleared in one step, so its hold is returned once.
         private readonly object _transactionEnd = new object();
 
+        // The core the running transaction uses; a claim reads its stop even after
+        // the core was detached (a forced pin close detaches it before ending).
+        private LiteEngine _transactionCore;
+
+        // Under _transactionEnd: the owner thread whose transaction a stopped core
+        // discarded, and that stop's failure, until that owner completes or begins.
+        private Thread _lostThread;
+        private Exception _lostFailure;
+
         private struct TransactionClaim
         {
             public bool Running;
@@ -217,10 +237,40 @@ namespace LiteDB
                 Running = _transactionRunning
             };
             this.AtOwnershipStage(claim.Running ? "transaction-claim:running" : "transaction-claim:ended");
+            var core = _transactionCore;
+            if (claim.Running && core != null && core.StorageUncertain)
+            {
+                // The stopped core discarded this transaction's work; its owner's Commit reports it.
+                _lostThread = _transactionThread;
+                _lostFailure = core.StopFailure ?? new IOException(
+                    "The explicit transaction was discarded after a storage failure. Dispose and reopen the database before retrying.");
+            }
             _transactionUse = null;
             _transactionRunning = false;
             _transactionThread = null;
+            _transactionCore = null;
             return claim;
+        }
+
+        /// <summary>The stop failure that discarded this thread's last transaction, once; else null.</summary>
+        private Exception TakeLostTransaction()
+        {
+            lock (_transactionEnd)
+            {
+                if (!ReferenceEquals(_lostThread, Thread.CurrentThread)) return null;
+                var failure = _lostFailure;
+                _lostThread = null;
+                _lostFailure = null;
+                return failure;
+            }
+        }
+
+        /// <summary>A lost transaction: a commit throws its failure; a rollback returns true (completed, nothing to roll back).</summary>
+        private static bool ReportLost(Exception lost, bool commit)
+        {
+            if (lost == null) return false;
+            if (commit) ExceptionDispatchInfo.Capture(lost).Throw();
+            return true;
         }
 
         private void ReleaseClaim(TransactionClaim claim, bool releaseHold, bool waitForStopped)
