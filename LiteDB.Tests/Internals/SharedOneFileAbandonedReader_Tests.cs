@@ -50,7 +50,7 @@ namespace LiteDB.Internals
         private static void RejectedDispatch(bool oneFile, Result kind, bool throws)
         {
             using var files = new SharedOneFilePublicationFixture();
-            var settings = oneFile ? files.Settings : new EngineSettings { Filename = files.Filename };
+            var settings = oneFile ? files.Settings : new EngineSettings { Filename = files.Filename, SharedOneFile = false };
             using var engine = new SharedEngine(settings);
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             using var writer = new SharedEngine(settings);
