@@ -36,8 +36,8 @@ namespace LiteDB.Client.Shared
         // never make a claimer skip a free slot.
         internal const long LivenessLocks = SlotLocks + 65536;
         // Envelope capability word: native range liveness on a dedicated liveness byte per slot.
-        // Capability 1 (liveness on the claim byte) participants cannot share a map with this one.
+        // A participant with another capability word never shares a map with this one; a first
+        // opener resets a map left with another word (SharedMemoryEnvelope.IsOtherBuild).
         internal const long Capabilities = 2;
-        internal const long PreviousCapabilities = 1;
     }
 }

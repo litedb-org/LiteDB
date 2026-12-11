@@ -32,6 +32,7 @@ namespace LiteDB.Client.Shared
 #endif
 
         private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        private Guid _otherBuildAuthority;
 
         internal static SharedMemoryAuthority Open(EngineSettings settings, string identity, Action validateStorage) =>
             Open(settings, identity, _ => validateStorage());
@@ -67,6 +68,7 @@ namespace LiteDB.Client.Shared
                 if (first && !reuse)
                 {
                     if (old != null) SharedWakeSignal.Retire(old.Authority);
+                    else if (result._otherBuildAuthority != Guid.Empty) SharedWakeSignal.Retire(result._otherBuildAuthority);
 #if DEBUG || TESTING
                     Interlocked.Increment(ref BootstrapResetCount);
 #endif
@@ -174,9 +176,14 @@ namespace LiteDB.Client.Shared
                 if (bytes.Length < offset + SharedMemoryLayout.EnvelopeBytes)
                     throw new IOException("Partial Shared envelope: stop participants and remove the damaged ephemeral authority.");
                 var candidate = bytes.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
-                // A map retired by a build that probed the claim byte: as the first opener (sole
-                // DMS) nobody of either build is attached, so reset it. A live one still refuses.
-                if (first && SharedMemoryEnvelope.HasPreviousCapabilities(candidate)) return null;
+                // A map left by a build with other coordination capabilities: as the first opener
+                // (bootstrap held, exclusive DMS) nobody of any build is attached, so reset it and
+                // retire its wake name. A live one refuses in Decode, with that build named.
+                if (first && SharedMemoryEnvelope.IsOtherBuild(candidate, path, strategy, out var otherBuild))
+                {
+                    _otherBuildAuthority = otherBuild;
+                    return null;
+                }
                 if (SharedMemoryEnvelope.IsZero(candidate))
                 {
                     if (!first) throw new IOException("Live Shared envelope is incomplete.");

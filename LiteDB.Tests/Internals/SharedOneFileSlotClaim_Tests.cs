@@ -274,22 +274,25 @@ namespace LiteDB.Internals
             finally { foreach (var engine in engines) engine?.Dispose(); }
         }
 
-        // A map retired by a build whose probes test the claim byte (capability 1) is reset by the
-        // first opener; while such a participant is attached, a new one refuses to share the map.
-        [OneFileFact]
-        public void A_capability_one_map_is_reset_when_retired_and_refused_while_live()
+        // A map left by a build with other coordination capabilities, older (1: liveness on the claim
+        // byte) or newer (3), is reset by a first opener (bootstrap, exclusive DMS); while a participant
+        // of that build is attached, this build refuses to share it and names the other build.
+        [OneFileTheory]
+        [InlineData(1, "*older LiteDB build*capabilities 1*Close that process*")]
+        [InlineData(3, "*newer LiteDB build*capabilities 3*Close that process*")]
+        public void A_map_of_another_capability_is_reset_when_left_and_refused_while_live(long capabilities, string refusal)
         {
             var settings = Settings(4);
             Guid old;
             using (var live = Open(settings))
             {
                 old = live.Header.Authority;
-                SetCapabilities(live, 1);
+                SetCapabilities(live, capabilities);
                 Action attach = () => { using var other = Open(settings); };
-                attach.Should().Throw<IOException>().WithMessage("*capabilities*");
+                attach.Should().Throw<IOException>().WithMessage(refusal);
             }
             using var reset = Open(settings);
-            reset.Header.Authority.Should().NotBe(old, "the retired capability-1 map was reset by the first opener");
+            reset.Header.Authority.Should().NotBe(old, "the map left by the other build was reset by the first opener");
             reset.Slot.Should().Be(0);
         }
 
@@ -299,6 +302,8 @@ namespace LiteDB.Internals
             {
                 var bytes = authority.Map.Read(offset, SharedMemoryLayout.EnvelopeBytes);
                 BitConverter.GetBytes(value).CopyTo(bytes, 48);
+                // As that build would write it: with its own valid checksum.
+                SharedMemoryEnvelope.Hash(bytes.Take(SharedMemoryEnvelope.HashOffset).ToArray()).CopyTo(bytes, SharedMemoryEnvelope.HashOffset);
                 authority.Map.Write(offset, bytes);
             }
         }
