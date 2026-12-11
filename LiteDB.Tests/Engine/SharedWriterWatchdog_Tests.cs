@@ -305,9 +305,17 @@ namespace LiteDB.Tests.Engine
         public void Mutex_probe_keeps_the_abandoned_owner_notification()
         {
             using var mutex = new Mutex(false);
-            var owner = new Thread(() => mutex.WaitOne());
+            WaitHandle exited = null;
+            var owner = new Thread(() =>
+            {
+                mutex.WaitOne();
+                if (SharedWriterWatchdog.IsWindows) exited = OsThreadExit.OfCurrentThread();
+            });
             owner.Start();
             owner.Join();
+            // Join returns once the managed thread is done; Windows abandons the mutex only when the OS
+            // thread terminates, which signals its handle afterwards.
+            using (exited) exited?.WaitOne(TimeSpan.FromSeconds(60)).Should().BeTrue("the owner's OS thread terminated");
 
             SharedWriterDiagnostics.Probe(mutex).Should().NotContain("HELD");
             // The next waiter must still learn that the previous owner exited without releasing.
@@ -345,5 +353,21 @@ namespace LiteDB.Tests.Engine
 
 #endif
         public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
+
+        /// <summary>A Windows thread's handle, signaled once the OS thread terminated.</summary>
+        private sealed class OsThreadExit : WaitHandle
+        {
+            private const uint Synchronize = 0x00100000;
+
+            private OsThreadExit(IntPtr handle) => this.SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle, ownsHandle: true);
+
+            public static OsThreadExit OfCurrentThread() => new OsThreadExit(OpenThread(Synchronize, false, GetCurrentThreadId()));
+
+            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+            private static extern IntPtr OpenThread(uint access, bool inherit, uint threadId);
+
+            [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+            private static extern uint GetCurrentThreadId();
+        }
     }
 }
