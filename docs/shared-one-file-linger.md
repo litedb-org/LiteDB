@@ -16,6 +16,7 @@ data file carries the checksummed header marker. A write request therefore close
 synchronously, as with `shared linger=0`, until the idle checkpoint (S2) exists.
 
 Entering idle records a stamp: data-file identity, length, modification time,
+change time (Unix `st_ctim`, Windows `ChangeTime`),
 the first 16 KiB of the file (the plain header page, or an encrypted file's
 preamble and encrypted header page; the header holds the WAL salt every
 truncation rotates), `-shm` identity, and the content words (committed version,
@@ -28,11 +29,18 @@ epoch and fence are not compared, so another process attaching or holding
 tenure without committing does not end the idle state. Any other difference, a
 non-empty WAL, or a probe that fails is a foreign mismatch: the drain disposes
 caches and releases mapping and admission without opening storage or retiring
-the authority, and the opener bootstraps from the files as they are now.
+the authority, and the opener bootstraps from the files as they are now. A drain
+whose stamp still matches opens no storage either: like a read-only participant's
+final close it only retires the authority under exclusive DMS, so a zero-length
+`-log` present at idle is left for the next writable close to remove.
+
+The stamp is taken when the last reference is released, so a change to the files
+made while a `LiteDatabase` was still open (before `Dispose`) is part of the stamp
+and is not detected; changing files under an open database is unsupported.
 
 A same-process Direct or legacy-family open waits up to 5 s for a close that
-began from idle; a close that began from an ordinary last release is still
-refused at once, as before linger.
+began from idle, before it takes any process-wide or admission lock; a close that
+began from an ordinary last release is still refused at once, as before linger.
 
 The process participant moves from active to idle after its last facade and
 escaping result release, then to closing when the timer expires, then closed.

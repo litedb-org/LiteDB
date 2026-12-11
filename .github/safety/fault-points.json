@@ -2303,7 +2303,7 @@
     },
     {
       "name": "IdleStampStage",
-      "protocol": "Shared linger idle stamp: file probe at idle entry (capture) and before reuse or drain (validate)",
+      "protocol": "Shared linger idle stamp: before a validation reads anything (validating), and after each file probe at idle entry (capture) or before reuse or drain (validate)",
       "evidence": [
         {
           "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously",
@@ -2314,6 +2314,16 @@
           "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage",
           "model": "exception",
           "proves": "An unreadable header at reuse is a foreign mismatch: a fresh participant is bootstrapped, the old drain never reaches final close, and the data is intact."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Unexpected_probe_failure_never_leaves_the_participant_closing",
+          "model": "exception",
+          "proves": "An unexpected exception at capture or validate never leaves the participant closing; the next open completes within a bound."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Reuse_refuses_when_one_probed_field_differs",
+          "model": "exception",
+          "proves": "Each probed field changed alone refuses reuse."
         }
       ]
     }

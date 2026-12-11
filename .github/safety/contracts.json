@@ -549,7 +549,7 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Lingering_process_death_or_exit_recovers_indexed_acknowledged_data",
           "model": "process-death",
-          "proves": "A child killed after Dispose while idle preserves acknowledged indexed data across two cold reopens; graceful exit additionally observes final checkpoint execution."
+          "proves": "A child killed after Dispose while idle preserves acknowledged indexed data across two cold reopens; graceful exit retires the authority without opening storage and leaves no -log."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Failed_expiry_checkpoint_preserves_wal_for_repeated_recovery",
@@ -600,6 +600,49 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Direct_open_is_still_refused_during_an_ordinary_close",
           "proves": "A close that did not begin from idle still refuses a same-process Direct open, as before linger."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Reuse_refuses_when_one_probed_field_differs",
+          "model": "exception",
+          "proves": "Each probed field of the idle stamp (WAL state, data and -shm identity, length, mtime, change time, 16 KiB header) on its own refuses reuse; the drain that follows never enters final close."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Drain_is_foreign_when_one_probed_field_differs",
+          "model": "exception",
+          "proves": "Each probed field on its own makes the idle drain foreign: no storage opened, authority not retired."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Content_words_alone_make_a_coordinated_mismatch",
+          "proves": "A commit by another process, with every file comparison forced equal, is still a coordinated mismatch at reuse and at the drain, which runs the full final close."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Commit_and_checkpoints_move_a_content_word",
+          "proves": "A commit, a partial checkpoint next to another attached process and a truncation each move a content word."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerReuseCases_Tests.cs#Expiry_after_a_commit_elsewhere_checkpoints_it_into_the_data_file",
+          "proves": "After another process commits while this one is idle, the drain at expiry checkpoints and truncates: the data file alone holds the commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerReuseCases_Tests.cs#Log_with_the_current_salt_restored_while_idle_is_replayed_and_seen",
+          "proves": "A -log carrying the current salt restored while idle is replayed: the next read in the same process sees what a cold open sees."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Clean_idle_close_opens_no_storage_and_retires_the_authority",
+          "proves": "A clean idle drain retires the authority without opening storage; the data file bytes are unchanged."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Waiting_for_an_idle_close_holds_no_process_wide_lock",
+          "proves": "While a Direct open waits for its database's idle close, a Direct open of another database in the same process completes."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Unexpected_probe_failure_never_leaves_the_participant_closing",
+          "model": "exception",
+          "proves": "An unexpected exception while probing the files at idle entry or in the drain never leaves the participant closing; the next open completes."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Final_close_never_touches_a_deleted_or_replaced_file",
+          "proves": "With shared linger=0 and WAL content, a deleted path is not recreated and a replacement is not written by final close."
         }
       ],
       "gaps": [
