@@ -141,6 +141,32 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void A_step_database_deleted_while_measuring_does_not_inflate_the_root()
+    {
+        // Budget 1000, allowance 250, 900 retained, an active run with a 200-byte step database that the
+        // child deletes at its next step. Measuring the root and the run in separate reads could see the
+        // file in the first read and not in the second, counting 1100 and stopping the run. Every listing
+        // here alternates between "before" and "after" the deletion.
+        var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "budget-" + Guid.NewGuid().ToString("N")));
+        var run = Path.Combine(root, "run");
+        var listings = 0;
+        IEnumerable<(string, long)> Files(string _)
+        {
+            yield return (Path.Combine(root, "retained.bin"), 900);
+            if (listings++ % 2 == 0) yield return (Path.Combine(run, "step.db"), 200);
+        }
+        var budget = new FuzzArtifactBudget(root, 1000, 4, Files, TimeSpan.Zero);
+        budget.Register(run);
+
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(run));
+            Assert.Equal(900, budget.Accounted);
+            Assert.False(budget.Exhausted());
+        }
+    }
+
+    [Fact]
     public void Corpus_runs_share_their_parents_budget_instance()
     {
         using var root = new ScratchDirectory();

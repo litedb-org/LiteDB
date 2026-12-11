@@ -30,7 +30,7 @@ internal sealed class FuzzArtifactBudget
 
     private readonly object _sync = new();
     private readonly Dictionary<string, FuzzBudgetVerdict> _active = new(StringComparer.Ordinal);
-    private readonly Func<string, long> _size;
+    private readonly Func<string, IEnumerable<(string Path, long Length)>> _files;
     private readonly TimeSpan _refresh;
     private readonly Dictionary<string, long> _activeSizes = new(StringComparer.Ordinal);
     // Corpus/replay runs: bounded, never stopped or blamed, but their bytes and allowance count like a run's.
@@ -40,15 +40,16 @@ internal sealed class FuzzArtifactBudget
     private long _used;
     private long _accounted;
 
+    /// <param name="files">Lists every file under the root with its length (tests inject one).</param>
     internal FuzzArtifactBudget(string root, long maxBytes, int slots,
-        Func<string, long> size = null, TimeSpan? refresh = null)
+        Func<string, IEnumerable<(string Path, long Length)>> files = null, TimeSpan? refresh = null)
     {
         if (maxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maxBytes));
         if (slots <= 0) throw new ArgumentOutOfRangeException(nameof(slots));
-        Root = root;
+        Root = Normalize(root);
         MaxBytes = maxBytes;
         RunShare = maxBytes / slots;
-        _size = size ?? FuzzArtifacts.DirectorySize;
+        _files = files ?? ListFiles;
         _refresh = refresh ?? TimeSpan.FromSeconds(1);
     }
 
@@ -98,6 +99,7 @@ internal sealed class FuzzArtifactBudget
     /// <param name="exempt">A corpus or replay run: counted with its allowance, never stopped or blamed.</param>
     internal void Register(string directory, bool exempt = false)
     {
+        directory = Normalize(directory);
         lock (_sync)
         {
             if (exempt) _exempt.Add(directory);
@@ -109,6 +111,7 @@ internal sealed class FuzzArtifactBudget
     /// <summary>Remove a finished run; call it after any cleanup, so the next measurement sees what remains.</summary>
     internal void Unregister(string directory)
     {
+        directory = Normalize(directory);
         lock (_sync)
         {
             if (_active.Remove(directory) | _exempt.Remove(directory)) _measuredAt = DateTimeOffset.MinValue;
@@ -117,6 +120,7 @@ internal sealed class FuzzArtifactBudget
 
     internal FuzzBudgetVerdict Poll(string directory)
     {
+        directory = Normalize(directory);
         lock (_sync)
         {
             if (!_active.TryGetValue(directory, out var verdict)) return FuzzBudgetVerdict.Continue;
@@ -143,22 +147,60 @@ internal sealed class FuzzArtifactBudget
     {
         var now = DateTimeOffset.UtcNow;
         if (!force && now - _measuredAt < _refresh) return;
-        _used = _size(Root);
+        // One traversal: each file's observed length counts toward the root and toward its run, so a
+        // step database deleted between two separate reads cannot inflate the accounted bytes.
+        var runs = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var path in _active.Keys.Concat(_exempt)) runs[path] = 0;
+        _used = 0;
+        foreach (var (path, length) in _files(Root))
+        {
+            _used += length;
+            var relative = Path.GetRelativePath(Root, path);
+            var separator = relative.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
+            if (separator <= 0) continue;
+            var run = Path.Combine(Root, relative[..separator]);
+            if (runs.ContainsKey(run)) runs[run] += length;
+        }
         _accounted = _used;
         _activeSizes.Clear();
-        foreach (var path in _active.Keys)
-        {
-            var size = _size(path);
-            _activeSizes[path] = size;
-            _accounted -= Math.Min(size, RunShare);
-        }
         _exemptExcess = 0;
-        foreach (var path in _exempt)
+        foreach (var (path, size) in runs)
         {
-            var size = _size(path);
             _accounted -= Math.Min(size, RunShare);
-            _exemptExcess += Math.Max(0, size - RunShare);
+            if (_active.ContainsKey(path)) _activeSizes[path] = size;
+            else _exemptExcess += Math.Max(0, size - RunShare);
         }
         _measuredAt = now;
+    }
+
+    private static string Normalize(string path) =>
+        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    /// <summary>Files under <paramref name="root"/>; files and directories that vanish while listing are skipped.</summary>
+    private static IEnumerable<(string Path, long Length)> ListFiles(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count != 0)
+        {
+            var directory = pending.Pop();
+            string[] files, directories;
+            try
+            {
+                files = Directory.GetFiles(directory);
+                directories = Directory.GetDirectories(directory);
+            }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            foreach (var child in directories) pending.Push(child);
+            foreach (var file in files)
+            {
+                long length;
+                try { length = new FileInfo(file).Length; }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                yield return (file, length);
+            }
+        }
     }
 }
