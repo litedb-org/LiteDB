@@ -138,6 +138,45 @@ namespace LiteDB.Tests.Engine
             reopened.GetCollection("other").Count().Should().Be(0);
         }
 
+        [Fact]
+        public void Collected_transaction_reader_does_not_change_open_cursors_under_its_owner()
+        {
+            using var file = new TempFile();
+            Seed(file.Filename);
+            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            engine.BeginTrans().Should().BeTrue();
+            engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            var users = typeof(SharedEngine).GetField("_databaseUsers", BindingFlags.Instance | BindingFlags.NonPublic);
+            var gate = typeof(SharedEngine).GetField("_useLock", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            int Users() { lock (gate) return (int)users.GetValue(engine); }
+            var weak = Abandon(engine);
+            var idle = Users() - 1;
+            // The owner thread is inside an enumeration of its transaction's open cursors
+            // (the abandoned one and this one) when the reaper disposes the abandoned cursor.
+            var cursors = new List<string>();
+            using (var open = engine.Query("$open_cursors", new Query()))
+            {
+                Collect();
+                weak.IsAlive.Should().BeFalse();
+                SpinWait.SpinUntil(() => Users() == idle + 1, TimeSpan.FromSeconds(5))
+                    .Should().BeTrue("the reaper must have released the abandoned result while the owner enumerates");
+                Action read = () => { while (open.Read()) cursors.Add(open.Current["collection"].AsString); };
+                read.Should().NotThrow("off-thread cleanup must not modify a list its transaction's thread is reading");
+            }
+            cursors.Should().Equal(new[] { "docs", "$open_cursors" }, "the owner reads the cursors open when its enumeration started");
+            using (var after = engine.Query("$open_cursors", new Query()))
+            {
+                after.Read().Should().BeTrue();
+                after.Current["collection"].AsString.Should().Be("$open_cursors", "the released cursor must be unregistered");
+                after.Read().Should().BeFalse();
+            }
+            engine.Commit().Should().BeTrue("no open cursor remains once the abandoned one was released");
+            engine.Dispose();
+            using var reopened = new LiteDatabase(file.Filename);
+            Verify(reopened);
+            reopened.GetCollection("other").Count().Should().Be(1);
+        }
+
         internal static void Seed(string filename)
         {
             using var db = new LiteDatabase(filename);

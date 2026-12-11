@@ -53,10 +53,21 @@ namespace LiteDB.Engine
         // get/set
         public int MaxTransactionSize { get; set; }
 
+        // A cursor can be disposed on another thread than its transaction's: an abandoned
+        // Shared result is disposed by the cleanup worker. Every access is synchronized and
+        // readers get a copy, so that thread never changes a list the owner is using.
+        private readonly List<CursorInfo> _openCursors = new List<CursorInfo>();
+
         /// <summary>
-        /// Get/Set how many open cursor this transaction are running
+        /// A copy of the cursors this transaction is running
         /// </summary>
-        public List<CursorInfo> OpenCursors { get; } = new List<CursorInfo>();
+        public CursorInfo[] OpenCursors { get { lock (_openCursors) return _openCursors.ToArray(); } }
+
+        public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
+
+        public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
+
+        public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
 
         /// <summary>
         /// Get/Set if this transaction was opened by BeginTrans() method (not by AutoTransaction/Cursor)
@@ -106,7 +117,7 @@ namespace LiteDB.Engine
                     // Includes can hold secondary collection snapshots not named
                     // by CursorInfo.Collection, so retain conservatively for any cursor.
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
-                    if (snapshot.Mode == LockMode.Read && this.OpenCursors.Count > 0) _cursorSnapshots.Add(snapshot);
+                    if (snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0) _cursorSnapshots.Add(snapshot);
                     else snapshot.Dispose();
                     _snapshots[collection] = snapshot = replacement;
                 }
