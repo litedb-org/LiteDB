@@ -51,7 +51,12 @@ internal static class FuzzProcessRunner
                     break;
                 }
                 if (!result.Passed) result = FuzzFindingRegistry.Classify(result);
-                else result = CompactPassedEpoch(result, options);
+                else
+                {
+                    result = CompactPassedEpoch(result, options);
+                    // Its scratch allowance was kept until the epoch was merged and pruned.
+                    FuzzArtifactBudget.For(options, MaxParallelism)?.Unregister(result.Directory);
+                }
                 results.Add(result);
                 if (!ShouldContinueDiscovery(result)) break;
             }
@@ -142,12 +147,22 @@ internal static class FuzzProcessRunner
         var budget = FuzzArtifactBudget.For(options, MaxParallelism);
         var enforced = options.MaxArtifactBytes > 0;
         budget?.Register(directory, exempt: !enforced);
+        var compacting = false;
         try
         {
-            return await RunProcessAsync(target, options, seed, directory, heartbeat, start, duration, input,
+            var result = await RunProcessAsync(target, options, seed, directory, heartbeat, start, duration, input,
                 enforced ? budget : null);
+            // A passed duration epoch still holds its last step's databases until RunEpochsAsync merges and
+            // prunes it. Keep its allowance (never as a victim) until then, so that cleanup-pending bytes
+            // do not get another run stopped.
+            compacting = enforced && result.Passed && result.PruneSuccessfulArtifacts;
+            if (compacting) budget.Retire(directory);
+            return result;
         }
-        finally { budget?.Unregister(directory); }
+        finally
+        {
+            if (!compacting) budget?.Unregister(directory);
+        }
 
         void Add(string name, string value)
         {

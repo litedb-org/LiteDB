@@ -167,6 +167,30 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void A_passed_epoch_keeps_its_allowance_until_it_is_compacted()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        Write(Path.Combine(root.Path, "retained"), 900);
+        var passed = Run(root, "passed", budget);
+        var running = Run(root, "running", budget);
+        Write(passed, 200);
+        Write(running, 200);
+
+        // The passed epoch's last step database is still there while it is merged and pruned. Unregistering
+        // it now would count those 200 bytes in full (1100 accounted) and stop the innocent running epoch.
+        budget.Retire(passed);
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(running));
+        Assert.Equal(900, budget.Accounted);
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(passed));
+
+        // After pruning, unregistering frees the allowance and the root still fits.
+        Directory.Delete(passed, true);
+        budget.Unregister(passed);
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(running));
+    }
+
+    [Fact]
     public void Corpus_runs_share_their_parents_budget_instance()
     {
         using var root = new ScratchDirectory();

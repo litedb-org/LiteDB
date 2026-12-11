@@ -108,6 +108,19 @@ internal sealed class FuzzArtifactBudget
         }
     }
 
+    /// <summary>
+    /// A finished run awaiting cleanup (a passed epoch before it is merged and pruned): it keeps its
+    /// allowance like a corpus run, but is no longer polled, stopped or blamed. Unregister it afterwards.
+    /// </summary>
+    internal void Retire(string directory)
+    {
+        directory = Normalize(directory);
+        lock (_sync)
+        {
+            if (_active.Remove(directory)) _exempt.Add(directory);
+        }
+    }
+
     /// <summary>Remove a finished run; call it after any cleanup, so the next measurement sees what remains.</summary>
     internal void Unregister(string directory)
     {
