@@ -144,7 +144,58 @@ else if (mode == "writer")
         Write(1, 0, start, DateTime.UtcNow, extra);
     }
 }
+else if (mode == "worker")
+{
+    // Four processes, one request = open a Shared LiteDatabase, work, dispose (the S0 "four" cells).
+    // args[3] is the scenario (read | insert | mixed); requests are per process.
+    var worker = int.Parse(args[5]);
+    using (var warm = Open(Seed(Path.Combine(root, $"warm-{worker}.db"))))
+        Insert(warm, 5000);
+    for (var i = 0; i < 10; i++)
+        using (var db = Open(Path.Combine(root, $"warm-{worker}.db"))) Request(db, peer, 0, 0, 10 + i);
+    File.WriteAllText(Path.Combine(root, $"ready-{worker}"), "ready");
+    Barrier();
+    var start = DateTime.UtcNow;
+    var clock = Stopwatch.StartNew();
+    for (var i = 0; i < requests; i++)
+        using (var db = Open(path)) Request(db, peer, worker, requests, i);
+    clock.Stop();
+    Write(worker, clock.Elapsed.TotalMilliseconds, start, DateTime.UtcNow, new());
+}
+else if (mode == "verify4")
+{
+    var workers = int.Parse(args[5]);
+    using var db = Open(path);
+    var col = db.GetCollection("docs");
+    Require(col.Count() == 1000 + (peer == "insert" ? workers * requests : 0), "row count " + col.Count());
+    for (var id = 1; id <= 1000; id++)
+        Require(col.FindById(id)["value"].AsInt32 == (peer == "mixed" && id <= workers ? requests : 0), "update value");
+    if (peer == "insert")
+        for (var id = 1001; id <= 1000 + workers * requests; id++)
+            Require(col.FindById(id)?["value"].AsInt32 == id, "insert identity/value");
+    File.WriteAllText(Path.Combine(root, "verified"), "ok");
+}
 else throw new ArgumentException("mode");
+
+static void Request(LiteDatabase db, string scenario, int slot, int perSlot, int iteration)
+{
+    var col = db.GetCollection("docs");
+    if (scenario == "read")
+        Require(col.FindById(100 + (iteration + slot) % 900)?["value"].AsInt32 == 0, "point read");
+    else if (scenario == "insert")
+    {
+        var id = perSlot == 0 ? 6000 + iteration : 1001 + slot * perSlot + iteration;
+        Require(col.Insert(new BsonDocument { ["_id"] = id, ["value"] = id }).AsInt32 == id, "insert");
+    }
+    else if (scenario == "mixed")
+    {
+        for (var id = 1; id <= 10; id++)
+            Require(col.FindById(id)?["payload"].AsString == new string('x', 96), "mixed read");
+        // Each slot owns one update row.
+        Require(col.Update(new BsonDocument { ["_id"] = slot + 1, ["value"] = iteration + 1, ["payload"] = new string('x', 96) }), "update");
+    }
+    else throw new ArgumentException("scenario " + scenario);
+}
 
 void Barrier()
 {

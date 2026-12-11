@@ -33,7 +33,7 @@ def main():
             if not mine:
                 continue
             m = [r["medianMs"] for r in mine]
-            peers = [r["processes"][1] for r in mine if len(r["processes"]) > 1]
+            peers = [r["processes"][1] for r in mine if len(r["processes"]) > 1 and r.get("kind") != "four"]
             timed = [p for p in peers if "medianMs" in p]
             peer = (f"{med([p['medianMs'] for p in timed]):.2f} / {med([p['p99Ms'] for p in timed]):.1f} / "
                     f"{max(p['maxMs'] for p in timed):.1f}") if timed else ""
@@ -41,7 +41,7 @@ def main():
                   f"{med([r['p99Ms'] for r in mine]):.2f} | {max(r['maxMs'] for r in mine):.1f} | "
                   f"{med([p['peerRequests'] for p in peers]) if peers else ''} | {peer} | "
                   f"{sum(p['peerStale'] for p in peers) if peers else ''} | "
-                  f"{med([r['processes'][0]['walBytesAtEnd'] for r in mine]) / 1048576:.2f} |")
+                  f"{med([r['processes'][0].get('walBytesAtEnd', 0) for r in mine]) / 1048576:.2f} |")
         if not probe:
             continue
         for cell in ids:

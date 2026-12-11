@@ -64,6 +64,57 @@ def sample(cell, dll, requests):
         shutil.rmtree(root, ignore_errors=True)
 
 
+def sample_four(cell, dll, requests):
+    """Four processes, open-work-dispose per request; latency = mean milliseconds per request."""
+    root = Path(tempfile.mkdtemp(prefix="litedb-tenure-"))
+    env = dict(os.environ, **{k: str(v) for k, v in cell.get("env", {}).items()})
+    base = ["dotnet", str(Path(dll).resolve()), None, str(root), cell["lib"], cell["scenario"], str(requests)]
+
+    def command(mode, *extra):
+        args = base.copy()
+        args[2] = mode
+        return args + [str(e) for e in extra]
+    children = []
+    started = time.perf_counter()
+    workers = range(4)
+    try:
+        subprocess.run(command("seed"), check=True, timeout=120, capture_output=True, text=True, env=env)
+        for worker in workers:
+            children.append(subprocess.Popen(command("worker", worker), stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, text=True, env=env))
+        deadline = time.monotonic() + 180
+        while not all((root / f"ready-{i}").exists() for i in workers):
+            if time.monotonic() > deadline or any(p.poll() is not None for p in children):
+                raise RuntimeError("worker failed before barrier")
+            time.sleep(.005)
+        release = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(milliseconds=250)
+        (root / "release").write_text(release.isoformat())
+        (root / "release").rename(root / "go")
+        deadline = time.monotonic() + 900
+        while not all((root / f"done-{i}.json").exists() for i in workers):
+            if time.monotonic() > deadline or any(p.poll() not in (None, 0) for p in children):
+                raise RuntimeError("worker failed in measurement or exceeded 900 seconds")
+            time.sleep(.001)
+        for child in children:
+            stdout, stderr = child.communicate(timeout=60)
+            if child.returncode:
+                raise RuntimeError(f"exit {child.returncode}: {stdout}{stderr}")
+        rows = [json.loads((root / f"done-{i}.json").read_text()) for i in workers]
+        subprocess.run(command("verify4", 4), check=True, timeout=300, capture_output=True, text=True, env=env)
+        latency = sum(r["milliseconds"] / requests for r in rows) / len(rows)
+        slowest = max(r["milliseconds"] / requests for r in rows)
+        return dict(meanMs=latency, medianMs=latency, p90Ms=slowest, p99Ms=slowest, maxMs=slowest,
+                    verified=True, processes=rows, sampleSeconds=time.perf_counter() - started)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            stdout, stderr = child.communicate()
+            if stderr:
+                print(stderr[-4000:], file=sys.stderr)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def describe(error):
     text = str(error)
     if isinstance(error, subprocess.CalledProcessError):
@@ -101,7 +152,8 @@ def main():
             row = dict(cell, round=round_id, smoke=smoke, plan=plan["name"],
                        requests=min(requests, cell.get("requests", requests)) if smoke else cell.get("requests", requests))
             try:
-                row.update(sample(cell, libs[cell["lib"]], row["requests"]), failed=False)
+                run = sample_four if cell.get("kind") == "four" else sample
+                row.update(run(cell, libs[cell["lib"]], row["requests"]), failed=False)
                 line = f"median {row['medianMs']:.4f} mean {row['meanMs']:.4f} ms ({row['sampleSeconds']:.1f} s)"
             except Exception as error:  # recorded, counted by the summary
                 row.update(failed=True, error=describe(error), verified=False)
