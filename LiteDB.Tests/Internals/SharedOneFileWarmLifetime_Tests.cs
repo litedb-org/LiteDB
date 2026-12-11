@@ -113,16 +113,12 @@ namespace LiteDB.Internals
             await writer.Expect("committed");
             writer.Send("checkpoint");
             await writer.Expect("checkpointed");
-            new FileInfo(files.Log).Length.Should().BeGreaterThan(0, "this process still holds DMS after its reader was collected");
-            Verify(db, 1);
-            engine.Dispose();
-            writer.Send("checkpoint");
-            await writer.Expect("checkpointed");
-            (File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0).Should().Be(0);
+            (File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0).Should().Be(0,
+                "the collected reader holds no lease: the remote checkpoint truncates next to this attached process");
+            SharedOneFileTruncateFixture.Attached(table).Should().Be(2, "both processes were attached while the remote one truncated");
             writer.Send("exit");
             await writer.Finish();
-            using var cold = new LiteDatabase(new LiteDB.Engine.LiteEngine(files.Settings));
-            Verify(cold, 1);
+            Verify(db, 1);
         }
 
         [OneFileTheory]

@@ -306,14 +306,122 @@ refuses. Admission remains exclusive through replacement and rekey; a peer must
 close before retrying. `SharedOneFile` defaults to true on qualified targets; explicit false opts out
 to frozen legacy coordination, removed in v7.
 
-Ordinary `Checkpoint()` keeps its existing partial backfill behavior with peers.
-Only the engine's existing WAL truncation branch tries bootstrap and exclusive
-DMS; contention retains the WAL and its incarnation while still allowing partial
-backfill and safe obsolete-frame reclamation. The truncation lease remains held
-through structural publication. An outer exclusive bootstrap, maintenance or
-final-close scope is borrowed without downgrading it. Legacy WAL format conversion
-holds this lease across drain and reinitialization, even for an initially empty
-WAL. No public option is added.
+A checkpoint empties the WAL although other processes are attached; see
+[WAL truncation next to attached processes](#wal-truncation-next-to-attached-processes).
+`WalIndexService.Clear`, checksum conversion, rebuild and final close still try
+bootstrap and exclusive DMS, and legacy WAL format conversion holds that lease
+across drain and reinitialization, even for an initially empty WAL: they replace
+more than the WAL. An outer exclusive bootstrap, maintenance or final-close scope
+is borrowed without downgrading it. No public option is added.
+
+### WAL truncation next to attached processes
+
+What a truncation needs is that **no reader generation of any live process is
+published while the structural fence is open**. The checkpoint of the tenure
+holder (main and WRITE held) opens the fence (publication sequence and structural
+epoch odd, recovery owner set), then scans the generations of every live process.
+A warm reader publishes its generation, issues a full barrier and reads the
+sequence again; the writer stores the odd sequence and then scans. So a reader is
+either seen by the scan or finds the fence moved before it touches a frame, and
+withdraws. A cold reader and an attaching process need main. An idle attached
+process publishes nothing: its cached snapshot and its cached Windows handles are
+used again only after the structural epoch, which every checkpoint attempt moves
+by two, and the version compare equal. Nothing maps the WAL.
+
+Steps, in order:
+
+1. Engine exclusive lock; the fence; the scan. The scan skips a slot whose block
+   word is 0 before it probes the slot's liveness lock: such a slot is free, being
+   claimed (the word is stored last) or being released (after its last generation).
+2. A commit over the `CHECKPOINT` threshold tries at once and returns if a lease
+   is visible. A *waiting* attempt (an explicit checkpoint, or a commit when the
+   back-off allows one) keeps the fence and repeats the scan until the leases it
+   saw have ended, up to a drain deadline. No lease can start meanwhile.
+3. With no lease left: validate the WAL, write and sync the header recovery
+   record, copy the pages, sync the data file.
+4. Try the bootstrap mutex once. Busy (a process is attaching, a final close or a
+   sweep is probing): the attempt ends as a complete backfill and the next commit
+   tries again. It is held only for step 5, so a process can attach, and claims
+   its slot, while steps 1 to 3 run.
+5. Rotate the WAL salt, set the log's length to 0, publish version 0 and close
+   the fence.
+
+A later close of the writable engine deletes an empty log only if it gets the
+bootstrap mutex and exclusive DMS without waiting, and it holds both across the
+delete. Next to an attached or attaching process the name stays: zero bytes, or
+the 8 KiB preamble of an encrypted log. `EngineSettings.SharedLogIsEmpty` is the
+one definition of an empty log (logical length 0). The last process to leave
+removes it.
+
+Lock order is bootstrap, then DMS, then main for an opener, which is the only one
+that waits for bootstrap. The checkpoint and the close run under main and only
+*try* bootstrap (and DMS) once, so they cannot close a cycle; and an opener
+cannot be waiting for DMS under bootstrap while the truncating writer is attached,
+because nobody can hold DMS exclusively or retire the map next to its shared DMS.
+
+A writer killed at any step leaves the files of a truncation with nobody
+attached at the same step, an odd fence and a recovery owner; the next owner of
+main and WRITE, in any process, recovers them. A process that was waiting for the
+bootstrap mutex inherits it abandoned.
+
+**The drain deadline and what readers see.** The deadline is 10 ms while the WAL
+is below two thresholds and grows with the square of its size in thresholds
+(64 ms at four) to 250 ms from eight. While an attempt drains, a read that
+*starts* is not admitted warm and queues for main like a cold read; it is served
+when the writer's operation ends and then reads an empty or small WAL. It sees
+no error and no stale data, only latency of at most the deadline plus that
+attempt's checkpoint work. Reads already running are what the drain waits for.
+After a waiting attempt that left the WAL in place, the next one comes no sooner
+than nine times its duration, so waiting attempts take at most a tenth of a
+writer's time.
+
+**Bound.** With `T` the checkpoint threshold in bytes of logical WAL, `X` the
+largest transaction, `R` the write rate, `B` the interval between waiting
+attempts (the back-off of 50 ms doubling to 1 s while attempts keep failing, or
+nine times the last attempt's duration, whichever is longer) and `L` the lifetime
+of one reader generation:
+
+| Readers | Logical WAL at most |
+| --- | --- |
+| None visible at a commit over `T`, any number of attached processes | `T + X` |
+| Leases up to 10 ms, overlapping without a gap | `T + X`: the first waiting attempt outwaits them |
+| Leases up to `l` <= 250 ms, overlapping without a gap | `w * T + X + R * B`, `w = ceil(sqrt(l / 4 ms))` <= 8: the first waiting attempt whose deadline covers `l` |
+| One lease longer than 250 ms | `T + X + R * L`, plus one commit; `R * B` more if other leases are visible at every commit after it ends |
+| Leases longer than 250 ms that overlap without a gap, or a reader that never ends | not bounded |
+
+The number of attached processes does not appear. `R * B` is large for a tight
+write loop (about 125 MB for one second at 25 KB per commit and 0.2 ms per
+commit) and applies only while a lease is visible at every single commit.
+The deadline is capped because every new read of every process waits while an
+attempt drains; without the cap one long cursor would stop them for as long as
+it lasts.
+
+**A reader that never releases its snapshot** (a cursor that is never disposed, a
+process stopped while it reads) keeps the WAL; it grows at the write rate.
+Writers continue, commits stay durable and visible to new readers, partial
+checkpoints keep backfilling and reclaiming what that snapshot allows, and the
+first attempt after the reader ends, or after its process dies, empties the WAL.
+The application is told by event 3, `WalHeldByReader`, of the `LiteDB.Shared`
+event source (level Warning; `fileName`, `walBytes`, `checkpointBytes`,
+`heldMilliseconds`, `processId`): raised by a waiting attempt that still found a
+snapshot open once the WAL holds four thresholds, then again when the WAL has
+doubled or a minute has passed. `heldMilliseconds` is how long this process has
+seen the same oldest snapshot, a lower bound of the reader's age (the mapping
+stores no time). It is raised inside a database call: a listener must not use
+the database from its callback.
+
+`SharedOneFileTruncate*`, `SharedOneFileEmptyLog_Tests` and
+`SharedOneFileWalHeld_Tests` cover the rule: truncation in both directions next
+to an attached process; a remote truncation before and after a reader's lease is
+published and at each admission load, with the negative control that skips the
+reader's recheck; leases released during, and outliving, the drain; three
+processes whose leases overlap; the writer killed at each step with an idle and
+a reading process attached; a process attaching during the backfill and during
+the reset, and one inheriting the abandoned bootstrap mutex; the close-time
+delete against a process at each attach stage; version reuse after truncation;
+plain, encrypted and legacy-format files. `EngineSettings.SharedTruncateWithPeers`
+(internal) switches the rule off: the checkpoint then requires exclusive DMS as
+before 2026-12, and the same suites assert that too.
 
 The existing rebuild installation/rollback protocol retains the original data/WAL
 pair and completed candidate. ABI-2 extends its guard with a checksummed immutable

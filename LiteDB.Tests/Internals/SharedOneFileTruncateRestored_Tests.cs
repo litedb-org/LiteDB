@@ -12,9 +12,10 @@ using Xunit;
 namespace LiteDB.Internals
 {
     /// <summary>
-    /// The tests that attacked a remote truncation next to this attached process before commit
-    /// 40e6ae27e required exclusive DMS for it, in their earlier form, with truncation next to
-    /// attached processes switched on. The rule they attack is the one that is back.
+    /// Tests that attacked a remote truncation next to this attached process before commit
+    /// 40e6ae27e required exclusive DMS for it, in their earlier form: the rule they attack is
+    /// the one that is back. (The two collected-reader drains of that set are back in
+    /// SharedOneFileWarmLifetime_Tests and SharedOneFileWarmReview_Tests.)
     /// </summary>
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileTruncateRestored_Tests
@@ -121,70 +122,6 @@ namespace LiteDB.Internals
             reached.Should().Be(1);
             writer.Send("exit");
             writer.Finish().GetAwaiter().GetResult();
-        }
-
-        [OneFileFact]
-        public async Task Collected_warm_result_allows_remote_drain_next_to_this_attached_process()
-        {
-            using var fixture = new SharedOneFileTruncateFixture();
-            var engine = fixture.Open();
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            using var writer = Writer(fixture);
-            await writer.Expect("ready");
-            SharedOneFileWarmReads_Tests.Warm(engine, db);
-            var table = engine.MappedReaderTable;
-            var weak = SharedOneFileWarmLifetime_Tests.Abandon(engine);
-            SharedOneFileWarmLifetime_Tests.Collect();
-            weak.IsAlive.Should().BeFalse();
-            SpinWait.SpinUntil(() => !table.HasReaders, TimeSpan.FromSeconds(5)).Should().BeTrue();
-            writer.Send("commit");
-            await writer.Expect("committed");
-            writer.Send("checkpoint");
-            await writer.Expect("checkpointed");
-            (File.Exists(fixture.Log) ? new FileInfo(fixture.Log).Length : 0).Should().Be(0);
-            writer.Send("exit");
-            await writer.Finish();
-            Verify(db, 1);
-        }
-
-        [OneFileFact]
-        public async Task Collected_warm_stream_does_not_block_a_remote_writers_WAL_drain_next_to_this_process()
-        {
-            using var fixture = new SharedOneFileTruncateFixture();
-            var engine = fixture.Open();
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            using var writer = Writer(fixture);
-            await writer.Expect("ready");
-            SharedOneFileWarmReads_Tests.Warm(engine, db);
-            var cache = engine.MappedReaderTable.ReadCache;
-            var snapshot = cache.Snapshot;
-            var abandoned = SharedOneFileWarmReview_Tests.AbandonWarmStream(engine);
-            for (var pass = 0; pass < 3; pass++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
-            try
-            {
-                abandoned.IsAlive.Should().BeFalse();
-                await SharedOneFileWarmReview_Tests.AwaitCleanup(() => !engine.MappedReaderTable.HasReaders,
-                    "the collected warm stream must release its generation before the remote commit");
-                writer.Send("commit");
-                await writer.Expect("committed");
-                writer.Send("checkpoint");
-                await writer.Expect("checkpointed");
-                (File.Exists(fixture.Log) ? new FileInfo(fixture.Log).Length : 0).Should().Be(0,
-                    "the only streamed reader was collected before the remote commit and checkpoint");
-            }
-            finally
-            {
-                writer.Send("exit");
-                await writer.Finish();
-                lock (cache.Gate)
-                {
-                    snapshot.Readers = 0;
-                    snapshot.Lease?.Dispose();
-                    snapshot.Lease = null;
-                    cache.Dispose();
-                }
-            }
-            Verify(db, 1);
         }
 
         [OneFileFact]

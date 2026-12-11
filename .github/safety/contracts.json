@@ -251,6 +251,49 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileFailureFences_Tests.cs#Changed_live_authority_refuses_an_already_open_writer_and_preserves_accepted_snapshots",
           "model": "corrupt-input",
           "proves": "Ready, either envelope, ABI and capability damage refuse an already-open writer before DB/WAL mutation; accepted old snapshot payloads and cardinality survive."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Remote_truncation_before_or_after_this_readers_lease_is_published",
+          "proves": "Another process checkpoints between this reader's status read and its lease (the WAL is emptied; the reader finds the fence moved, does not use its cache and returns the committed row) and after the lease is published (the scan sees it, the WAL stays).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Remote_truncation_at_every_admission_load_never_hands_out_a_removed_frame",
+          "proves": "A commit and a truncation by another process at each of the five admission loads of a warm read: the read returns the new row and never a frame of the emptied WAL.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateRestored_Tests.cs#Reclaimed_WAL_address_negative_control_requires_the_post_record_fence",
+          "proves": "With the reader's recheck skipped, a remote truncation between its status read and its lease makes the read fail on a removed WAL position; with the recheck it returns the committed row. The control shows the test can detect the fault."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateRestored_Tests.cs#Repeated_remote_full_WAL_reset_does_not_reuse_a_stale_cached_read_version",
+          "proves": "Four remote truncations with a cached snapshot installed before each; from the third on the published version equals the cached one and only the epochs differ; every read returns the new row (plain, encrypted, legacy-format)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Three_processes_whose_leases_overlap_without_a_gap_do_not_keep_the_WAL",
+          "proves": "Three reader processes hold leases; the first releases and at once starts a new read, which is not admitted while the checkpoint holds its fence; the others release one by one; the same attempt truncates, every released snapshot had its 160 rows and the late read sees the commit.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Lease_that_outlives_the_drain_keeps_the_WAL_and_its_snapshot",
+          "proves": "A lease of another process that outlives the drain deadline keeps the WAL (outcome partial:lease after at least 10 ms); its snapshot then reads all 160 rows; the next checkpoint truncates.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Stopped_reader_keeps_the_WAL_while_it_holds_a_lease_and_reads_on_after_it_resumes",
+          "proves": "A reader process stopped while it holds a lease keeps the WAL and reads its 160 rows after it resumes; stopped again without a lease across a truncation it reads the new row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
         }
       ],
       "gaps": [
@@ -430,7 +473,11 @@
         "LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs",
         "LiteDB/Client/Shared/SharedMemory*.cs",
         "LiteDB/Client/Shared/SharedRangeLocks.cs",
-        "LiteDB/Client/Shared/SharedWriter*.cs"
+        "LiteDB/Client/Shared/SharedWriter*.cs",
+        "LiteDB/Client/Shared/SharedWalReport.cs",
+        "LiteDB/Client/Shared/SharedDiagnostics.cs",
+        "LiteDB/Engine/Services/WalIndexService.Drain.cs",
+        "LiteDB/Engine/Services/CheckpointBackoff.cs"
       ],
       "evidence": [
         {"test": "LiteDB.Tests/Internals/SharedOneFileLock_Tests.cs#Dms_slot_write_and_cross_thread_release_use_independent_descriptions", "proves": "A failed sole-participant DMS conversion preserves shared liveness, independent peers still exclude exclusive ownership, and the surviving participant converts its own shared range after peer disposal before downgrading and writing. Windows conversions run under bootstrap in production."},
@@ -462,7 +509,7 @@
         {"test": "LiteDB.Tests/Engine/SameThreadTransactionCrosscheck_Tests.cs#Pragma_refusal_preserves_owner_transaction_and_header", "proves": "Direct and legacy Shared foreign pragma writes, including a no-op value, throw 141; same-facade changed values still throw 126, owner rollback is intact and later header writes survive two cold opens. The mapped wrapper covers the same oracle on qualified mapped platforms."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildPowerLoss_Tests.cs#Every_durable_directory_image_and_repeated_recovery_preserves_committed_indexes", "model": "modeled-power-loss", "proves": "Real guard/forward/rollback/recovery directory barriers generate every lost namespace operation image; fixed-point repeated recovery preserves committed payloads, indexed results and an unrelated indexed collection. Atomic same-directory rename and successful sync are assumptions; independent cleanup deletions also reorder."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceFailure_Tests.cs#Rebuild_refuses_a_failed_storage_close_before_creating_a_replacement", "model": "exception", "proves": "A reached close-checkpoint failure refuses Rebuild before a guard or replacement backup is created; repeated independent recovery preserves all committed indexed data."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Checkpoint_backfills_with_an_idle_process_and_truncates_only_after_detach", "proves": "Plain/encrypted checkpoints with an idle remote participant actually backfill while retaining the WAL, then truncate only after detach and preserve complete indexed payloads."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Checkpoint_backfills_with_an_idle_process_and_truncates_only_after_detach", "proves": "With SharedTruncateWithPeers off: plain/encrypted checkpoints with an idle remote participant actually backfill while retaining the WAL, then truncate only after detach and preserve complete indexed payloads."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#Legacy_WAL_conversion_requires_sole_DMS_even_with_no_active_snapshot", "proves": "An idle read-only remote participant excludes legacy WAL conversion without changing data bytes; after detach, repeated conversion/open validates full indexed state."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Failed_final_checkpoint_does_not_publish_or_retire_stopped_storage", "model": "exception", "proves": "Each final-checkpoint data-write/flush failure fences before structural unwind, never clears/publishes recovery, and repeatedly recovers full committed data."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileCloseCompletion_Tests.cs#Closed_requires_completed_final_storage_and_native_release", "proves": "Plain/encrypted final close pauses at exclusive DMS, slot clearance and DMS release; zero references never report completed teardown, and completed close preserves full indexed documents and the unrelated sentinel on cold reopen."},
@@ -668,6 +715,85 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Checkpoint_truncates_next_to_an_attached_process_in_both_directions",
+          "proves": "A checkpoint empties the WAL next to an attached idle process, that process reads the committed row, then truncates itself next to the first one's cached snapshot; cold reopen twice (plain, encrypted, legacy-format).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Checkpoint_next_to_an_idle_process_truncates_and_the_last_detach_removes_the_log",
+          "proves": "By default a plain or encrypted checkpoint next to an idle attached process leaves the log logically empty, this process reads the committed rows three times, and after the last close the log file is gone and a cold open agrees."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Tenure_release_between_cached_pin_check_and_use_observes_remote_truncation",
+          "proves": "Four forced holder detachments between the cached pin check and its use, each followed by a remote commit and a checkpoint that empties the WAL next to this process (the child fails unless it truncated): every read returns the new row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Switched_off_the_WAL_stays_while_another_process_is_attached",
+          "proves": "With SharedTruncateWithPeers off the checkpoint next to an attached process is partial (outcome partial:gate, WAL in place) and truncates after the detach.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Writer_killed_at_each_truncation_step_leaves_attached_processes_a_complete_database",
+          "model": "process-death",
+          "proves": "A writer process killed after the synced backfill, before and after the salt rotation, after SetLength(0), at the version reset and at the fence end, with an idle or a cached reading process attached: that process reads the committed rows twice, a third process attaches, writes and truncates, and two cold opens agree.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaching_during_the_reset_waits_for_it_or_takes_over_from_a_killed_writer",
+          "model": "process-death",
+          "proves": "A process that attaches while the writer holds the bootstrap mutex for the reset has not claimed a slot after 500 ms; it attaches after the truncation, or, when the writer is killed there, inherits the abandoned bootstrap and main mutexes, recovers and reads the committed row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaches_while_a_checkpoint_validates_and_backfills",
+          "proves": "With the writer paused after validation, backfill and both syncs, another process claims its slot (three ready slots); the writer then truncates and the attacher reads the committed row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Close_never_deletes_the_emptied_log_under_a_process_that_is_attaching",
+          "proves": "With another process paused holding the bootstrap mutex, holding bootstrap, DMS and its slot, or waiting to validate storage, the close of the writable engine keeps the emptied log; the attacher then reads and commits.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEmptyLog_Tests.cs#Emptied_log_stays_next_to_a_process_that_attached_and_goes_with_the_last_one",
+          "proves": "An emptied log (0 bytes; 8 KiB preamble when encrypted) stays at a handoff close next to an attached process, both processes read, and the last close removes it.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEmptyLog_Tests.cs#Scan_skips_a_slot_without_a_ready_block_only_when_asked_to",
+          "proves": "A live slot that is blank (block word 0, no generation word) is skipped by the writer's scan and refused by the full scan; the same live slot with a generation word and no ready block makes both scans unknown; without the liveness lock it is ignored."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Legacy_WAL_conversion_stays_sole_next_to_an_attached_process",
+          "proves": "With truncation next to attached processes on in both processes, a legacy-format WAL conversion next to an attached reader is refused with the data file unchanged, and succeeds alone."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Bootstrap_is_held_only_around_the_steps_that_remove_WAL_data",
+          "proves": "Another thread takes the bootstrap mutex after the checkpoint's validation, backfill and syncs, cannot take it before and after the reclaim steps, and can again after the checkpoint."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateBackoff_Tests.cs#Waiting_attempts_under_a_held_lease_follow_their_cost",
+          "proves": "Under a held lease, after a waiting attempt that took 100 ms the next one comes 900 ms later while every commit still tries without waiting; switched off the attempts follow the 50 ms doubling delay; the reader keeps its 160 rows and the commit after its release truncates."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileWalHeld_Tests.cs#Held_WAL_is_reported_once_per_doubling_with_file_sizes_age_and_process",
+          "proves": "Event 3 of LiteDB.Shared is raised once at four checkpoint sizes with file, sizes, age and process id, not again until the WAL doubled, not after a truncation, and again for a new reader; switched off it is never raised."
         }
       ],
       "gaps": [
