@@ -26,6 +26,9 @@ namespace LiteDB.Engine
                         ["expression"] = index.Expression,
                         ["unique"] = index.Unique,
                         ["indexType"] = (int)index.IndexType,
+                        ["vectorRepairDeferred"] = index.VectorRepairDeferred,
+                        // Not persisted: vectors that committed deletes left hidden since this engine opened.
+                        ["vectorRelinkFailures"] = _header.VectorRelinkFailures.Get(collection.Key, index.Name),
                     };
                 }
             }
