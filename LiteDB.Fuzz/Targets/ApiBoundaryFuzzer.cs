@@ -109,7 +109,8 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
         var stem = "cap_" + new string('c', context.Steps % 48) + "_";
         var created = new List<string>();
         LiteException refused = null;
-        using (var db = new LiteDatabase(file))
+        var db = new LiteDatabase(file);
+        using (db)
         {
             for (var i = 0; i < 10_000 && refused == null; i++)
             {
@@ -132,8 +133,10 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
             context.Check(last.Count() == 2 && db.GetCollection(created[0]).FindById(0) != null,
                 "The database was unusable after the header filled up.");
         }
+        context.ConnectionClean(db, "CapacityDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
-        using (var reopened = new LiteDatabase(file))
+        var reopened = new LiteDatabase(file);
+        using (reopened)
         {
             var persisted = reopened.GetCollectionNames().Where(name => name.StartsWith(stem, StringComparison.Ordinal));
             context.Check(persisted.ToHashSet(StringComparer.Ordinal).SetEquals(created),
@@ -144,6 +147,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
             reopened.GetCollection(replacement).Insert(new BsonDocument { ["_id"] = 1 });
             context.Check(reopened.CollectionExists(replacement), "Dropping a collection did not free header space.");
         }
+        context.ConnectionClean(reopened, "CapacityReopenDispose");
         DatabaseIntegrityVerifier.Verify(context, file);
         context.Metrics["apiBoundaryHeaderCapacity"] = created.Count;
         context.Trace("collection-capacity", new { stem.Length, created = created.Count });

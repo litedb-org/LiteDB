@@ -33,5 +33,8 @@ public sealed class ApiBoundaryTarget_Tests
         ApiBoundaryFuzzer.CollectionCapacity(context);
 
         Assert.True((int)context.Metrics["apiBoundaryHeaderCapacity"] > 100);
+        var clean = File.ReadAllLines(Path.Combine(context.DirectoryPath, FuzzOracleState.ConnectionCleanFile));
+        Assert.Contains(clean, line => line.Contains("\"CapacityDispose\"", StringComparison.Ordinal));
+        Assert.Contains(clean, line => line.Contains("\"CapacityReopenDispose\"", StringComparison.Ordinal));
     }
 }
