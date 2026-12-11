@@ -147,31 +147,61 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>
         /// Another thread's managed stack. .NET Framework can capture it while the thread is
-        /// briefly suspended; later runtimes offer no in-process API for that.
+        /// briefly suspended; later runtimes offer no in-process API for that. The suspension is
+        /// bounded: when the capture does not finish in time, the thread is resumed before this
+        /// returns, so a caller never continues (or disposes) while the thread stays suspended.
         /// </summary>
-        public static string StackOf(Thread thread)
+        public static string StackOf(Thread thread) => StackOf(thread, CaptureWait);
+
+        internal static string StackOf(Thread thread, TimeSpan timeout)
         {
             if (thread == null) return "none";
             if (!thread.IsAlive) return "thread exited";
 #if NETFRAMEWORK
-            return OnFreshThread(() =>
+            var gate = new object();
+            var suspended = false;
+            var abandoned = false;
+            string result = null;
+            var capture = new Thread(() =>
             {
-                var suspended = false;
                 try
                 {
+                    // Suspend outside the lock: it waits for the thread to reach a safe point.
                     thread.Suspend();
-                    suspended = true;
-                    return Environment.NewLine + new StackTrace(thread, true);
+                    lock (gate)
+                    {
+                        if (abandoned) { thread.Resume(); return; }
+                        suspended = true;
+                    }
+                    AfterSuspend?.Invoke();
+                    result = Environment.NewLine + new StackTrace(thread, true);
                 }
+                catch (Exception ex) { result = $"unavailable ({ex.GetType().Name}: {ex.Message})"; }
                 finally
                 {
-                    if (suspended) thread.Resume();
+                    lock (gate)
+                    {
+                        if (suspended) { suspended = false; thread.Resume(); }
+                    }
                 }
-            });
+            }) { IsBackground = true };
+            capture.Start();
+            if (capture.Join(timeout)) return result;
+            lock (gate)
+            {
+                abandoned = true;
+                if (suspended) { suspended = false; thread.Resume(); }
+            }
+            return $"timed out after {timeout.TotalMilliseconds:F0} ms (thread resumed)";
 #else
             return "unavailable on this runtime (no in-process capture of another thread's stack)";
 #endif
         }
+
+#if NETFRAMEWORK
+        /// <summary>Test hook: runs on the capture thread while the target thread is suspended.</summary>
+        internal static Action AfterSuspend;
+#endif
 
         private static string OnFreshThread(Func<string> read)
         {

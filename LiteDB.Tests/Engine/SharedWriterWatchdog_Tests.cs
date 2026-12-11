@@ -159,6 +159,34 @@ namespace LiteDB.Tests.Engine
             outcome.Evidence.Should().Contain("overall cap").And.Contain("step counted");
         }
 
+#if NETFRAMEWORK
+        [Fact]
+        public void Timed_out_stack_capture_resumes_the_thread_before_returning()
+        {
+            using var stop = new ManualResetEventSlim(false);
+            var target = new Thread(() => stop.Wait()) { IsBackground = true };
+            target.Start();
+            SpinWait.SpinUntil(() => (target.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(10));
+            // Simulates a stack walk that does not finish while the target is suspended.
+            SharedWriterDiagnostics.AfterSuspend = () => Thread.Sleep(3000);
+            try
+            {
+                var stack = SharedWriterDiagnostics.StackOf(target, TimeSpan.FromMilliseconds(500));
+
+                stack.Should().StartWith("timed out");
+                (target.ThreadState & (ThreadState.Suspended | ThreadState.SuspendRequested)).Should()
+                    .Be((ThreadState)0, "the capture resumed the thread before returning");
+                stop.Set();
+                target.Join(TimeSpan.FromSeconds(2)).Should().BeTrue("the resumed thread runs on at once");
+            }
+            finally
+            {
+                SharedWriterDiagnostics.AfterSuspend = null;
+                stop.Set();
+            }
+        }
+
+#endif
         public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
     }
 }
