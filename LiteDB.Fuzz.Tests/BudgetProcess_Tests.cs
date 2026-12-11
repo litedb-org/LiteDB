@@ -45,8 +45,15 @@ public sealed class BudgetProcess_Tests
         Assert.True(File.Exists(Path.Combine(result.Directory, "budget-stop.json")),
             "the budget did not stop the run during minimization; the scenario was not exercised");
         Assert.False(Directory.Exists(Path.Combine(result.Directory, "minimization")));
+        int recordedSteps;
+        string recordedTrace;
         using (var run = JsonDocument.Parse(File.ReadAllText(Path.Combine(result.Directory, "run.json"))))
+        {
             Assert.Equal(recordedId, run.RootElement.GetProperty("failureId").GetString());
+            recordedSteps = run.RootElement.GetProperty("steps").GetInt32();
+            recordedTrace = run.RootElement.GetProperty("traceHash").GetString();
+        }
+        Assert.True(recordedSteps >= BudgetFailureSelfTestFuzzer.FailingStep);
 
         // The kept artifact still replays to the same failure, from its recorded input.
         File.Delete(Path.Combine(root.Path, "retained.bin"));
@@ -55,11 +62,16 @@ public sealed class BudgetProcess_Tests
         Assert.Equal(recordedId, replay.FailureId);
         var replayOptions = FuzzOptions.FromReplay(replay, Path.Combine(root.Path, "replays"), replayPath,
             TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30));
+        Assert.NotNull(replayOptions.InputFile);
+        Assert.True(File.Exists(replayOptions.InputFile), replayOptions.InputFile);
+        // A different seed: only the recorded input can reach the same, input-dependent failing step.
         using var replayed = new FuzzContext(target.Name, replayOptions.Seed + 1, replayOptions.Count, null,
             Path.Combine(root.Path, "replayed"), replayOptions.DurationReplay, replayOptions.InputFile);
         var again = await Assert.ThrowsAsync<FuzzFailureException>(() => target.RunAsync(replayed));
         Assert.Equal(recordedId, again.FailureId);
-        Assert.Equal(BudgetFailureSelfTestFuzzer.FailingStep, replayed.Steps);
+        Assert.Equal(recordedSteps, replayed.Steps);
+        Assert.Equal(replay.InputHash, replayed.Input.Hash());
+        Assert.Equal(recordedTrace, replayed.TraceHash());
     }
 
     [Fact]

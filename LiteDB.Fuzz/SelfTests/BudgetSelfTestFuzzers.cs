@@ -1,8 +1,9 @@
 namespace LiteDB.Fuzz.SelfTests;
 
 /// <summary>
-/// Fails deterministically at step <see cref="FailingStep"/> after slow, input-drawing steps, so its
-/// minimization runs long enough for a test to stop it with the artifact budget (#3032 review D1).
+/// Fails at the first step from <see cref="FailingStep"/> on whose drawn bytes start below 64, after slow
+/// steps, so its minimization runs long enough for a test to stop it with the artifact budget (#3032
+/// review D1). The failing step depends on the recorded input, so only that input replays it.
 /// </summary>
 internal sealed class BudgetFailureSelfTestFuzzer : IFuzzTarget
 {
@@ -19,7 +20,7 @@ internal sealed class BudgetFailureSelfTestFuzzer : IFuzzTarget
             context.Random.NextBytes(bytes);
             context.Trace("step", bytes[0]);
             Thread.Sleep(400);
-            context.Check(context.Steps < FailingStep, "Budget self-test failure reached.");
+            context.Check(context.Steps < FailingStep || bytes[0] >= 64, "Budget self-test failure reached.");
         }
         return Task.CompletedTask;
     }
