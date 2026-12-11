@@ -23,19 +23,20 @@ namespace LiteDB.Client.Shared
         private FileStream _file;
         private bool _disposed;
         internal static string PathFor(string path) => path + "-shm";
-        // Same default TIMEOUT as the shared DMS wait that precedes it.
-        private static TimeSpan NotReadyBudget
+        // Opening precedes reading persisted pragmas: one default TIMEOUT covers
+        // both DMS waits made under bootstrap.
+        private static TimeSpan DmsBudget
         {
             get
             {
 #if DEBUG || TESTING
-                if (NotReadyWait.HasValue) return NotReadyWait.Value;
+                if (DmsWait.HasValue) return DmsWait.Value;
 #endif
                 return TimeSpan.FromSeconds(60);
             }
         }
 #if DEBUG || TESTING
-        [ThreadStatic] internal static TimeSpan? NotReadyWait;
+        [ThreadStatic] internal static TimeSpan? DmsWait;
         [ThreadStatic] internal static Action<string> BootstrapStage;
         [ThreadStatic] internal static Func<FileStream, long, int> AllocateFile;
         [ThreadStatic] internal static Func<FileStream, long, SharedMemoryMap> MapFile;
@@ -73,8 +74,11 @@ namespace LiteDB.Client.Shared
                 var first = result.Locks.TryExclusiveDms();
                 if (!first)
                 {
+                    var budget = DmsBudget;
+                    var waited = System.Diagnostics.Stopwatch.StartNew();
                     Stage("dms-share-wait");
-                    result.Locks.ShareDms();
+                    var remaining = budget - waited.Elapsed;
+                    result.Locks.ShareDms(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
                     // Retiring needs exclusive DMS, so a retired or never-Ready map
                     // with another DMS holder is a holder on its way out: a killed
                     // closer whose descriptors are still closing, or a process it
@@ -83,7 +87,11 @@ namespace LiteDB.Client.Shared
                     if (!result.IsReady())
                     {
                         Stage("not-ready-wait");
-                        first = result.WaitSole(NotReadyBudget);
+                        if (!result.WaitSole(waited, budget))
+                            throw new IOException("Live Shared authority is not Ready: another process still holds the " +
+                                "coordination lock (DMS) on '" + path + "'. Look for a LiteDB process that is hung or " +
+                                "stopped while closing this database, or a process it forked that has not exec'd.");
+                        first = true;
                     }
                 }
                 // Bootstrap plus sole DMS exclude every live participant. A killed
@@ -187,9 +195,8 @@ namespace LiteDB.Client.Shared
 
         // Bootstrap is ours, so nobody new attaches while the holder leaves.
         // Returns false, keeping shared DMS, if it stays past the budget.
-        private bool WaitSole(TimeSpan budget)
+        private bool WaitSole(System.Diagnostics.Stopwatch elapsed, TimeSpan budget)
         {
-            var elapsed = System.Diagnostics.Stopwatch.StartNew();
             while (!Locks.TryExclusiveDms())
             {
                 if (elapsed.Elapsed >= budget) return false;
@@ -204,7 +211,7 @@ namespace LiteDB.Client.Shared
         {
             var length = _file.Length;
             if (length < SharedMemoryLayout.Blocks || length > SharedMemoryEnvelope.MaximumSize) return false;
-            using var map = new SharedMemoryMap(_file, length);
+            using var map = new SharedMemoryMap(_file, length, view: SharedMemoryLayout.Blocks);
             return map.Load(SharedMemoryLayout.Control) == 1 && map.Load(SharedMemoryLayout.Control + 8) != 0;
         }
 

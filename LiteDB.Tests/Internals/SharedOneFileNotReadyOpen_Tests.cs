@@ -126,6 +126,27 @@ namespace LiteDB.Internals
             holder.Dispose();
         }
 
+        // The hook spends the whole budget before either wait: the takeover wait
+        // must find no time left rather than start a budget of its own.
+        [OneFileFact]
+        public void One_deadline_covers_both_DMS_waits()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            Retire(files);
+            using var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
+            holder.ShareDms(TimeSpan.FromSeconds(5));
+            var stages = new ConcurrentQueue<string>();
+            SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(200);
+            try
+            {
+                Action open = () => { using var engine = OpenWithStages(files, stages, stage => { if (stage == "dms-share-wait") Thread.Sleep(300); }); };
+                open.Should().Throw<IOException>().WithMessage("Live Shared authority is not Ready: another process*");
+            }
+            finally { SharedMemoryAuthority.DmsWait = null; }
+            stages.Should().Contain("not-ready-wait").And.NotContain("not-ready-retry");
+            Control(files).Should().Be(0);
+        }
+
         [OneFileFact]
         public void Open_behind_a_holder_that_stays_fails_after_its_budget_and_changes_nothing()
         {
@@ -137,12 +158,12 @@ namespace LiteDB.Internals
                 var stages = new ConcurrentQueue<string>();
                 var open = Task.Run(() =>
                 {
-                    SharedMemoryAuthority.NotReadyWait = TimeSpan.FromMilliseconds(300);
+                    SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(300);
                     try { using var engine = OpenWithStages(files, stages, _ => { }); }
-                    finally { SharedMemoryAuthority.NotReadyWait = null; }
+                    finally { SharedMemoryAuthority.DmsWait = null; }
                 });
                 Func<Task> wait = () => open.WaitAsync(TimeSpan.FromSeconds(30));
-                wait.Should().ThrowAsync<IOException>().WithMessage("Live Shared authority is not Ready.").GetAwaiter().GetResult();
+                wait.Should().ThrowAsync<IOException>().WithMessage("Live Shared authority is not Ready: another process still holds the coordination lock (DMS) on*").GetAwaiter().GetResult();
                 stages.Count(stage => stage == "not-ready-retry").Should().BeGreaterThan(1, "the opener retries until its budget ends");
                 Control(files).Should().Be(0);
             }
