@@ -197,7 +197,8 @@ internal static partial class FuzzArtifacts
             foreach (var line in File.ReadLines(retained))
             {
                 var item = FuzzCorpus.ParseInteresting(line);
-                if (item != null) Add(new InterestingCandidate(item, null, null));
+                // A case without its input file cannot replay (FuzzCorpus.LoadInteresting reports it); do not list it again.
+                if (item != null && FuzzCorpus.HasInput(root, item)) Add(new InterestingCandidate(item, null, null));
             }
         }
         foreach (var result in results.OrderBy(item => item.Target).ThenBy(item => item.Seed))

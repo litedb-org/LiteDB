@@ -290,8 +290,10 @@ jobs:
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f "${{ matrix.framework }}" --no-restore -p:TestingEnabled=true
       - uses: actions/cache@v4
         with:
+          # The retained interesting cases replay their recorded inputs: cache the list and its inputs together.
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
           key: fuzz-corpus-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}
@@ -433,8 +435,10 @@ jobs:
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 --no-restore -p:TestingEnabled=true
       - uses: actions/cache@v4
         with:
+          # The retained interesting cases replay their recorded inputs: cache the list and its inputs together.
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
           key: fuzz-corpus-campaign-${{ github.run_id }}
