@@ -157,6 +157,8 @@ namespace LiteDB
                         finally { this.RemoveLocalReader(owner); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                // The escaping result now owns disposal; a lease finalizer must
+                // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
                 snapshot = null;
                 lease = null;
@@ -313,6 +315,8 @@ namespace LiteDB
                         finally { this.RemoveLocalReader(owner); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                // The escaping result now owns disposal; a lease finalizer must
+                // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
                 snapshot = null;
                 lease = null;
