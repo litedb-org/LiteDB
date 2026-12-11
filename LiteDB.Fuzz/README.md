@@ -211,7 +211,7 @@ oracle evidence even when the path-filtered Fuzz workflow does not run.
 | `read-only` | byte-identical data/WAL across generated read and read-only workloads |
 | `sql-dml` | SQL DML/DDL/transaction/pragma differential against equivalent API state |
 | `compatibility` | v4 plain/encrypted upgrade plus dirty WAL, index, storage, and read-only states |
-| `api-boundary` | auto IDs, typed storage IDs, names, JSON, pragmas, system collections, and dates |
+| `api-boundary` | auto IDs, typed storage IDs, names (incl. filling the header's collection-name space: documented refusal, usable/intact database, space freed by a drop), JSON, pragmas, system collections, and dates |
 | `storage-failure` | throwing user streams, typed IDs, open-reader overwrite, and random seeks |
 | `pressure` | observed cache eviction under tiny auto-checkpoints and pinned readers |
 | `malformed-file` | grammar-aware header/page/WAL corruption and truncation contracts |

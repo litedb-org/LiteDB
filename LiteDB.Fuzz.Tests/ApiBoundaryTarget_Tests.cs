@@ -1,0 +1,37 @@
+using LiteDB.Fuzz.Targets;
+using Xunit;
+
+namespace LiteDB.Fuzz.Tests;
+
+/// <summary>
+/// api-boundary used to keep one new collection per step and ran out of header space at step 348 on every
+/// seed (#3032). It now drops that collection and checks the header limit explicitly.
+/// </summary>
+public sealed class ApiBoundaryTarget_Tests
+{
+    [Fact]
+    public async Task Steps_do_not_accumulate_collection_names()
+    {
+        using var root = new ScratchDirectory();
+        var run = Path.Combine(root.Path, "run");
+        using (var context = new FuzzContext("api-boundary", 1, 5, null, run))
+            await new ApiBoundaryFuzzer().RunAsync(context);
+
+        using var db = new LiteDatabase(Path.Combine(run, "api-boundary.db"));
+        Assert.DoesNotContain(db.GetCollectionNames(), name => name.StartsWith("under_score_", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(ApiBoundaryFuzzer.CapacityInterval * 3)]
+    public void A_full_header_refuses_with_the_documented_exception_and_stays_usable(int step)
+    {
+        using var root = new ScratchDirectory();
+        using var context = new FuzzContext("api-boundary", 1, step, null, Path.Combine(root.Path, "run"));
+        while (context.Steps < step) context.Next();
+
+        ApiBoundaryFuzzer.CollectionCapacity(context);
+
+        Assert.True((int)context.Metrics["apiBoundaryHeaderCapacity"] > 100);
+    }
+}
