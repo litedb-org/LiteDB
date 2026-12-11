@@ -297,13 +297,14 @@ namespace LiteDB.Client.Shared
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
         internal void Opened(int version) => _writer.Opened(version);
         internal void Replaced(int version) => _writer.Replaced(version);
+        // Every commit of a mapped core is published here (WalIndexService, DiskService).
         internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
         public void ValidateWrite() => _writer.ValidateWrite();
         public void FenceUncertain() => _writer.FenceUncertain();
         public void StructuralBegin() => _writer.StructuralBegin();
         public void StructuralEnd(int version) => _writer.StructuralEnd(version);
         public void SlotReused() => _writer.SlotReused();
-        public void Committed(int version) { _committed = true; _writer.Committed(version); }
+        public void Committed(int version) => _writer.Committed(version);
 
 #if DEBUG || TESTING
         [ThreadStatic] internal static Action<string> PublicationStage;

@@ -27,17 +27,11 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0 && _committed; } }
 
-        /// <summary>Another process is attached to this authority and alive.</summary>
-        internal bool HasLivePeer()
-        {
-            for (var slot = 0; slot < Authority.Header.Processes; slot++)
-            {
-                if (slot == Authority.Slot) continue;
-                if (Authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * Authority.Header.Stride) == 1 &&
-                    Authority.Locks.IsLive(slot)) return true;
-            }
-            return false;
-        }
+        /// <summary>
+        /// Another process is attached and alive, or asks for the writer: what already bounds
+        /// a writer tenure (<see cref="SharedWriterRequests.HasPressure"/>).
+        /// </summary>
+        internal bool HasLivePeer() => Authority.Requests.HasPressure(Environment.TickCount64);
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING
         internal static TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5); // tests shorten the bound

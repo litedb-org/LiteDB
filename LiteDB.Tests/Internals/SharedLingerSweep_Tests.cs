@@ -51,6 +51,12 @@ namespace LiteDB.Internals
             sweeps.Should().Equal("detached", "bootstrap", "alone", "swept"); // S2
             peer.Seen("sweep").Should().Equal("detached", "bootstrap", "peer"); // S2
             peer.Exit();
+            // The sweep left nothing held: another process attaches and leaves at once.
+            var late = StartPeer(0);
+            late.Do("open");
+            late.Do("read").Should().Be("read:3");
+            late.Do("close").Should().Be("closed:0");
+            late.Exit();
         }
 
         // K14.

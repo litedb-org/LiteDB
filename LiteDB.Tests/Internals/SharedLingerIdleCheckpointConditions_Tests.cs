@@ -164,6 +164,53 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public void Damaged_authority_is_validated_before_the_checkpoint_and_reported()
+        {
+            var events = Listen();
+            SharedMemoryReaderTable table = null;
+            var stages = IdleStages(() =>
+            {
+                var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                db.GetCollection("docs").Insert(Row(1));
+                // Not Ready: a writer must not publish through an authority that changed under it.
+                table.Authority.Map.Store(SharedMemoryLayout.Control, 0);
+                // The ordinary close reports the damage when it exits the writer, with and without
+                // linger; the step before it must have validated and attempted nothing.
+                Action dispose = () => db.Dispose();
+                dispose.Should().Throw<System.IO.IOException>().WithMessage("Shared mapped authority changed or is damaged.");
+            });
+            stages.Should().Equal("due", "entered", "failed");
+            events.For(Filename).Should().ContainSingle().Which.Type.Should().Be(typeof(System.IO.IOException).FullName);
+            table.Idle.Should().BeFalse();
+            LogEmpty.Should().BeFalse("nothing was checkpointed through the damaged authority");
+            using var cold = new LiteDatabase(Filename);
+            Docs(cold).Should().Equal("1=saved");
+        }
+
+        // A process that died while attached leaves its slot marked Ready; only its lock says it is gone.
+        [OneFileFact]
+        public void Slot_of_a_dead_process_does_not_disable_the_idle_checkpoint()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            SharedMemoryReaderTable table = null;
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                var peer = StartPeer(0);
+                peer.Do("open");
+                peer.Do("read");
+                peer.Kill();
+                db.GetCollection("docs").Insert(Row(2));
+            });
+            stages.Should().Equal("due", "entered", "checkpointed");
+            table.Idle.Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved", "2=saved");
+        }
+
+        [OneFileFact]
         public void Reader_pin_without_writer_tenure_is_never_entered()
         {
             using var mutex = SharedMutexFactory.Create("litedb-linger-pin-" + Guid.NewGuid().ToString("N"));

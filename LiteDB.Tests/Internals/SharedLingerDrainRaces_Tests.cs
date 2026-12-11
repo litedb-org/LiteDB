@@ -110,6 +110,35 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=peer");
         }
 
+        // A commit that is still in flight: its pages are in the WAL, its version is not published yet.
+        [OneFileFact]
+        public void Commit_in_flight_elsewhere_during_the_drain_validation_is_coordinated()
+        {
+            var table = Idle();
+            var peer = StartPeer(Lingering);
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage != "probing" || raced) return;
+                raced = true;
+                peer.Do("open");
+                peer.Do("hold:crash:wal-after-durable-flush");
+                peer.Send("write:2");
+                peer.Reply("at:wal-after-durable-flush");
+            };
+            var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
+            SharedIdleStamp.IdleStampStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            // The words had not moved yet; the writer that owns the tenure explains the WAL content.
+            sweeps.Should().Equal("detached", "bootstrap", "peer");
+            peer.Send("continue");
+            peer.Reply("write:2");
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
         // A foreign change stays foreign: the reclassification needs a coordinated writer.
         [OneFileFact]
         public void Foreign_wal_appearing_during_the_drain_validation_is_never_opened()
