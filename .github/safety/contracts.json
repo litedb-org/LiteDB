@@ -631,6 +631,10 @@
           "proves": "A holder sleeping for a minute on the native wait primitive is released at once by the operation that ends its own tenure."
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_for_a_remote_requester",
+          "proves": "With only another slot's renewed record as pressure (no local queued caller, no wake), a holder sleeping for a minute is released at once by the operation that ends its own tenure."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Request_published_without_a_wake_is_seen_within_one_idle_wait",
           "proves": "With every wake dropped, the bounded un-pressured wait alone finds the request: at most one such wait after publication, WRITE and main released, later waiters proceed."
         },

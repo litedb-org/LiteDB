@@ -105,6 +105,51 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public void Boundary_end_wakes_the_holder_for_a_remote_requester()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using var engine = new SharedEngine(files.Settings);
+            var authority = engine.MappedReaderTable.Authority;
+            var map = authority.Map;
+            var slot = Enumerable.Range(0, authority.Header.Processes)
+                .First(candidate => candidate != authority.Slot && map.Load(SharedMemoryLayout.Blocks + (long)candidate * authority.Header.Stride) == 0);
+            var block = SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride;
+            using var stop = new ManualResetEventSlim();
+            // Another process's record, renewed without any wake: no local caller is queued here.
+            map.Write(block + 16, Guid.NewGuid().ToByteArray());
+            map.Store(block, 1);
+            map.Store(block + SharedMemoryLayout.RequestExpiry, Environment.TickCount64 + SharedWriterRequests.ExpiryMilliseconds);
+            map.Store(block + SharedMemoryLayout.TenureRequest, map.Increment(SharedMemoryLayout.RequestSequence));
+            var renewal = new Thread(() =>
+            {
+                do map.Store(block + SharedMemoryLayout.RequestExpiry, Environment.TickCount64 + SharedWriterRequests.ExpiryMilliseconds);
+                while (!stop.Wait(20));
+            }) { IsBackground = true };
+            renewal.Start();
+            try
+            {
+                using var waiting = HolderWaits(authority, LongWait);
+                using (var held = new TestPin(new SharedWriterTenure(authority, transactionBudget: 1, millisecondBudget: LongWait)))
+                {
+                    held.Pin.MarkReady(TimeSpan.Zero);
+                    // Pressured by the remote record, the holder sleeps for a minute.
+                    waiting.Wait(Generous).Should().BeTrue();
+                    authority.Requests.Pending.Should().BeFalse("the request is remote");
+                    held.Pin.Exit(hold: false);
+                    held.Released(Generous).Should().BeTrue("the operation that ended its tenure woke the holder");
+                    held.Closed.Should().Be(1);
+                }
+            }
+            finally
+            {
+                stop.Set();
+                renewal.Join(Generous);
+                map.Zero(block, authority.Header.Stride);
+                authority.Map.WaitObserved = null;
+            }
+        }
+
+        [OneFileFact]
         public void Request_published_without_a_wake_is_seen_within_one_idle_wait()
         {
             using var files = new SharedOneFilePublicationFixture();
