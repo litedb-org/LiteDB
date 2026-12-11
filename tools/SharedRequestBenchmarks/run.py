@@ -1,28 +1,84 @@
-"""Report only; process startup, warmup, seeding and verification are untimed."""
+"""S0 request measurement (p5-linger design v2.1 section 11). Report only.
+
+Process startup, warm-up, seeding, retained-connection opens and verification are untimed.
+One job runs every cell; each round visits every cell, and the configurations of a cell run
+back to back in an order that rotates per round and reverses in the second repetition.
+A failed sample is recorded (with its error) and the leg continues; the audit counts it.
+"""
 import datetime
 import json
 import os
 from pathlib import Path
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
 import time
 
+ONE = ["v5", "linger0", "linger", "anchor", "anchor-ckpt", "siblings", "siblings-ckpt"]
+FOUR = ["v5", "linger0", "linger", "siblings-ckpt"]
+PAIR = ["pair-v5", "pair-linger0", "pair-linger"]
+PEERS = ["none", "open-idle", "request-linger0", "request-linger"]
+PROBES = ["probe-plain", "probe-encrypted"]
 
-def sample(runner, scenario, workers, output):
-    root = Path(tempfile.mkdtemp(prefix="litedb-request-"))
-    command = ["dotnet", str(Path(runner).resolve()), "seed", str(root), scenario, str(workers), str(200 if scenario == "read" else 20)]
+
+def cell(kind, scenario, config, processes, requests, slots=None):
+    return dict(kind=kind, scenario=scenario, config=config, processCount=processes,
+                slots=slots or processes, requests=requests)
+
+
+def groups():
+    """Each inner list is one comparison group: its members run adjacently in every round."""
+    out = []
+    for scenario in ("read", "insert", "mixed"):
+        writes = scenario != "read"
+        out.append([cell("one", scenario, c, 1, 100 if writes else 200) for c in ONE])
+        out.append([cell("four", scenario, c, 4, 20 if writes else 50) for c in FOUR])
+        # One process, four threads, each with its own sibling pair (decides S9 against the one-process cell).
+        out.append([cell("threads4", scenario, "threads4-siblings-ckpt", 1, 50 if writes else 200, slots=4)])
+    for scenario in ("read", "insert"):
+        out.append([cell("pair", scenario, c, 2, 50 if scenario == "insert" else 100) for c in PAIR])
+    out.append([cell("writer", "insert", f"writer-{p}", 1 if p == "none" else 2, 2000, slots=1) for p in PEERS])
+    out.append([cell("probe", "probe", c, 1, 2000) for c in PROBES])
+    return out
+
+
+def rotate(items, round_id, repetition):
+    k = round_id % len(items)
+    order = items[k:] + items[:k]
+    return order[::-1] if repetition == 2 else order
+
+
+def runner_for(config, v5, v6):
+    return v5 if config in ("v5", "pair-v5") else v6
+
+
+def sample(c, v5, v6, smoke):
+    root = Path(tempfile.mkdtemp(prefix="litedb-s0-"))
+    runner = str(Path(runner_for(c["config"], v5, v6)).resolve())
+    base = ["dotnet", runner, None, str(root), c["scenario"], str(c["slots"]), str(c["requests"]), c["config"]]
+    def command(mode, *extra):
+        args = base.copy()
+        args[2] = mode
+        return args + [str(e) for e in extra]
     children = []
+    started = time.perf_counter()
     try:
-        subprocess.run(command, check=True, timeout=120)
-        for worker in range(workers):
-            args = command.copy()
-            args[2] = "worker"
-            children.append(subprocess.Popen(args + [str(worker)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
-        deadline = time.monotonic() + 120
-        while not all((root / f"ready-{i}").exists() for i in range(workers)):
+        if c["kind"] == "probe":
+            subprocess.run(command("probe"), check=True, timeout=300, capture_output=True, text=True)
+            row = json.loads((root / "done-0.json").read_text())
+            return dict(latencyMs=row["meanMs"], medianMs=row["medianMs"], p90Ms=row["p90Ms"], p99Ms=row["p99Ms"],
+                        verified=True, processes=[row], sampleSeconds=time.perf_counter() - started)
+        subprocess.run(command("seed"), check=True, timeout=120, capture_output=True, text=True)
+        mode = "writer" if c["kind"] == "writer" else "worker"
+        workers = range(c["processCount"])
+        if c["kind"] == "pair":
+            (root / "turn").write_text("0")
+        for worker in workers:
+            children.append(subprocess.Popen(command(mode, worker), stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, text=True))
+        deadline = time.monotonic() + 180
+        while not all((root / f"ready-{i}").exists() for i in workers):
             if time.monotonic() > deadline or any(p.poll() is not None for p in children):
                 raise RuntimeError("worker failed before barrier")
             time.sleep(.005)
@@ -31,29 +87,31 @@ def sample(runner, scenario, workers, output):
         release = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(milliseconds=250)
         (root / "release").write_text(release.isoformat())
         (root / "release").rename(root / "go")
-        while not all((root / f"done-{i}.json").exists() for i in range(workers)):
+        while not all((root / f"done-{i}.json").exists() for i in workers):
             if time.monotonic() > deadline or any(p.poll() not in (None, 0) for p in children):
                 raise RuntimeError("worker failed in measurement or exceeded 600 seconds")
             time.sleep(.001)
         elapsed = (time.perf_counter() - start) * 1000
         for child in children:
-            stdout, stderr = child.communicate(timeout=30)
+            stdout, stderr = child.communicate(timeout=60)
             if child.returncode:
-                raise RuntimeError(stdout + stderr)
-        rows = [json.loads((root / f"done-{i}.json").read_text()) for i in range(workers)]
-        events = sorted([(r['start'], 1) for r in rows] + [(r['end'], -1) for r in rows])
+                raise RuntimeError(f"exit {child.returncode}: {stdout}{stderr}")
+        rows = [json.loads((root / f"done-{i}.json").read_text()) for i in workers]
+        events = sorted([(r["start"], 1) for r in rows] + [(r["end"], -1) for r in rows])
         active = peak = 0
         for _, delta in events:
             active += delta
             peak = max(peak, active)
-        if workers > 1 and peak < 2:
-            raise RuntimeError("no measured process overlap")
-        command[2] = "verify"
-        subprocess.run(command, check=True, timeout=120)
-        result = dict(scenario=scenario, workers=workers, requestsPerWorker=int(command[-1]), peakOverlappingWorkers=peak, warmupRequests=10,
-                      latencyMs=statistics.mean(r["milliseconds"] / int(command[-1]) for r in rows),
-                      wallMsPerRequest=max(0, elapsed - 250) / (int(command[-1]) * workers), processes=rows, verified=True)
-        output.write_text(json.dumps(result, indent=2) + "\n")
+        subprocess.run(command("verify"), check=True, timeout=180, capture_output=True, text=True)
+        result = dict(peakOverlappingWorkers=peak, warmupRequests=10, verified=True, processes=rows)
+        if c["kind"] == "writer":
+            w = rows[0]
+            result.update(latencyMs=w["meanMs"], medianMs=w["medianMs"], p90Ms=w["p90Ms"], p99Ms=w["p99Ms"],
+                          maxMs=w["maxMs"], peerRequests=rows[1]["peerRequests"] if len(rows) > 1 else 0)
+        else:
+            result.update(latencyMs=sum(r["milliseconds"] / c["requests"] for r in rows) / len(rows),
+                          wallMsPerRequest=max(0, elapsed - 250) / (c["requests"] * c["slots"]))
+        result["sampleSeconds"] = time.perf_counter() - started
         return result
     finally:
         for child in children:
@@ -61,32 +119,56 @@ def sample(runner, scenario, workers, output):
                 child.kill()
             stdout, stderr = child.communicate()
             if stderr:
-                print(stderr, file=sys.stderr)
-        shutil.rmtree(root)
+                print(stderr[-4000:], file=sys.stderr)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def describe(error):
+    text = str(error)
+    if isinstance(error, subprocess.CalledProcessError):
+        text += "\n" + (error.stdout or "")[-2000:] + (error.stderr or "")[-6000:]
+    return text[-8000:]
 
 
 def main():
-    if os.environ.get("GITHUB_ACTIONS") != "true":
+    smoke = sys.argv[1] == "--smoke"
+    args = sys.argv[2:] if smoke else sys.argv[1:]
+    if smoke:
+        os.environ["BENCHMARK_SMOKE"] = "1"
+    elif os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("No local benchmarks")
-    v5, v6, directory = sys.argv[1:]
+    v5, v6, directory = args
     output = Path(directory)
     output.mkdir(parents=True, exist_ok=True)
+    plan = groups()
+    repetitions, rounds = ((1,), 1) if smoke else ((1, 2), 6)
+    if smoke:
+        # Seconds-long start-up proof: one member of most groups, tiny counts. Not a measurement.
+        pick = {("one", "insert"): ONE, ("one", "read"): ["linger0", "linger"], ("four", "mixed"): ["linger"], ("threads4", "mixed"): None,
+                ("pair", "insert"): PAIR, ("writer", "insert"): ["writer-open-idle", "writer-request-linger"],
+                ("probe", "probe"): ["probe-encrypted"]}
+        plan = [[dict(c, requests=min(c["requests"], 50 if c["kind"] in ("writer", "probe") else 3)) for c in g
+                 if pick[(c["kind"], c["scenario"])] is None or c["config"] in pick[(c["kind"], c["scenario"])]]
+                for g in plan if (g[0]["kind"], g[0]["scenario"]) in pick]
     rows = []
-    for repetition in (1, 2):
-        for round_id in range(6):
-            order = [("v5", v5), ("v6", v6)]
-            if (round_id + repetition) % 2:
-                order.reverse()
-            for scenario in ("read", "insert", "mixed"):
-                for workers in (1, 4):
-                    for variant, runner in order:
-                        name = f"rep{repetition}-round{round_id}-{scenario}-{workers}-{variant}.json"
-                        row = sample(runner, scenario, workers, output / name)
-                        row.update(repetition=repetition, round=round_id, variant=variant)
-                        (output / name).write_text(json.dumps(row, indent=2) + "\n")
-                        rows.append(row)
-                        print(f"{name}: {row['latencyMs']:.4f} ms/request", flush=True)
+    for repetition in repetitions:
+        for round_id in range(rounds):
+            for group in plan:
+                for c in rotate(group, round_id, repetition):
+                    name = f"rep{repetition}-round{round_id}-{c['kind']}-{c['scenario']}-{c['config']}.json"
+                    row = dict(c, repetition=repetition, round=round_id, smoke=smoke)
+                    try:
+                        row.update(sample(c, v5, v6, smoke), failed=False)
+                        line = f"{row['latencyMs']:.4f} ms ({row['sampleSeconds']:.1f} s)"
+                    except Exception as error:  # recorded, counted by the audit
+                        row.update(failed=True, error=describe(error), verified=False)
+                        line = "FAILED: " + row["error"][:300].replace("\n", " | ")
+                    (output / name).write_text(json.dumps(row, indent=2) + "\n")
+                    rows.append(row)
+                    print(f"{name}: {line}", flush=True)
     (output / "all.json").write_text(json.dumps(rows, indent=2) + "\n")
+    failed = sum(r["failed"] for r in rows)
+    print(f"{len(rows)} samples, {failed} failed", flush=True)
 
 
 if __name__ == "__main__":
