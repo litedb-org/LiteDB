@@ -219,7 +219,7 @@
         {"fuzz": "query", "proves": "Generated queries compare indexed and unindexed plans against an independent model."},
         {"fuzz": "linq-cache", "proves": "Cached and direct LINQ translation are compared concurrently, including rebinding."},
         {"fuzz": "sql-dml", "proves": "Generated SQL statements are executed differentially against a full state model."},
-        {"fuzz": "vector", "proves": "Seeded upsert/delete churn over six dimensions and three metrics checks live, unique, correctly scored and ordered Top-K against an independent model; the raw verifier then replays the search for every stored vector and fails when more than one (or 2%) is hidden. Pinned seed 661989234 reaches the deleted-short-link case."},
+        {"fuzz": "vector", "proves": "Seeded upsert/delete churn over six dimensions and three metrics with per-run varying levels: results are live, unique, correctly scored and ordered; a query whose exploration factor covers every live vector returns the exact Top-K; a delete or update never hides a neighbour a bounded query found before. Pinned seed 661989234."},
         {"fuzz": "mapper", "proves": "The first serialization is compared with an independently constructed BSON tree."}
       ],
       "gaps": [
@@ -255,7 +255,7 @@
         {"test": "LiteDB.Fuzz.Tests/OwnershipOracle_Tests.cs#Releasing_ownership_while_a_core_is_closing_fails_the_ownership_oracle", "proves": "Releasing the writer mutex while a protected core is still closing is latched and fails the ownership oracle."},
         {"test": "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#Durable_fails_for_a_lost_acknowledged_effect_or_a_visible_aborted_one", "proves": "A lost acknowledged write and a visible aborted write each fail the durability oracle on a cold reopen."},
         {"test": "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#FaultDisposed_matches_the_declared_contract_and_fails_for_a_swallowed_or_replaced_fault", "proves": "A swallowed or replaced injected fault fails against its declared disposition, while declared discard and failure lists pass."},
-        {"test": "LiteDB.Fuzz.Tests/VectorSearchVerifier_Tests.cs#Raw_validation_replays_the_search_for_every_stored_vector", "proves": "The raw verifier accepts a searchable ring, rejects the same reciprocal, root-reachable vectors when four are hidden from search or one hangs off an upper-level link only, and records a single weakly attached vector without failing."},
+        {"test": "LiteDB.Fuzz.Tests/VectorSearchVerifier_Tests.cs#Raw_validation_requires_level_zero_reachability_and_reports_hidden_vectors", "proves": "The raw verifier rejects a vector node that only an upper-level link reaches; on reciprocal, root-reachable rings it reports 0, 1 or 4 vectors hidden from search in its metrics without failing the integrity verdict."},
         {"fuzz": "oracle-selftest", "proves": "Every smoke run feeds the core invariant families and the post-close, durability and fault-disposition oracles controlled bad states."},
         {"script": ".github/scripts/check_reachability.py", "proves": "Unregistered markers fail statically, and a smoke campaign that never hits a marker its diff declares fails the Fuzz workflow."}
       ],

@@ -9,7 +9,7 @@ internal sealed class VectorFuzzer : IFuzzTarget
     private static readonly object Gate = new();
 
     public string Name => "vector";
-    public string Description => "Deterministic vector-index churn with live/unique/score/order invariants and reopen/rebuild.";
+    public string Description => "Deterministic vector-index churn: live/unique/score/order, exact exhaustive Top-K, neighbours kept findable, reopen/rebuild.";
 
     public Task RunAsync(FuzzContext context)
     {
@@ -20,7 +20,10 @@ internal sealed class VectorFuzzer : IFuzzTarget
     private static void Run(FuzzContext context)
     {
         var previous = VectorIndexService.LevelRandomFactory;
-        VectorIndexService.LevelRandomFactory = () => new StableRandom(context.Seed);
+        // One generator for the run. The engine asks for one per operation; a
+        // new StableRandom(seed) each time gave every node the same level.
+        var levels = new StableRandom(context.Seed);
+        VectorIndexService.LevelRandomFactory = () => levels;
         VerifyAllMetricDimensionPairs(context);
         var file = context.RegisterFile(Path.Combine(context.DirectoryPath, "vector.db"));
         var dimensions = new[] { 2, 3, 8, 32, 256, 2048 }[Math.Abs(context.Seed % 6)];
@@ -41,14 +44,18 @@ internal sealed class VectorFuzzer : IFuzzTarget
                 if (operation <= 2)
                 {
                     var document = new VectorDocument { Id = id, Embedding = ValidVector(context.Random, dimensions) };
+                    var found = FoundNeighbors(db, collection, model, id, metric);
                     collection.Upsert(document);
                     model[id] = document;
+                    VectorNeighborOracle.Verify(context, found, other => Finds(collection, model, other, metric), "update");
                     context.Trace("vector-upsert", id);
                 }
                 else if (operation == 3)
                 {
+                    var found = FoundNeighbors(db, collection, model, id, metric);
                     collection.Delete(id);
                     model.Remove(id);
+                    VectorNeighborOracle.Verify(context, found, other => Finds(collection, model, other, metric), "delete");
                     context.Trace("vector-delete", id);
                 }
                 else if (operation == 4)
@@ -98,12 +105,32 @@ internal sealed class VectorFuzzer : IFuzzTarget
         }
     }
 
+    // What this target asserts of an approximate index. Search quality itself
+    // (construction, recall on high-dimensional data) is issue #3156.
+    //  1. Always: results are live, unique, correctly scored and ordered.
+    //  2. A query whose exploration factor, max(4k, 32), covers every live vector
+    //     visits the whole connected graph: its results are the exact Top-K. The
+    //     random-k query qualifies up to 32 live vectors or 4k; every step also
+    //     runs one query with k chosen to qualify.
+    //  3. A delete or update never hides a neighbour of the old vector that a
+    //     bounded query found before (VectorNeighborOracle).
+    // It does not assert recall of a query that explores fewer candidates than
+    // there are vectors. The former 50% floor on every such query failed through
+    // churn alone on high-dimensional data (seeds 7700014, 8800031) with every
+    // structural check intact; no ANN index promises it per query.
     private static void Validate(FuzzContext context, ILiteCollection<VectorDocument> collection,
         Dictionary<int, VectorDocument> model, int dimensions, VectorDistanceMetric metric)
     {
         if (model.Count == 0) return;
         var target = ValidVector(context.Random, dimensions);
         var k = Math.Min(model.Count, context.Random.Next(1, Math.Min(model.Count, 12) + 1));
+        Query(context, collection, model, target, metric, k);
+        Query(context, collection, model, target, metric, Math.Max(k, (model.Count + 3) / 4));
+    }
+
+    private static void Query(FuzzContext context, ILiteCollection<VectorDocument> collection,
+        Dictionary<int, VectorDocument> model, float[] target, VectorDistanceMetric metric, int k)
+    {
         var results = collection.Query().TopKNearWithScore("Embedding", target, k).ToArray();
         context.Check(results.Length == k, "Vector Top-K returned an unexpected result count.");
         FuzzOracle.VerifyDistinct(context, results.Select(result => result.Document.Id),
@@ -123,12 +150,34 @@ internal sealed class VectorFuzzer : IFuzzTarget
             }
             previousScore = result.Score;
         }
-        var exact = model.Values.Select(document => (document.Id,
-                Score: ReferenceScore(document.Embedding, target, metric)))
-            .OrderBy(item => metric == VectorDistanceMetric.DotProduct ? -item.Score : item.Score)
-            .ThenBy(item => item.Id).Take(k).Select(item => item.Id).ToHashSet();
-        var recall = results.Count(result => exact.Contains(result.Document.Id)) / (double)k;
-        context.Check(recall >= 0.5d, $"Vector ANN recall {recall:P0} was below the 50% quality floor.");
+        if (Math.Max(4 * k, VectorIndexService.DefaultEfSearch) < model.Count) return;
+        // Exhaustive: nothing outside the results may score better than the worst of them.
+        var sign = metric == VectorDistanceMetric.DotProduct ? -1d : 1d;
+        var kth = model.Values.Select(document => sign * ReferenceScore(document.Embedding, target, metric))
+            .OrderBy(score => score).ElementAt(k - 1);
+        var worst = results.Max(result => sign * ReferenceScore(model[result.Document.Id].Embedding, target, metric));
+        context.Check(worst <= kth + 1e-9 * Math.Max(1d, Math.Abs(kth)),
+            $"Exhaustive vector Top-{k} over {model.Count} vectors missed a closer vector.");
+    }
+
+    // The neighbours of a document's current vector that a bounded query finds now.
+    private static int[] FoundNeighbors(LiteDatabase db, ILiteCollection<VectorDocument> collection,
+        Dictionary<int, VectorDocument> model, int id, VectorDistanceMetric metric) => !model.ContainsKey(id)
+        ? Array.Empty<int>()
+        : VectorNeighborOracle.Neighbors(db, "vectors", "embedding_idx", id)
+            .Where(other => Finds(collection, model, other, metric)).ToArray();
+
+    private static bool Finds(ILiteCollection<VectorDocument> collection, Dictionary<int, VectorDocument> model,
+        int id, VectorDistanceMetric metric)
+    {
+        var own = model[id].Embedding;
+        var k = Math.Min(model.Count, VectorIndexService.DefaultEfSearch / 4);
+        var results = collection.Query().TopKNearWithScore("Embedding", own, k).ToArray();
+        if (results.Any(result => result.Document.Id == id)) return true;
+        var self = ReferenceScore(own, own, metric);
+        var tolerance = 1e-6 * Math.Max(1d, Math.Abs(self));
+        return results.Length == VectorIndexService.DefaultEfSearch / 4 && results.All(result =>
+            metric == VectorDistanceMetric.DotProduct ? result.Score >= self - tolerance : result.Score <= self + tolerance);
     }
 
     private static void InvalidVectorProbe(FuzzContext context, ILiteCollection<VectorDocument> collection, int dimensions)

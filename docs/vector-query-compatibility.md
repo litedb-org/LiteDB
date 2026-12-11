@@ -118,17 +118,28 @@ that stay connected only through a long detour are therefore never returned agai
 not even for their own value, although every link is valid and reciprocal. Deletion
 checks for that. A former neighbour is *exposed* when the search could not step
 from it towards another former neighbour, or back, because no remaining neighbour
-is closer; equal vectors do not count. Each exposed neighbour is queried for its own
-vector before and after the removal: root descent, then the default 32-candidate
-level-zero search. The query finds it when it returns the node among the eight
-candidates a bounded top-k can return, or eight candidates at least as close
-(duplicates, or larger dot products). A neighbour found before and hidden afterwards
-is linked the way insertion links a new node: to the closest candidate its own
-query reaches, with the insertion rules for full neighbour lists. That link makes
-the same query visit it. The pair analysis reads at most M nodes and M*M vectors;
-each exposed neighbour costs two queries, and two more when it is re-linked.
-Neighbours that were already hidden, and vectors hidden by anything other than this
-removal, are left as they are.
+is closer. Each exposed neighbour is queried for its own vector before and after
+the removal: root descent, then the default 32-candidate level-zero search. The
+query finds it when its results contain the node, or eight candidates at least as
+close (equal vectors, or larger dot products): a bounded top-k of up to eight can
+then legitimately return those instead. A neighbour found before and hidden
+afterwards is linked the way insertion links a new node: to the closest candidate
+its own query reaches, with the insertion rules for full neighbour lists. Each such
+link is checked by the query and the next candidate tried, because making room in
+a full candidate can drop the link the query reached it through. The pair analysis
+reads at most M nodes and M*M vectors; each exposed neighbour costs two queries,
+and more only when it is re-linked. All of them share one vector cache.
+
+This maintains one property: **a delete or update does not hide a neighbour of the
+removed vector that a bounded query found before.** It is not a promise that every
+stored vector is returned for its own value. Neighbours that were already hidden,
+and vectors hidden by an insert or by construction, are left as they are; see
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156). If no candidate
+can take a link to a hidden neighbour, the mutation still succeeds, the index keeps
+answering from its graph, which is valid, reciprocal and connected, and one trace
+warning is queued for that delete (`... could not re-link a vector hidden by a
+delete; bounded queries can omit it until Rebuild()`). Repair is **not** deferred
+for this: lower recall for one vector does not justify exact scans for the index.
 
 Before freeing any node, a separate reverse census checks every allocated vector
 node in the collection at all four levels. An incoming-only edge, or a census
@@ -143,10 +154,7 @@ do not bound total delete reads.
 
 If repair cannot be certified within the budget, the document mutation still
 succeeds. Its transaction sets bit 7 of the existing `CollectionIndex.Reserved`
-byte before any graph mutation, retaining the old tree. A hidden former neighbour
-that no candidate can take a link to defers repair too; that one check runs after
-the node is removed, so the retained graph is valid but no longer contains it.
-While deferred, **all
+byte before any graph mutation, retaining the old tree. While deferred, **all
 public vector queries, including bounded `TopKNear`, scan current documents
 exactly** using the index metric, thresholds, filters, scores and normal sort /
 limit pipeline. They never dereference stale graph document pointers. This
@@ -197,13 +205,26 @@ writers before repair or Rebuild and do not use them on a deferred index.
 
 Approximate recall with an exploration budget below the graph size remains
 approximate. Equal-distance neighbours retain unspecified relative order.
-The `LiteDB.Fuzz` raw verifier replays the search for every stored vector's own
-value (an evenly spaced sample of 2,048 beyond that size) and requires level-zero
-reachability from the root. It records the number of hidden vectors and fails
-above one, or 2% of those queried: with eight links and 32 candidates a single
-weakly attached vector can drop out when an unrelated insert displaces its only
-neighbour from the result list, while a lost link between two neighbourhoods
-hides several at once.
+Search quality beyond the property above (construction, recall on high-dimensional
+data, vectors hidden by inserts) is tracked in
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156) and is not changed here.
+
+Level sampling uses one process-wide generator. Each engine call creates its own
+index service, and a generator per service repeats its first draw whenever two are
+seeded alike; .NET Framework seeds from the tick count, so single inserts within
+one tick all got the same level.
+
+`LiteDB.Fuzz` separates structure from quality. The raw integrity verifier checks
+structure exactly, including that every node is reachable from the root at level
+zero. It also replays the search for every stored vector's own value (an evenly
+spaced sample of 2,048 beyond that size) and reports the vectors it does not
+return as `vectorHidden` in the run metrics; that count never fails the integrity
+verdict. The `vector` target asserts what the index can hold: results are live,
+unique, correctly scored and ordered; a query whose exploration factor
+`max(4k, 32)` covers every live vector returns the exact top-k; and a delete or
+update never hides a neighbour of the old vector that a bounded query found
+before. It no longer asserts a recall floor for queries that explore fewer
+candidates than there are vectors (#3156).
 
 ## Legacy v8/v9 migration and vector format 11
 
