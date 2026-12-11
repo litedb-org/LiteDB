@@ -50,6 +50,13 @@ namespace LiteDB.Client.Shared
             _view.ReadArray(offset, result, 0, count);
             return result;
         }
+        // No snapshot: the answer is about the bytes as they are while the caller looks, which
+        // is enough to tell a blank region from one that somebody has written to.
+        internal bool IsZero(long offset, int count)
+        {
+            this.Require(offset, count);
+            return new ReadOnlySpan<byte>(_pointer + offset, count).IndexOfAnyExcept((byte)0) < 0;
+        }
         internal long CompareExchange(long offset, long value, long expected)
         { this.Require(offset, 8); return Interlocked.CompareExchange(ref *(long*)(_pointer + offset), value, expected); }
         internal long Increment(long offset)

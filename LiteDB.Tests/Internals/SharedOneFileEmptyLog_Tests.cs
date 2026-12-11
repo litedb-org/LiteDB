@@ -135,8 +135,20 @@ namespace LiteDB.Internals
             using var claimer = new SharedRangeLocks(SharedMemoryAuthority.PathFor(fixture.Filename));
             claimer.TryClaim(authority.Slot + 3).Should().BeTrue();
             SharedMemoryReaderTable.Scan(authority).Should().BeNull("the full scan refuses a live slot it cannot read");
-            SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeEmpty("a slot without a ready block has no generation");
+            SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeEmpty("a blank slot publishes no generation, whoever holds its lock");
+            // The same live slot with a generation word but no ready block is damage, not a free
+            // slot: nothing may be concluded from it, with either scan.
+            var word = SharedMemoryLayout.Blocks + (long)(authority.Slot + 3) * authority.Header.Stride +
+                SharedMemoryLayout.ReaderOffset + 8L * (authority.Header.Generations - 1);
+            authority.Map.Store(word, unchecked((long)(((ulong)(uint)~7 << 32) | 7u)));
+            SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeNull("a generation without a ready block is never read as 'no reader'");
+            authority.Map.Store(word, 0);
+            SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeEmpty();
             claimer.ReleaseSlot(authority.Slot + 3);
+            // Without the lock the same damage belongs to a dead process and is ignored, as before.
+            authority.Map.Store(word, unchecked((long)(((ulong)(uint)~7 << 32) | 7u)));
+            SharedMemoryReaderTable.Scan(authority, skipFree: true).Should().BeEmpty();
+            authority.Map.Store(word, 0);
         }
     }
 }

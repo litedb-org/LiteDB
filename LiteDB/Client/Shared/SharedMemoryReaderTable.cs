@@ -318,9 +318,11 @@ namespace LiteDB.Client.Shared
 
         // Caller holds main ownership. Unknown liveness/records means NO checkpoint
         // or reclamation; not a synthetic minimum which could lose exact floors.
-        // skipFree: a slot whose block word is 0 is free, being claimed (the word is stored
-        // last) or being released (after its last generation): it has no generation, so its
-        // liveness lock is not probed. Otherwise every slot costs one lock probe per scan.
+        // skipFree: a slot that is blank where it matters (block word 0 and no generation word
+        // set) is free, being claimed or being released: it publishes no generation whoever
+        // holds its liveness lock, so that lock is not probed. A block word of 0 next to a
+        // generation word is damage, and a live slot in that state still makes the scan unknown.
+        // Otherwise every slot costs one lock probe per scan, whatever the number of processes.
         internal static int[] Scan(SharedMemoryAuthority authority, bool allowWriterFence = false, bool skipFree = false)
         {
             try
@@ -334,7 +336,8 @@ namespace LiteDB.Client.Shared
                 for (var process = 0; process < authority.Header.Processes; process++)
                 {
                     var block = SharedMemoryLayout.Blocks + (long)process * authority.Header.Stride;
-                    if (skipFree && authority.Map.Load(block) == 0) continue;
+                    if (skipFree && authority.Map.Load(block) == 0 &&
+                        authority.Map.IsZero(block + SharedMemoryLayout.ReaderOffset, authority.Header.Generations * 8)) continue;
                     if (!authority.Locks.IsLive(process)) continue;
                     if (authority.Map.Load(block) != 1 ||
                         SharedMemoryEnvelope.IsZero(authority.Map.Read(block + 16, 16)) ||
