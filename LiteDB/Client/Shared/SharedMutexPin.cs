@@ -95,6 +95,9 @@ namespace LiteDB.Client.Shared
                 var hold = TimeSpan.FromTicks(cycleCost.Ticks * HoldPerOpen);
                 _hold = hold > _holdLimit ? hold : _holdLimit;
                 _yield = cycleCost > YieldAfter ? cycleCost : YieldAfter;
+#if NET8_0_OR_GREATER
+                _tenure?.Ready();
+#endif
             }
         }
 
