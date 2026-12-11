@@ -98,6 +98,19 @@ public sealed class FuzzArtifactBudget_Tests
         Assert.True(budget.Exhausted());
     }
 
+    [Fact]
+    public void Hang_dumps_are_mini_dumps()
+    {
+        // A full dump (~460 MB on the hosted runner) alone filled the 512 MB budget and stopped the shard.
+        var start = FuzzProcessRunner.DumpStartInfo(1234, "hang.dmp");
+        var arguments = start.ArgumentList.ToArray();
+        Assert.Equal(new[] { "tool", "run", "dotnet-dump", "collect" }, arguments[..4]);
+        var type = Array.IndexOf(arguments, "--type");
+        Assert.True(type > 0, string.Join(" ", arguments));
+        Assert.Equal("Mini", arguments[type + 1]);
+        Assert.Equal("1234", arguments[Array.IndexOf(arguments, "--process-id") + 1]);
+    }
+
     private static string Run(ScratchDirectory root, string name, FuzzArtifactBudget budget)
     {
         var path = Path.Combine(root.Path, name);

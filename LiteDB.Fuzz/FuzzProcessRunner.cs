@@ -326,20 +326,24 @@ internal static class FuzzProcessRunner
         return start;
     }
 
+    /// <summary>
+    /// A hang is captured as a mini dump: it keeps every thread's managed stack (`clrstack -all` works on it)
+    /// at ~10 MB, where a full dump was ~460 MB and alone filled the 512 MB artifact budget (#3032).
+    /// </summary>
+    internal static ProcessStartInfo DumpStartInfo(int processId, string path)
+    {
+        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
+        foreach (var argument in new[] { "tool", "run", "dotnet-dump", "collect", "--process-id",
+            processId.ToString(CultureInfo.InvariantCulture), "--type", "Mini", "--output", path })
+            start.ArgumentList.Add(argument);
+        return start;
+    }
+
     private static async Task TryCaptureDumpAsync(Process process, string path)
     {
         try
         {
-            var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
-            start.ArgumentList.Add("tool");
-            start.ArgumentList.Add("run");
-            start.ArgumentList.Add("dotnet-dump");
-            start.ArgumentList.Add("collect");
-            start.ArgumentList.Add("--process-id");
-            start.ArgumentList.Add(process.Id.ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add("--output");
-            start.ArgumentList.Add(path);
-            using var dump = Process.Start(start);
+            using var dump = Process.Start(DumpStartInfo(process.Id, path));
             if (dump == null) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await dump.WaitForExitAsync(timeout.Token); }

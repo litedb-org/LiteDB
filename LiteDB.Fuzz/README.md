@@ -96,7 +96,9 @@ also carry stable call-site IDs; prefix minimization accepts only the same ID.
 The failure path flushes its random-input recording before spawning minimizer
 children, so their replay includes the final words of the failing step.
 The parent watches a heartbeat updated by `Next()`. Ninety seconds without progress
-is recorded as a stable `HANG_*` failure after attempting a process dump; hard exits
+is recorded as a stable `HANG_*` failure after attempting a process dump (`hang.dmp`, a
+`dotnet-dump --type Mini` dump: every thread's managed stack in ~10 MB; a full dump of
+~460 MB alone filled the artifact budget, #3032); hard exits
 also receive parent-written `run.json`, stderr/stdout, and replay metadata.
 The original failure artifacts are written before minimization begins. Every
 minimization prefix has its own 30-second bound (configurable with
