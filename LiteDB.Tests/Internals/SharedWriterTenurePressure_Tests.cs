@@ -1,0 +1,244 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+using static LiteDB.Internals.SharedOneFilePublicationFixture;
+
+namespace LiteDB.Internals
+{
+    // Pressure comes from participants that asked. An attached process that asked for
+    // nothing costs the writer nothing; one that asks is served within the budget.
+    [Collection("SharedOneFilePublication")]
+    public class SharedWriterTenurePressure_Tests
+    {
+        private const int Operations = 64;
+
+        [OneFileTheory]
+        [InlineData("attached")] [InlineData("read")] [InlineData("cursor")]
+        public async Task Attached_idle_peer_does_not_end_a_busy_writer_tenure(string state)
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var holder = new SharedEngine(files.Settings))
+            using (var peer = new MvccProcess("one-file-tenure", files.Filename, null))
+            {
+                holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
+                await peer.Expect("ready");
+                if (state == "read") { peer.Send("read 1"); await peer.Expect("value 1"); }
+                if (state == "cursor") { peer.Send("cursor"); await peer.Expect("cursor 1"); }
+
+                // The peer's attach and read each asked for main. From here on it asks for nothing.
+                holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
+                var pin = holder.Pin;
+                var core = Core(holder);
+                var opens = holder.EngineOpens;
+                var locks = holder.MappedReaderTable.Authority.Locks.WriteAcquisitions;
+                pin.Should().NotBeNull();
+                for (var value = 3; value < 3 + Operations; value++)
+                    holder.Update("docs", new[] { Row(1, value) }).Should().Be(1);
+
+                // Tenure count, not time: one pin, one core and one WRITE acquisition for all of them.
+                holder.Pin.Should().BeSameAs(pin, "an attached peer that asked for nothing is not pressure");
+                Core(holder).Should().BeSameAs(core);
+                holder.EngineOpens.Should().Be(opens);
+                holder.MappedReaderTable.Authority.Locks.WriteAcquisitions.Should().Be(locks);
+                // Several un-pressured holder waits and turnstile probes later it is still the same tenure.
+                Thread.Sleep(SharedWriterTenure.IdleWaitMilliseconds * 5);
+                holder.Pin.Should().BeSameAs(pin);
+                holder.EngineOpens.Should().Be(opens);
+
+                var last = 2 + Operations;
+                if (state == "cursor")
+                {
+                    // The cursor's snapshot predates every later commit and none of its frames went away.
+                    peer.Send("drain"); await peer.Expect("drained 159 0");
+                }
+                // The first thing the peer asks for ends the tenure and shows the last commit.
+                peer.Send("read 1"); await peer.Expect("value " + last);
+                pin.WaitReleased();
+                Core(holder).Should().BeNull("the reader's request required the core, WRITE and main");
+                peer.Send("close"); await peer.Expect("done"); await peer.Finish();
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, 2 + Operations);
+        }
+
+        [OneFileFact]
+        public async Task Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var last = 0;
+            using (var holder = new SharedEngine(files.Settings))
+            using (var peer = new MvccProcess("one-file-tenure", files.Filename, null))
+            {
+                await peer.Expect("ready");
+                // Strict alternation: every read follows an acknowledged commit and a handoff.
+                for (var value = 1; value <= 16; value++)
+                {
+                    holder.Update("docs", new[] { Row(1, value) }).Should().Be(1);
+                    holder.EngineOpens.Should().Be(value, "the previous read took the core away");
+                    peer.Send("read 1"); await peer.Expect("value " + value);
+                    Core(holder).Should().BeNull("a cold reader needs main, so the writer yielded");
+                }
+
+                // Under a writer that never pauses: a read may see a commit that has not returned yet,
+                // never one older than the last that returned before the read was sent.
+                int started = 16, acknowledged = 16, stop = 0;
+                Exception failure = null;
+                var writer = new Thread(() => failure = Record.Exception(() =>
+                {
+                    for (var value = 17; value <= 2016 && Volatile.Read(ref stop) == 0; value++)
+                    {
+                        Volatile.Write(ref started, value);
+                        holder.Update("docs", new[] { Row(1, value) }).Should().Be(1);
+                        Volatile.Write(ref acknowledged, value);
+                    }
+                })) { IsBackground = true };
+                writer.Start();
+                var previous = 16;
+                try
+                {
+                    for (var read = 0; read < 24; read++)
+                    {
+                        var before = Volatile.Read(ref acknowledged);
+                        peer.Send("read 1");
+                        var line = await peer.ReadLine(TimeSpan.FromSeconds(20));
+                        var after = Volatile.Read(ref started);
+                        line.Should().StartWith("value ");
+                        var seen = int.Parse(line.Substring(6));
+                        seen.Should().BeInRange(before, after, "no read is older than the last acknowledged commit");
+                        seen.Should().BeGreaterThanOrEqualTo(previous);
+                        previous = seen;
+                    }
+                }
+                finally { Volatile.Write(ref stop, 1); }
+                writer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                failure.Should().BeNull();
+                last = Volatile.Read(ref acknowledged);
+                peer.Send("read 1"); await peer.Expect("value " + last);
+                peer.Send("close"); await peer.Expect("done"); await peer.Finish();
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, last);
+        }
+
+        [OneFileFact]
+        public async Task Published_request_ends_a_busy_tenure_within_the_operation_budget()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var writes = 0;
+            using (var holder = new SharedEngine(files.Settings))
+            {
+                holder.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
+                var authority = holder.MappedReaderTable.Authority;
+                var stop = 0;
+                var log = new List<(bool Requested, int Opens)>();
+                Exception failure = null;
+                var writer = new Thread(() => failure = Record.Exception(() =>
+                {
+                    // The cap only ends a run in which the requester was starved.
+                    for (var value = 2; value <= 20000 && Volatile.Read(ref stop) == 0; value++)
+                    {
+                        // The record itself is what the writer's tenure can see.
+                        var seen = RemoteTickets(authority).Length != 0;
+                        holder.Update("docs", new[] { Row(1, value) }).Should().Be(1);
+                        log.Add((seen, holder.EngineOpens));
+                        Volatile.Write(ref writes, value);
+                    }
+                })) { IsBackground = true };
+                writer.Start();
+                using var requester = new MvccProcess("one-file-tenure-request", files.Filename, null);
+                try
+                {
+                    await requester.Expect("requested");
+                    requester.Send("go"); await requester.Expect("waiting-main");
+                    // The writer never stops asking, yet the requester's older ticket goes first.
+                    await requester.Expect("ready");
+                    var served = Volatile.Read(ref writes);
+                    SpinWait.SpinUntil(() => Volatile.Read(ref writes) >= served + 3, TimeSpan.FromSeconds(20))
+                        .Should().BeTrue("the writer comes back after the requester");
+                }
+                finally { Volatile.Write(ref stop, 1); }
+                writer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                failure.Should().BeNull();
+                writes.Should().BeLessThan(20000, "the requester was served while the writer was still busy");
+
+                // Operations that began after the request was visible and still ran in the tenure
+                // that was current then: at most the budget.
+                var first = log.FindIndex(entry => entry.Requested);
+                first.Should().BeGreaterThan(0, "the writer was busy before and after the request appeared");
+                var tenure = log[first - 1].Opens;
+                log.Skip(first).Count(entry => entry.Opens == tenure)
+                    .Should().BeLessThanOrEqualTo(SharedWriterTenure.TransactionBudget);
+                log.Last().Opens.Should().BeGreaterThan(tenure, "the tenure ended and the writer came back after the requester");
+                requester.Send("write 901"); await requester.Expect("wrote 901");
+                requester.Send("close"); await requester.Expect("done"); await requester.Finish();
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, writes);
+            cold.GetCollection("tenure").FindAll().Select(d => d["_id"].AsInt32).Should().Equal(901);
+        }
+
+        [OneFileFact]
+        public void Requesters_are_served_in_the_order_of_their_tickets()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var holder = new SharedEngine(files.Settings))
+            {
+                // An open transaction keeps the tenure while both requests are published. It completes
+                // on the thread that began it, so this test never awaits.
+                holder.BeginTrans(); holder.Update("docs", new[] { Row(1, 1) });
+                var authority = holder.MappedReaderTable.Authority;
+                long Ticket(long block) => authority.Map.Load(block + SharedMemoryLayout.TenureRequest);
+
+                using var older = new MvccProcess("one-file-tenure-request", files.Filename, null);
+                Wait(older.Expect("requested"));
+                var olderBlock = RemoteTickets(authority).Single();
+                using var younger = new MvccProcess("one-file-tenure-request", files.Filename, null);
+                Wait(younger.Expect("requested"));
+                var youngerBlock = RemoteTickets(authority).Single(block => block != olderBlock);
+                Ticket(olderBlock).Should().BeLessThan(Ticket(youngerBlock));
+                // Release the younger one first: only its ticket decides its turn.
+                younger.Send("go"); older.Send("go");
+                Wait(older.Expect("waiting-main"));
+
+                holder.Commit().Should().BeTrue();
+                // A ticket is retired when its native acquisition returns. The older one retires first.
+                long olderNow = 0, youngerNow = 0;
+                SpinWait.SpinUntil(() =>
+                {
+                    youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
+                    return olderNow == 0 || youngerNow == 0;
+                }, TimeSpan.FromSeconds(20)).Should().BeTrue();
+                olderNow.Should().Be(0, "the older ticket is served first");
+                youngerNow.Should().NotBe(0, "the younger requester was still waiting when the older one was served");
+                Wait(older.Expect("ready"));
+                Wait(younger.Expect("waiting-main")); Wait(younger.Expect("ready"));
+                older.Send("write 921"); Wait(older.Expect("wrote 921"));
+                younger.Send("write 922"); Wait(younger.Expect("wrote 922"));
+                foreach (var peer in new[] { older, younger })
+                {
+                    peer.Send("close"); Wait(peer.Expect("done")); Wait(peer.Finish());
+                }
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, 1);
+            cold.GetCollection("tenure").FindAll().Select(d => d["_id"].AsInt32).OrderBy(id => id).Should().Equal(921, 922);
+        }
+
+        private static void Wait(Task task) => task.GetAwaiter().GetResult();
+
+        // Blocks of other Ready participants that currently publish a writer request.
+        private static long[] RemoteTickets(SharedMemoryAuthority authority) =>
+            Enumerable.Range(0, authority.Header.Processes).Where(slot => slot != authority.Slot)
+                .Select(slot => SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride)
+                .Where(block => authority.Map.Load(block) == 1 &&
+                    authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0).ToArray();
+    }
+}
+#endif

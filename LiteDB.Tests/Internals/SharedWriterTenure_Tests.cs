@@ -56,6 +56,8 @@ namespace LiteDB.Internals
             var authority = engine.MappedReaderTable.Authority;
             var count = new SharedWriterTenure(authority, millisecondBudget: int.MaxValue);
             var time = new SharedWriterTenure(authority, transactionBudget: int.MaxValue);
+            // Budgets run only once the tenure's core is ready.
+            count.Ready(); time.Ready();
             using (authority.Requests.Enter())
             {
                 for (var n = 0; n < SharedWriterTenure.TransactionBudget - 1; n++) count.ShouldEnd(boundary: true).Should().BeFalse();

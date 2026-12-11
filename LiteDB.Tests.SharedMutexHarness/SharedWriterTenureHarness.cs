@@ -30,6 +30,7 @@ internal static class SharedWriterTenureHarness
         SharedWriterRequests.RequestStage = null;
         using var db = new LiteDatabase(engine, disposeOnClose: false);
         Console.WriteLine("ready");
+        System.Collections.Generic.IEnumerator<BsonDocument> cursor = null;
         string command;
         while ((command = Console.ReadLine()) != null)
         {
@@ -56,7 +57,22 @@ internal static class SharedWriterTenureHarness
                     }
                     Console.WriteLine("loop-done");
                     break;
-                case "close": Console.WriteLine("done"); return true;
+                case "read":
+                    // A read after a peer's commit is cold: it must ask for main and see that commit.
+                    Console.WriteLine("value " + db.GetCollection("docs").FindById(id)["value"].AsInt32);
+                    break;
+                case "cursor":
+                    cursor = db.GetCollection("docs").FindAll().GetEnumerator();
+                    cursor.MoveNext();
+                    Console.WriteLine("cursor " + cursor.Current["value"].AsInt32);
+                    break;
+                case "drain":
+                    var rows = 0; var sum = 0;
+                    while (cursor.MoveNext()) { rows++; sum += cursor.Current["value"].AsInt32; }
+                    cursor.Dispose(); cursor = null;
+                    Console.WriteLine("drained " + rows + " " + sum);
+                    break;
+                case "close": cursor?.Dispose(); Console.WriteLine("done"); return true;
                 default: throw new InvalidOperationException(command);
             }
         }
