@@ -285,6 +285,8 @@ namespace LiteDB.Client.Shared
             try { _mutex.ReleaseMutex(); }
             catch (Exception ex) { error = error ?? ex; }
 #if NET8_0_OR_GREATER
+            // The tenure's participant reference can be the last one: its release then runs the final close here.
+            if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
             try { _tenure?.Dispose(); }
             catch (Exception ex) { error = error ?? ex; }
 #endif
