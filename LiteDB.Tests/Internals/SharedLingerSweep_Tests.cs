@@ -123,9 +123,13 @@ namespace LiteDB.Internals
             LogEmpty.Should().BeTrue("the next opener recovered and truncated");
         }
 
-        // K16.
-        [OneFileFact]
-        public void Kill_between_detach_and_sweep_leaves_the_wal_to_the_next_opener()
+        // K16: a kill at each point of the sweep; "bootstrap" and "alone" die holding the bootstrap mutex.
+        [OneFileTheory]
+        [InlineData("detached", false)]
+        [InlineData("bootstrap", false)]
+        [InlineData("alone", false)]
+        [InlineData("swept", true)]
+        public void Kill_during_the_sweep_leaves_the_wal_to_the_next_opener(string cut, bool swept)
         {
             using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
             var peer = StartPeer(Lingering);
@@ -134,15 +138,15 @@ namespace LiteDB.Internals
             var db = new LiteDatabase(Connection(Lingering));
             db.GetCollection("docs").Insert(Row(3));
             peer.Do("hold:final:slot-cleared");
-            peer.Do("hold:sweep:detached");
+            peer.Do("hold:sweep:" + cut);
             peer.Send("close");
             // The peer's final close was not alone and it is still attached: neither are we.
             peer.Reply("at:slot-cleared");
             SweepStages(() => db.Dispose()).Should().Equal("detached", "bootstrap", "peer");
             peer.Send("continue");
-            peer.Reply("at:detached");
+            peer.Reply("at:" + cut);
             peer.Kill();
-            LogEmpty.Should().BeFalse("the process that owed the sweep was killed before it ran");
+            LogEmpty.Should().Be(swept, "only a sweep that ran to its end has emptied the WAL");
             for (var repeat = 0; repeat < 2; repeat++)
             {
                 using var next = new LiteDatabase(Connection(0));
@@ -150,6 +154,42 @@ namespace LiteDB.Internals
             }
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
+        }
+
+        [OneFileTheory]
+        [InlineData(typeof(IOException))]
+        [InlineData(typeof(InvalidOperationException))]
+        public void Sweep_failure_is_reported_and_never_thrown(Type type)
+        {
+            var events = Listen();
+            using var holding = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = BootstrapHolder(holding, release);
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(1));
+            holder.Start();
+            holding.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            SharedMemoryReaderTable table = Engine(db).MappedReaderTable;
+            var sweeps = SweepStages(() =>
+            {
+                Action dispose = () => db.Dispose();
+                dispose.Should().NotThrow();
+            }, stage =>
+            {
+                if (stage == "detached")
+                {
+                    release.Set();
+                    holder.Join();
+                }
+                if (stage == "bootstrap") throw (Exception)Activator.CreateInstance(type, "injected sweep failure");
+            });
+            sweeps.Should().Equal("detached", "bootstrap");
+            events.For(Filename).Should().Equal(("IdleCheckpointFailed", type.FullName, "injected sweep failure"));
+            table.Closed.Should().BeTrue("the participant is released although its sweep failed");
+            LogEmpty.Should().BeFalse();
+            // The bootstrap mutex was released on the way out: the next opener recovers and truncates.
+            using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved");
+            LogEmpty.Should().BeTrue();
         }
 
         // A sweep that found us attached still holds the bootstrap mutex for a moment; a try

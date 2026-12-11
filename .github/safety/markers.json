@@ -120,6 +120,14 @@
     "IdleStampStage": {
       "gate": "advisory",
       "reason": "TESTING-only probe injector: SharedLingerContainment_Tests forces capture and validate failures. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
+    "IdleCheckpointStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only stage injector of the Shared linger idle checkpoint: SharedLingerIdleCheckpoint_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
+    "SweepStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only stage injector of the Shared linger post-detach sweep: SharedLingerSweep_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
     }
   },
   "markers": [
@@ -973,7 +981,7 @@
         "LiteDB/Client/Shared/SharedIdleStamp.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_with_wal_content_closes_synchronously_with_final_checkpoint",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously",
         "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously"
       ],
       "gate": "advisory",
@@ -1003,12 +1011,13 @@
         "LiteDB/Client/Shared/SharedIdleStamp.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Remote_writer_while_idle_retires_the_participant_and_its_change_is_seen"
+        "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Remote_writer_while_idle_retires_the_participant_and_its_change_is_seen",
+        "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Commit_elsewhere_during_the_drain_validation_is_finished_by_that_drain"
       ],
       "gate": "advisory",
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
-      "reason": "A content word moved or a writer is present: the idle participant drains through final close and the opener bootstraps fresh."
+      "reason": "A content word moved, or a coordinated writer explains a file difference found by the probe: the idle participant drains through final close and the opener bootstraps fresh."
     },
     {
       "name": "refusal:linger-foreign-mismatch",
@@ -1054,6 +1063,139 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "A same-process Direct or legacy-family open waits, bounded, for a close that began from idle."
+    },
+    {
+      "name": "maintenance:linger-idle-checkpoint",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Write_request_leaves_a_complete_data_file_and_lingers",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Every_write_request_ends_complete_and_a_read_request_costs_nothing"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The last connection of a process checkpointed inside its own writer tenure before its participant could go idle."
+    },
+    {
+      "name": "refusal:linger-idle-checkpoint-peer",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Live_peer_process_means_no_checkpoint_is_attempted_and_nothing_lingers"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Another live process is attached: no idle checkpoint is attempted and the close is the ordinary one."
+    },
+    {
+      "name": "refusal:linger-idle-checkpoint-no-tenure",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Open_transaction_of_another_thread_is_discarded_as_without_linger"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The disposing connection holds no writer tenure it can enter without waiting: nothing is attempted, nobody is waited for."
+    },
+    {
+      "name": "refusal:linger-idle-checkpoint-disabled",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Checkpoint_pragma_zero_disables_the_idle_checkpoint_as_it_disables_close_checkpoints"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "CHECKPOINT = 0 disables the idle checkpoint as it disables close checkpoints; nothing lingers with WAL content."
+    },
+    {
+      "name": "refusal:linger-idle-checkpoint-failed",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failed_idle_checkpoint_is_reported_and_never_thrown",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failure_outside_the_checkpoint_is_caught_and_the_close_is_the_ordinary_one"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The idle checkpoint failed: reported through the LiteDB.Shared event source, never thrown; the participant does not linger."
+    },
+    {
+      "name": "maintenance:linger-sweep",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedLogSweep.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Two_processes_that_leave_together_still_empty_the_wal",
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_waits_for_a_sweep_that_is_about_to_give_up"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The last process to detach emptied the WAL that closes which were not alone left behind."
+    },
+    {
+      "name": "refusal:linger-sweep-peer-attached",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedLogSweep.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_next_to_an_attached_process_opens_no_storage_and_leaves_the_duty_to_it",
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Two_processes_that_leave_together_still_empty_the_wal"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Another process is still attached when the sweep probes: no storage is opened and the duty is that process's when it leaves."
+    },
+    {
+      "name": "refusal:linger-sweep-bootstrap-busy",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedLogSweep.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_gives_up_at_its_bound_when_the_bootstrap_mutex_stays_busy",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Truncation_prevented_by_a_bootstrap_holder_means_no_linger"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The bootstrap mutex stayed busy for the sweep's bound: the sweep gives up, reports, and leaves the WAL to the holder or the next opener."
+    },
+    {
+      "name": "refusal:linger-sweep-failed",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedLogSweep.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_failure_is_reported_and_never_thrown"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The sweep failed: reported, never thrown; the WAL stays authoritative for the next opener."
     }
   ]
 }

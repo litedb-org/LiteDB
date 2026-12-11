@@ -554,7 +554,7 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Failed_expiry_checkpoint_preserves_wal_for_repeated_recovery",
           "model": "exception",
-          "proves": "Timer final-checkpoint failure after a data page write leaves WAL available; repeated cold recovery preserves indexed committed payloads and an unrelated collection."
+          "proves": "A checkpoint failure after a data page write when the last connection is disposed (since S2: its idle checkpoint, reported and not thrown) leaves WAL available; repeated cold recovery preserves indexed committed payloads and an unrelated collection."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Assembly_unloading_releases_idle_admission_before_its_timer",
@@ -643,6 +643,66 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Final_close_never_touches_a_deleted_or_replaced_file",
           "proves": "With shared linger=0 and WAL content, a deleted path is not recreated and a replacement is not written by final close."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Write_request_leaves_a_complete_data_file_and_lingers",
+          "proves": "With Shared linger on, when the last Dispose of a writing connection returns the WAL is gone, a copy of the data file alone (plain and encrypted) reads every commit, and the participant lingers and is reused."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failed_idle_checkpoint_is_reported_and_never_thrown",
+          "model": "exception",
+          "proves": "A failed idle checkpoint is never thrown by Dispose: the event is raised, -log stays non-empty, nothing lingers and repeated cold recovery reads every commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Kill_during_the_idle_checkpoint_loses_no_acknowledged_commit",
+          "model": "process-death",
+          "proves": "A process killed at each cut of the checkpoint its Dispose runs loses no acknowledged commit.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
+          "proves": "Dispose never waits for another process because of the idle checkpoint: when the tenure cannot be entered nothing is attempted and the participant does not linger.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Two_processes_that_leave_together_still_empty_the_wal",
+          "proves": "Two processes whose final closes both fail to become exclusive: the last one to detach empties the WAL and exactly one sweep does storage work.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Kill_during_the_sweep_leaves_the_wal_to_the_next_opener",
+          "model": "process-death",
+          "proves": "A process killed at each point of its post-detach sweep leaves a WAL the next opener recovers and truncates.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Commit_elsewhere_after_the_drain_validated_is_finished_by_that_drain",
+          "proves": "A commit by another process that lands after an idle drain validated its stamp is checkpointed and truncated by that drain, not retired over.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Commit_elsewhere_during_the_drain_validation_is_finished_by_that_drain",
+          "proves": "A commit by another process between the drain's word check and its file probe is a coordinated mismatch and is finished by that drain.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerDrainRaces_Tests.cs#Linger_off_runs_no_idle_checkpoint_and_no_sweep",
+          "proves": "With shared linger=0 neither the idle checkpoint, the stamp nor the sweep runs, alone or next to another process.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
         }
       ],
       "gaps": [
@@ -650,7 +710,7 @@
           "text": "ABI-2 remains opt-in. macOS ARM64/x64 evidence is bounded by the native macOS 15/APFS net8/net10 qualification campaign and its exact-head full/stress gates; older Darwin kernels and other filesystems are not qualified by that campaign. Windows, Linux ARM64, Framework and actual device power loss remain unqualified. Writer publication has focused exception/process-death/prefix coverage; warm admission has focused fence/slot/recovery coverage; whole-path mapped power-loss fuzz and handoff remain later-slice gates."
         },
         {
-          "text": "P5 linger WIP (slice S1): SharedLinger defaults to 0; only a clean participant lingers and every reuse and drain validates a file stamp. Idle checkpoint, ticker, cross-process exclusive release, connection reuse and Phase4 handle interactions remain unqualified later slices."
+          "text": "P5 linger WIP (slices S1, S2): SharedLinger defaults to 0; only a clean participant lingers, every reuse and drain validates a file stamp, the last connection of a process checkpoints inside its writer tenure before it goes idle, and a close that was not alone sweeps after it detached. Next to another live process no idle checkpoint is attempted and an idle process notices a commit elsewhere only at its next use or deadline (S3b). Ticker, cross-process exclusive release, connection reuse and Phase4 handle interactions remain unqualified later slices. The idle checkpoint and the sweep have exception and process-death evidence only."
         }
       ]
     }

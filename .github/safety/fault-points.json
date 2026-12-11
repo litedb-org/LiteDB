@@ -2326,6 +2326,86 @@
           "proves": "Each probed field changed alone refuses reuse."
         }
       ]
+    },
+    {
+      "name": "IdleCheckpointStage",
+      "protocol": "Shared linger idle checkpoint in Dispose: each skip decision, the checkpoint being due (before the writer tenure is entered), inside the entered tenure before and after the checkpoint, and after a caught failure",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Kill_during_the_idle_checkpoint_loses_no_acknowledged_commit",
+          "model": "process-death",
+          "proves": "A real child killed inside Dispose at the step's entry, at each of the six cuts of the checkpoint it runs, and after the checkpoint: two cold reopens read every acknowledged row and the data file alone is complete afterwards.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failed_idle_checkpoint_is_reported_and_never_thrown",
+          "model": "exception",
+          "proves": "An I/O or other failure before a data page write, after one, and after the salt rotation: Dispose does not throw, IdleCheckpointFailed is raised, -log stays non-empty, the participant does not linger and two cold reopens read every commit.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failure_outside_the_checkpoint_is_caught_and_the_close_is_the_ordinary_one",
+          "model": "exception",
+          "proves": "An exception inside the entered tenure before the checkpoint is caught and reported; the ordinary synchronous final close then truncates.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
+          "model": "interleaving",
+          "proves": "A second process attaches after the step found no other process and holds the writer in an explicit transaction: Dispose returns without waiting for it, does not throw, and the participant does not linger.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        }
+      ],
+      "gap": "Process death and exceptions only. The checkpoint the step runs is the engine's explicit checkpoint, whose modeled power-loss cuts are covered by fuzz target power-loss; the mapped whole path has no modeled power-loss claim."
+    },
+    {
+      "name": "SweepStage",
+      "protocol": "Shared linger post-detach sweep: after the final close detached, holding the bootstrap mutex, at an attached peer, and before and after the cold open and final close that empty the WAL",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Kill_during_the_sweep_leaves_the_wal_to_the_next_opener",
+          "model": "process-death",
+          "proves": "A real child killed after its detach, holding the bootstrap mutex before and after its probe, and after the sweep: the next opener takes the abandoned mutex, recovers every commit and truncates.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_waits_for_a_sweep_that_is_about_to_give_up",
+          "model": "interleaving",
+          "proves": "A peer's sweep that saw this process attached still holds the bootstrap mutex while this process detaches: this sweep waits for it and empties the WAL.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_failure_is_reported_and_never_thrown",
+          "model": "exception",
+          "proves": "An I/O or other exception inside the sweep is caught and reported, the participant is released, the bootstrap mutex is free and the next opener truncates.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_never_opens_a_different_file_that_took_the_name",
+          "model": "interleaving",
+          "proves": "A different file placed at the path between the final close and the sweep is never opened or written.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        }
+      ],
+      "gap": "Process death and exceptions only; the storage work of the sweep is the existing bootstrap and final close (FinalCloseStage, BootstrapStage)."
     }
   ],
   "observers": {

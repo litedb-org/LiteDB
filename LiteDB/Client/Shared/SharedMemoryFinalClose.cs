@@ -28,11 +28,7 @@ namespace LiteDB.Client.Shared
             try
             {
                 try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
-                if (!held || !authority.Locks.TryExclusiveDms())
-                {
-                    Stage("not-alone");
-                    return false;
-                }
+                if (!held || !authority.Locks.TryExclusiveDms()) return false;
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
