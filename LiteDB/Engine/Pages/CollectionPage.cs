@@ -80,35 +80,6 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>
-        /// Keep the vector section only when it names exactly this page's vector indexes. A release
-        /// without vector support (5.0.21) that rewrote the index list of a file a vector prerelease
-        /// wrote left the old bytes after the new list: they may not even decode. Without their
-        /// section, the vector indexes have no metadata, which a writable open reports as damage
-        /// (a rebuild then drops only them) instead of every open failing.
-        /// </summary>
-        private void ReadVectorSection(BufferReader r)
-        {
-            var section = new Dictionary<string, VectorIndexMetadata>(StringComparer.Ordinal);
-            try
-            {
-                var count = r.ReadByte();
-                for (var i = 0; i < count; i++)
-                {
-                    var name = r.ReadCString();
-                    if (section.ContainsKey(name)) return;
-                    section.Add(name, new VectorIndexMetadata(r));
-                }
-            }
-            catch (Exception ex) when (!(ex is OutOfMemoryException))
-            {
-                return;
-            }
-            var names = _indexes.Values.Where(x => x.IndexType == 1).Select(x => x.Name);
-            if (!section.Keys.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(names.OrderBy(x => x, StringComparer.Ordinal))) return;
-            foreach (var pair in section) _vectorIndexes[pair.Key] = pair.Value;
-        }
-
         public override PageBuffer UpdateBuffer()
         {
             this.EnsurePageOwnership();
