@@ -94,7 +94,11 @@ namespace LiteDB
                 while (this.OthersAcquiring(current))
                 {
                     var left = DisposeCallWait - waited.Elapsed;
-                    if (left <= TimeSpan.Zero) break;
+                    if (left <= TimeSpan.Zero)
+                    {
+                        this.ReportCloseOverdue(waited.Elapsed);
+                        return;
+                    }
                     Monitor.Wait(_useLock, left);
                 }
                 pins.AddRange(_endingPins);
@@ -105,9 +109,15 @@ namespace LiteDB
                 if (pin.IsHolder(current)) continue;
                 var remaining = DisposeCallWait - waited.Elapsed;
                 if (pin.WaitEnded(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero)) continue;
-                Reachability.Sometimes("maintenance:shared-dispose-pin-release-bound");
+                this.ReportCloseOverdue(waited.Elapsed);
                 return;
             }
+        }
+
+        private void ReportCloseOverdue(TimeSpan waited)
+        {
+            Reachability.Sometimes("maintenance:shared-dispose-pin-release-bound");
+            SharedDiagnostics.CloseOverdue(_settings.Filename, waited);
         }
 
         /// <summary>

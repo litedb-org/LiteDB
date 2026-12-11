@@ -130,6 +130,7 @@ namespace LiteDB.Internals
             var sibling = new SharedEngine(files.Settings);
             var writer = new SharedEngine(files.Settings);
             var table = writer.MappedReaderTable;
+            using var events = new SharedEvents();
             using (var hold = new ReleasingHold())
             {
                 EndWriterTenure(writer, sibling, hold);
@@ -139,8 +140,12 @@ namespace LiteDB.Internals
                 elapsed.Elapsed.Should().BeGreaterThanOrEqualTo(SharedEngine.DisposeCallWait - TimeSpan.FromMilliseconds(50));
                 elapsed.Elapsed.Should().BeLessThan(SharedEngine.DisposeCallWait + TimeSpan.FromSeconds(10));
                 table.Closed.Should().BeFalse("the holder still holds the participant's last reference");
+                // Visible in release builds: a LiteDB.Shared warning names the file.
+                events.Overdue(files.Filename).Should().Be(1);
                 Action direct = () => new LiteDatabase(new ConnectionString { Filename = files.Filename, Connection = ConnectionType.Direct }).Dispose();
-                direct.Should().Throw<IOException>("the participant is still attached past the bound");
+                direct.Should().Throw<IOException>("the participant is still attached past the bound")
+                    .Where(error => error.Message.Contains("this process") && !error.Message.Contains("another process"),
+                        "the holder is this process, and the message says so");
             }
             SpinWait.SpinUntil(() => table.Closed, Long).Should().BeTrue("the holder runs the final close once resumed");
             using (var shared = new LiteDatabase(new SharedEngine(files.Settings), disposeOnClose: true)) Verify(shared, 1);
@@ -320,6 +325,21 @@ namespace LiteDB.Internals
             }
             early.Should().BeNull("a second Dispose must not return before the close either");
             Observe(files, table, "direct").Should().BeNull();
+        }
+
+        // Collects the LiteDB.Shared events of this process.
+        private sealed class SharedEvents : System.Diagnostics.Tracing.EventListener
+        {
+            private readonly System.Collections.Concurrent.ConcurrentQueue<(int Id, object[] Payload)> _events =
+                new System.Collections.Concurrent.ConcurrentQueue<(int, object[])>();
+            protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
+            {
+                if (source.Name == "LiteDB.Shared") EnableEvents(source, System.Diagnostics.Tracing.EventLevel.Verbose);
+            }
+            protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e) =>
+                _events.Enqueue((e.EventId, e.Payload?.ToArray() ?? Array.Empty<object>()));
+            internal int Overdue(string fileName) =>
+                _events.Count(e => e.Id == 3 && Equals(e.Payload.FirstOrDefault(), fileName));
         }
 
         // Main held elsewhere (another process's long write); returns a release action.
