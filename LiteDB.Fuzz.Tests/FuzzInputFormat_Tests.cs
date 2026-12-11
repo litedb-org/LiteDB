@@ -258,6 +258,39 @@ public sealed class FuzzInputFormat_Tests
         Assert.Equal(20 * (64 + 1) * sizeof(uint), random.Position);
     }
 
+    [Fact]
+    public void A_flush_racing_draws_never_leaves_a_returned_word_outside_the_recording()
+    {
+        // The deadline watchdog flushes (through Hash) while the operation thread may still draw. At every
+        // instant after a flush, the file must cover every word a draw has already returned.
+        using var directory = new ScratchDirectory();
+        var path = Path.Combine(directory.Path, "input.bin");
+        using var random = new FuzzInputRandom(Seed, path, null);
+        long returned = 0;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var drawer = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                random.Next();
+                Volatile.Write(ref returned, random.Position / sizeof(uint));
+            }
+        });
+        string violation = null;
+        var flushes = 0;
+        while (!stop.IsCancellationRequested && violation == null)
+        {
+            random.Flush();
+            flushes++;
+            var covered = Volatile.Read(ref returned);
+            var stored = FuzzInputFormat.LogicalLength(path) / sizeof(uint);
+            if (stored < covered) violation = $"stored {stored} words after a draw returned word {covered} (flush {flushes})";
+        }
+        stop.Cancel();
+        drawer.Wait();
+        Assert.Null(violation);
+    }
+
     /// <summary>Corpus pins are version 1 hashes; recording the same seeds in version 2 must still match them.</summary>
     [Theory]
     [InlineData(9, 31, "8E6C63637AB8E13A40DD7B1A7430CB34BA43512022610320AC2D97F3FCC29F42", "893B88ADDE6CA897CFF5F237CACA9278EC462527F6CEB67F890C202651E0EEFA")]

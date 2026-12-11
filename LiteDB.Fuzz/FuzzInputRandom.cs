@@ -79,7 +79,7 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     internal void Flush()
     {
         if (!_recording) return;
-        lock (_sync) StoreLength(Volatile.Read(ref _words));
+        lock (_sync) StoreExactLength();
     }
 
     internal string Hash()
@@ -96,9 +96,28 @@ internal sealed class FuzzInputRandom : Random, IDisposable
         }
     }
 
+    /// <summary>
+    /// Store exactly the drawn length (under <c>_sync</c>). A draw publishes its new length and then reads
+    /// the stored one; this stores and then re-reads the drawn length, with full fences on both sides, so
+    /// a draw either is counted here or sees the lowered length and reserves before returning its words.
+    /// </summary>
+    private ulong StoreExactLength()
+    {
+        var words = Volatile.Read(ref _words);
+        while (true)
+        {
+            StoreLength(words);
+            Interlocked.MemoryBarrier();
+            var drawn = Volatile.Read(ref _words);
+            if (drawn == words) return words;
+            words = drawn;
+        }
+    }
+
     public override int Next()
     {
         using var draw = BeginDraw();
+        Claim(1);
         return (int)(NextUInt32() % int.MaxValue);
     }
 
@@ -106,7 +125,9 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     {
         if (maxValue < 0) throw new ArgumentOutOfRangeException(nameof(maxValue));
         using var draw = BeginDraw();
-        return maxValue == 0 ? 0 : (int)(NextUInt32() % (uint)maxValue);
+        if (maxValue == 0) return 0;
+        Claim(1);
+        return (int)(NextUInt32() % (uint)maxValue);
     }
 
     public override int Next(int minValue, int maxValue)
@@ -114,25 +135,30 @@ internal sealed class FuzzInputRandom : Random, IDisposable
         if (minValue > maxValue) throw new ArgumentOutOfRangeException(nameof(minValue));
         using var draw = BeginDraw();
         var range = (ulong)((long)maxValue - minValue);
-        return range == 0 ? minValue : (int)(minValue + (long)(NextUInt32() % range));
+        if (range == 0) return minValue;
+        Claim(1);
+        return (int)(minValue + (long)(NextUInt32() % range));
     }
 
     public override void NextBytes(byte[] buffer)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         using var draw = BeginDraw();
+        Claim(buffer.Length);
         for (var i = 0; i < buffer.Length; i++) buffer[i] = (byte)NextUInt32();
     }
 
     public override void NextBytes(Span<byte> buffer)
     {
         using var draw = BeginDraw();
+        Claim(buffer.Length);
         for (var i = 0; i < buffer.Length; i++) buffer[i] = (byte)NextUInt32();
     }
 
     public override long NextInt64()
     {
         using var draw = BeginDraw();
+        Claim(2);
         return (long)(NextUInt64() & long.MaxValue);
     }
 
@@ -140,7 +166,9 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     {
         if (maxValue < 0) throw new ArgumentOutOfRangeException(nameof(maxValue));
         using var draw = BeginDraw();
-        return maxValue == 0 ? 0 : (long)(NextUInt64() % (ulong)maxValue);
+        if (maxValue == 0) return 0;
+        Claim(2);
+        return (long)(NextUInt64() % (ulong)maxValue);
     }
 
     public override long NextInt64(long minValue, long maxValue)
@@ -148,12 +176,15 @@ internal sealed class FuzzInputRandom : Random, IDisposable
         if (minValue > maxValue) throw new ArgumentOutOfRangeException(nameof(minValue));
         using var draw = BeginDraw();
         var range = (ulong)(maxValue - minValue);
-        return range == 0 ? minValue : minValue + (long)(NextUInt64() % range);
+        if (range == 0) return minValue;
+        Claim(2);
+        return minValue + (long)(NextUInt64() % range);
     }
 
     protected override double Sample()
     {
         using var draw = BeginDraw();
+        Claim(1);
         return NextUInt32() / ((double)uint.MaxValue + 1);
     }
 
@@ -191,13 +222,22 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     private uint NextUInt32()
     {
         if (!_recording) return NextRecordedUInt32();
-
         var value = FuzzInputFormat.Next(_state);
         _state = value;
-        // The file must cover this draw before the caller can act on it.
-        if (_words >= Volatile.Read(ref _storedWords)) Reserve(_words + ReservedWords);
-        Volatile.Write(ref _words, _words + 1);
         return value;
+    }
+
+    /// <summary>
+    /// Account for the <paramref name="words"/> a public draw is about to return, before computing them:
+    /// publish the new length, then make sure the file covers it (see <see cref="StoreExactLength"/>).
+    /// </summary>
+    private void Claim(int words)
+    {
+        if (!_recording || words == 0) return;
+        var end = _words + (ulong)words;
+        Volatile.Write(ref _words, end);
+        Interlocked.MemoryBarrier();
+        if (end > Volatile.Read(ref _storedWords)) Reserve(end + ReservedWords);
     }
 
     private uint NextRecordedUInt32()
