@@ -571,6 +571,10 @@
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Waiter_without_a_request_record_is_seen_at_the_turnstile",
           "proves": "A waiter that queues at the turnstile without any request record, as a build from before request records does, ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Attaching_participant_without_a_request_record_is_seen_by_its_new_slot",
+          "proves": "A slot claimed during an idle tenure, with a thread waiting for main itself and no request record or turnstile entry, as a build from before request records attaches, ends the tenure through the holder's participant comparison; the next tenure is kept once the participant is gone."
         }
       ],
       "gaps": [

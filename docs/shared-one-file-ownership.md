@@ -220,10 +220,19 @@ Windows or macOS timed wait can take most of a scheduler tick longer. Local
 forced drain wakes the same futex, and so does an operation that ends its own
 tenure at a boundary, so the release does not wait for the holder's timer.
 At most once per 20 ms the holder also probes the turnstile on its own thread,
-as the unmapped pin does. A queued waiter is contention for the rest of the
-tenure whether or not it published a request. This serves a participant built
-before request records (it shares the mapped ABI and waits silently) and a
-request whose renewal stalled past its expiry.
+as the unmapped pin does, and compares the Ready participants with those that
+were Ready when its tenure was requested (mapped reads of the incarnation each
+participant writes when it claims a slot). A queued waiter, or a participant
+that appeared during the tenure, is contention for the rest of the tenure
+whether or not it published a request. This serves a participant built before
+request records, which shares the mapped ABI and waits silently: at the
+turnstile for its operations, and for main itself while it attaches. It also
+serves a request whose renewal stalled past its expiry. One limit remains for
+such an old build: if another participant takes main first and requested its
+tenure after the newcomer claimed its slot, that tenure does not count the
+newcomer, and the old build's attach fails after its own five-second limit
+unless that tenure ends for another reason. A participant with request records
+is never in this position: its attach publishes a request.
 The full mapping stays pinned through native holder release and request lease disposal;
 both edges retain their own participant reference, independently of facade disposal.
 
@@ -250,6 +259,7 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 | A tenure that ends at an operation boundary is released at once | No wait for the holder's timed wake | `SharedWriterTenureLiveness_Tests.Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer` |
 | A request whose wake was lost is still served | Seen within one un-pressured holder wait (20 ms), then the budget | `SharedWriterTenureLiveness_Tests.Request_published_without_a_wake_is_seen_within_one_idle_wait` |
 | A waiter without a request record is still served | Seen by the turnstile probe within two un-pressured holder waits (20 ms each), then the budget | `SharedWriterTenureLiveness_Tests.Waiter_without_a_request_record_is_seen_at_the_turnstile` |
+| A participant that attaches during a tenure without a request record is still served | Seen by its new slot within two un-pressured holder waits, then the budget | `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_request_record_is_seen_by_its_new_slot` |
 | Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_reenters_after_the_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
 | A reader that needs main after a peer's commit gets it and sees that commit | No read returns data older than the last commit acknowledged before the read began, including directly after a handoff | `SharedWriterTenurePressure_Tests.Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit` |
 
