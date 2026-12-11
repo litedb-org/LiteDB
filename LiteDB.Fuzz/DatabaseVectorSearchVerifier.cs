@@ -3,19 +3,18 @@ using LiteDB.Vector;
 
 namespace LiteDB.Fuzz;
 
-// A structurally sound graph can still hide a stored vector from every query:
-// reciprocal links and reachability from the root do not make a node reachable
-// by the best-first search, which abandons a detour once its result list holds
-// closer candidates. This replays that search (root descent, then the level-zero
-// beam of the default exploration factor) on the raw pages for each stored
-// vector's own value. The vector must come back among the results a bounded
-// Top-K can return, unless that many candidates are at least as close
-// (duplicates, or larger dot products).
-// This is a quality floor, not an exact invariant. A graph of eight links per
-// node searched with 32 candidates can lose one weakly attached vector when an
-// unrelated insert displaces its only neighbour from the result list; a lost
-// link between two neighbourhoods hides several at once. One hidden vector, or
-// 2% of those queried, is recorded in the metrics; more fails.
+// Two different things about the level-zero graph a search runs on.
+// Structure, exact: every node must be reachable from the root at level zero,
+// where the search collects its results. An upper-level link alone does not
+// make a node searchable.
+// Quality, reported only: this replays the search (root descent, then the
+// level-zero beam of the default exploration factor) on the raw pages for each
+// stored vector's own value and counts the vectors it does not return among
+// the results a bounded Top-K can return, unless that many candidates are at
+// least as close (duplicates, or larger dot products). The count goes to the
+// metrics. It is not part of the integrity verdict: this index does not promise
+// it (issue #3156), and the property deletion does maintain is a delta the
+// vector target checks around each mutation (VectorNeighborOracle).
 internal static class DatabaseVectorSearchVerifier
 {
     // Every node up to this count; an evenly spaced sample of this size beyond it.
@@ -26,8 +25,8 @@ internal static class DatabaseVectorSearchVerifier
     internal static void Verify(FuzzContext context, CollectionIndex index, VectorIndexMetadata metadata,
         Dictionary<PageAddress, VectorIndexNode> nodes, Dictionary<PageAddress, DataBlock> dataBlocks)
     {
-        // A deferred index answers queries from documents and retains its old graph.
-        if (metadata.Root.IsEmpty || index.VectorRepairDeferred) return;
+        // A deferred index answers from documents, but its retained graph is still verified.
+        if (metadata.Root.IsEmpty) return;
         var graph = Reach(metadata.Root, address => Enumerable.Range(0, nodes[address].LevelCount)
             .SelectMany(level => nodes[address].GetNeighbors(level)));
         var levelZero = Reach(metadata.Root, address => nodes[address].GetNeighbors(0));
@@ -43,7 +42,7 @@ internal static class DatabaseVectorSearchVerifier
         }
         var ordered = graph.OrderBy(address => address.PageID).ThenBy(address => address.Index).ToArray();
         var stride = Math.Max(1, (ordered.Length + MaximumQueries - 1) / MaximumQueries);
-        var hidden = new List<string>();
+        var hidden = 0;
         for (var i = 0; i < ordered.Length; i += stride)
         {
             var own = Distance(Vector(ordered[i]), Vector(ordered[i]), metadata.Metric);
@@ -53,14 +52,12 @@ internal static class DatabaseVectorSearchVerifier
             var tolerance = 1e-9 * Math.Max(1d, Math.Abs(own));
             if (results.Any(result => result.Address == ordered[i]) ||
                 (results.Length == Returned && results.All(result => result.Distance <= own + tolerance))) continue;
-            hidden.Add($"{ordered[i]} -> {nodes[ordered[i]].DataBlock}");
+            hidden++;
         }
-        var queries = (ordered.Length + stride - 1) / stride;
-        context.Metrics["vectorSelfQueries"] = queries;
-        context.Metrics["vectorHidden"] = hidden.Count;
-        context.Check(hidden.Count <= Math.Max(1, queries / 50),
-            $"Vector index {index.Name} cannot find {hidden.Count} of {queries} stored vectors by their own value: " +
-            string.Join(", ", hidden.Take(16)));
+        context.Metrics["vectorSelfQueries"] = (ordered.Length + stride - 1) / stride;
+        context.Metrics["vectorHidden"] = hidden;
+        context.Metrics["vectorHiddenMax"] = Math.Max(hidden,
+            context.Metrics.TryGetValue("vectorHiddenMax", out var most) ? (int)most : 0);
     }
 
     private static List<(PageAddress Address, double Distance)> Search(VectorIndexMetadata metadata,
@@ -88,8 +85,11 @@ internal static class DatabaseVectorSearchVerifier
         var seen = new HashSet<PageAddress> { entry };
         while (open.Count != 0)
         {
-            var current = open.OrderBy(candidate => candidate.Distance).First();
-            open.RemoveAt(open.FindIndex(candidate => candidate.Address == current.Address));
+            var next = 0;
+            for (var i = 1; i < open.Count; i++)
+                if (open[i].Distance < open[next].Distance) next = i;
+            var current = open[next];
+            open.RemoveAt(next);
             if (results.Count >= ExplorationFactor && current.Distance > results[^1].Distance) continue;
             foreach (var neighbor in nodes[current.Address].GetNeighbors(0))
             {

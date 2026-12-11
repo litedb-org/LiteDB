@@ -4,19 +4,19 @@ using Xunit;
 namespace LiteDB.Fuzz.Tests;
 
 /// <summary>
-/// The raw verifier must reject a vector graph whose links are all valid and reciprocal, with every
-/// node reachable from the root, when the search still cannot return several stored vectors; and it
-/// must accept the same vectors on a searchable graph. A single weakly attached vector is within
-/// its quality floor: recorded in the metrics, not failed.
+/// Structure and quality are separate. The raw verifier rejects a vector node that only an
+/// upper-level link reaches, whatever the search would find. Stored vectors the replayed search
+/// does not return for their own value are counted in the metrics and never fail the integrity
+/// verdict: links there are valid, reciprocal and root-reachable.
 /// </summary>
 public sealed class VectorSearchVerifier_Tests
 {
     [Theory]
-    [InlineData(nameof(VectorRingFixture.Shape.Closed), null)]
-    [InlineData(nameof(VectorRingFixture.Shape.Open), "cannot find 4 of 72 stored vectors by their own value")]
-    [InlineData(nameof(VectorRingFixture.Shape.UpperLevelOnly), "1 nodes unreachable from its root at level zero")]
-    [InlineData(nameof(VectorRingFixture.Shape.OneFarLink), null)]
-    public void Raw_validation_replays_the_search_for_every_stored_vector(string shape, string expected)
+    [InlineData(nameof(VectorRingFixture.Shape.Closed), 0, null)]
+    [InlineData(nameof(VectorRingFixture.Shape.Open), 4, null)]
+    [InlineData(nameof(VectorRingFixture.Shape.OneFarLink), 1, null)]
+    [InlineData(nameof(VectorRingFixture.Shape.UpperLevelOnly), 0, "1 nodes unreachable from its root at level zero")]
+    public void Raw_validation_requires_level_zero_reachability_and_reports_hidden_vectors(string shape, int hidden, string expected)
     {
         var root = Path.Combine(Path.GetTempPath(), "litedb-vector-oracle-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -34,7 +34,7 @@ public sealed class VectorSearchVerifier_Tests
                 try { Assert.Equal(0, CheckpointedFileVerifier.Run(options)); }
                 finally { Console.SetOut(console); }
                 Assert.Contains("\"vectorSelfQueries\":72", output.ToString());
-                Assert.Contains($"\"vectorHidden\":{(shape == nameof(VectorRingFixture.Shape.OneFarLink) ? 1 : 0)}", output.ToString());
+                Assert.Contains($"\"vectorHidden\":{hidden},", output.ToString());
             }
             else Assert.Contains(expected, Assert.Throws<FuzzFailureException>(() => CheckpointedFileVerifier.Run(options)).Message);
             Assert.Equal(before, File.ReadAllBytes(filename));
