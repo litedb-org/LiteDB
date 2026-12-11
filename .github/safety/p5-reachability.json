@@ -293,6 +293,21 @@
       "workload": "operation refused by close"
     },
     {
+      "marker": "maintenance:shared-abandoned-reader-cleanup",
+      "hook": false,
+      "paths": [
+        "LiteDB/Client/Shared/SharedReaderCleanup.cs",
+        "LiteDB/Client/Shared/SharedDataReader.cs"
+      ],
+      "tests": [
+        "LiteDB.Tests/Engine/SharedReaderCleanup_Tests.cs#Blocked_abandoned_cleanup_does_not_block_finalizers_and_keeps_resources_rooted",
+        "LiteDB.Tests/Engine/SharedAbandonedReader_Tests.cs#Collected_stream_releases_pages_and_lease_before_reopen"
+      ],
+      "whyFuzzMisses": "Requires an undisposed Shared query result to be collected so the reaper runs its detached cleanup. Workloads dispose readers explicitly; the only forced collections (ConflictFuzzer, FuzzThread) run after every result and database is disposed.",
+      "workload": "abandoned Shared result cleanup on the reaper",
+      "addedAfterBaseline": "dev #3135 added this marker after baseline e507faad4; it was never measured there and is not counted in the baseline totals."
+    },
+    {
       "marker": "maintenance:shared-dispose-during-active-call",
       "hook": false,
       "paths": [

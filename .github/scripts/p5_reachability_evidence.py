@@ -13,7 +13,10 @@ def main():
     args = parser.parse_args()
     inventory = json.loads(Path('.github/safety/p5-reachability.json').read_text())
     entries = inventory['entries']
-    assert len(entries) == 58 and sum(e['hook'] for e in entries) == 17
+    baseline = [e for e in entries if not e.get('addedAfterBaseline')]
+    assert len(baseline) == 58 and sum(e['hook'] for e in baseline) == 17
+    added = [e['marker'] for e in entries if e.get('addedAfterBaseline')]
+    assert len(set(e['marker'] for e in entries)) == len(entries), 'duplicate inventory marker'
     tests = sorted({t for e in entries for t in e['tests']})
     if args.filter:
         print('|'.join('FullyQualifiedName~' + Path(t.split('#')[0]).stem + '.' + t.split('#')[1] for t in tests))
@@ -31,7 +34,8 @@ def main():
                 if result.tag.endswith('UnitTestResult'):
                     results.append((str(path), result.attrib['testName'], result.attrib['outcome']))
     lines = ['# P5 reachability evidence', '',
-             'Baseline e507faad4: **115/173 markers; 83/100 hooks/injectors**. The 17 hook entries are also included among the 58 marker rows below.', '',
+             'Baseline e507faad4: **115/173 markers; 83/100 hooks/injectors**. The 17 hook entries are also included among the 58 baseline marker rows below.'
+             + (' Added after the baseline, not counted in its totals: ' + ', '.join('`' + m + '`' for m in added) + '.' if added else ''), '',
              'Passing xUnit execution is deterministic evidence, not fuzz marker telemetry. Every cited TRX must belong to a completed green hosted run on the recorded revision. New guards assert actual marker increments. Sources and workload requirements are explicit per row.', '',
              '| Marker / hook | Code path / workload | Deterministic test | CI partition / TRX (Passed) | xUnit site hits | Why fuzz misses |',
              '| --- | --- | --- | --- | ---: | --- |']
