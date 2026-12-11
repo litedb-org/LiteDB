@@ -97,8 +97,9 @@ The failure path flushes its random-input recording before spawning minimizer
 children, so their replay includes the final words of the failing step.
 The parent watches a heartbeat updated by `Next()`. Ninety seconds without progress
 is recorded as a stable `HANG_*` failure after attempting a process dump (`hang.dmp`, a
-`dotnet-dump --type Mini` dump: every thread's managed stack in ~10 MB; a full dump of
-~460 MB alone filled the artifact budget, #3032); hard exits
+`dotnet-dump --type Mini` dump under an artifact budget: every thread's managed stack and
+lock owners in ~10 MB, as a full dump of ~460 MB alone filled the budget, #3032; a `--replay`
+run, which has no budget, takes a full dump, and `--hang-dump-type` chooses explicitly); hard exits
 also receive parent-written `run.json`, stderr/stdout, and replay metadata.
 The original failure artifacts are written before minimization begins. Every
 minimization prefix has its own 30-second bound (configurable with

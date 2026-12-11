@@ -23,6 +23,8 @@ internal sealed class FuzzOptions
     internal string InputFile { get; private set; }
     internal string HeartbeatFile { get; private set; }
     internal TimeSpan HangTimeout { get; private set; } = TimeSpan.FromSeconds(90);
+    /// <summary>dotnet-dump type for a hang (Mini, Triage, Heap, Full); null chooses by budget (see FuzzProcessRunner.HangDumpType).</summary>
+    internal string HangDumpType { get; private set; }
     internal TimeSpan EpochDuration { get; private set; } = TimeSpan.FromSeconds(30);
     internal TimeSpan MinimizationTimeout { get; private set; } = TimeSpan.FromSeconds(30);
     internal bool DeterminismCheck { get; private set; }
@@ -60,6 +62,7 @@ internal sealed class FuzzOptions
                 case "--input": options.InputFile = Value(); break;
                 case "--heartbeat": options.HeartbeatFile = Value(); break;
                 case "--hang-timeout": options.HangTimeout = ParseDuration(Value()); break;
+                case "--hang-dump-type": options.HangDumpType = ParseDumpType(Value()); break;
                 case "--epoch-duration": options.EpochDuration = ParseDuration(Value()); break;
                 case "--minimization-timeout": options.MinimizationTimeout = ParseDuration(Value()); break;
                 case "--determinism-check": options.DeterminismCheck = true; break;
@@ -74,10 +77,11 @@ internal sealed class FuzzOptions
     }
 
     internal static FuzzOptions FromReplay(FuzzReplay replay, string artifactDirectory, string replayPath,
-        TimeSpan hangTimeout, TimeSpan minimizationTimeout)
+        TimeSpan hangTimeout, TimeSpan minimizationTimeout, string hangDumpType = null)
     {
         return new FuzzOptions
         {
+            HangDumpType = hangDumpType,
             Targets = new[] { replay.Target }, Seed = replay.Seed, Count = replay.Count,
             Workers = 1, ArtifactDirectory = artifactDirectory, DurationReplay = replay.DurationBound,
             InputFile = replay.InputFile == null ? null : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(replayPath)!, replay.InputFile)),
@@ -100,6 +104,10 @@ internal sealed class FuzzOptions
                 Path.GetFullPath(Path.Combine(artifactDirectory, corpusCase.InputFile))
         };
     }
+
+    private static string ParseDumpType(string text) =>
+        new[] { "Mini", "Triage", "Heap", "Full" }.FirstOrDefault(type => type.Equals(text, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"Unknown hang dump type '{text}'; use Mini, Triage, Heap or Full.");
 
     private static int NonNegative(string text, string name)
     {

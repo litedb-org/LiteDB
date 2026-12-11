@@ -221,15 +221,28 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
-    public void Hang_dumps_are_mini_dumps()
+    public void Hang_dumps_are_mini_under_a_budget_and_full_for_a_replay()
     {
+        using var root = new ScratchDirectory();
         // A full dump (~460 MB on the hosted runner) alone filled the 512 MB budget and stopped the shard.
-        var start = FuzzProcessRunner.DumpStartInfo(1234, "hang.dmp");
-        var arguments = start.ArgumentList.ToArray();
+        var campaign = FuzzOptions.Parse(new[] { "--artifact-dir", root.Path });
+        Assert.Equal("Mini", FuzzProcessRunner.HangDumpType(campaign));
+        var corpus = FuzzOptions.FromCorpus(new FuzzCorpusCase("value", 1, 1, "test"), root.Path, campaign.MaxArtifactBytes);
+        Assert.Equal("Mini", FuzzProcessRunner.HangDumpType(corpus));
+        // A replay has no budget: the dump keeps the heap and async state.
+        var replay = FuzzOptions.FromReplay(new FuzzReplay("value", 1, 1), root.Path, Path.Combine(root.Path, "replay.json"),
+            TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30));
+        Assert.Equal("Full", FuzzProcessRunner.HangDumpType(replay));
+        // A deliberate investigation chooses explicitly.
+        Assert.Equal("Full", FuzzProcessRunner.HangDumpType(FuzzOptions.Parse(new[]
+            { "--artifact-dir", root.Path, "--hang-dump-type", "full" })));
+        Assert.Equal("Heap", FuzzProcessRunner.HangDumpType(FuzzOptions.FromReplay(new FuzzReplay("value", 1, 1), root.Path,
+            Path.Combine(root.Path, "replay.json"), TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(30), "Heap")));
+        Assert.Throws<ArgumentException>(() => FuzzOptions.Parse(new[] { "--hang-dump-type", "everything" }));
+
+        var arguments = FuzzProcessRunner.DumpStartInfo(1234, "hang.dmp", "Mini").ArgumentList.ToArray();
         Assert.Equal(new[] { "tool", "run", "dotnet-dump", "collect" }, arguments[..4]);
-        var type = Array.IndexOf(arguments, "--type");
-        Assert.True(type > 0, string.Join(" ", arguments));
-        Assert.Equal("Mini", arguments[type + 1]);
+        Assert.Equal("Mini", arguments[Array.IndexOf(arguments, "--type") + 1]);
         Assert.Equal("1234", arguments[Array.IndexOf(arguments, "--process-id") + 1]);
     }
 

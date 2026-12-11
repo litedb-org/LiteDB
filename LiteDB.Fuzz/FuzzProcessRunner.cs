@@ -203,7 +203,7 @@ internal static class FuzzProcessRunner
                 break;
             }
             hung = true;
-            await TryCaptureDumpAsync(process, Path.Combine(directory, "hang.dmp"));
+            await TryCaptureDumpAsync(process, Path.Combine(directory, "hang.dmp"), HangDumpType(options));
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             break;
@@ -368,23 +368,28 @@ internal static class FuzzProcessRunner
     }
 
     /// <summary>
-    /// A hang is captured as a mini dump: it keeps every thread's managed stack (`clrstack -all` works on it)
-    /// at ~10 MB, where a full dump was ~460 MB and alone filled the 512 MB artifact budget (#3032).
+    /// The dump a hang gets. Under an artifact budget (discovery runs and their corpus runs) a mini dump: every
+    /// thread's managed stack and lock owners in ~10 MB, where a full dump was ~460 MB and alone filled the
+    /// 512 MB budget (#3032). Without a budget (a --replay investigation) a full dump, which also keeps the heap
+    /// and async state. --hang-dump-type overrides both.
     /// </summary>
-    internal static ProcessStartInfo DumpStartInfo(int processId, string path)
+    internal static string HangDumpType(FuzzOptions options) =>
+        options.HangDumpType ?? (FuzzArtifactBudget.For(options, MaxParallelism) != null ? "Mini" : "Full");
+
+    internal static ProcessStartInfo DumpStartInfo(int processId, string path, string type)
     {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
         foreach (var argument in new[] { "tool", "run", "dotnet-dump", "collect", "--process-id",
-            processId.ToString(CultureInfo.InvariantCulture), "--type", "Mini", "--output", path })
+            processId.ToString(CultureInfo.InvariantCulture), "--type", type, "--output", path })
             start.ArgumentList.Add(argument);
         return start;
     }
 
-    private static async Task TryCaptureDumpAsync(Process process, string path)
+    private static async Task TryCaptureDumpAsync(Process process, string path, string type)
     {
         try
         {
-            using var dump = Process.Start(DumpStartInfo(process.Id, path));
+            using var dump = Process.Start(DumpStartInfo(process.Id, path, type));
             if (dump == null) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await dump.WaitForExitAsync(timeout.Token); }

@@ -47,7 +47,8 @@ internal static class Program
             try
             {
                 options = FuzzOptions.FromReplay(FuzzArtifacts.ReadReplay(options.Replay),
-                    options.ArtifactDirectory, options.Replay, options.HangTimeout, options.MinimizationTimeout);
+                    options.ArtifactDirectory, options.Replay, options.HangTimeout, options.MinimizationTimeout,
+                    options.HangDumpType);
             }
             catch (Exception error) { Console.Error.WriteLine($"Invalid replay file: {error.Message}"); return 2; }
         }
@@ -251,6 +252,7 @@ internal static class Program
         Console.WriteLine("  --duration <hh:mm:ss|Nm>    total wall-clock budget shared across selected runs");
         Console.WriteLine("  --epoch-duration <Nm>       fresh-process epoch bound (default: 30s)");
         Console.WriteLine("  --hang-timeout <Nm>         no-progress watchdog (default: 90s)");
+        Console.WriteLine("  --hang-dump-type <type>     Mini, Triage, Heap or Full (default: Mini under an artifact budget, Full without)");
         Console.WriteLine("  --minimization-timeout <Nm> per-prefix minimization bound (default: 30s)");
         Console.WriteLine("  --workers <int>             parallel deterministic seed shards");
         Console.WriteLine("  --artifact-dir <path>       raw traces and summaries");
