@@ -135,7 +135,7 @@ internal static partial class FuzzArtifacts
 
     internal static async Task WriteAbnormalTerminationAsync(string directory, string target, int seed,
         int count, DateTimeOffset started, int exitCode, bool hung, string output, string error, string input,
-        string failureIdOverride = null, bool durationBound = false)
+        string failureIdOverride = null, bool durationBound = false, TimeSpan? hashLimit = null)
     {
         Directory.CreateDirectory(directory);
         var failureId = failureIdOverride ?? (hung ? $"HANG_{Safe(target).ToUpperInvariant()}" :
@@ -148,10 +148,24 @@ internal static partial class FuzzArtifacts
         {
             // An input the child rejected (an unsupported record, say) must not stop the parent from
             // recording the termination: keep the input as it is and say why it has no hash.
-            try { inputHash = FuzzInputFormat.Hash(localInput); }
+            // A compact input can declare far more words than were ever drawn; nothing else bounds this hash.
+            var limit = hashLimit ?? TimeSpan.FromMinutes(2);
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                inputHash = FuzzInputFormat.Hash(localInput, () =>
+                {
+                    if (clock.Elapsed > limit) throw new TimeoutException();
+                });
+            }
             catch (InvalidDataException invalid)
             {
                 error += $"{Environment.NewLine}input.bin could not be decoded: {invalid.Message}{Environment.NewLine}";
+            }
+            catch (TimeoutException)
+            {
+                error += $"{Environment.NewLine}input.bin was not hashed: decoding it took longer than " +
+                    $"{limit.TotalSeconds:F0} s.{Environment.NewLine}";
             }
         }
         var tracePath = Path.Combine(directory, "trace.jsonl");

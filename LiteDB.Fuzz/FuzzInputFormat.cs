@@ -22,6 +22,7 @@ internal static class FuzzInputFormat
     internal const int HeaderSize = 8;
     internal const int RecordSize = 16;
     internal const uint XorShiftRunRecord = 1;
+    private const ulong MaximumWords = long.MaxValue / sizeof(uint);
 
     // "LDBFUZ", then format version 2 as a little-endian 16-bit value.
     private static readonly byte[] MagicBytes = { 0x4C, 0x44, 0x42, 0x46, 0x55, 0x5A, 0x02, 0x00 };
@@ -52,6 +53,7 @@ internal static class FuzzInputFormat
     internal static IReadOnlyList<(ulong Count, uint First)> ReadRuns(Stream stream)
     {
         var runs = new List<(ulong, uint)>();
+        ulong total = 0;
         Span<byte> record = stackalloc byte[RecordSize];
         stream.Position = HeaderSize;
         while (stream.Length - stream.Position >= RecordSize)
@@ -64,6 +66,10 @@ internal static class FuzzInputFormat
                 throw new InvalidDataException($"Unsupported fuzz input record kind {kind}.");
             if (count != 0 && first == 0)
                 throw new InvalidDataException("A fuzz input run cannot start with a zero xorshift word.");
+            // Offsets and lengths are signed 64-bit byte counts; no recording can declare more.
+            if (count > MaximumWords - total)
+                throw new InvalidDataException("A fuzz input declares more words than a recording can hold.");
+            total += count;
             if (count != 0) runs.Add((count, first));
         }
         return runs;
