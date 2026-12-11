@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using FluentAssertions;
@@ -35,18 +36,23 @@ namespace LiteDB.Tests.Engine
                     var reader = engine.Query("docs", new Query());
                     reader.Read().Should().BeTrue();
                     opened.Add(reader);
+                    // The owner also lists its cursors while the other thread removes them.
+                    if (i % 16 == 0) ListCursors(engine).Should().OnlyContain(name => name == "docs" || name == "$open_cursors");
                 }
             }
             finally { opened.CompleteAdding(); }
             disposer.Join(TimeSpan.FromMinutes(1)).Should().BeTrue();
             error.Should().BeNull("removal from another thread must not corrupt the transaction's cursor list");
-            using (var open = engine.Query("$open_cursors", new Query()))
-            {
-                var rows = 0;
-                while (open.Read()) rows++;
-                rows.Should().Be(1, "only this query is still open");
-            }
+            ListCursors(engine).Should().Equal(new[] { "$open_cursors" }, "only this query is still open");
             engine.Commit().Should().BeTrue("every cursor was disposed, so none may still count");
+        }
+
+        private static List<string> ListCursors(LiteEngine engine)
+        {
+            var names = new List<string>();
+            using (var open = engine.Query("$open_cursors", new Query()))
+                while (open.Read()) names.Add(open.Current["collection"].AsString);
+            return names;
         }
     }
 }
