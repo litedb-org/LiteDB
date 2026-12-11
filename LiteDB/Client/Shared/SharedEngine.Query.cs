@@ -141,7 +141,7 @@ namespace LiteDB
                 settings.ReadOnly = true;
                 settings.Upgrade = false;
                 settings.AutoRebuild = false;
-                settings.SharedReadSnapshot = true;
+                settings.SharedReadSnapshot = true; LiteDB.Utils.TenureProbe.Hit("read.cold");
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
                 var reader = snapshot.Query(collection, query);
@@ -392,7 +392,7 @@ namespace LiteDB
             settings.ReadOnly = true;
             settings.Upgrade = false;
             settings.AutoRebuild = false;
-            settings.SharedReadSnapshot = true;
+            settings.SharedReadSnapshot = true; LiteDB.Utils.TenureProbe.Hit("read.cold");
             settings.CoordinationSignals = null;
 #if NET8_0_OR_GREATER
             if (_readers is SharedMemoryReaders mapped)
