@@ -81,7 +81,7 @@ words, one per draw (`NextBytes` draws one word per byte); replay consumes that 
 instead of regenerating it. New recordings use the compact version 2 encoding of
 `FuzzInputFormat`: a magic header and xorshift32 run records (first word, word count),
 so a generated run's file stays a few bytes however much bulk data it drew. Version 1
-files (raw words, no header) remain readable. Offsets in `input-offsets.jsonl` and the
+files (raw words, no header) remain readable. Offsets in `input-offsets.bin` and the
 input SHA-256 are defined on the decoded word stream, so they equal the values a
 version 1 recording of the same draws has, and existing corpus pins still apply.
 `input-offsets.bin` holds one little-endian 64-bit offset per step (entry `i` is where
