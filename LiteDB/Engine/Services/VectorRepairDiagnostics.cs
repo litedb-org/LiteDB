@@ -1,8 +1,24 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading;
 
 namespace LiteDB.Engine
 {
+    // Deletes, since this engine opened, that left a stored vector hidden and
+    // could not re-link it. In memory only: nothing about it is persisted, and
+    // it restarts at zero with every open. `$indexes` reports it per index.
+    internal sealed class VectorRelinkFailures
+    {
+        private readonly ConcurrentDictionary<(string Collection, string Index), int> _counts =
+            new ConcurrentDictionary<(string Collection, string Index), int>();
+
+        internal void Add(string collection, string index) =>
+            _counts.AddOrUpdate((collection, index), 1, (key, count) => count + 1);
+
+        internal int Get(string collection, string index) =>
+            _counts.TryGetValue((collection, index), out var count) ? count : 0;
+    }
+
     internal static class VectorRepairDiagnostics
     {
         internal static void Report(string collection, string index, int budget)

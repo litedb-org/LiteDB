@@ -73,6 +73,24 @@ have no specified relative order unless the query supplies a tie-breaker.
 
 ## HNSW graph connectivity
 
+**Limitation: files above 8,192 pages.** Deleting or updating a vector first
+certifies that no other node still links to it, with a census of the data file's
+pages that gives up above 8,192 pages (64 MiB at 8 KiB per page, counting every
+collection and free page in the file, not only the vector index). In a larger
+file the first delete or update of an indexed vector therefore cannot be
+certified: the document mutation succeeds, the index is flagged, and from then on
+every vector query on it, including bounded `TopKNear`, is answered by an exact
+scan of the documents. Results are correct; the index gives no speed-up.
+Inserts do not flag it. To detect the state, read `vectorRepairDeferred` in
+`$indexes` or look for `VECTOR EXACT SCAN (REPAIR DEFERRED)` in the query plan; a
+trace warning is queued when it is entered. `Rebuild()` clears the flag and
+restores approximate search, and the next delete or update in a file that is
+still above the limit sets it again. Decision: this is accepted for this change
+because it replaces silent graph corruption with correct, visible, slower
+queries; it is not the intended end state. Removing the dependency of deletes on
+a file-size-bounded census is a requirement in
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156).
+
 New construction preserves a connected, reciprocal level-zero graph.
 Construction applies the [HNSW diversity heuristic (algorithm 4)](https://arxiv.org/abs/1603.09320)
 to the construction candidates. At level zero, an existing link is pruned only
@@ -129,6 +147,11 @@ link is checked by the query and the next candidate tried, because making room i
 a full candidate can drop the link the query reached it through. The pair analysis
 reads at most M nodes and M*M vectors; each exposed neighbour costs two queries,
 and more only when it is re-linked. All of them share one vector cache.
+Measured on hosted runners against the same code without this check (64
+dimensions, median per operation over five rounds of 100): deletes and updates
+are 5% to 34% slower at 10,000 vectors and 7% to 71% slower at 1,000; at 2,000
+vectors of 2,048 dimensions, 17% to 42%. Decision: this cost is accepted; it is to
+be re-measured when deletion is reworked under #3156.
 
 This maintains one property: **a delete or update does not hide a neighbour of the
 removed vector that a bounded query found before.** It is not a promise that every
@@ -140,6 +163,14 @@ answering from its graph, which is valid, reciprocal and connected, and one trac
 warning is queued for that delete (`... could not re-link a vector hidden by a
 delete; bounded queries can omit it until Rebuild()`). Repair is **not** deferred
 for this: lower recall for one vector does not justify exact scans for the index.
+Such a vector stays stored. Complete evaluation returns it, and so does every
+query after `Rebuild()`; a bounded `TopKNear` can miss it until then. `$indexes`
+reports `vectorRelinkFailures` for each index: the number of deletes and updates
+since this engine opened that left such a vector. The count is kept in memory
+only, is not persisted and restarts at zero on every open (so it stays at zero
+for connections that open the engine per operation). Hosted measurements on
+uniform random 64- and 2048-dimension data saw 0 to 3 such reports per 1,000
+deletes and updates.
 
 Before freeing any node, a separate reverse census checks every allocated vector
 node in the collection at all four levels. An incoming-only edge, or a census

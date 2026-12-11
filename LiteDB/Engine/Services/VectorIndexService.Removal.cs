@@ -80,7 +80,9 @@ namespace LiteDB.Engine
             // whole index to exact scans, as for vectors hidden by other causes.
             if (unlinked.Any(witness => !this.FindsOwnValue(metadata, witness, vectors)))
             {
-                VectorRepairDiagnostics.ReportHidden(_snapshot.CollectionName, this.GetRepairIndex(metadata).Name);
+                var index = this.GetRepairIndex(metadata).Name;
+                _snapshot.VectorRelinkFailures.Add(_snapshot.CollectionName, index);
+                VectorRepairDiagnostics.ReportHidden(_snapshot.CollectionName, index);
             }
         }
 

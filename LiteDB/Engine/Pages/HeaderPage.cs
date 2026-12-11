@@ -63,6 +63,8 @@ namespace LiteDB.Engine
 
         internal PageAllocationService Allocations { get; } = new PageAllocationService();
 
+        internal VectorRelinkFailures VectorRelinkFailures { get; } = new VectorRelinkFailures();
+
         /// <summary>
         /// Last created page - Used when there is no free page inside file [4 bytes]
         /// </summary>

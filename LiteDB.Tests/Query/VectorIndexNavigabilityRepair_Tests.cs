@@ -79,6 +79,9 @@ namespace LiteDB.Tests.QueryTest
             }
             finally { Trace.Listeners.Remove(listener); }
 
+            // `$indexes` counts the report in memory; nothing is persisted for it.
+            db.Execute("SELECT vectorRelinkFailures FROM $indexes WHERE collection = 'docs' AND name = 'embedding_idx'")
+                .Single()["vectorRelinkFailures"].AsInt32.Should().Be(replaceable || pendant < 90 ? 0 : 1);
             // The structural invariants hold either way, and queries keep using the graph.
             docs.Count().Should().Be(72);
             AssertRepairDeferred(db, false);
