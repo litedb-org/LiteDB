@@ -30,9 +30,9 @@ namespace LiteDB.Client.Shared
                 if (_writerDepth != 0 && Tenure == tenure) FenceUncertain();
         }
         internal SharedMemoryWriter(SharedMemoryAuthority authority) => Authority = authority;
-        internal int[] Scan()
+        internal int[] Scan(bool skipFree = false)
         {
-            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain);
+            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain, skipFree);
         }
         public void ValidateWrite()
         {

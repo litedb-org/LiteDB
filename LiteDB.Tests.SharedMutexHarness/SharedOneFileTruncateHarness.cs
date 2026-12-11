@@ -79,6 +79,9 @@ internal static class SharedOneFileTruncateHarness
                         reader = null;
                         Console.WriteLine("released:" + count);
                         break;
+                    case "log":
+                        Console.WriteLine("log:" + (settings.SharedLogIsEmpty() ? "empty" : "content"));
+                        break;
                     default: throw new Exception("Unknown truncate command: " + command);
                 }
             }
