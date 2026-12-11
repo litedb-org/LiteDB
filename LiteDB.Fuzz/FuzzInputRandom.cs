@@ -84,13 +84,15 @@ internal sealed class FuzzInputRandom : Random, IDisposable
 
     internal string Hash()
     {
-        Flush();
-        var words = Volatile.Read(ref _words);
         lock (_sync)
         {
-            // A replay hashes its whole input file, which does not change; a recording hashes what it drew.
-            if (_hash != null && (!_recording || _hashWords == words)) return _hash;
-            _hash = FuzzInputFormat.Hash(ReplayPath ?? OutputPath, _progress);
+            // A replay hashes its whole input file, which does not change.
+            if (!_recording) return _hash ??= FuzzInputFormat.Hash(ReplayPath, _progress);
+            // A recording hashes exactly what the file stores. Holding the lock keeps the file unchanged
+            // while it is hashed: a draw beyond the stored length must reserve, which waits for the lock.
+            var words = StoreExactLength();
+            if (_hash != null && _hashWords == words) return _hash;
+            _hash = FuzzInputFormat.Hash(OutputPath, _progress);
             _hashWords = words;
             return _hash;
         }
