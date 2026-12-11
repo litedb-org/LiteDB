@@ -207,33 +207,42 @@ namespace LiteDB.Internals
                 using var younger = new MvccProcess("one-file-tenure-request", files.Filename, null);
                 Wait(younger.Expect("requested"));
                 var youngerBlock = RemoteTickets(authority).Single(block => block != olderBlock);
-                Ticket(olderBlock).Should().BeLessThan(Ticket(youngerBlock));
-                // Release the younger one first: only its ticket decides its turn.
-                younger.Send("go"); older.Send("go");
+                long olderTicket = Ticket(olderBlock), youngerTicket = Ticket(youngerBlock);
+                olderTicket.Should().BeLessThan(youngerTicket);
+                // Release the younger one first: only its ticket decides its turn. Were it admitted
+                // regardless, it would be queued at the turnstile before the older one is released.
+                var name = SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy);
+                using (var turn = SharedMutexFactory.Create(name + ".Turn"))
+                {
+                    var turnstile = new SharedMutexTurnstile(turn);
+                    younger.Send("go");
+                    SpinWait.SpinUntil(turnstile.HasWaiter, TimeSpan.FromMilliseconds(300));
+                }
+                older.Send("go");
                 holder.Commit().Should().BeTrue();
 
-                // A ticket is retired when its native acquisition returns. A requester that is not
-                // scheduled for its 100 ms expiry reserves no turn and rejoins with a fresh, higher
-                // ticket (hosted macOS runners do this to a paused child), so the order that counts is
-                // the priority each had when the first was served: its ticket while unexpired.
-                long Priority(long block)
+                // A ticket is retired when its attach (its native acquisition and validation) returns.
+                // Ticket order is promised among records that stay live. A requester that misses its
+                // 100 ms expiry (hosted macOS runners do this to a paused child) reserves no turn and
+                // rejoins with a fresh ticket, and one that lapsed while already queued at the turnstile
+                // keeps its place there. So the order is checked only when neither record lapsed or was
+                // republished while both waited.
+                bool Live(long block, long ticket)
                 {
                     var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
-                    return left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds ? Ticket(block) : long.MaxValue;
+                    var now = Ticket(block);
+                    return now == 0 || (now == ticket && left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds);
                 }
-                long olderNow = 0, youngerNow = 0, olderLast = Priority(olderBlock), youngerLast = Priority(youngerBlock);
+                long olderNow = 0, youngerNow = 0;
+                var lapsed = false;
                 SpinWait.SpinUntil(() =>
                 {
-                    var olderPriority = Priority(olderBlock); var youngerPriority = Priority(youngerBlock);
+                    lapsed |= !Live(olderBlock, olderTicket) | !Live(youngerBlock, youngerTicket);
                     youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
-                    if (olderNow == 0 || youngerNow == 0) return true;
-                    olderLast = olderPriority; youngerLast = youngerPriority;
-                    return false;
+                    return olderNow == 0 || youngerNow == 0;
                 }, TimeSpan.FromSeconds(20)).Should().BeTrue();
                 var olderFirst = olderNow == 0;
-                // Both expired at once leaves no order to check; otherwise the better priority went first.
-                if (olderLast != youngerLast)
-                    olderFirst.Should().Be(olderLast < youngerLast, "the lower live ticket is served first");
+                if (!lapsed) olderFirst.Should().BeTrue("the lower live ticket is served first");
                 (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
                 var (first, second) = olderFirst ? (older, younger) : (younger, older);
                 Wait(first.Expect("waiting-main")); Wait(first.Expect("ready"));
