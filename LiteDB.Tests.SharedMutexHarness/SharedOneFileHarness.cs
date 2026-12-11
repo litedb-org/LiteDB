@@ -157,7 +157,9 @@ internal static class SharedOneFileHarness
                 db.GetCollection("docs").FindById(1);
             SharedMemoryFinalClose.FinalCloseStage = stage =>
             {
-                if (stage == "checkpointed") File.WriteAllText(filename + ".exit-checkpoint", "checkpointed");
+                // A clean idle participant opens no storage at exit; it only retires the authority.
+                if (stage == "write") File.WriteAllText(filename + ".exit-storage", "opened");
+                if (stage == "retired") File.WriteAllText(filename + ".exit-retired", "retired");
             };
             Console.WriteLine("idle");
             Console.ReadLine();

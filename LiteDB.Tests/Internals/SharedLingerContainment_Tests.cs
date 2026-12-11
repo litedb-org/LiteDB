@@ -122,14 +122,29 @@ namespace LiteDB.Internals
         {
             Seed();
             File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
-            if (emptyLog) File.WriteAllBytes(FileHelper.GetLogFile(Filename), Array.Empty<byte>());
-            var table = ReadAndLinger(60000);
+            SharedMemoryReaderTable table;
+            using (var reader = new LiteDatabase(Connection(60000)))
+            {
+                Docs(reader).Should().Equal("1=saved");
+                table = Engine(reader).MappedReaderTable;
+                // Created after the bootstrap core closed (which deletes an empty WAL), so it
+                // is present when the participant goes idle.
+                if (emptyLog) File.WriteAllBytes(FileHelper.GetLogFile(Filename), Array.Empty<byte>());
+            }
             table.Closed.Should().BeFalse();
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().Be(emptyLog);
             using (var db = new LiteDatabase(Connection(60000)))
             {
                 Engine(db).MappedReaderTable.Should().BeSameAs(table);
                 Docs(db).Should().Equal("1=saved");
             }
+            SharedParticipantRegistry.ReleaseIdle(Filename).Should().BeTrue();
+            // The clean drain opens no storage, so an empty -log is left as found (as a
+            // read-only participant's final close leaves it); the next writable close removes it.
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().Be(emptyLog);
+            using (var db = new LiteDatabase(Connection(0)))
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
         }
 
         [OneFileFact]
@@ -147,6 +162,29 @@ namespace LiteDB.Internals
             using var db = new LiteDatabase(Connection(60000));
             Engine(db).MappedReaderTable.Should().BeSameAs(table);
             Docs(db).Should().Equal("1=saved");
+        }
+
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Clean_idle_close_opens_no_storage_and_retires_the_authority(bool expire)
+        {
+            Seed();
+            var before = TempFile.ReadAllBytesShared(Filename);
+            var stages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            SharedMemoryFinalClose.FinalCloseStage = stages.Enqueue;
+            try
+            {
+                var table = ReadAndLinger(expire ? 50 : 60000);
+                if (!expire) SharedParticipantRegistry.ReleaseIdle(Filename).Should().BeTrue();
+                SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            }
+            finally { SharedMemoryFinalClose.FinalCloseStage = null; }
+            stages.Should().Contain("retired").And.NotContain("write", "nothing was written since the stamp (design 4.3, I5)");
+            TempFile.ReadAllBytesShared(Filename).Should().Equal(before);
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
+            using var direct = new LiteDatabase(Filename);
+            Docs(direct).Should().Equal("1=saved");
         }
 
         [OneFileFact]

@@ -11,7 +11,9 @@ namespace LiteDB.Client.Shared
     {
         // The last reference includes facades, generations, requests and holders.
         // No local caller can still use the cache or enter a writable core here.
-        internal static void Run(SharedMemoryReaderTable table)
+        /// <param name="storage">False for an idle participant whose stamp still matches: nothing
+        /// was written since, so like a read-only participant it only retires the authority.</param>
+        internal static void Run(SharedMemoryReaderTable table, bool storage = true)
         {
             var authority = table.Authority;
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
@@ -38,7 +40,7 @@ namespace LiteDB.Client.Shared
                 // checkpoint its retained WAL into a different physical file.
                 using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
                     if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return;
-                if (!table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
+                if (storage && !table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
                 {
                     var settings = table.Settings.Clone();
                     settings.Upgrade = settings.AutoRebuild = false;

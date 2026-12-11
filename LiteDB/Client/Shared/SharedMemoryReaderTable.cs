@@ -201,10 +201,11 @@ namespace LiteDB.Client.Shared
                 _closing = true;
                 _closeFromIdle = false;
             }
-            CloseResources(storage: true);
+            CloseResources(drain: null);
         }
 
-        private void CloseResources(bool storage)
+        // An ordinary last release passes null: the full final close, as before linger.
+        private void CloseResources(SharedIdleMismatch? drain)
         {
             lock (_gate) _closeThread = Thread.CurrentThread;
             // No table gate while taking the cache gate: admission takes them in
@@ -217,8 +218,8 @@ namespace LiteDB.Client.Shared
                     finally { ReadCache.Dispose(); }
                     // A foreign drain leaves the authority Ready with no participant,
                     // as a crash does: the next opener validates DB and WAL itself.
-                    if (storage) SharedMemoryFinalClose.Run(this);
-                    else Reachability.Sometimes("situation:linger-foreign-drain");
+                    if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
+                    else SharedMemoryFinalClose.Run(this, storage: drain != SharedIdleMismatch.None);
                 }
                 finally
                 {

@@ -87,18 +87,16 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// Whether the drain of an idle participant may open storage. Files that are no longer
-        /// the stamped ones are never recovered, checkpointed or retired from here.
+        /// How the drain of an idle participant closes (design v2.1 4.3). Unchanged files: no
+        /// storage, the authority is retired under exclusive DMS. A coordinated writer changed
+        /// content: the full final close. Files that are no longer the stamped ones are never
+        /// opened, recovered, checkpointed or retired from here.
         /// </summary>
-        private bool Drain(SharedIdleStamp stamp, SharedIdleMismatch? known)
+        private SharedIdleMismatch Drain(SharedIdleStamp stamp, SharedIdleMismatch? known)
         {
             // Runs after BeginIdleClose: whatever happens, CloseResources must follow.
-            try
-            {
-                var mismatch = known ?? stamp?.Validate(this) ?? SharedIdleMismatch.Foreign;
-                return mismatch != SharedIdleMismatch.Foreign;
-            }
-            catch (Exception) { return false; }
+            try { return known ?? stamp?.Validate(this) ?? SharedIdleMismatch.Foreign; }
+            catch (Exception) { return SharedIdleMismatch.Foreign; }
         }
 
         /// <summary>

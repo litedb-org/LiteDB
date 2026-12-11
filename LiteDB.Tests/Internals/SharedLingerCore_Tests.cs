@@ -173,7 +173,11 @@ namespace LiteDB.Internals
                 if (crash) await child.Kill();
                 else { child.Send("exit"); await child.Expect("done"); await child.Finish(); }
             }
-            File.Exists(Filename + ".exit-checkpoint").Should().Be(!crash);
+            // Graceful exit drains the clean idle participant: authority retired, no storage
+            // opened, nothing left to recover. A crash leaves the same files.
+            File.Exists(Filename + ".exit-retired").Should().Be(!crash);
+            File.Exists(Filename + ".exit-storage").Should().BeFalse();
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
             for (var repeat = 0; repeat < 2; repeat++)
             {
                 using var db = new LiteDatabase(Filename);
