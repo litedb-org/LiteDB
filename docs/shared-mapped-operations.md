@@ -77,6 +77,11 @@ handle configuration described in the protocol. Overlayfs, tmpfs, ZFS, WSL drvfs
 network filesystems and unrecognized volumes use protected reads. In Docker, the
 root overlay is excluded; use a bind-mounted directory whose reported underlying
 filesystem qualifies. A bind mount alone does not guarantee qualification.
+Each open classifies the filesystem that actually holds the database path (or its
+nearest existing parent), so a symlinked directory is judged by its target. LiteDB
+does not enumerate mounts on the open path: `DriveInfo.GetDrives()` is not
+thread-safe on .NET 8/9 macOS (dotnet/runtime#122637), but an application that
+calls it concurrently can still crash its own process.
 
 On Unix, **all participating processes must have working OS file-sharing locks**.
 `DOTNET_SYSTEM_IO_DISABLEFILELOCKING=1` / `System.IO.DisableFileLocking=true` is
