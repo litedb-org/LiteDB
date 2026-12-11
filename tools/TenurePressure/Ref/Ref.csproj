@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Copied once per measured library (ref-dev, ref-phase2, ...); CandidateProject points at that checkout. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Tenure</AssemblyName>
+    <CandidateProject Condition="'$(CandidateProject)' == ''">../../../LiteDB/LiteDB.csproj</CandidateProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../*.cs" />
+    <ProjectReference Include="$(CandidateProject)" />
+  </ItemGroup>
+</Project>
