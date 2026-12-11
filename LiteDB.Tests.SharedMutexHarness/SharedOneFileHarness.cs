@@ -151,8 +151,8 @@ internal static class SharedOneFileHarness
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
                 db.GetCollection("docs").EnsureIndex("value");
             }
-            // A write request closes synchronously (only a clean participant lingers);
-            // a read request leaves the participant idle until exit.
+            // The write request checkpoints at Dispose and lingers (only a clean participant
+            // lingers); the read request reuses it and leaves it idle until exit.
             using (var db = new LiteDatabase(new ConnectionString
             { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
                 db.GetCollection("docs").FindById(1);

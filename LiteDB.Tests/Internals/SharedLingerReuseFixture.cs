@@ -89,7 +89,9 @@ namespace LiteDB.Internals
                 {
                     if (stage == "validating" && !_drainGate.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Drain gate was not opened.");
                 };
-            using (var writer = new LiteDatabase(Connection(Interval(next))))
+            // Setup only: with linger off the write closes synchronously, so the idle period under
+            // test is the reader's. (Since S2 a write request with linger on would linger itself.)
+            using (var writer = new LiteDatabase(Connection(0)))
             {
                 writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
                 moreWrites?.Invoke(writer);

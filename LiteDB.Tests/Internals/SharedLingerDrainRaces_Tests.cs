@@ -1,0 +1,181 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// A commit by another process that lands inside the drain of an idle participant must
+    /// not be left to nobody (S1 hand-over, design v2.1 sections 3.5 and 4.3), and Shared
+    /// linger off runs none of the new steps.
+    /// </summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerDrainRaces_Tests : SharedLingerDutyFixture
+    {
+        private SharedMemoryReaderTable Idle()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            SharedMemoryReaderTable table;
+            using (var db = new LiteDatabase(Connection(Lingering)))
+            {
+                table = Engine(db).MappedReaderTable;
+                Docs(db).Should().Equal("1=saved");
+            }
+            table.Idle.Should().BeTrue();
+            return table;
+        }
+
+        /// <summary>Another process commits row 2 and leaves completely; it cannot truncate next to us.</summary>
+        private void CommitElsewhereAndLeave()
+        {
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("write:2");
+            peer.Do("close").Should().NotBe("closed:0", "we are attached, so the other process could not truncate");
+            peer.Exit();
+        }
+
+        // After the drain validated its stamp and before its final close became exclusive.
+        // Failing-first on S1: the drain retired the authority without opening storage.
+        [OneFileFact]
+        public void Commit_elsewhere_after_the_drain_validated_is_finished_by_that_drain()
+        {
+            var table = Idle();
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                // "validate" follows the probe of the files: this validation still finds them unchanged.
+                if (stage != "validate" || raced) return;
+                raced = true;
+                CommitElsewhereAndLeave();
+            };
+            LiteDatabase.ReleaseIdle(Filename);
+            SharedIdleStamp.IdleStampStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue("nobody else is attached: the WAL is this drain's to finish");
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
+        // S1 hand-over point 2: between the drain's word check and its probe of the files.
+        // Failing-first on S1 (with the stage added): classified foreign, WAL left behind.
+        [OneFileFact]
+        public void Commit_elsewhere_during_the_drain_validation_is_finished_by_that_drain()
+        {
+            var table = Idle();
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage != "probing" || raced) return;
+                raced = true;
+                CommitElsewhereAndLeave();
+            };
+            LiteDatabase.ReleaseIdle(Filename);
+            SharedIdleStamp.IdleStampStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue("a coordinated commit is finished through final close, not left behind");
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
+        // The same race with the other process still attached: the duty moves to it.
+        [OneFileFact]
+        public void Commit_elsewhere_during_the_drain_validation_by_a_process_that_stays_is_its_own_duty()
+        {
+            var table = Idle();
+            var peer = StartPeer(Lingering);
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage != "probing" || raced) return;
+                raced = true;
+                peer.Do("open");
+                peer.Do("write:2");
+            };
+            var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
+            SharedIdleStamp.IdleStampStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            // Coordinated, not alone: the sweep ran and stopped at the attached process.
+            sweeps.Should().Equal("detached", "bootstrap", "peer");
+            LogEmpty.Should().BeFalse();
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=peer");
+        }
+
+        // A foreign change stays foreign: the reclassification needs a coordinated writer.
+        [OneFileFact]
+        public void Foreign_wal_appearing_during_the_drain_validation_is_never_opened()
+        {
+            var table = Idle();
+            var final = new List<string>();
+            SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
+            var raced = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage != "probing" || raced) return;
+                raced = true;
+                File.WriteAllBytes(Log, new byte[8192]);
+            };
+            var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
+            SharedIdleStamp.IdleStampStage = null;
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            raced.Should().BeTrue();
+            table.Closed.Should().BeTrue();
+            final.Should().NotContain("exclusive", "a foreign drain never reaches final close");
+            sweeps.Should().BeEmpty("a foreign drain does not sweep");
+            new FileInfo(Log).Length.Should().Be(8192);
+        }
+
+        // I10: with Shared linger off none of the new steps runs, alone or next to another process.
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Linger_off_runs_no_idle_checkpoint_and_no_sweep(bool withPeer)
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var events = Listen();
+            Peer peer = null;
+            if (withPeer)
+            {
+                peer = StartPeer(0);
+                peer.Do("open");
+                peer.Do("read");
+            }
+            var before = LiteDB.Utils.Reachability.Snapshot();
+            long Hits(string marker) => LiteDB.Utils.Reachability.Snapshot().TryGetValue(marker, out var now)
+                ? now - (before.TryGetValue(marker, out var then) ? then : 0) : 0;
+            SharedMemoryReaderTable table = null;
+            List<string> sweeps = null;
+            var idle = IdleStages(() => sweeps = SweepStages(() =>
+            {
+                using (var db = new LiteDatabase(Connection(0)))
+                {
+                    table = Engine(db).MappedReaderTable;
+                    db.GetCollection("docs").Insert(Row(2));
+                }
+                using (var db = new LiteDatabase(Connection(0))) Docs(db).Should().Equal("1=saved", "2=saved");
+            }));
+            idle.Should().BeEmpty();
+            sweeps.Should().BeEmpty();
+            Hits("fault-point:IdleCheckpointStage").Should().Be(0);
+            Hits("fault-point:SweepStage").Should().Be(0);
+            Hits("fault-point:IdleStampStage").Should().Be(0);
+            events.For(Filename).Should().BeEmpty();
+            table.Closed.Should().BeTrue();
+            // What the last Dispose leaves is what it left before linger existed.
+            LogEmpty.Should().Be(!withPeer);
+            if (peer == null) return;
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+        }
+    }
+}
+#endif

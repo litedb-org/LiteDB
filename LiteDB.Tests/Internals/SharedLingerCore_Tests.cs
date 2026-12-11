@@ -84,7 +84,7 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Write_request_with_wal_content_closes_synchronously_with_final_checkpoint()
+        public void Write_request_checkpoints_at_dispose_and_then_lingers()
         {
             SharedMemoryReaderTable table;
             using (var db = new LiteDatabase(Connection))
@@ -95,10 +95,10 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").EnsureIndex("value");
                 File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
             }
-            // Only a clean participant lingers; until the idle checkpoint exists a write
-            // request closes as with shared linger=0.
-            table.Closed.Should().BeTrue();
+            // Only a clean participant lingers: the last connection checkpoints inside its
+            // writer tenure first (S2), so the data file alone is complete when Dispose returns.
             File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
+            table.Idle.Should().BeTrue();
             using var reopened = new LiteDatabase(Filename);
             reopened.GetCollection("docs").FindOne(Query.EQ("value", "saved"))["_id"].AsInt32.Should().Be(1);
             reopened.GetCollection("docs").Count().Should().Be(1);
@@ -216,7 +216,7 @@ namespace LiteDB.Internals
                 seed.GetCollection("docs").EnsureIndex("value");
                 seed.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             }
-            // A write request does not linger (S1); a read request leaves the participant idle.
+            // The write request lingers after its idle checkpoint (S2); the read request reuses that participant.
             using (var idle = new LiteDatabase(connection))
                 idle.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             using (var child = new MvccProcess("one-file-publication-hold", Filename, null, cut))
@@ -304,7 +304,7 @@ namespace LiteDB.Internals
             connection.SharedLinger = 60000;
             using (var db = new LiteDatabase(connection))
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
-            // A write request does not linger (S1); a read request leaves the participant idle.
+            // The write request lingers after its idle checkpoint (S2); the read request reuses that participant.
             using (var idle = new LiteDatabase(connection))
                 idle.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("saved");
             var replacement = Path.Combine(_directory, "replacement.db");

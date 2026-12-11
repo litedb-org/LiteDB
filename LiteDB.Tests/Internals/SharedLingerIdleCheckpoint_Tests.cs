@@ -39,10 +39,10 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").EnsureIndex("value");
                 LogEmpty.Should().BeFalse("the commits are in the WAL while the connection is open");
             });
-            stages.Should().Equal("due", "entered", "checkpointed");
             File.Exists(Log).Should().BeFalse("the idle checkpoint truncated the WAL and the tenure's close removed it");
             table.Idle.Should().BeTrue("a write request lingers once its commits are in the data file");
             DataFileAlone(password).Should().Equal("1=saved", "2=saved");
+            stages.Should().Equal("due", "entered", "checkpointed");
             // The truncation rotated the WAL salt in the header page: physical page 0 of a plain
             // file, physical page 1 of an encrypted one (K9).
             if (password != null)

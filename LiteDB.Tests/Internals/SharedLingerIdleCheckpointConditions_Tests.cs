@@ -127,6 +127,43 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public void Writer_tenure_is_entered_only_while_nothing_runs_under_it_or_holds_it()
+        {
+            using var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(1));
+            var pin = Engine(db).Pin;
+            pin.Should().NotBeNull();
+            // This thread owns the tenure, so an ordinary entry nests; the idle entry never does.
+            pin.TryEnter().Should().BeTrue();
+            pin.TryEnterIdle().Should().BeFalse("an operation is running under the tenure");
+            pin.ToHold();
+            pin.TryEnterIdle().Should().BeFalse("a reader or transaction holds the tenure");
+            pin.Exit(hold: true);
+            pin.TryEnterIdle().Should().BeTrue();
+            pin.Exit(hold: false);
+        }
+
+        // An explicit transaction of the disposing thread itself (K8 covers another thread's).
+        [OneFileFact]
+        public void Open_transaction_of_the_disposing_thread_means_no_checkpoint_is_attempted()
+        {
+            SharedMemoryReaderTable table = null;
+            var stages = IdleStages(() =>
+            {
+                var db = new LiteDatabase(Connection(Lingering));
+                table = Engine(db).MappedReaderTable;
+                db.GetCollection("docs").Insert(Row(1));
+                db.BeginTrans();
+                db.GetCollection("docs").Insert(Row(2, "uncommitted"));
+                db.Dispose();
+            });
+            stages.Should().Equal("due", "skip:no-tenure");
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved");
+        }
+
+        [OneFileFact]
         public void Reader_pin_without_writer_tenure_is_never_entered()
         {
             using var mutex = SharedMutexFactory.Create("litedb-linger-pin-" + Guid.NewGuid().ToString("N"));

@@ -352,8 +352,11 @@ namespace LiteDB.Internals
             using var reached = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
             var db = new LiteDatabase(Connection(60000));
-            // A write leaves WAL content: this participant closes synchronously, not from idle.
-            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
+            // The last connection never held the writer tenure, so no idle checkpoint can run in
+            // it (S2): the WAL content its sibling left makes this an ordinary close, not one from idle.
+            using (var writer = new LiteDatabase(Connection(60000)))
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
+            File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
             SharedMemoryFinalClose.FinalCloseStage = stage =>
             {
                 if (stage != "exclusive" || reached.IsSet) return;

@@ -54,8 +54,9 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["key"] = "saved", ["payload"] = new string('x', 2048) });
                 db.GetCollection("docs").EnsureIndex("key");
             }
-            // A write leaves WAL content, so that participant closed synchronously (S1).
-            table.Closed.Should().BeTrue();
+            // The write request checkpointed at Dispose (S2): its participant lingers clean, or
+            // has already expired. Either way the WAL is gone when Dispose returns.
+            System.IO.File.Exists(FileHelper.GetLogFile(Filename)).Should().BeFalse();
             using (var engine = new SharedEngine(Settings(100)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {

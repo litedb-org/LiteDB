@@ -1,0 +1,284 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// The post-detach sweep (design v2.1 section 3.5, tests K13 to K16): among processes that
+    /// leave, the last one to detach empties the WAL. Second processes are real.
+    /// </summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerSweep_Tests : SharedLingerDutyFixture
+    {
+        // K13, forced: our final close has failed to become exclusive and we are still attached
+        // while the peer runs its whole close. Failing-first on S1: the WAL stayed behind.
+        [OneFileFact]
+        public void Two_processes_that_leave_together_still_empty_the_wal()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var peer = StartPeer(Lingering);
+            peer.Do("open");
+            peer.Do("write:2");
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(3));
+            var final = new List<string>();
+            var sweeps = new List<string>();
+            string peerClosed = null;
+            SharedLogSweep.SweepStage = stage => sweeps.Add(stage); // S2
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                final.Add(stage);
+                // Slot cleared, mapping and shared DMS still held: the peer cannot be alone either.
+                if (stage == "slot-cleared" && peerClosed == null) peerClosed = peer.Do("close");
+            };
+            db.Dispose();
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            SharedLogSweep.SweepStage = null; // S2
+            final.TakeWhile(stage => stage != "slot-cleared").Should().NotContain("exclusive", "our own final close was not alone");
+            peerClosed.Should().NotBe("closed:0", "the peer could not truncate next to us");
+            LogEmpty.Should().BeTrue("the last process to detach empties the WAL");
+            DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
+            // Exactly one sweep did storage work: ours. The peer's stopped at its probe.
+            sweeps.Should().Equal("detached", "bootstrap", "alone", "swept"); // S2
+            peer.Seen("sweep").Should().Equal("detached", "bootstrap", "peer"); // S2
+            peer.Exit();
+        }
+
+        // K14.
+        [OneFileFact]
+        public void Sweep_next_to_an_attached_process_opens_no_storage_and_leaves_the_duty_to_it()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var third = StartPeer(Lingering);
+            third.Do("open");
+            third.Do("read").Should().Be("read:1");
+            var final = new List<string>();
+            SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
+            var sweeps = SweepStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                db.GetCollection("docs").Insert(Row(2));
+            });
+            SharedMemoryFinalClose.FinalCloseStage = null;
+            sweeps.Should().Equal("detached", "bootstrap", "peer");
+            final.Should().NotContain("exclusive").And.NotContain("write", "neither the close nor its sweep opened storage");
+            LogEmpty.Should().BeFalse();
+            var second = StartPeer(Lingering);
+            second.Do("open");
+            second.Do("write:3");
+            second.Do("close").Should().NotBe("closed:0");
+            second.Seen("sweep").Should().Equal("detached", "bootstrap", "peer");
+            second.Exit();
+            // The process that is still attached truncates when it leaves, although it never wrote.
+            third.Do("close").Should().Be("closed:0");
+            third.Seen("sweep").Should().BeEmpty("a close that was alone has nothing to sweep");
+            third.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=saved", "3=peer");
+        }
+
+        // K15, with the production bound.
+        [OneFileFact]
+        public void Sweep_gives_up_at_its_bound_when_the_bootstrap_mutex_stays_busy()
+        {
+            SharedLogSweep.BootstrapWait.Should().Be(TimeSpan.FromSeconds(2));
+            var events = Listen();
+            using var holding = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = BootstrapHolder(holding, release);
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(1));
+            holder.Start();
+            try
+            {
+                holding.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                var elapsed = Stopwatch.StartNew();
+                var sweeps = SweepStages(() =>
+                {
+                    Action dispose = () => db.Dispose();
+                    dispose.Should().NotThrow();
+                });
+                elapsed.Stop();
+                sweeps.Should().Equal("detached");
+                elapsed.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(1.9)).And.BeLessThan(TimeSpan.FromSeconds(6));
+                var raised = events.For(Filename).Should().ContainSingle().Subject;
+                raised.Name.Should().Be("IdleCheckpointFailed");
+                raised.Type.Should().Be(typeof(TimeoutException).FullName);
+                LogEmpty.Should().BeFalse();
+            }
+            finally
+            {
+                release.Set();
+                holder.Join();
+            }
+            using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved");
+            LogEmpty.Should().BeTrue("the next opener recovered and truncated");
+        }
+
+        // K16.
+        [OneFileFact]
+        public void Kill_between_detach_and_sweep_leaves_the_wal_to_the_next_opener()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var peer = StartPeer(Lingering);
+            peer.Do("open");
+            peer.Do("write:2");
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(3));
+            peer.Do("hold:final:slot-cleared");
+            peer.Do("hold:sweep:detached");
+            peer.Send("close");
+            // The peer's final close was not alone and it is still attached: neither are we.
+            peer.Reply("at:slot-cleared");
+            SweepStages(() => db.Dispose()).Should().Equal("detached", "bootstrap", "peer");
+            peer.Send("continue");
+            peer.Reply("at:detached");
+            peer.Kill();
+            LogEmpty.Should().BeFalse("the process that owed the sweep was killed before it ran");
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                using var next = new LiteDatabase(Connection(0));
+                Docs(next).Should().Equal("1=saved", "2=peer", "3=saved");
+            }
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
+        }
+
+        // A sweep that found us attached still holds the bootstrap mutex for a moment; a try
+        // instead of a wait there would leave the WAL to nobody.
+        [OneFileFact]
+        public void Sweep_waits_for_a_sweep_that_is_about_to_give_up()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var peer = StartPeer(Lingering);
+            peer.Do("open");
+            peer.Do("write:2");
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(3));
+            peer.Do("hold:sweep:peer");
+            peer.Send("close");
+            // The peer detached, took the bootstrap mutex, saw us attached, and still holds the mutex.
+            peer.Reply("at:peer");
+            using var detached = new ManualResetEventSlim();
+            List<string> sweeps = null;
+            var disposing = new Thread(() => sweeps = SweepStages(() => db.Dispose(), stage => { if (stage == "detached") detached.Set(); }));
+            disposing.Start();
+            detached.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            // Our sweep is now waiting for that mutex (or, without the wait, already gave up).
+            SpinWait.SpinUntil(() => (disposing.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0,
+                TimeSpan.FromSeconds(10)).Should().BeTrue();
+            peer.Send("continue");
+            peer.Reply("closed:");
+            disposing.Join(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            sweeps.Should().Equal("detached", "bootstrap", "alone", "swept");
+            LogEmpty.Should().BeTrue();
+            peer.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
+        }
+
+        // The sweep's own conditions, one test each.
+        [OneFileFact]
+        public void Close_that_left_no_wal_content_stops_before_the_bootstrap_mutex()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            SharedMemoryReaderTable table;
+            using (var db = new LiteDatabase(Connection(Lingering)))
+            {
+                table = Engine(db).MappedReaderTable;
+                Docs(db).Should().Equal("1=saved");
+            }
+            table.Idle.Should().BeTrue();
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("read");
+            // The drain's stamp is valid, its final close is not alone, and nothing is in the WAL.
+            SweepStages(() => LiteDatabase.ReleaseIdle(Filename)).Should().Equal("detached");
+            table.Closed.Should().BeTrue();
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+        }
+
+        [OneFileFact]
+        public void Read_only_participant_never_sweeps()
+        {
+            using (var seed = new LiteDatabase(Connection(0))) seed.GetCollection("docs").Insert(Row(1));
+            var peer = StartPeer(0);
+            peer.Do("open");
+            SharedMemoryReaderTable table = null;
+            var sweeps = SweepStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering, readOnly: true));
+                table = Engine(db).MappedReaderTable;
+                Docs(db).Should().Equal("1=saved");
+                peer.Do("write:2");
+                Docs(db).Should().Equal("1=saved", "2=peer");
+            });
+            // WAL content next to an attached writer: not clean, the close is not alone, and a
+            // participant that cannot write has no sweep.
+            table.Closed.Should().BeTrue();
+            LogEmpty.Should().BeFalse();
+            sweeps.Should().BeEmpty();
+            peer.Do("close").Should().Be("closed:0");
+            peer.Exit();
+        }
+
+        [OneFileFact]
+        public void Sweep_never_opens_a_different_file_that_took_the_name()
+        {
+            var other = Path.Combine(_directory, "other.db");
+            using (var foreign = new LiteDatabase(other)) foreign.GetCollection("docs").Insert(Row(9, "foreign"));
+            var replacement = File.ReadAllBytes(other);
+            using var holding = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var holder = BootstrapHolder(holding, release);
+            var db = new LiteDatabase(Connection(Lingering));
+            db.GetCollection("docs").Insert(Row(1));
+            holder.Start();
+            holding.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            var replaced = false;
+            var sweeps = SweepStages(() => db.Dispose(), stage =>
+            {
+                if (stage != "detached") return;
+                // Not alone at the final close; alone, on another file, by the time the sweep probes.
+                try
+                {
+                    File.Delete(Filename);
+                    File.WriteAllBytes(Filename, replacement);
+                    replaced = true;
+                }
+                catch (Exception error) when (WindowsFileRelease.IsWindows && (error is IOException || error is UnauthorizedAccessException))
+                {
+                    // Windows refuses the replacement while the admission handle is open.
+                }
+                release.Set();
+                holder.Join();
+            });
+            if (!replaced)
+            {
+                sweeps.Should().Equal("detached", "bootstrap", "alone", "swept");
+                return;
+            }
+            sweeps.Should().Equal("detached", "bootstrap");
+            File.ReadAllBytes(Filename).Should().Equal(replacement, "the sweep never touches a file it was not admitted to");
+        }
+
+        private Thread BootstrapHolder(ManualResetEventSlim holding, ManualResetEventSlim release) => new Thread(() =>
+        {
+            using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
+                SharedMemoryAuthority.PathFor(Filename)) + ".Bootstrap");
+            bootstrap.WaitOne();
+            holding.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+            bootstrap.ReleaseMutex();
+        });
+    }
+}
+#endif
