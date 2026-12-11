@@ -21,6 +21,14 @@ internal static class SharedRequestAdmissionHarness
             Console.ReadLine();
             return true;
         }
+        if (mode == "request-write-hold")
+        {
+            using var locks = new SharedRangeLocks(filename);
+            locks.EnterWrite();
+            Console.WriteLine("ready");
+            Console.ReadLine();
+            return true;
+        }
         if (mode == "request-open-behind-close")
         {
             // Reports reaching the shared DMS wait, then the outcome of the open.

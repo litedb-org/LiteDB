@@ -163,6 +163,66 @@ namespace LiteDB.Internals
             }
         }
 
+        // A killed holder's kernel teardown releases DMS before its WRITE
+        // descriptor. Two processes model that order: the DMS holder dies while
+        // the opener waits, the WRITE holder only once the opener retries WRITE.
+        [OneFileFact]
+        public async Task Takeover_waits_for_WRITE_of_a_holder_whose_DMS_died_first()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            Retire(files);
+            var shm = SharedMemoryAuthority.PathFor(files.Filename);
+            using var dms = new MvccProcess("request-dms-hold", shm, null);
+            await dms.Expect("ready");
+            using var write = new MvccProcess("request-write-hold", shm, null);
+            await write.Expect("ready");
+            var stages = new ConcurrentQueue<string>();
+            var retried = false;
+            await Task.Run(() =>
+            {
+                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
+                try
+                {
+                    using var engine = OpenWithStages(files, stages, stage =>
+                        { if (stage == "dms-share-wait") Task.Run(() => dms.Kill()).GetAwaiter().GetResult(); });
+                    using var db = new LiteDatabase(engine, disposeOnClose: false);
+                    Verify(db, 11);
+                }
+                finally { SharedRangeLocks.WriteRetry = null; }
+            });
+            retried.Should().BeTrue("the opener must meet the dying holder's WRITE");
+            stages.Should().Contain(new[] { "dms-share-wait", "not-ready-wait", "ready" });
+        }
+
+        // The same order after a bootstrapper is killed: its mutex and DMS are
+        // free (Linux does not report this mutex abandoned) while its WRITE
+        // descriptor is still closing.
+        [OneFileFact]
+        public async Task Opener_after_a_killed_bootstrapper_waits_for_its_dying_WRITE()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var bootstrapper = new MvccProcess("one-file-bootstrap-cut", files.Filename, null, "odd"))
+            {
+                await bootstrapper.Expect("ready");
+                await bootstrapper.Kill();
+            }
+            using var write = new MvccProcess("request-write-hold", SharedMemoryAuthority.PathFor(files.Filename), null);
+            await write.Expect("ready");
+            var retried = false;
+            await Task.Run(() =>
+            {
+                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
+                try
+                {
+                    using var engine = new SharedEngine(files.Settings);
+                    using var db = new LiteDatabase(engine, disposeOnClose: false);
+                    Verify(db, 0);
+                }
+                finally { SharedRangeLocks.WriteRetry = null; }
+            });
+            retried.Should().BeTrue("the opener must meet the dying bootstrapper's WRITE");
+        }
+
         // Bootstrap excludes openers until the map is Ready: a peer never sees a
         // bootstrapper's not-Ready map and never takes it over.
         [OneFileFact]

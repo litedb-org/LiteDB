@@ -85,7 +85,11 @@ namespace LiteDB.Client.Shared
                         first = result.Locks.WaitExclusiveDms(NotReadyBudget);
                     }
                 }
-                if (first) result.Locks.EnterWrite();
+                // Bootstrap plus sole DMS exclude every live participant. A killed
+                // holder's teardown frees the mutex (robust, not always reported as
+                // abandoned) and DMS before its WRITE descriptor closes: wait for the
+                // lock itself, as MappedRebuildRecovery does; never infer its release.
+                if (first) result.Locks.EnterWrite(abandonedOwner: true);
                 var old = result.ReadExisting(settings.Filename, identity, first, settings.SharedMutexNameStrategy);
                 var requested = SharedMemoryEnvelope.Create(settings, identity);
                 var reuse = old != null && first && result.CanReuse(old, requested, identity, settings.Filename,
