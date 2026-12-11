@@ -324,6 +324,9 @@ namespace LiteDB.Engine
                 }
             }
 
+            // Only a committed transaction counts and reports vectors its deletes could not re-link.
+            if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
+
             // dispose all snapshots
             foreach (var snapshot in this.Snapshots)
             {
