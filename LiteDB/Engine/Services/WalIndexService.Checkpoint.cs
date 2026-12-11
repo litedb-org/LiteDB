@@ -107,9 +107,23 @@ namespace LiteDB.Engine
             }
         }
 
+        // Probe: the gate refused truncation; with backoff-refused a commit does not ask again
+        // until the next rationed waiting attempt.
+        private bool _probeGateRefused;
+
         private int TryCheckpointCore(bool rationed, bool drain, ref bool stopBegun, ref bool stopOwned)
         {
-            if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
+            var probe = TenureProbe.Now();
+            var outcome = "ckpt.outcome.unknown";
+            try { return TryCheckpointProbed(rationed, drain, ref stopBegun, ref stopOwned, ref outcome); }
+            finally { TenureProbe.Time(outcome, probe); }
+        }
+
+        private int TryCheckpointProbed(bool rationed, bool drain, ref bool stopBegun, ref bool stopOwned, ref string outcome)
+        {
+            if (_disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "ckpt.outcome.empty-wal"; return 0; }
+            if (rationed && TenureProbe.BackoffRefused && _probeGateRefused && !_backoff.CanClaim())
+            { outcome = "ckpt.outcome.skipped-after-gate-refusal"; return 0; }
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
 
@@ -120,7 +134,7 @@ namespace LiteDB.Engine
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: timeout);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
-            if (!exclusive && !wait) return 0;
+            if (!exclusive && !wait) { outcome = "ckpt.outcome.local-transaction-no-wait"; return 0; }
             var indexEntered = false;
             var commitEntered = false;
             var writerEntered = false;
@@ -143,7 +157,7 @@ namespace LiteDB.Engine
                 // Null means the external reader registry could not be inspected.
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.
-                if (shared == null) return 0;
+                if (shared == null) { outcome = "ckpt.outcome.registry-unreadable"; return 0; }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
                 _disk.CheckpointStage("before-index-lock");
@@ -155,6 +169,13 @@ namespace LiteDB.Engine
                 var live = this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
+                // Probe: why this attempt cannot truncate. One attempt can have several pins.
+                var why = "gate";
+                if (!exclusive) { TenureProbe.Hit("ckpt.pin.local-transaction"); why = "local-transaction"; }
+                if (shared.Length != 0) { TenureProbe.Hit("ckpt.pin.peer-or-facade-lease"); why = "lease"; }
+                if (_snapshots.Count != 0) { TenureProbe.Hit("ckpt.pin.local-snapshot"); why = "local-snapshot"; }
+                if (live.Length != 0 && shared.Length == 0 && _snapshots.Count == 0)
+                { TenureProbe.Hit("ckpt.pin.pending-commit"); why = "pending-commit"; }
                 if (reclaim && _signals is IWriteAdmissionSignals mapped)
                 {
                     // No live snapshots is enough for backfill, but an idle process
@@ -162,7 +183,13 @@ namespace LiteDB.Engine
                     // excludes attach until the new incarnation has been published.
                     truncate = mapped.TryEnterTruncate();
                     reclaim = truncate != null;
+                    TenureProbe.Hit(reclaim ? "ckpt.gate.granted" : "ckpt.gate.refused");
+                    _probeGateRefused = !reclaim;
                 }
+                else if (reclaim) TenureProbe.Hit("ckpt.gate.not-mapped");
+                outcome = reclaim ? "ckpt.outcome.truncated"
+                    : wait ? "ckpt.outcome.partial-work." + why : "ckpt.outcome.refused-no-wait." + why;
+                TenureProbe.Hit("ckpt.wal-mb-at-decision", _disk.GetFileLength(FileOrigin.Log) >> 20);
                 if (drain && !reclaim) return 0;
                 // A drain (legacy conversion) runs before the open trims partial pages. Trim them
                 // now, before this checkpoint appends its header journal at the physical WAL end:
@@ -190,7 +217,9 @@ namespace LiteDB.Engine
                 }
 
                 var obsolete = reclaim ? new List<long>() : this.FindObsoleteFrames(live);
-                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) return 0;
+                TenureProbe.Hit("ckpt.pages-backfilled", pages.Count);
+                TenureProbe.Hit("ckpt.frames-reclaimed", obsolete.Count);
+                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) { outcome = outcome.Replace("partial-work", "partial-nothing-to-do"); return 0; }
 
                 // WAL must be durable before its pages can reach the data file.
                 // The data flush completes before truncation can become durable.

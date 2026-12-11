@@ -27,12 +27,19 @@ namespace LiteDB.Client.Shared
             {
                 try { lease._held = lease._bootstrap.WaitOne(0); }
                 catch (AbandonedMutexException) { lease._held = true; }
-                if (!lease._held) { lease.Dispose(); return null; }
+                if (!lease._held) { LiteDB.Utils.TenureProbe.Hit("ckpt.gate.refused.bootstrap-busy"); lease.Dispose(); return null; }
                 // Bootstrap initialization, maintenance and final close can already
                 // own exclusive DMS. Borrow it without downgrading their outer scope.
                 if (!authority.Locks.ExclusiveDms)
                 {
-                    if (!authority.Locks.TryExclusiveDms()) { lease.Dispose(); return null; }
+                    if (!authority.Locks.TryExclusiveDms())
+                    {
+                        LiteDB.Utils.TenureProbe.Hit("ckpt.gate.refused.other-participant-attached");
+                        // Prototype: keep the bootstrap lease (no attach in progress can pass it) and
+                        // let the lease scan and the structural fence decide.
+                        if (LiteDB.Utils.TenureProbe.TruncateWithPeers) { LiteDB.Utils.TenureProbe.Hit("ckpt.gate.prototype-bypass"); return lease; }
+                        lease.Dispose(); return null;
+                    }
                     lease._converted = true;
                 }
                 return lease;

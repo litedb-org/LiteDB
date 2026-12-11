@@ -1,0 +1,76 @@
+name: P3 WAL truncation measurement
+# Scratch-branch measurement (step p3-wal-truncate). One push that changes dispatch.txt = one question.
+# dispatch.txt: first line is the plan name (tools/TenurePressure/plan-<name>.json).
+on:
+  push:
+    branches: ['v6/wip-p3-wal-truncate']
+    paths: ['tools/TenurePressure/dispatch.txt']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      DOTNET_TieredCompilation: '0'
+      BENCHMARK_HARNESS_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build one isolated production library per plan entry
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $PWD 'harness/tools/TenurePressure'
+          $name = (Get-Content (Join-Path $tool 'dispatch.txt') -TotalCount 1).Trim()
+          $plan = Get-Content (Join-Path $tool "plan-$name.json") -Raw | ConvertFrom-Json
+          $libs = @()
+          foreach ($entry in $plan.libs.PSObject.Properties) {
+            $lib = $entry.Name; $ref = $entry.Value
+            if ($ref -like 'nuget:*') {
+              $project = Join-Path $tool 'V5/V5.csproj'
+              dotnet build $project -c Release
+              if ($LASTEXITCODE) { throw "$lib build failed" }
+              $libs += "$lib=" + (Join-Path $tool 'V5/bin/Release/net8.0/Tenure.dll')
+              continue
+            }
+            if ($ref -eq 'HEAD') { $source = Join-Path $PWD 'harness' }
+            else {
+              $source = Join-Path $PWD "lib-$lib"
+              git -C harness fetch --depth 1 origin $ref
+              if ($LASTEXITCODE) { throw "fetch $ref failed" }
+              git -C harness worktree add --detach $source $ref
+              if ($LASTEXITCODE) { throw "worktree $ref failed" }
+            }
+            $copy = Join-Path $tool "ref-$lib"
+            Copy-Item (Join-Path $tool 'Ref') $copy -Recurse
+            $candidate = Join-Path $source 'LiteDB/LiteDB.csproj'
+            dotnet build (Join-Path $copy 'Ref.csproj') -c Release -p:TestingEnabled=false -p:GitVersionEnabled=false "-p:CandidateProject=$candidate"
+            if ($LASTEXITCODE) { throw "$lib build failed" }
+            $libs += "$lib=" + (Join-Path $copy 'bin/Release/net8.0/Tenure.dll')
+          }
+          "PLAN=$name" >> $env:GITHUB_ENV
+          "LIBS=$($libs -join '|')" >> $env:GITHUB_ENV
+      - name: Interleaved rounds of the plan's cells
+        shell: pwsh
+        run: |
+          $tool = Join-Path $PWD 'harness/tools/TenurePressure'
+          python (Join-Path $tool 'run.py') (Join-Path $tool "plan-$env:PLAN.json") artifacts/tenure @($env:LIBS -split '\|')
+          if ($LASTEXITCODE) { throw 'measurement failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tenure-${{ env.PLAN }}-${{ matrix.os }}
+          path: artifacts/tenure/
+          if-no-files-found: error

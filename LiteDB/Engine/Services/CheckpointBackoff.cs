@@ -50,6 +50,12 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>Probe: whether a waiting attempt could be claimed now, without claiming it.</summary>
+        public bool CanClaim()
+        {
+            lock (_sync) return Timestamp() >= _retryAt;
+        }
+
         public void Reset()
         {
             lock (_sync)

@@ -1,0 +1,289 @@
+{
+ "name": "facts",
+ "question": "WAL size and insert cost at 10k and 100k inserts (time-capped) alone, next to an idle peer, a peer reading every 50 ms, a peer holding one long snapshot, and two writers alternating; on 5.0.21, dev (legacy Shared) and the tenure fix with counters for why a truncation attempt is refused.",
+ "requests": 10000,
+ "rounds": 1,
+ "libs": {
+  "v5": "nuget:5.0.21",
+  "dev": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+  "fix": "HEAD"
+ },
+ "cells": [
+  {
+   "id": "v5-alone-10k",
+   "lib": "v5",
+   "peer": "none",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-idle-10k",
+   "lib": "v5",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-reader50-10k",
+   "lib": "v5",
+   "peer": "point-reader",
+   "requests": 10000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-snapshot-10k",
+   "lib": "v5",
+   "peer": "cursor",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-alternate-10k",
+   "lib": "v5",
+   "peer": "alternate",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-alone-10k",
+   "lib": "dev",
+   "peer": "none",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-idle-10k",
+   "lib": "dev",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-reader50-10k",
+   "lib": "dev",
+   "peer": "point-reader",
+   "requests": 10000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-snapshot-10k",
+   "lib": "dev",
+   "peer": "cursor",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-alternate-10k",
+   "lib": "dev",
+   "peer": "alternate",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-alone-10k",
+   "lib": "fix",
+   "peer": "none",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-idle-10k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-reader50-10k",
+   "lib": "fix",
+   "peer": "point-reader",
+   "requests": 10000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-snapshot-10k",
+   "lib": "fix",
+   "peer": "cursor",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-alternate-10k",
+   "lib": "fix",
+   "peer": "alternate",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-alone-100k",
+   "lib": "v5",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-idle-100k",
+   "lib": "v5",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-reader50-100k",
+   "lib": "v5",
+   "peer": "point-reader",
+   "requests": 100000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-snapshot-100k",
+   "lib": "v5",
+   "peer": "cursor",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "v5-alternate-100k",
+   "lib": "v5",
+   "peer": "alternate",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-alone-100k",
+   "lib": "dev",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-idle-100k",
+   "lib": "dev",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-reader50-100k",
+   "lib": "dev",
+   "peer": "point-reader",
+   "requests": 100000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-snapshot-100k",
+   "lib": "dev",
+   "peer": "cursor",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "dev-alternate-100k",
+   "lib": "dev",
+   "peer": "alternate",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-alone-100k",
+   "lib": "fix",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-idle-100k",
+   "lib": "fix",
+   "peer": "open-idle",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-reader50-100k",
+   "lib": "fix",
+   "peer": "point-reader",
+   "requests": 100000,
+   "env": {
+    "TENURE_PEER_PERIOD_MS": "50",
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-snapshot-100k",
+   "lib": "fix",
+   "peer": "cursor",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "fix-alternate-100k",
+   "lib": "fix",
+   "peer": "alternate",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  }
+ ]
+}
