@@ -30,7 +30,9 @@ namespace LiteDB.Tests.Engine
         private const int MaxTimeline = 200;
 
         private readonly object _sync = new object();
-        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+        // Real time, or a self-test's ManualClock: then time passes only when the test advances it.
+        private Func<TimeSpan> _now;
         private readonly List<KeyValuePair<string, SharedEngine>> _watched = new List<KeyValuePair<string, SharedEngine>>();
         private readonly List<string> _timeline = new List<string>();
         private TimeSpan _lastProgress;
@@ -54,7 +56,13 @@ namespace LiteDB.Tests.Engine
             public string Evidence = "";
         }
 
-        private SharedWriterWatchdog(LiteDatabase owner) => this.Watch(owner, "owner");
+        private SharedWriterWatchdog(LiteDatabase owner)
+        {
+            _now = () => _stopwatch.Elapsed;
+            this.Watch(owner, "owner");
+        }
+
+        private TimeSpan Now => _now();
 
         /// <summary>Worker: a step of the action completed. Only the worker's own steps renew the window.</summary>
         public void Step(string name) => this.Record("step " + name, renew: ReferenceEquals(Thread.CurrentThread, _worker));
@@ -73,9 +81,13 @@ namespace LiteDB.Tests.Engine
         internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap) =>
             Run(owner, action, stallWindow, safetyCap, Poll);
 
-        internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap, TimeSpan poll)
+        /// <param name="clock">For the watchdog's own tests: measure the window and the cap on this clock
+        /// instead of real time. Polls still run every <paramref name="poll"/> of real time.</param>
+        internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap, TimeSpan poll,
+            ManualClock clock = null)
         {
             var watchdog = new SharedWriterWatchdog(owner) { _stallWindow = stallWindow, _safetyCap = safetyCap };
+            if (clock != null) watchdog._now = () => clock.Now;
             var outcome = new Outcome();
             Action<SharedEngine, LiteEngine, string> stage = watchdog.OnStage;
             Action<Mutex> releasing = watchdog.OnReleasing;
@@ -94,7 +106,7 @@ namespace LiteDB.Tests.Engine
                 string verdict = null;
                 while (!thread.Join(poll))
                 {
-                    var now = watchdog._clock.Elapsed;
+                    var now = watchdog.Now;
                     TimeSpan gap;
                     string expired;
                     lock (watchdog._sync)
@@ -111,7 +123,7 @@ namespace LiteDB.Tests.Engine
                 }
                 lock (watchdog._sync) verdict = verdict ?? watchdog._expired;
                 outcome.Completed = verdict == null;
-                outcome.Elapsed = watchdog._clock.Elapsed;
+                outcome.Elapsed = watchdog.Now;
                 if (outcome.Completed) return outcome;
 
                 var evidence = new StringBuilder();
@@ -135,7 +147,7 @@ namespace LiteDB.Tests.Engine
                 else if (disposeError != null)
                     evidence.AppendLine($"Owner dispose failed: {disposeError.GetType().Name}: {disposeError.Message}");
                 evidence.AppendLine($"After disposing the owner: worker {(outcome.EndedAfterDispose ? "ended" : "still running")}" +
-                    $" at {watchdog._clock.Elapsed.TotalMilliseconds:F0} ms; error: {outcome.Error?.GetType().Name ?? "none"} {outcome.Error?.Message}");
+                    $" at {watchdog.Now.TotalMilliseconds:F0} ms; error: {outcome.Error?.GetType().Name ?? "none"} {outcome.Error?.Message}");
                 if (!outcome.EndedAfterDispose) watchdog.Describe(evidence);
                 outcome.Evidence = evidence.ToString().Replace('{', '(').Replace('}', ')');
                 return outcome;
@@ -174,7 +186,7 @@ namespace LiteDB.Tests.Engine
         {
             lock (_sync)
             {
-                var now = _clock.Elapsed;
+                var now = this.Now;
                 var gap = now - _lastProgress;
                 if (_expired != null) return;
                 if (gap >= _stallWindow)
@@ -188,7 +200,7 @@ namespace LiteDB.Tests.Engine
         {
             lock (_sync)
             {
-                var now = _clock.Elapsed;
+                var now = this.Now;
                 if (renew)
                 {
                     this.CheckDeadlines($"step '{label}'");
@@ -229,5 +241,19 @@ namespace LiteDB.Tests.Engine
 
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
+    }
+
+    /// <summary>
+    /// Time for the watchdog's own tests that passes only when the test advances it. A test then
+    /// moves time past a window at a chosen event (after an insert, once the worker waits) and does
+    /// not depend on how long that work takes on a loaded runner.
+    /// </summary>
+    internal sealed class ManualClock
+    {
+        private long _ticks;
+
+        public TimeSpan Now => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
     }
 }
