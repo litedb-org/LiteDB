@@ -647,6 +647,21 @@
           "test": "LiteDB.Tests/Engine/SharedRetainedReadReconcile_Tests.cs#Owner_read_that_stops_the_core_releases_the_tenure_before_the_result_is_disposed",
           "model": "exception",
           "proves": "One-file: when the owner's own read of its transaction's result stops the core, that read ends the transaction and forces the tenure to end at once: a peer writes before the owner disposes the result or calls again, and the owner's Commit then throws the stop."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "A Commit whose own write stops the core throws, and the next Commit and Rollback return false (reported once), on both Shared paths; the row is absent on reopen."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_while_another_connection_holds_the_database",
+          "model": "exception",
+          "proves": "The owner's Commit reports a stop-discarded transaction even when it cannot acquire ownership because another connection's transaction holds the database."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#New_transaction_after_an_unreported_loss_commits",
+          "model": "exception",
+          "proves": "A BeginTrans after an unreported loss supersedes it: the new transaction commits and only its row persists."
         }
       ],
       "gaps": [

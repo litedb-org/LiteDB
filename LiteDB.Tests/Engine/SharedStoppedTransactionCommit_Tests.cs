@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -143,6 +144,113 @@ namespace LiteDB.Tests.Engine
 
             Record.Exception(() => engine.Commit()).Should().BeOfType<IOException>();
             engine.Commit().Should().BeFalse();
+        }
+
+        private static (SharedEngine Engine, IBsonDataReader Reader) Stopped(TempFile file, bool oneFile, out EngineSettings settings)
+        {
+            Thread stopper = null;
+            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
+            {
+                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper))) throw new IOException("read stopped the core");
+                return row;
+            };
+            settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile, ReadTransform = stopping };
+            var engine = new SharedEngine(settings);
+            engine.BeginTrans().Should().BeTrue();
+            engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            var reader = engine.Query("docs", new Query());
+            reader.Read().Should().BeTrue();
+            Volatile.Write(ref stopper, Thread.CurrentThread);
+            Record.Exception(() => reader.Read()).Should().BeOfType<IOException>();
+            Volatile.Write(ref stopper, null);
+            reader.Dispose();
+            return (engine, reader);
+        }
+
+        /// <summary>A new BeginTrans supersedes an unreported loss: the new transaction commits normally.</summary>
+        [Fact]
+        public void New_transaction_after_an_unreported_loss_commits()
+        {
+            using var file = new TempFile();
+            SharedAbandonedReader_Tests.Seed(file.Filename);
+            var (engine, _) = Stopped(file, oneFile: false, out _);
+            using (engine)
+            {
+                engine.BeginTrans().Should().BeTrue();
+                engine.Insert("other", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+                engine.Commit().Should().BeTrue("the earlier loss belongs to a transaction the owner replaced");
+            }
+            using var db = new LiteDatabase(file.Filename);
+            db.GetCollection("other").FindAll().Should().ContainSingle().Which["_id"].AsInt32.Should().Be(2);
+        }
+
+        /// <summary>
+        /// The loss is reported even when the owner's completion cannot acquire the connection's
+        /// ownership because another connection's transaction holds the database.
+        /// </summary>
+        [Fact]
+        public void Loss_is_reported_while_another_connection_holds_the_database()
+        {
+            using var file = new TempFile();
+            SharedAbandonedReader_Tests.Seed(file.Filename);
+            var (engine, _) = Stopped(file, oneFile: false, out var settings);
+            using var peer = new SharedEngine(settings.Clone());
+            using var holding = new ManualResetEventSlim();
+            using var done = new ManualResetEventSlim();
+            var holder = new Thread(() =>
+            {
+                peer.BeginTrans();
+                holding.Set();
+                done.Wait(TimeSpan.FromSeconds(30));
+                peer.Rollback();
+            }) { IsBackground = true };
+            holder.Start();
+            try
+            {
+                holding.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                Record.Exception(() => engine.Commit()).Should().BeOfType<IOException>()
+                    .Which.Message.Should().Contain("read stopped the core");
+                engine.Commit().Should().BeFalse();
+            }
+            finally
+            {
+                done.Set();
+                holder.Join(TimeSpan.FromSeconds(10));
+                engine.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A Commit that stops the core itself reports that failure from the Commit, and only there:
+        /// the next Commit has nothing to report.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+#if NET8_0_OR_GREATER
+        [InlineData(true)]
+#endif
+        public void Commit_that_stops_the_core_reports_its_failure_once(bool oneFile)
+        {
+#if NET8_0_OR_GREATER
+            if (oneFile && OneFileTestPlatform.Reason != null) return;
+#endif
+            using var file = new TempFile();
+            SharedAbandonedReader_Tests.Seed(file.Filename);
+            using (var engine = new SharedEngine(new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile }))
+            {
+                engine.BeginTrans().Should().BeTrue();
+                engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+                var any = BindingFlags.Instance | BindingFlags.NonPublic;
+                var core = (LiteEngine)typeof(SharedEngine).GetField("_engine", any).GetValue(engine);
+                var state = (EngineState)typeof(LiteEngine).GetField("_state", any).GetValue(core);
+                state.SimulateDiskWriteFail = _ => throw new IOException("commit write failed");
+                Record.Exception(() => engine.Commit()).Should().NotBeNull("the commit's own write failed");
+                state.SimulateDiskWriteFail = null;
+                engine.Commit().Should().BeFalse("the failed commit already reported its loss");
+                engine.Rollback().Should().BeFalse();
+            }
+            using var db = new LiteDatabase(file.Filename);
+            db.GetCollection("other").Count().Should().Be(0);
         }
     }
 }
