@@ -20,7 +20,7 @@ namespace LiteDB.Internals
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileNotReadyOpen_Tests
     {
-        private static long Control(SharedOneFilePublicationFixture files)
+        internal static long Control(SharedOneFilePublicationFixture files)
         {
             using var file = new FileStream(SharedMemoryAuthority.PathFor(files.Filename), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             file.Position = SharedMemoryLayout.Control;
@@ -28,7 +28,7 @@ namespace LiteDB.Internals
             return reader.ReadInt64();
         }
 
-        private static Guid Retire(SharedOneFilePublicationFixture files)
+        internal static Guid Retire(SharedOneFilePublicationFixture files)
         {
             Guid authority;
             using (var engine = new SharedEngine(files.Settings))
@@ -41,7 +41,7 @@ namespace LiteDB.Internals
             return authority;
         }
 
-        private static SharedEngine OpenWithStages(SharedOneFilePublicationFixture files, ConcurrentQueue<string> stages, Action<string> onStage)
+        internal static SharedEngine OpenWithStages(SharedOneFilePublicationFixture files, ConcurrentQueue<string> stages, Action<string> onStage)
         {
             SharedMemoryAuthority.BootstrapStage = stage => { stages.Enqueue(stage); onStage(stage); };
             try { return new SharedEngine(files.Settings); }
@@ -151,117 +151,6 @@ namespace LiteDB.Internals
             Verify(db, 11);
         }
 
-        // Another process opens between the final close releasing bootstrap and
-        // its authority returning DMS.
-        [OneFileFact]
-        public async Task Other_process_opening_behind_a_final_close_attaches_after_it()
-        {
-            using var files = new SharedOneFilePublicationFixture("secret");
-            MvccProcess child = null;
-            try
-            {
-                await Task.Run(() =>
-                {
-                    var closer = Thread.CurrentThread;
-                    using var engine = new SharedEngine(files.Settings);
-                    using (var db = new LiteDatabase(engine, disposeOnClose: false)) db.GetCollection("docs").Update(Row(1, 11));
-                    SharedMemoryFinalClose.FinalCloseStage = stage =>
-                    {
-                        if (stage != "slot-cleared" || Thread.CurrentThread != closer || child != null) return;
-                        child = new MvccProcess("request-open-behind-close", files.Filename, "secret");
-                        Task.Run(() => child.Expect("sharing")).GetAwaiter().GetResult();
-                    };
-                    try { engine.Dispose(); }
-                    finally { SharedMemoryFinalClose.FinalCloseStage = null; }
-                });
-                child.Should().NotBeNull("the closer must reach its DMS release");
-                (await child.ReadLine(TimeSpan.FromSeconds(20))).Should().Be("opened:160");
-                await child.Finish();
-            }
-            finally { child?.Dispose(); }
-            using var reopened = new SharedEngine(files.Settings);
-            using var verify = new LiteDatabase(reopened, disposeOnClose: false);
-            Verify(verify, 11);
-        }
-
-        // A closer that dies after retiring releases DMS through the kernel.
-        [OneFileFact]
-        public async Task Open_waiting_behind_a_closer_that_dies_after_retiring_recovers()
-        {
-            using var files = new SharedOneFilePublicationFixture();
-            using var child = new MvccProcess("one-file-final-cut", files.Filename, null, "final:slot-cleared");
-            await child.Expect("ready");
-            Control(files).Should().Be(0);
-            var stages = new ConcurrentQueue<string>();
-            using (var engine = OpenWithStages(files, stages, stage =>
-                { if (stage == "dms-share-wait") Task.Run(() => child.Kill()).GetAwaiter().GetResult(); }))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
-            {
-                stages.Should().Contain(new[] { "dms-share-wait", "not-ready-wait", "ready" });
-                Verify(db, 11);
-            }
-        }
-
-        // A killed holder's kernel teardown releases DMS before its WRITE
-        // descriptor. Two processes model that order: the DMS holder dies while
-        // the opener waits, the WRITE holder only once the opener retries WRITE.
-        [OneFileFact]
-        public async Task Takeover_waits_for_WRITE_of_a_holder_whose_DMS_died_first()
-        {
-            using var files = new SharedOneFilePublicationFixture();
-            Retire(files);
-            var shm = SharedMemoryAuthority.PathFor(files.Filename);
-            using var dms = new MvccProcess("request-dms-hold", shm, null);
-            await dms.Expect("ready");
-            using var write = new MvccProcess("request-write-hold", shm, null);
-            await write.Expect("ready");
-            var stages = new ConcurrentQueue<string>();
-            var retried = false;
-            await Task.Run(() =>
-            {
-                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
-                try
-                {
-                    using var engine = OpenWithStages(files, stages, stage =>
-                        { if (stage == "dms-share-wait") Task.Run(() => dms.Kill()).GetAwaiter().GetResult(); });
-                    using var db = new LiteDatabase(engine, disposeOnClose: false);
-                    Verify(db, 11);
-                }
-                finally { SharedRangeLocks.WriteRetry = null; }
-            });
-            retried.Should().BeTrue("the opener must meet the dying holder's WRITE");
-            stages.Should().Contain(new[] { "dms-share-wait", "not-ready-wait", "ready" });
-        }
-
-        // The same order after a bootstrapper is killed: its mutex and DMS are
-        // free (Linux does not report this mutex abandoned) while its WRITE
-        // descriptor is still closing.
-        [OneFileFact]
-        public async Task Opener_after_a_killed_bootstrapper_waits_for_its_dying_WRITE()
-        {
-            using var files = new SharedOneFilePublicationFixture();
-            using (var bootstrapper = new MvccProcess("one-file-bootstrap-cut", files.Filename, null, "odd"))
-            {
-                await bootstrapper.Expect("ready");
-                await bootstrapper.Kill();
-            }
-            using var write = new MvccProcess("request-write-hold", SharedMemoryAuthority.PathFor(files.Filename), null);
-            await write.Expect("ready");
-            var retried = false;
-            await Task.Run(() =>
-            {
-                SharedRangeLocks.WriteRetry = () => { if (!retried) { retried = true; Task.Run(() => write.Kill()).GetAwaiter().GetResult(); } };
-                try
-                {
-                    using var engine = new SharedEngine(files.Settings);
-                    using var db = new LiteDatabase(engine, disposeOnClose: false);
-                    Verify(db, 0);
-                }
-                finally { SharedRangeLocks.WriteRetry = null; }
-            });
-            retried.Should().BeTrue("the opener must meet the dying bootstrapper's WRITE");
-        }
-
         // Bootstrap excludes openers until the map is Ready: a peer never sees a
         // bootstrapper's not-Ready map and never takes it over.
         [OneFileFact]
@@ -295,7 +184,7 @@ namespace LiteDB.Internals
                     try { return SharedMemoryAuthority.Open(settings, admission.Identity, Validate); }
                     finally { SharedMemoryAuthority.BootstrapStage = null; }
                 });
-                peerEnteredEarly = SpinWait.SpinUntil(() => !peerStages.IsEmpty, TimeSpan.FromMilliseconds(300));
+                peerEnteredEarly = SpinWait.SpinUntil(() => peerStages.Contains("created"), TimeSpan.FromMilliseconds(300));
             };
             SharedMemoryAuthority first;
             try { first = SharedMemoryAuthority.Open(settings, admission.Identity, Validate); }
@@ -304,7 +193,7 @@ namespace LiteDB.Internals
             {
                 peerEnteredEarly.Should().BeFalse("bootstrap excludes a peer until the map is Ready");
                 using var attached = peer.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
-                peerStages.Should().Contain("dms-share-wait").And.NotContain("not-ready-wait").And.NotContain("odd");
+                peerStages.Should().Contain(new[] { "bootstrap-wait", "dms-share-wait" }).And.NotContain("not-ready-wait").And.NotContain("odd");
                 attached.Header.Authority.Should().Be(first.Header.Authority);
                 attached.Slot.Should().NotBe(first.Slot);
                 attached.Map.Load(SharedMemoryLayout.Control).Should().Be(1);

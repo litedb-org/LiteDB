@@ -58,6 +58,7 @@ namespace LiteDB.Client.Shared
             SharedMemoryAuthority result = null;
             try
             {
+                Stage("bootstrap-wait");
                 try { held = bootstrap.WaitOne(TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { held = true; }
                 if (!held) throw new IOException("Shared bootstrap is busy.");
@@ -75,10 +76,10 @@ namespace LiteDB.Client.Shared
                     Stage("dms-share-wait");
                     result.Locks.ShareDms();
                     // Retiring needs exclusive DMS, so a retired or never-Ready map
-                    // with another DMS holder is a holder on its way out: a final
-                    // closer releases bootstrap before its descriptors close, and a
-                    // process forked meanwhile keeps them until exec. Bootstrap is
-                    // ours; once that holder leaves, open as the sole participant.
+                    // with another DMS holder is a holder on its way out: a killed
+                    // closer whose descriptors are still closing, or a process it
+                    // forked that has not exec'd. Bootstrap is ours; once that
+                    // holder leaves, open as the sole participant.
                     if (!result.IsReady())
                     {
                         Stage("not-ready-wait");

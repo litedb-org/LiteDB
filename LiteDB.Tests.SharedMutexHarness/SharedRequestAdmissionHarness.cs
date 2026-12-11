@@ -31,8 +31,12 @@ internal static class SharedRequestAdmissionHarness
         }
         if (mode == "request-open-behind-close")
         {
-            // Reports reaching the shared DMS wait, then the outcome of the open.
-            SharedMemoryAuthority.BootstrapStage = stage => { if (stage == "dms-share-wait") Console.WriteLine("sharing"); };
+            // Reports the bootstrap and shared DMS waits, then the outcome.
+            SharedMemoryAuthority.BootstrapStage = stage =>
+            {
+                if (stage == "bootstrap-wait") Console.WriteLine("waiting");
+                if (stage == "dms-share-wait") Console.WriteLine("sharing");
+            };
             try
             {
                 using var engine = new SharedEngine(new LiteDB.Engine.EngineSettings

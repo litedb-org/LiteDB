@@ -2078,9 +2078,9 @@
           "proves": "At dms-share-wait the inherited exclusive DMS holder leaves; the opener reaches not-ready-wait, takes over the retired map as sole participant and reads complete indexed rows."
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_waiting_behind_a_closer_that_dies_after_retiring_recovers",
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Open_waiting_on_a_closer_killed_after_retiring_recovers",
           "model": "process-death",
-          "proves": "A closer process is killed while the opener waits at dms-share-wait; the opener takes over at not-ready-wait and reads every committed row."
+          "proves": "A closer process paused after retiring is killed while the opener waits on bootstrap; the opener recovers through either the first-opener or takeover path and reads every committed row."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map",
