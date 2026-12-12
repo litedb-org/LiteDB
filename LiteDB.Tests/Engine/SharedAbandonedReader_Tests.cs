@@ -139,11 +139,15 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Collected_transaction_reader_does_not_change_open_cursors_under_its_owner()
+        public void Collected_transaction_reader_does_not_change_open_cursors_under_its_owner() =>
+            OpenCursorsUnderOwner(oneFile: false);
+
+        // Shared by the lease-file row above and the one-file row in SharedOneFileAbandonedReader_Tests.
+        internal static void OpenCursorsUnderOwner(bool oneFile)
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = oneFile, Filename = file.Filename });
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var users = typeof(SharedEngine).GetField("_databaseUsers", BindingFlags.Instance | BindingFlags.NonPublic);
