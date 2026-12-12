@@ -988,7 +988,7 @@
         },
         {
           "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights",
-          "proves": "A default read-only connection twice reads every indexed payload of a data-only copy in a directory without create rights, creates nothing, keeps the data bytes, and selects one-file again once rights return. On macOS the admission lock file cannot be created there either; with the data file's write bits dropped the open falls back to the data-inode read lock (failed on macOS legs of Full CI 48954662628 / 48969665545 with UnauthorizedAccess from DatabaseLockFile.Open)."
+          "proves": "Unix: in a directory without create rights a default read-only connection without <db>-lock is refused twice with the actionable pre-create message, creating nothing (native admission does not fence a legacy-family writer of another mutex domain); with an empty pre-created read-only <db>-lock it twice reads every indexed payload, creates nothing else and leaves the lock empty. Windows reads without a lock file. Data bytes are kept and one-file is selected again once rights return. On macOS the admission lock file cannot be created there either; with the data file's write bits dropped the open falls back to the data-inode read lock (failed on macOS legs of Full CI 48954662628 / 48969665545 with UnauthorizedAccess from DatabaseLockFile.Open)."
         },
         {
           "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Darwin_default_read_only_without_create_rights_refuses_unfenced_writers_and_an_existing_authority",

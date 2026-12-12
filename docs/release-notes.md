@@ -119,6 +119,12 @@ The empty file is persistent (LiteDB never deletes it, like `-readers`); give ev
 participating account read access to it, and delete it together with the database
 only after every participant has closed. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
+In v6 this also applies to a default read-only Shared open of a database in a
+directory the account cannot write: it is refused unless `<database>-lock` already
+exists (before, it read through the legacy read-only fallback without creating a
+file). Pre-create an empty `<database>-lock` readable by every account, or grant
+create rights. Windows is unchanged.
+
 ## Shared mapped reads
 
 Repeated Shared queries on qualified .NET 8+ local filesystems can retain a read-only
