@@ -883,6 +883,11 @@
           "proves": "Two different valid envelopes, a byte the complete copy does not explain, an unknown-ABI complete or partial copy, and a partial copy beside a live participant all refuse before storage validation with byte-identical authority."
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_or_non_prefix_images_are_preserved_and_refused",
+          "model": "corrupt-input",
+          "proves": "Sparse, magic-less, gapped and foreign-namespace images beside a zero copy, and non-prefix copies beside a valid envelope, are no interrupted publication: two first opens refuse before storage validation and keep the authority bytes (B1-15-01)."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_writable_attach_keeps_the_authority_healthy_for_the_last_close",
           "model": "exception",
           "proves": "A child's writable attach refused for a wrong password, collation, CacheSize=-1 or TransactionPageLimit=0, twice while a writer is live, leaves the publication even with no recovery owner and fast admission enabled; the writer's last Dispose leaves its acknowledged update in the .db alone.",

@@ -174,6 +174,68 @@ namespace LiteDB.Internals
             recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
         }
 
+        // B1-15-01: only a contiguous written prefix of what this build writes is an interrupted
+        // publication. Sparse, gapped or magic-less images are unknown input: preserved, refused.
+        [OneFileTheory]
+        [InlineData("only-byte-16")]
+        [InlineData("prefix-without-magic")]
+        [InlineData("prefix-with-a-magic-gap")]
+        [InlineData("prefix-with-foreign-namespace-byte")]
+        [InlineData("copy-without-magic-beside-valid")]
+        [InlineData("only-byte-16-beside-valid")]
+        public void Sparse_or_non_prefix_images_are_preserved_and_refused(string variant)
+        {
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            byte[] valid;
+            using (var authority = Open(settings, admission)) valid = authority.Map.Read(0, SharedMemoryLayout.EnvelopeBytes);
+            var zero = new byte[SharedMemoryLayout.EnvelopeBytes];
+            byte[] Prefix(int count) { var bytes = new byte[SharedMemoryLayout.EnvelopeBytes]; Array.Copy(valid, bytes, count); return bytes; }
+            var image = Prefix(160);
+            (byte[] A, byte[] B) pair;
+            switch (variant)
+            {
+                case "only-byte-16":
+                    var sparse = new byte[SharedMemoryLayout.EnvelopeBytes];
+                    sparse[16] = 0xff;
+                    pair = (sparse, zero);
+                    break;
+                case "prefix-without-magic":
+                    Array.Clear(image, 0, 8);
+                    pair = (image, zero);
+                    break;
+                case "prefix-with-a-magic-gap":
+                    image[3] = 0;
+                    pair = (image, zero);
+                    break;
+                case "prefix-with-foreign-namespace-byte":
+                    image[120] ^= 0x10;
+                    pair = (image, zero);
+                    break;
+                case "copy-without-magic-beside-valid":
+                    var copy = (byte[])valid.Clone();
+                    Array.Clear(copy, 0, 8);
+                    pair = (valid, copy);
+                    break;
+                default:
+                    var lone = new byte[SharedMemoryLayout.EnvelopeBytes];
+                    var at = Enumerable.Range(16, 20).First(i => valid[i] != 0);
+                    lone[at] = valid[at];
+                    pair = (valid, lone);
+                    break;
+            }
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                Write(pair.A, pair.B);
+                var before = MappedPlatformTestNative.ReadAllBytes(Authority);
+                var executed = false;
+                Action open = () => { using var authority = Open(settings, admission, () => executed = true); };
+                open.Should().Throw<IOException>();
+                executed.Should().BeFalse();
+                MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
+            }
+        }
+
         private void Write(byte[] a, byte[] b)
         {
             using var file = new FileStream(Authority, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
