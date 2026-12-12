@@ -1276,7 +1276,11 @@
         "LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs",
         "LiteDB/Client/Shared/SharedMemory*.cs",
         "LiteDB/Client/Shared/SharedRangeLocks.cs",
-        "LiteDB/Client/Shared/SharedWriter*.cs"
+        "LiteDB/Client/Shared/SharedWriter*.cs",
+        "LiteDB/Client/Shared/SharedWalReport.cs",
+        "LiteDB/Client/Shared/SharedDiagnostics*.cs",
+        "LiteDB/Engine/Services/WalIndexService.Drain.cs",
+        "LiteDB/Engine/Services/CheckpointBackoff.cs"
       ],
       "evidence": [
         {"test": "LiteDB.Tests/Engine/TransactionHandleSharedStorage_Tests.cs#Shared_private_storage_cannot_claim_persistent_handle_commits", "proves": "Shared handle waiting, callback refusal and participant reuse preserve ownership, indexed committed rows and subsequent progress."},
