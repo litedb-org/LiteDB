@@ -162,7 +162,16 @@ namespace LiteDB.Client.Shared
                 // directory (access denied). The caller reopens the existing file without O_CREAT,
                 // which needs read access only and still refuses an unreadable file.
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
+            {
+                // Typically a read-only participant in a directory its account cannot write. It
+                // cannot run without the lock, but an existing file needs read access only.
+                throw new IOException("Could not create the Shared lock file '" + _path + "': " + ex.Message +
+                    " Pre-create '" + _path + "' as an empty file readable by every account that shares the database" +
+                    " (an existing lock file needs read access only), or grant create rights in its directory. " +
+                    this.Requirement(), ex);
+            }
+            catch (IOException ex)
             {
                 throw new IOException(this.Requirement() + " It could not be created: " + ex.Message, ex);
             }
