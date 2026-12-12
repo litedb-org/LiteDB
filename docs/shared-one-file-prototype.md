@@ -34,7 +34,10 @@ LocalTimeZone, ReadTransform delegate identity, SharedMutexNameStrategy and the
 internal SharedReaderFiles delegate identity. An explicit Collation must match the
 live database collation. For automatic default selection, ReadOnly may differ:
 read-only and writable facades coexist in either opening order, and read-only
-writes remain forbidden. Explicit ABI-2 opt-in retains its strict ReadOnly match.
+writes remain forbidden. The participant's final close follows the writable
+access once any writable facade attached, whichever facade opened it first: the
+last Dispose completes that facade's commits in the data file. Explicit ABI-2
+opt-in retains its strict ReadOnly match.
 Mapped
 capacity/size requests use the live header declarations. All processes must use
 the same coordination family and database identity; platform/runtime differences

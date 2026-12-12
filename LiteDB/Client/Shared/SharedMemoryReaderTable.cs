@@ -21,6 +21,17 @@ namespace LiteDB.Client.Shared
         private readonly NativeAdmission _admission;
         internal NativeAdmission Admission => _admission;
         internal readonly EngineSettings Settings;
+        // Access is per facade (default protocol: read-only and writable facades share
+        // one table), so the first facade's captured ReadOnly cannot decide the final
+        // close. Once a writable facade attached, its acknowledged commits may still be
+        // only in the WAL when the last facade leaves; final close completes them.
+        private volatile bool _writableAttached;
+        internal void NoteAccess(EngineSettings requested)
+        {
+            if (!requested.ReadOnly && !requested.ReadOnlyStorage) _writableAttached = true;
+        }
+        /// <summary>Whether final close may open a writable core and checkpoint.</summary>
+        internal bool WritableFinalClose => _writableAttached || (!Settings.ReadOnly && !Settings.ReadOnlyStorage);
         internal WeakReference<Func<string, BsonValue, BsonValue>> ReadTransform;
         internal bool HasReadTransform;
         internal readonly SharedSnapshotCache ReadCache = new SharedSnapshotCache();

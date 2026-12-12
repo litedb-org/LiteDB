@@ -33,9 +33,14 @@ namespace LiteDB.Client.Shared
                 catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
                 if (!mainHeld || abandoned) return;
                 Stage("main");
-                if (!table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
+                // A writable facade that joined a read-only first table leaves its commits
+                // to this close as well: completeness follows the writable access, not the
+                // captured settings of whichever facade opened the table first.
+                if (table.WritableFinalClose)
                 {
                     var settings = table.Settings.Clone();
+                    settings.ReadOnly = false;
+                    settings.ReadOnlyStorage = false;
                     settings.Upgrade = settings.AutoRebuild = false;
                     settings.SharedMaintenance = null;
                     settings.SharedAdmission = table.Admission;
