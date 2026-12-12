@@ -107,6 +107,12 @@ namespace LiteDB.Internals
             public void Stopped(long tenure) { }
             public void BindState(EngineState state, long tenure) { }
             public IDisposable TryEnterTruncate() => new Lease();
+            // The product default, as the bootstrap core's reader table reports it.
+            public bool TruncateWithPeers => true;
+            public IDisposable TryEnterReset() => new Lease();
+            // The same unpublished registry as SharedReaderVersions: it cannot be inspected yet.
+            public int[] FencedReaders() => null;
+            public void WalHeld(long walBytes, long checkpointBytes, int oldestVersion) { }
             public void StructuralBegin() { }
             public void StructuralEnd(int version) { }
             public void SlotReused() { }
