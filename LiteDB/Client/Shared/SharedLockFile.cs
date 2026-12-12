@@ -37,6 +37,7 @@ namespace LiteDB.Client.Shared
         internal static Action<string> Contended;
 #endif
 
+        /// <param name="path">The lock file, <see cref="PathFor"/> of the database.</param>
         /// <param name="create">Creates a missing file; tests replace it to model a concurrent creator.</param>
         internal SharedLockFile(string path, Action<string> create = null)
         {

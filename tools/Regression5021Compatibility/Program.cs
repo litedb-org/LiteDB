@@ -236,10 +236,16 @@ static string Describe(Exception error, string seen) => error == null ? $"the op
 static Dictionary<string, byte[]> Snapshot(string directory) => Directory.GetFileSystemEntries(directory)
     .ToDictionary(Path.GetFileName, x => File.Exists(x) ? File.ReadAllBytes(x) : Array.Empty<byte>());
 static string Sizes(Dictionary<string, byte[]> files) => string.Join(", ", files.OrderBy(x => x.Key).Select(x => $"{x.Key} {x.Value.Length} B"));
+// Data, WAL and every file present before must be byte-identical and nothing else may appear,
+// except an empty Unix Shared lock file (<database>-lock): like the -readers directory it is a
+// persistent coordination artifact that the first mutex acquisition creates, not database state.
+static bool NewCoordinationArtifact(KeyValuePair<string, byte[]> file, Dictionary<string, byte[]> before) =>
+    !before.ContainsKey(file.Key) && file.Key.EndsWith(".db-lock", StringComparison.Ordinal) && file.Value.Length == 0;
 static void RequireUnchanged(string directory, Dictionary<string, byte[]> before, string stage)
 {
     var after = Snapshot(directory);
-    Require(after.Count == before.Count && before.All(x => after.TryGetValue(x.Key, out var bytes) && bytes.SequenceEqual(x.Value)),
+    var compared = after.Where(x => !NewCoordinationArtifact(x, before)).ToDictionary(x => x.Key, x => x.Value);
+    Require(compared.Count == before.Count && before.All(x => compared.TryGetValue(x.Key, out var bytes) && bytes.SequenceEqual(x.Value)),
         $"{stage} changed the files: before {Sizes(before)}; after {Sizes(after)}");
 }
 static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
