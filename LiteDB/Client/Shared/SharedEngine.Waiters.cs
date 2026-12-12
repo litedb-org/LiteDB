@@ -33,6 +33,8 @@ namespace LiteDB
             try
             {
                 bool abandoned;
+                // The writer request holds a participant reference while this waits; Dispose ends the wait.
+                using (this.EnterAcquiring())
                 using (this.RequestMappedTurn()) abandoned = _owner.Enter(scoped);
 #if NET8_0_OR_GREATER
                 // A queued writer must not replace the current owner's local token.

@@ -2340,6 +2340,23 @@
       "gap": "Linux x64 modern runtimes; atomic same-directory rename and successful sync assumed. No physical-device reset, other-filesystem or whole-storage-stack power-loss qualification."
     },
     {
+      "name": "ProbeHeld",
+      "protocol": "Mapped slot claim next to a liveness probe that takes the tested range (Windows LockFileEx; EmulateLockingProbe on Linux/macOS)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Opener_at_full_minus_one_capacity_claims_the_free_slot_a_probe_is_testing",
+          "model": "interleaving",
+          "proves": "A probe holds the only free slot's liveness byte while another participant claims at full-minus-one capacity: the claimer owns the claim byte, waits for the probe and is admitted to that slot; the probe reports the slot free and the new owner live. Failed first on c16486105 with 'Shared process capacity exhausted'."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Probe_testing_a_dead_owners_slot_does_not_move_the_next_claim",
+          "model": "interleaving",
+          "proves": "A probe holds a dead owner's slot (locks gone, ready mark left) while the next participant claims: it reclaims that slot, not the next one. Failed first on c16486105 (slot 2)."
+        }
+      ],
+      "gap": "The probe's hold is forced by the hook; on Linux/macOS the locking probe is emulated, production probes there query without taking the range."
+    },
+    {
       "name": "FinalCloseStage",
       "protocol": "Mapped Shared final checkpoint, retirement and native release",
       "evidence": [
@@ -2347,6 +2364,11 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileCloseCompletion_Tests.cs#Closed_requires_completed_final_storage_and_native_release",
           "model": "interleaving",
           "proves": "Pauses final teardown before storage close and during native release; completion stays false until cleanup returns, followed by full plain/encrypted indexed and unrelated-data cold verification."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Last_dispose_returns_after_a_tenure_that_ended_on_its_own_has_released",
+          "model": "interleaving",
+          "proves": "Stops a tenure that ended on its own at tenure-releasing (main released, participant reference still held); the last Dispose returns only after it, then Direct open, exclusive file opens and the moved data file alone verify every committed document."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Every_final_close_death_recovers_twice_without_changing_authority",
@@ -2361,6 +2383,8 @@
     }
   ],
   "observers": {
+    "Retired": "Observer: reports the authority whose wake name SharedWakeSignal.Retire retires, on every platform (the name is a named semaphore only on macOS); SharedOneFileSlotClaim_Tests asserts a map reset after another build retires its old name. No persistent state changes.",
+    "LivenessWait": "Observer: runs on a claimer that owns a slot's claim byte and waits for its liveness byte (held by a probe or a dying owner's lingering lock); SharedOneFileSlotClaim_Tests resumes the held probe there and asserts the claimer waited (or, for owned slots, never waited). No persistent state changes.",
     "HandoffPublication": "Carries the existing thread-local PublicationStage injector from an operation to its retained holder teardown; no additional publication boundary.",
     "AtCrashPoint": "Per-engine delivery of the process-crash family's named points (CrashPoint also calls SimulateProcessCrash); each name is registered under hooks with its own evidence, so this delegate adds no boundary of its own.",
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",

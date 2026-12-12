@@ -85,6 +85,34 @@ namespace LiteDB.Tests
             }
         }
 
+        // A surviving participant keeps the shared files open, so an exclusive open cannot prove that a killed
+        // child released its byte-range locks. Poll the range the caller's assertion depends on instead. Windows
+        // releases a dead process's ranges asynchronously after its exit; Linux and macOS release them before the
+        // exit is observable, so there a single probe decides and the caller's own assertion reports a held range.
+        internal static void WaitForDeadOwnerRelease(Func<bool> released, string range, int timeoutMilliseconds = 5000)
+        {
+            var elapsed = Stopwatch.StartNew();
+            var attempts = 0;
+            while (true)
+            {
+                attempts++;
+                if (released())
+                {
+                    if (IsWindows)
+                        Console.WriteLine("Windows dead-owner range released: " + range + " attempts=" + attempts +
+                            " elapsedMs=" + elapsed.Elapsed.TotalMilliseconds.ToString("F3",
+                                System.Globalization.CultureInfo.InvariantCulture));
+                    return;
+                }
+                if (!IsWindows) return;
+                var remaining = timeoutMilliseconds - elapsed.ElapsedMilliseconds;
+                if (remaining <= 0)
+                    throw new IOException("Windows dead-owner range " + range + " remained held " +
+                        elapsed.ElapsedMilliseconds + " ms after the process exit (" + attempts + " probes).");
+                Thread.Sleep((int)Math.Min(1, remaining));
+            }
+        }
+
         internal static void DeleteDirectory(string path) => Retry(() => Directory.Delete(path, true));
     }
 }

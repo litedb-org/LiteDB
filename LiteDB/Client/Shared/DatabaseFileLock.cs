@@ -105,16 +105,46 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
-            if (!DatabaseFileIdentity.Windows)
+            if (!DatabaseFileIdentity.Windows && !EmulatesLockingProbe)
                 return this.UnixLock(offset, WriteLock, query: true, length: length) != UnlockLock;
-            var position = Position(offset);
-            if (!LockFileEx(_handle, 3, 0, (uint)length, (uint)(length >> 32), ref position))
+            if (!DatabaseFileIdentity.Windows)
             {
-                if (Marshal.GetLastWin32Error() == 33) return true;
-                throw Error("LockFileEx probe");
+                // TESTING only: test by taking the range, as Windows must.
+                if (this.UnixLock(offset, WriteLock, false, length, allowConflict: true) == -1) return true;
             }
-            this.Unlock(offset, length);
+            else
+            {
+                // Windows has no lock query: the probe holds a free range for a moment.
+                var position = Position(offset);
+                if (!LockFileEx(_handle, 3, 0, (uint)length, (uint)(length >> 32), ref position))
+                {
+                    if (Marshal.GetLastWin32Error() == 33) return true;
+                    throw Error("LockFileEx probe");
+                }
+            }
+            try { ProbeHolds(offset); }
+            finally { this.Unlock(offset, length); }
             return false;
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Test hook: runs on the probing thread while a probe that takes the range holds it.</summary>
+        [ThreadStatic] internal static Action<long> ProbeHeld;
+        /// <summary>Test switch: on Linux and macOS, probe on this thread by taking the range, as on Windows.</summary>
+        [ThreadStatic] internal static bool EmulateLockingProbe;
+        private static bool EmulatesLockingProbe => EmulateLockingProbe;
+#else
+        private static bool EmulatesLockingProbe => false;
+#endif
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void ProbeHolds(long offset)
+        {
+#if DEBUG || TESTING
+            if (ProbeHeld == null) return;
+            LiteDB.Utils.Reachability.FaultPoint("ProbeHeld");
+            ProbeHeld(offset);
+#endif
         }
 
         // Only documented lock conflicts mean busy. Other errors must propagate;

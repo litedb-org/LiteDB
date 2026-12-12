@@ -51,12 +51,31 @@ namespace LiteDB.Client.Shared
             Put(bytes, 36, SharedMemoryLayout.Blocks);
             Put(bytes, 40, SharedMemoryLayout.Control);
             Put(bytes, 44, 8); // aligned atomic width
-            Put(bytes, 48, 1L); // required capability: native OFD/range liveness
+            Put(bytes, 48, SharedMemoryLayout.Capabilities); // required capability: native range liveness, own byte
             Buffer.BlockCopy(Guid.NewGuid().ToByteArray(), 0, bytes, 64, 16);
             Buffer.BlockCopy(Hash(identity), 0, bytes, 80, 32);
             Buffer.BlockCopy(NamespaceHash(settings.Filename, settings.SharedMutexNameStrategy), 0, bytes, 112, 32);
             Buffer.BlockCopy(Hash(bytes.Take(HashOffset).ToArray()), 0, bytes, HashOffset, 32);
             return new SharedMemoryEnvelope(bytes);
+        }
+
+        /// <summary>
+        /// An envelope of this database written by a build with other coordination capabilities: the
+        /// magic, ABI major, layout and namespace are this build's, only the capability word differs.
+        /// A first opener (bootstrap held, exclusive DMS: no participant of any build is attached)
+        /// resets such a map; any other opener refuses it (<see cref="Decode"/>). This relies on the
+        /// bootstrap mutex name and the DMS byte staying the same across builds of ABI major 2.
+        /// </summary>
+        internal static bool IsOtherBuild(byte[] bytes, string path, SharedMutexNameStrategy strategy, out Guid authority)
+        {
+            authority = Guid.Empty;
+            if (bytes.Length != SharedMemoryLayout.EnvelopeBytes || !Magic.SequenceEqual(bytes.Take(8)) ||
+                BitConverter.ToInt64(bytes, 48) == SharedMemoryLayout.Capabilities) return false;
+            var normalized = (byte[])bytes.Clone();
+            Put(normalized, 48, SharedMemoryLayout.Capabilities);
+            try { authority = Decode(normalized, path, identity: null, quiescent: true, strategy, allowIdentityMismatch: true).Authority; }
+            catch (IOException) { return false; }
+            return true;
         }
 
         internal static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, bool quiescent = false, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
@@ -74,9 +93,15 @@ namespace LiteDB.Client.Shared
                 BitConverter.ToInt32(bytes, 12) != SharedMemoryLayout.EnvelopeBytes ||
                 BitConverter.ToInt32(bytes, 36) != SharedMemoryLayout.Blocks ||
                 BitConverter.ToInt32(bytes, 40) != SharedMemoryLayout.Control ||
-                BitConverter.ToInt32(bytes, 44) != 8 || BitConverter.ToInt64(bytes, 48) != 1 ||
+                BitConverter.ToInt32(bytes, 44) != 8 ||
                 BitConverter.ToInt64(bytes, 56) != 0 || bytes.Skip(144).Take(80).Any(b => b != 0))
                 throw new IOException("Unsupported Shared coordination ABI/layout/capabilities.");
+            var capabilities = BitConverter.ToInt64(bytes, 48);
+            if (capabilities != SharedMemoryLayout.Capabilities)
+                throw new IOException("Database " + path + " is in use in Shared mode by " +
+                    (capabilities > SharedMemoryLayout.Capabilities ? "a newer" : "an older") + " LiteDB build (Shared coordination capabilities " +
+                    capabilities + "; this build uses " + SharedMemoryLayout.Capabilities + "). Close that process, or run the same " +
+                    "LiteDB version in every process that opens this database.");
             if (!allowIdentityMismatch && !Hash(identity).SequenceEqual(bytes.Skip(80).Take(32)))
                 throw new IOException("Shared coordination database identity/namespace mismatch.");
             if (!NamespaceHash(path, strategy).SequenceEqual(bytes.Skip(112).Take(32)))

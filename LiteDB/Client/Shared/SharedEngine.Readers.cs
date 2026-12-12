@@ -139,6 +139,13 @@ namespace LiteDB
             // which it does only without operations in flight, so this thread is not
             // inside one of its operations either. Nothing a waiter needs is held here.
             this.WaitForMutexWaiters();
+            // From the writer request until the pin is published or given back, this thread holds
+            // participant references; Dispose ends the wait and waits for it.
+            using (this.EnterAcquiring()) return this.AcquireAndPublishPin();
+        }
+
+        private SharedMutexPin AcquireAndPublishPin()
+        {
             SharedMutexPin pin;
             // Counted while acquiring, so that another pin of this instance ends for us too.
             this.AddMutexWaiter();
@@ -214,6 +221,7 @@ namespace LiteDB
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
             if (ReferenceEquals(_pin, pin)) _pin = null;
+            this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
             try
