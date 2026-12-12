@@ -482,7 +482,7 @@
         "LiteDB/Client/Shared/SharedRangeLocks.cs",
         "LiteDB/Client/Shared/SharedWriter*.cs",
         "LiteDB/Client/Shared/SharedWalReport.cs",
-        "LiteDB/Client/Shared/SharedDiagnostics.cs",
+        "LiteDB/Client/Shared/SharedDiagnostics*.cs",
         "LiteDB/Engine/Services/WalIndexService.Drain.cs",
         "LiteDB/Engine/Services/CheckpointBackoff.cs"
       ],

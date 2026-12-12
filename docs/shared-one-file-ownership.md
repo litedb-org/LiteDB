@@ -406,7 +406,7 @@ process stopped while it reads) keeps the WAL; it grows at the write rate.
 Writers continue, commits stay durable and visible to new readers, partial
 checkpoints keep backfilling and reclaiming what that snapshot allows, and the
 first attempt after the reader ends, or after its process dies, empties the WAL.
-The application is told by event 3, `WalHeldByReader`, of the `LiteDB.Shared`
+The application is told by event 4, `WalHeldByReader`, of the `LiteDB.Shared`
 event source (level Warning; `fileName`, `walBytes`, `checkpointBytes`,
 `heldMilliseconds`, `processId`): raised by a waiting attempt that still found a
 snapshot open once the WAL holds four thresholds, then again when the WAL has

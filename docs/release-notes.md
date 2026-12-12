@@ -67,7 +67,7 @@ attached; the last process to close removes it.
 A reader that never releases its snapshot lets the WAL grow at the write rate:
 writers are not stopped, and the WAL is emptied by the first checkpoint after
 that reader ends. The application can observe it through the `LiteDB.Shared`
-event source, event 3 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
+event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
 `checkpointBytes`, `heldMilliseconds`, `processId`). In 5.x the reader blocked
 the writer instead. See
 [WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
