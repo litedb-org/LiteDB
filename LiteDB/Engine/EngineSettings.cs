@@ -70,6 +70,9 @@ namespace LiteDB.Engine
         internal object TransactionOwner { get; set; }
         internal bool BypassDirectHost { get; set; }
         internal bool SharedMode { get; set; }
+        /// <summary>Called by LiteEngine.Open once credentials, collation and settings are validated,
+        /// before WAL restore or any later recovery step; mutations before it are structural scopes.</summary>
+        internal Action OpenValidated { get; set; }
         internal LiteDB.Client.Shared.NativeAdmission SharedAdmission { get; set; }
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 

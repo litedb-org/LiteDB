@@ -67,6 +67,8 @@ namespace LiteDB.Client.Shared
 #endif
 
         private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        // A map this first opener resets without a reusable envelope: one left by a build with
+        // other capabilities, or an interrupted publication of this build. Its wake name is retired.
         private Guid _otherBuildAuthority;
 
         internal static SharedMemoryAuthority Open(EngineSettings settings, string identity, Action validateStorage) =>
@@ -252,6 +254,17 @@ namespace LiteDB.Client.Shared
             if (SharedMemoryEnvelope.IsZero(bytes))
             {
                 if (!first) throw new IOException("Live Shared authority is empty.");
+                return null;
+            }
+            // Inspect the copies independently. A publication killed inside one copy leaves a
+            // partial copy beside a zero or a complete one (see IsInterruptedPublication). As the
+            // first opener nobody is attached: reset it and retire a complete copy's wake name.
+            if (first && bytes.Length >= SharedMemoryLayout.Page + SharedMemoryLayout.EnvelopeBytes &&
+                SharedMemoryEnvelope.IsInterruptedPublication(bytes.Take(SharedMemoryLayout.EnvelopeBytes).ToArray(),
+                    bytes.Skip(SharedMemoryLayout.Page).Take(SharedMemoryLayout.EnvelopeBytes).ToArray(), path, strategy,
+                    out var interrupted))
+            {
+                _otherBuildAuthority = interrupted;
                 return null;
             }
             SharedMemoryEnvelope valid = null;

@@ -140,6 +140,15 @@ namespace LiteDB.Engine
 
         #region Open & Close
 
+        // Refusals that need no storage: the engine checks them again where they are used.
+        private static void ValidateOpenSettings(EngineSettings settings)
+        {
+            if (!Enum.IsDefined(typeof(CompactStorageMode), settings.CompactStorage))
+                throw new ArgumentOutOfRangeException(nameof(settings.CompactStorage));
+            settings.GetCacheSize();
+            if (settings.TransactionPageLimit <= 0) throw new ArgumentOutOfRangeException("transactionPageLimit");
+        }
+
         internal bool Open()
         {
             LOG($"start initializing{(_settings.ReadOnly ? " (readonly)" : "")}", "ENGINE");
@@ -151,6 +160,10 @@ namespace LiteDB.Engine
             {
                 // initialize engine state 
                 _state = new EngineState(this, _settings);
+
+                // Settings-only refusals precede every storage access, so a fenced
+                // Shared open refused here leaves storage provably untouched.
+                ValidateOpenSettings(_settings);
 
                 // A failed rebuild may have left stale data or no canonical file.
                 // Check before upgrade, recovery, or DiskService can create a new file.
@@ -212,6 +225,8 @@ namespace LiteDB.Engine
                 {
                     throw new LiteException(0, $"Datafile collation '{_header.Pragmas.Collation}' is different from engine settings. Use Rebuild database to change collation.");
                 }
+
+                _settings.OpenValidated?.Invoke();
 
                 // initialize locker service
                 // WAL recovery can replace the header; waits must use its current pragmas.

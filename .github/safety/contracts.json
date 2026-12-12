@@ -863,6 +863,61 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Byte_prefix_cut_inside_an_envelope_copy_resets_under_exclusive_dms_then_reuses",
+          "model": "exception",
+          "proves": "A first initializer dies twice inside envelope A (B still zero) or B (A complete) at 14 byte prefixes, including checksum-only tears; the next exclusive-DMS opener resets, validates indexed and unrelated data once, publishes two equal valid envelopes, then reuses the same authority."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Process_death_inside_envelope_b_recovers_after_repeated_death",
+          "model": "process-death",
+          "proves": "A child killed twice after writing 1, 224 or 255 bytes of envelope B leaves a strandable torn copy; the next opener resets to two equal envelopes and Ready.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+          "model": "corrupt-input",
+          "proves": "Two different valid envelopes, a byte the complete copy does not explain, an unknown-ABI complete or partial copy, and a partial copy beside a live participant all refuse before storage validation with byte-identical authority."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_or_non_prefix_images_are_preserved_and_refused",
+          "model": "corrupt-input",
+          "proves": "Sparse, magic-less, gapped and foreign-namespace images beside a zero copy, and non-prefix copies beside a valid envelope, are no interrupted publication: two first opens refuse before storage validation and keep the authority bytes (B1-15-01)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_writable_attach_keeps_the_authority_healthy_for_the_last_close",
+          "model": "exception",
+          "proves": "A child's writable attach refused for a wrong password, collation, CacheSize=-1 or TransactionPageLimit=0, twice while a writer is live, leaves the publication even with no recovery owner and fast admission enabled; the writer's last Dispose leaves its acknowledged update in the .db alone.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_attach_never_clears_a_fence_that_was_already_uncertain",
+          "model": "exception",
+          "proves": "A refused attach after FenceUncertain keeps the recovery owner and disabled fast admission; the next writable open recovers the commit from DB+WAL.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights",
+          "proves": "A default read-only connection twice reads every indexed payload of a data-only copy in a directory without create rights, creates nothing, keeps the data bytes, and selects one-file again once rights return."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant",
+          "model": "process-death",
+          "proves": "With an unwritable -shm and a live one-file participant in another process, the default read-only fallback is refused twice by the legacy family claim without changing the data; after the participant exits the same open falls back and reads.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileReuseHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_protocol_opens_a_database_whose_legacy_control_names_exceed_a_component",
+          "proves": "A 243-byte database name, whose -shared-* names exceed a path component, opens writable and read-only under the default protocol twice, uses -shm, and keeps every indexed row and write."
         }
       ],
       "gaps": [
