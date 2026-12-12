@@ -99,6 +99,44 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+#if NET8_0_OR_GREATER
+        [Theory]
+        [InlineData("temp-stream")]
+        [InlineData("log-stream")]
+        public void Shared_engine_with_a_custom_auxiliary_stream_takes_shared_native_admission(string stream)
+        {
+            // Same predicate as Direct: a Shared engine on the physical data file takes shared
+            // native admission and is refused next to a live Direct host instead of writing.
+            EngineSettings Settings() => stream == "temp-stream"
+                ? new EngineSettings { Filename = Filename, TempStream = new MemoryStream() }
+                : new EngineSettings { Filename = Filename, LogStream = new MemoryStream() };
+            using (var direct = new LiteDatabase(Filename))
+            {
+                direct.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                Action shared = () =>
+                {
+                    using var engine = new SharedEngine(Settings());
+                    engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+                };
+                shared.Should().Throw<IOException>().WithMessage("Database admission refused*Incompatible local Direct/Shared access*");
+                direct.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            }
+            using (var cold = new LiteDatabase(Filename))
+                cold.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            if (stream == "temp-stream")
+            {
+                // Without a Direct host, Shared engines with their own TempStreams coexist.
+                using var a = new SharedEngine(Settings());
+                using var b = new SharedEngine(Settings());
+                a.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+                using var reader = b.Query("docs", new Query());
+                var count = 0;
+                while (reader.Read()) count++;
+                count.Should().Be(2);
+            }
+        }
+#endif
+
         [Fact]
         public void Live_facade_keeps_its_read_transform_alive()
         {
