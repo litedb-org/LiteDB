@@ -71,7 +71,7 @@ namespace LiteDB
             try
             {
                 _mutex = SharedMutexFactory.Create(name);
-                _turnstile = new SharedMutexTurnstile(SharedMutexFactory.Create(name + ".Turn"));
+                _turnstile = new SharedMutexTurnstile(SharedMutexFactory.Create(name + ".Turn"), SharedLockFile.For(_settings.Filename, _settings.DataStream != null || _settings.LogStream != null));
             }
             catch (NotSupportedException ex)
             {
@@ -82,15 +82,35 @@ namespace LiteDB
 
                 throw new PlatformNotSupportedException("Shared mode is not supported in platforms that do not implement named mutex.", ex);
             }
-            _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited);
+            _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
             try
             {
 #if NET8_0_OR_GREATER
                 // Legacy family: wait for a local idle mapped close before admission, holding nothing.
                 if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
-                if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
-                _readers = _readers ?? CreateReaderRegistry(_settings);
+                if (NativeAdmission.IsFile(_settings))
+                {
+                    try { _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true); }
+                    catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
+                    {
+                        // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
+                        _settings.SharedOneFile = false;
+                        _readOnlyLegacyFallback = true;
+                        _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true, readOnlyFallback: true);
+                    }
+                }
+                try { _readers = _readers ?? CreateReaderRegistry(_settings); }
+                catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
+                {
+                    // Legacy admission still refuses a live ABI-2 participant (family claim).
+                    _admission.Dispose();
+                    _settings.SharedAdmission = _admission = null;
+                    _settings.SharedOneFile = false;
+                    _readOnlyLegacyFallback = true;
+                    _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                    _readers = CreateReaderRegistry(_settings);
+                }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
 #if NET8_0_OR_GREATER
@@ -98,6 +118,7 @@ namespace LiteDB
                 {
                     _readCache = mapped.Table.ReadCache;
                     _localTransactions = mapped.Table.LocalTransactions;
+                    Interlocked.Exchange(ref _handleTimeoutTicks, mapped.Table.HandleTimeout.Ticks);
                 }
 #endif
             }
@@ -184,7 +205,7 @@ namespace LiteDB
 #if DEBUG || TESTING
                     if (SimulateOpenEngine != null) return SimulateOpenEngine();
 #endif
-                    return new LiteEngine(settings ?? _settings);
+                    return new LiteEngine(settings ?? this.RetainedCoreSettings());
                 }
                 catch (IOException ex) when (recoveredAbandonedOwner && IsWindowsLockViolation(ex) && attempt < retries)
                 {
@@ -239,7 +260,7 @@ namespace LiteDB
             }
             finally
             {
-                if (!_transactionRunning) _transactionThread = null;
+                this.ForgetEndedTransactionThread();
                 // Every OpenDatabase call acquires a recursion, even when it borrows.
                 // Any thread may end it, for example when disposing a reader.
                 _owner.Exit(generation);
@@ -366,12 +387,33 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (!disposing || Volatile.Read(ref _disposed) != 0) return;
+            if (!disposing)
+            {
+                // Never block the finalizer on a holder or storage close. The pin's
+                // close callbacks are weak: a pin (even idle, after the last handle
+                // completed or a plain write) still owns the core and mapped WRITE.
+                // Only this facade's cleanup releases them before main.
+                if (_handleLease != null || _pin != null)
+                    ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
+                return;
+            }
+            // A later Dispose returns only once the first has closed the connection.
+            if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
             // Still a live connection: the step uses the tenure this connection holds.
             this.IdleCheckpoint();
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
+            _disposingThread = Thread.CurrentThread;
+            var deferred = false;
+            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
+            // to the outermost call, which signals when it has finished.
+            try { deferred = this.DisposeFirst(); }
+            finally { if (!deferred) _disposeDone.Set(); }
+        }
 
+        /// <summary>The first Dispose. Returns true when the close was deferred to the outermost call.</summary>
+        private bool DisposeFirst()
+        {
             this.RetireCoordinatedReads();
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
@@ -386,7 +428,10 @@ namespace LiteDB
                 {
                     // The pin's holder still closes its engine; its streams close on return.
                     this.DeferNativeRelease();
-                    return;
+                    // The outermost call of this thread waits for that close when it returns.
+                    Volatile.Write(ref _deferredPin, pin);
+                    Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
+                    return true;
                 }
                 try { pin.WaitReleased(); }
                 catch
@@ -402,12 +447,14 @@ namespace LiteDB
                 // Dispose from an ordinary operation or retained Read cannot close
                 // the core under its own callback. The outer call drains it.
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
-                return;
+                return true;
             }
-            this.AwaitEndedTenure();
+            // A pin that ended on its own may still be releasing on its holder thread.
+            this.AwaitPinsReleased();
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();
+            return false;
         }
     }
 }

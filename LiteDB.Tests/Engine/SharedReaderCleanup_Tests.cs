@@ -3,18 +3,44 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using LiteDB.Utils;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
+    // Phase 2's mapped cleanup classes share this collection and Collect().
     [CollectionDefinition("SharedReaderCleanup", DisableParallelization = true)]
     public sealed class SharedReaderCleanupCollection { }
 
-    [Collection("SharedReaderCleanup")]
+    [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedReaderCleanup_Tests
     {
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Owned_cleanup_releases_the_handle_and_callback_once_even_when_disposal_throws(bool readerFails, bool callbackFails)
+        {
+            var reader = new ThrowingReader(readerFails);
+            var calls = 0;
+            var cleanup = new SharedReaderCleanup(reader, () =>
+            {
+                calls++;
+                if (callbackFails) throw new InvalidOperationException("release failed");
+            });
+            Action dispose = cleanup.Dispose;
+            if (readerFails || callbackFails) dispose.Should().Throw<InvalidOperationException>();
+            else dispose.Should().NotThrow();
+            cleanup.Dispose();
+            reader.Disposals.Should().Be(1);
+            calls.Should().Be(1);
+            typeof(SharedReaderCleanup).GetField("_root", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(cleanup).As<GCHandle>().IsAllocated.Should().BeFalse();
+        }
+
         [Fact]
         public void Blocked_abandoned_cleanup_does_not_block_finalizers_and_keeps_resources_rooted()
         {
@@ -42,6 +68,7 @@ namespace LiteDB.Tests.Engine
             released.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
             timedOut.IsSet.Should().BeFalse("a cleanup safety timeout must fail the test instead of silently unblocking disposal");
             disposalThread.Should().NotBe(0);
+            Reachability.Snapshot()["maintenance:shared-abandoned-reader-cleanup"].Should().BeGreaterThan(0);
             SpinWait.SpinUntil(() =>
             {
                 CollectPromptly();
@@ -92,7 +119,7 @@ namespace LiteDB.Tests.Engine
         private static void CollectPromptly()
         {
             using var done = new ManualResetEventSlim();
-            var collector = new Thread(() => { Collect(); done.Set(); }) { IsBackground = true };
+            var collector = new Thread(() => { SharedAbandonedReader_Tests.Collect(); done.Set(); }) { IsBackground = true };
             collector.Start();
             done.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("blocked disposal must not run on the finalizer thread");
             collector.Join();

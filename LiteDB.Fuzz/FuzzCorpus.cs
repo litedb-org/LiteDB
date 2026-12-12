@@ -27,20 +27,43 @@ internal static class FuzzCorpus
         return file.Cases;
     }
 
+    /// <summary>Retained cases dropped because their input file is missing, one JSON line each, with the reason.</summary>
+    internal const string DroppedInterestingFile = "interesting-corpus-dropped.jsonl";
+
     internal static IReadOnlyList<FuzzCorpusCase> LoadInteresting(string root)
     {
         var path = Path.Combine(root, "interesting-corpus.jsonl");
         if (!File.Exists(path)) return Array.Empty<FuzzCorpusCase>();
         var cases = new Dictionary<(string Target, int Seed), FuzzCorpusCase>();
+        var dropped = new List<FuzzCorpusCase>();
         foreach (var line in File.ReadLines(path))
         {
             var item = ParseInteresting(line);
             if (item == null) continue;
+            // A case whose recorded input is absent cannot replay what it retained (a restored cache from
+            // before inputs were cached has the list only). Drop it visibly instead of crashing its child.
+            if (!HasInput(root, item))
+            {
+                dropped.Add(item);
+                continue;
+            }
             var key = (item.Target, item.Seed);
             if (!cases.TryGetValue(key, out var retained) || StrongerThan(item, retained)) cases[key] = item;
         }
+        if (dropped.Count != 0)
+        {
+            Console.WriteLine($"CORPUS: dropped {dropped.Count} retained interesting case(s) whose input file is " +
+                $"missing under {root}; see {DroppedInterestingFile}.");
+            File.AppendAllLines(Path.Combine(root, DroppedInterestingFile), dropped.Select(item =>
+                System.Text.Json.JsonSerializer.Serialize(new { item.Target, item.Seed, item.Count, item.InputFile,
+                    reason = "input file missing" })));
+        }
         return Bound(cases.Values);
     }
+
+    /// <summary>True when the case needs no recorded input (a seed replay) or its input file exists.</summary>
+    internal static bool HasInput(string root, FuzzCorpusCase item) =>
+        item.InputFile == null || File.Exists(Path.Combine(root, item.InputFile));
 
     internal static FuzzCorpusCase ParseInteresting(string line)
     {

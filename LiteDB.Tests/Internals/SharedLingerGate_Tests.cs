@@ -87,10 +87,12 @@ namespace LiteDB.Internals
 
         // Review round 2: the wait for a releasing tenure has the bound Dispose already gives calls
         // of other threads. At the bound Dispose reports, does not throw, and returns.
+        // On phase 5 the wait is Dispose's own pin-release wait (SharedEngine.PinRelease): its one
+        // bound is DisposeCallWait, and at the bound it raises DisposeCloseOverdue (event 3), not a
+        // linger skip reason.
         [OneFileFact]
         public void Dispose_stops_waiting_for_a_releasing_tenure_at_its_bound_and_reports()
         {
-            SharedEngine.EndedTenureWait.Should().Be(SharedEngine.DisposeCallWait, "one bound for what Dispose waits for");
             var events = Listen();
             var reader = new LiteDatabase(Connection(Lingering));
             var writer = new LiteDatabase(Connection(Lingering));
@@ -102,9 +104,8 @@ namespace LiteDB.Internals
             {
                 if (releasing.IsSet) return;
                 releasing.Set();
-                resume.Wait(TimeSpan.FromSeconds(30));
+                resume.Wait(SharedEngine.DisposeCallWait + TimeSpan.FromSeconds(30));
             };
-            SharedEngine.EndedTenureWaitOverride = TimeSpan.FromMilliseconds(400);
             try
             {
                 Docs(reader).Should().Equal("1=saved");
@@ -118,11 +119,12 @@ namespace LiteDB.Internals
                     catch (Exception error) { thrown = error; }
                 });
                 disposing.Start();
-                disposing.Join(TimeSpan.FromSeconds(10)).Should().BeTrue("the wait is bounded: the holder is still held");
+                disposing.Join(SharedEngine.DisposeCallWait + TimeSpan.FromSeconds(10)).Should().BeTrue("the wait is bounded: the holder is still held");
                 elapsed.Stop();
                 thrown.Should().BeNull("Dispose never throws because of this wait");
-                elapsed.Elapsed.Should().BeGreaterThan(TimeSpan.FromMilliseconds(350));
-                events.Skips(Filename).Should().Equal(SharedIdleSkip.TenureReleaseTimeout);
+                elapsed.Elapsed.Should().BeGreaterThanOrEqualTo(SharedEngine.DisposeCallWait - TimeSpan.FromMilliseconds(50));
+                events.Overdue(Filename).Should().Be(1);
+                events.Skips(Filename).Should().BeEmpty("the overdue close is reported once, by DisposeCloseOverdue");
                 // The holder still has its reference: the participant is attached, the WAL authoritative.
                 table.Closed.Should().BeFalse();
                 table.Idle.Should().BeFalse();
@@ -130,7 +132,6 @@ namespace LiteDB.Internals
             }
             finally
             {
-                SharedEngine.EndedTenureWaitOverride = null;
                 resume.Set();
                 SharedMutexPin.TenureReleaseStage = null;
             }

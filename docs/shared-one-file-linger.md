@@ -116,11 +116,12 @@ participant reference, also when that tenure ended on its own shortly before
 the main mutex first and the reference afterwards, and if `Dispose` did not wait,
 the final close could run on that thread after the last `Dispose` had returned.
 This is the wait `Dispose` already has for a tenure it ends itself, on a thread of
-this process. A `Dispose` called from inside one of the connection's own calls
-does not wait; the call that carries it waits when it completes the `Dispose`.
-The wait is bounded by the 10 s `Dispose` gives calls of other threads. At the
-bound `Dispose` does not throw: it raises `IdleCheckpointSkipped` with reason
-`tenure-release-timeout` and returns. The participant is then still attached
+this process (`SharedEngine.AwaitPinsReleased`, with linger on or off). A `Dispose`
+called from inside one of the connection's own calls does not wait; the call that
+carries it waits when it completes the `Dispose`. The wait is bounded by the 10 s
+`Dispose` gives calls of other threads. At the bound `Dispose` does not throw: it
+raises the warning `DisposeCloseOverdue` (event 3) and returns; linger adds no skip
+reason for it. The participant is then still attached
 through the holder thread's reference, the WAL is authoritative, and the final
 close runs on that thread when it gets there; any open in the meantime, in this
 process or another, reads the committed state through the WAL.
@@ -163,7 +164,6 @@ of the close that left it (`checkpoint-disabled`, otherwise
 | `checkpoint-disabled` | `CHECKPOINT = 0` | nobody, by the user's choice; an explicit `Checkpoint()` |
 | `final-close-declined` | the close (the final close, or the cold close of a sweep that ran alone) was alone and did not empty the WAL: an uncertain image after an earlier failure, the main mutex not available, another file at the path, or content that is simply still there afterwards | the next writable open |
 | `read-only-last-leaver` | a read-only participant left last | the next writable open and close |
-| `tenure-release-timeout` | `Dispose` stopped waiting, after 10 s, for a writer tenure of its connection that was still releasing on its holder thread; raised at once, whatever `-log` holds | that holder thread: the participant is still attached and its final close runs there |
 
 Next to another attached process expect event 2 on every `Dispose` that wrote; that
 is why it is Informational and has its own id. Events are raised on the closing

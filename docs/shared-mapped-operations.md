@@ -77,6 +77,11 @@ handle configuration described in the protocol. Overlayfs, tmpfs, ZFS, WSL drvfs
 network filesystems and unrecognized volumes use protected reads. In Docker, the
 root overlay is excluded; use a bind-mounted directory whose reported underlying
 filesystem qualifies. A bind mount alone does not guarantee qualification.
+Each connection classifies the filesystem that actually holds the database path
+(or its nearest existing parent), so a symlinked directory is judged by its target.
+LiteDB does not enumerate mounts to do this: `DriveInfo.GetDrives()` is not
+thread-safe on .NET 8/9 macOS (dotnet/runtime#122637), but an application that
+calls it concurrently can still crash its own process.
 
 On Unix, **all participating processes must have working OS file-sharing locks**.
 `DOTNET_SYSTEM_IO_DISABLEFILELOCKING=1` / `System.IO.DisableFileLocking=true` is
@@ -87,6 +92,11 @@ requirement. Either enabled disabling knob is rejected, even with a conflicting
 false value in the other: runtime precedence differs between .NET versions. Set runtime configuration before process startup; changing it after
 the runtime has initialized I/O is unsupported. This check cannot protect against
 an older or external participant that bypasses locks.
+
+On Unix the database mutex is backed by an exclusive flock on `<database>-lock`,
+because .NET named mutexes can differ between accounts, runtime patch levels and
+containers; see [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+Share that file with every participant and do not delete it while any is alive.
 
 Use the same absolute filename and mutex naming strategy in every participant.
 The binding folds case on Windows and macOS, matching the existing mutex identity

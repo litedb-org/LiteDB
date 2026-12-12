@@ -91,7 +91,9 @@ namespace LiteDB
                 // write, just like OpenDatabase's ordinary ownership path.
                 if (_mappedWriterHeld) this.EnterMappedWriter();
                 this.StartWriterPressure();
-                return write();
+                var result = write();
+                if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
+                return result;
             }
             finally
             {
@@ -139,6 +141,13 @@ namespace LiteDB
             // which it does only without operations in flight, so this thread is not
             // inside one of its operations either. Nothing a waiter needs is held here.
             this.WaitForMutexWaiters();
+            // From the writer request until the pin is published or given back, this thread holds
+            // participant references; Dispose ends the wait and waits for it.
+            using (this.EnterAcquiring()) return this.AcquireAndPublishPin();
+        }
+
+        private SharedMutexPin AcquireAndPublishPin()
+        {
             SharedMutexPin pin;
             // Counted while acquiring, so that another pin of this instance ends for us too.
             this.AddMutexWaiter();
@@ -158,6 +167,7 @@ namespace LiteDB
                 var open = Stopwatch.StartNew();
                 if (_engine == null) this.OpenEngine(pin.RecoveredAbandonedOwner, writing: true);
                 _databaseUsers++;
+                pin.RetainCore(_engine);
                 pin.MarkReady(open.Elapsed + _lastPinClose);
                 lock (_useLock)
                 {
@@ -213,8 +223,9 @@ namespace LiteDB
 
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
+            if (abandoned) _handleLease?.Dispose();
             if (ReferenceEquals(_pin, pin)) _pin = null;
-            this.NoteEndedTenure(pin);
+            this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
             try
@@ -272,7 +283,7 @@ namespace LiteDB
         private void CheckpointAfterLastReader()
         {
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!_owner.TryEnter(out var abandoned, scoped: this.CanScope)) return;
+            if (!this.TryEnterForCleanup(out var abandoned)) return;
             if (abandoned)
             {
                 // Leave abandoned-owner recovery to the next ordinary open.
@@ -346,9 +357,25 @@ namespace LiteDB
             var waited = Stopwatch.StartNew();
             while (true)
             {
-                if (_owner.TryEnter(out abandoned, scoped: this.CanScope)) return true;
+                if (this.TryEnterForCleanup(out abandoned)) return true;
                 if (waited.Elapsed >= DisposeCheckpointWait || !LogHasContent(_settings.Filename)) return false;
                 Thread.Sleep(10);
+            }
+        }
+
+        /// <summary>
+        /// Best-effort cleanup takes the mutex like an operation, but when exclusion cannot be
+        /// established (an unusable Unix lock file) it skips the checkpoint instead of failing
+        /// reader or connection disposal. A failed acquisition holds neither the named mutex
+        /// nor the lock file: the turnstile gives the mutex back before the error propagates.
+        /// </summary>
+        private bool TryEnterForCleanup(out bool abandoned)
+        {
+            try { return _owner.TryEnter(out abandoned, scoped: this.CanScope); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
+            {
+                abandoned = false;
+                return false;
             }
         }
 

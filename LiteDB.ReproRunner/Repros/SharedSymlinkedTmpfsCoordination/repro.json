@@ -1,0 +1,31 @@
+{
+  "id": "SharedSymlinkedTmpfsCoordination",
+  "title": "A tmpfs database reached through a symlinked directory attaches mapped Shared coordination",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3157"
+  ],
+  "failingSince": "0.0.0-knownbad.e80e43e6ed1d",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "shared",
+    "volume-policy"
+  ],
+  "supports": ["linux"],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: a tmpfs database reached through a symlinked directory attached mapped coordination."
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 1,
+      "logContains": "FIXED: a symlinked tmpfs directory is classified by its target and keeps the protected protocol."
+    }
+  }
+}

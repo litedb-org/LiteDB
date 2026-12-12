@@ -76,7 +76,9 @@ namespace LiteDB.Client.Shared
                         try
                         {
                             RequireCompatible(table, settings);
-                            return new SharedMemoryReaders(table);
+                            var readers = new SharedMemoryReaders(table);
+                            table.NoteAccess(settings);
+                            return readers;
                         }
                         catch { table.Release(); throw; }
                     }
@@ -222,9 +224,13 @@ namespace LiteDB.Client.Shared
                 opening.ReadTransform = null;
                 // Access is enforced by each facade's own core/snapshot settings.
                 // The table owns coordination, not a shared writable storage core.
-                // A read-only first table conservatively omits final-close checkpoint.
+                // Final close follows the most capable access that attached (NoteAccess),
+                // not this first table's captured ReadOnly.
                 if (!captured.SharedOneFileOverride.HasValue && !requested.SharedOneFileOverride.HasValue)
                     opening.ReadOnly = captured.ReadOnly;
+                // A sort-spill TempStream belongs to each facade's own core (CreateEngine uses the facade's
+                // settings), as on the lease-file path. Direct's same-stream rule guards one shared engine.
+                opening.TempStream = captured.TempStream;
                 DirectHostSettings.RequireCompatible(captured, opening, captured.Collation.ToString());
                 if (captured.SharedLingerMilliseconds != requested.SharedLingerMilliseconds)
                     throw new InvalidOperationException("Shared linger settings differ.");

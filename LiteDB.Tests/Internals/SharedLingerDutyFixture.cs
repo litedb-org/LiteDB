@@ -130,6 +130,13 @@ namespace LiteDB.Internals
                 }
             }
 
+            /// <summary>The number of DisposeCloseOverdue (event 3, a warning) raised for <paramref name="filename"/>.</summary>
+            internal int Overdue(string filename)
+            {
+                lock (_events)
+                    return _events.Count(data => data.EventId == 3 && data.Level == EventLevel.Warning && (string)data.Payload[0] == filename);
+            }
+
             /// <summary>Every event of the source is one of the two, and failures are warnings.</summary>
             internal void OnlyKnownEvents()
             {
@@ -222,7 +229,6 @@ namespace LiteDB.Internals
             SharedIdleStamp.IdleStampStage = null;
             SharedMemoryFinalClose.FinalCloseStage = null;
             SharedMutexPin.TenureReleaseStage = null;
-            SharedEngine.EndedTenureWaitOverride = null;
             SharedWriterTenure.BudgetOverride = null;
             EngineState.SimulateProcessCrash = null;
             foreach (var owned in _owned)

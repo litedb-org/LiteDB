@@ -46,12 +46,18 @@ namespace LiteDB.Tests.Engine
         {
             _directory = Path.GetDirectoryName(filename);
             _marker = RebuildRecovery.GetMarkerFilename(filename);
+            _lock = filename + "-lock";
         }
+
+        // An empty Unix Shared lock file (<database>-lock) is a persistent coordination artifact like
+        // -shm, not part of the directory image; its flock also refuses a shared read while held.
+        private readonly string _lock;
+        private bool Coordination(string path) => path.EndsWith("-shm") || (path == _lock && new FileInfo(path).Length == 0);
 
         internal Image Read()
         {
             var names = new Dictionary<string, Node>();
-            foreach (var path in Directory.GetFiles(_directory).Where(p => !p.EndsWith("-shm")))
+            foreach (var path in Directory.GetFiles(_directory).Where(p => !Coordination(p)))
             {
                 var bytes = File.ReadAllBytes(path);
                 var metadata = path == _marker || path == _marker + ".pending";

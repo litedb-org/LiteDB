@@ -57,6 +57,38 @@ namespace LiteDB.Internals
             step.Should().BeGreaterThan(0);
         }
 
+        [Fact]
+        public void Cleanup_failure_keeps_the_watchdog_evidence()
+        {
+            var reads = 0;
+            async Task<string> Read(TimeSpan timeout)
+            {
+                if (reads++ == 0) return "write:3000";
+                await Task.Delay(timeout);
+                throw new TimeoutException();
+            }
+            var child = new FailingCleanup();
+            Action run = () => RetryWriteWatchdog.Run(child, () => RetryWriteWatchdog.Wait(Read, 3000, 20,
+                TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(10)));
+            // Record.Exception keeps the AggregateException that FluentAssertions would unwrap.
+            var failure = Record.Exception(run);
+            child.Disposed.Should().BeTrue();
+            failure.Message.Should().Contain("last completed step=write:3000");
+            failure.Should().BeOfType<AggregateException>().Which.InnerExceptions.Should()
+                .Contain(x => x.Message == "Killed child did not exit.");
+        }
+
+        private sealed class FailingCleanup : IDisposable
+        {
+            internal bool Disposed { get; private set; }
+
+            public void Dispose()
+            {
+                Disposed = true;
+                throw new TimeoutException("Killed child did not exit.");
+            }
+        }
+
         [Theory]
         [InlineData("done")]
         [InlineData("write:2999")]

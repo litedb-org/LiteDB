@@ -34,8 +34,7 @@ internal static class SharedOneFileWarmHarness
         }
         if (mode == "one-file-warm-generations")
         {
-            ReleaseIdleWriter(engine);
-            for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1);
+            Warm(engine, db);
             var hits = engine.CoordinatedReadHits;
             using var oldest = engine.Query("docs", new Query());
             if (engine.CoordinatedReadHits != hits + 1) throw new Exception("Oldest was not warm");
@@ -47,8 +46,7 @@ internal static class SharedOneFileWarmHarness
             Task.Run(() => peerDb.GetCollection("docs").Update(new BsonDocument
                 { ["_id"] = 1, ["value"] = value, ["payload"] = new string('x', 1024) })).GetAwaiter().GetResult();
             ReleaseIdleWriter(peer);
-            ReleaseIdleWriter(engine);
-            for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1);
+            Warm(engine, db);
             hits = engine.CoordinatedReadHits;
             using var current = engine.Query("docs", new Query());
             if (engine.CoordinatedReadHits != hits + 1) throw new Exception("Current was not warm");
@@ -60,12 +58,12 @@ internal static class SharedOneFileWarmHarness
         }
         if (mode == "one-file-warm-reader")
         {
-            ReleaseIdleWriter(engine);
-            for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1);
+            Warm(engine, db);
             var hits = engine.CoordinatedReadHits;
             using var reader = engine.Query("docs", new Query());
             if (engine.CoordinatedReadHits <= hits || !reader.Read()) throw new Exception("Reader did not admit warm");
             Console.WriteLine("ready");
+            Console.WriteLine(engine.MappedReaderTable.Authority.Slot);
             Console.ReadLine();
             return true;
         }
@@ -127,12 +125,34 @@ internal static class SharedOneFileWarmHarness
                         throw new Exception("Peer checkpoint truncated the WAL");
                     Console.WriteLine("backfill-done");
                 }
+                else if (command.StartsWith("reset ", StringComparison.Ordinal))
+                {
+                    // The counterpart of "backfill": the checkpoint must empty the WAL although
+                    // the test process is attached (truncation next to attached processes).
+                    var value = int.Parse(command.Substring(6));
+                    db.GetCollection("docs").Update(new BsonDocument
+                        { ["_id"] = 1, ["value"] = value, ["payload"] = new string('x', 1024) });
+                    db.Checkpoint();
+                    if (new FileInfo(FileHelper.GetLogFile(filename)).Length != (args[3] == "-" ? 0 : Constants.PAGE_SIZE))
+                        throw new Exception("Full WAL reset did not occur");
+                    Console.WriteLine("reset-done");
+                }
                 else if (command == "checkpoint") { db.Checkpoint(); Console.WriteLine("checkpointed"); }
                 else throw new Exception("Unknown warm command: " + command);
             }
             finally { SharedMemoryReaderTable.PublicationStage = null; EngineState.SimulateProcessCrash = null; }
         }
         return true;
+    }
+
+    private static void Warm(SharedEngine engine, LiteDatabase db)
+    {
+        ReleaseIdleWriter(engine);
+        for (var i = 0; i < 3; i++) db.GetCollection("docs").FindById(1);
+        // Match the parent warm fixture: returning the last protected query
+        // precedes its holder releasing native ownership. Measure warm admission
+        // only after that actual release, with every warm-hit guard unchanged.
+        engine.MutexOwner.WaitForRelease();
     }
 
     private static void ReleaseIdleWriter(SharedEngine engine)

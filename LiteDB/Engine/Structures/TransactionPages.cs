@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         /// batch so physical recovery order never moves backwards.
         /// </summary>
         public uint TransactionID { get; set; }
+        internal object LockOwner { get; set; } = Thread.CurrentThread;
         internal bool DeferCommitSync { get; set; }
         // Covers both observed write snapshots and this transaction's confirmation.
         // Zero is valid only before any grouped append has been observed.
@@ -60,6 +61,19 @@ namespace LiteDB.Engine
         /// Get deleted page count
         /// </summary>
         public int DeletedPages { get; set; }
+
+        /// <summary>
+        /// Vectors that deletes in this transaction left hidden and could not re-link, by collection and
+        /// index. Only a commit publishes them to the engine's counters and reports them, once per index.
+        /// </summary>
+        internal Dictionary<(string Collection, string Index), int> VectorRelinkFailures { get; private set; }
+
+        internal void AddVectorRelinkFailures(string collection, string index, int vectors)
+        {
+            this.VectorRelinkFailures ??= new Dictionary<(string Collection, string Index), int>();
+            this.VectorRelinkFailures.TryGetValue((collection, index), out var count);
+            this.VectorRelinkFailures[(collection, index)] = count + vectors;
+        }
 
         /// <summary>
         /// Callback function to modify header page on commit

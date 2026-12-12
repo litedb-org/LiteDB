@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,41 @@ class FuzzFindingTriageTests(unittest.TestCase):
         self.assertEqual("fixed", by_target["api"]["status"])
         self.assertEqual("unknown", by_target["value"]["status"])
         self.assertEqual(2, document["blockingFailures"])
+
+    def test_dropped_corpus_cases_reach_the_run_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "interesting-corpus-dropped.jsonl").write_text("\n".join(json.dumps(entry) for entry in [
+                {"Target": "index", "Seed": 1, "Count": 3, "InputFile": "interesting-inputs/a.bin",
+                 "reason": "input file missing"},
+                {"Target": "index", "Seed": 2, "Count": 4, "InputFile": "interesting-inputs/b.bin",
+                 "reason": "input file missing"},
+                {"Target": "query", "Seed": 3, "Count": 5, "InputFile": "interesting-inputs/c.bin",
+                 "reason": "input file missing"},
+            ]) + "\n", encoding="utf-8")
+            summary = root / "summary.md"
+            document = TRIAGE.summarize(root, {})
+            previous = os.environ.get("GITHUB_STEP_SUMMARY")
+            os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+            try:
+                TRIAGE.write_github_summary(document)
+            finally:
+                if previous is None:
+                    del os.environ["GITHUB_STEP_SUMMARY"]
+                else:
+                    os.environ["GITHUB_STEP_SUMMARY"] = previous
+            text = summary.read_text(encoding="utf-8")
+
+        self.assertEqual({"count": 3, "reasons": {"input file missing": 3}, "targets": {"index": 2, "query": 1}},
+                         document["droppedCorpusCases"])
+        self.assertEqual(0, document["blockingFailures"])
+        self.assertIn("dropped 3 retained interesting case(s): input file missing (3)", text)
+        self.assertIn("index (2), query (1)", text)
+
+    def test_no_dropped_corpus_cases_add_no_summary_line(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            document = TRIAGE.summarize(Path(temporary), {})
+        self.assertEqual(0, document["droppedCorpusCases"]["count"])
 
     @staticmethod
     def _write_run(root: Path, name: str, target: str, failure_id: str, seed: int) -> None:

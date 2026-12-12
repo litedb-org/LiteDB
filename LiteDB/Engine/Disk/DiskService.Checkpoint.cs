@@ -16,6 +16,18 @@ namespace LiteDB.Engine
 #endif
         }
 
+#if DEBUG || TESTING
+        internal int? DrainOverride => _state.CheckpointDrainMilliseconds;
+#endif
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        internal void ReportCheckpoint(string outcome)
+        {
+#if DEBUG || TESTING
+            _state.CheckpointOutcome?.Invoke(outcome);
+#endif
+        }
+
         // Recovered confirmations may exist only in the dead writer's OS cache.
         // Establish both the file and its name before quiet mapped publication.
         internal void SyncSharedRecovery()

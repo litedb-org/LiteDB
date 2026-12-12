@@ -50,7 +50,7 @@ on:
     inputs:
       tier:
         type: choice
-        options: [smoke, nightly, campaign]
+        options: [smoke, nightly, campaign, harness]
         default: smoke
         required: true
       target:
@@ -82,7 +82,7 @@ jobs:
         include:
           - name: linux-core-utc
             os: ubuntu-latest
-            targets: query,transaction,wal,page,shared,shared-legacy,shared-wake,bson,snapshot,threaded-snapshot,concurrent,transaction-gate,cursor-handoff,conflict,power-loss,recovery,chaos,boundary,read-only
+            targets: query,transaction,transaction-handle,wal,page,shared,shared-legacy,shared-wake,bson,snapshot,threaded-snapshot,concurrent,transaction-gate,cursor-handoff,conflict,power-loss,recovery,chaos,boundary,read-only
             seed: 2947
             timezone: UTC
             culture: en_US.UTF-8
@@ -156,6 +156,7 @@ jobs:
           run_dir=$(find artifacts/retention -name retention.json -printf '%h\n' | head -1)
           test -n "$run_dir"
           test ! -e "$run_dir/input.bin"
+          test ! -e "$run_dir/input-offsets.bin"
           test ! -e "$run_dir/input-offsets.jsonl"
           test -z "$(find "$run_dir" -name '*.db' -print -quit)"
           jq -e '.InputFile == null' "$run_dir/replay.json"
@@ -266,7 +267,7 @@ jobs:
       matrix:
         include:
           - shard: correctness
-            targets: query,linq-cache,transaction,page,index,bson,parser,sql-dml,sort,value,api-boundary,oracle-selftest,pressure,compact-codec
+            targets: query,linq-cache,transaction,transaction-handle,page,index,bson,parser,sql-dml,sort,value,api-boundary,oracle-selftest,pressure,compact-codec
             seedOffset: 500000
             framework: net8.0
           - shard: persistence
@@ -287,14 +288,19 @@ jobs:
       - run: dotnet restore LiteDB.Fuzz/LiteDB.Fuzz.csproj
       - run: dotnet tool restore
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f "${{ matrix.framework }}" --no-restore -p:TestingEnabled=true
-      - uses: actions/cache@v4
+      # The retained corpus is carried between nights. The list and the inputs its cases replay travel
+      # together; the key's version tag (v2: compact inputs with their list) keeps another layout from
+      # being restored into a run that would misread it.
+      - name: Restore retained corpus
+        uses: actions/cache/restore@v4
         with:
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
-          key: fuzz-corpus-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ matrix.shard }}-${{ matrix.framework }}-
+          key: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-
       - name: Run rotating nightly shard
         id: fuzz
         continue-on-error: true
@@ -311,6 +317,18 @@ jobs:
       - name: Classify findings by canonical fingerprint
         if: always()
         run: python3 scripts/summarize-fuzz-artifacts.py artifacts/fuzz --output artifacts/fuzz/failure-groups.json --github-summary
+      # Saved whenever the harness finished its final corpus merge (corpus-complete.json), also on a night
+      # that findings make red; never after a cancelled, killed or budget-stopped campaign.
+      - name: Save retained corpus
+        if: always() && hashFiles('artifacts/fuzz/corpus-complete.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
+            artifacts/fuzz/coverage-corpus.jsonl
+            artifacts/fuzz/coverage-signatures.txt
+          key: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -401,6 +419,7 @@ jobs:
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 --no-restore -p:TestingEnabled=true
       - run: dotnet test LiteDB.Fuzz.Tests/LiteDB.Fuzz.Tests.csproj -c Release --no-restore -p:TestingEnabled=true
       - run: python3 scripts/test-fuzz-finding-triage.py
+      - run: python3 -m unittest discover -s .github/scripts -p "test_*.py"
       - run: >-
           dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build --
           --target query,index,bson,parser,mapper,value --seed 42947 --count 40
@@ -430,14 +449,16 @@ jobs:
       - run: dotnet restore LiteDB.Fuzz/LiteDB.Fuzz.csproj
       - run: dotnet tool restore
       - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 --no-restore -p:TestingEnabled=true
-      - uses: actions/cache@v4
+      - name: Restore retained corpus
+        uses: actions/cache/restore@v4
         with:
           path: |
             artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
             artifacts/fuzz/coverage-corpus.jsonl
             artifacts/fuzz/coverage-signatures.txt
-          key: fuzz-corpus-campaign-${{ github.run_id }}
-          restore-keys: fuzz-corpus-campaign-
+          key: fuzz-corpus-v2-campaign-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v2-campaign-
       - name: Run bounded campaign
         env:
           FUZZ_TARGETS: ${{ inputs.target }}
@@ -448,9 +469,81 @@ jobs:
           --target "$FUZZ_TARGETS" --seed "$FUZZ_SEED"
           --duration "$FUZZ_DURATION" --workers 4 --epoch-duration 2m
           --coverage-guided --artifact-dir artifacts/fuzz
+      - name: Save retained corpus
+        if: always() && hashFiles('artifacts/fuzz/corpus-complete.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/fuzz/interesting-corpus.jsonl
+            artifacts/fuzz/interesting-inputs
+            artifacts/fuzz/coverage-corpus.jsonl
+            artifacts/fuzz/coverage-signatures.txt
+          key: fuzz-corpus-v2-campaign-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: fuzz-campaign-${{ github.run_id }}
           path: artifacts/fuzz
           if-no-files-found: error
+
+  reachability-proofs:
+    if: github.event_name == 'workflow_dispatch' && inputs.tier == 'smoke'
+    uses: ./.github/workflows/p5-reachability.yml
+  harness-replay:
+    if: github.event_name == 'workflow_dispatch' && inputs.tier == 'harness'
+    name: Harness (${{ matrix.os }}, ${{ matrix.target }}, ${{ matrix.seed }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        target: [api-boundary, snapshot]
+        seed: [529470, 529471, 529472, 529473, 529474, 529475, 529476, 529477, 529478, 529479]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.x' }
+      - run: python -m pip install psutil
+      - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 -p:TestingEnabled=true
+      - name: Run full seed and deterministic recorded-input replay
+        timeout-minutes: 310
+        run: python .github/scripts/p5/harness_campaign.py --target "${{ matrix.target }}" --seed "${{ matrix.seed }}"
+      - name: Stop and reap campaign children before artifact upload
+        id: shutdown
+        if: always()
+        run: python .github/scripts/p5/harness_campaign.py --shutdown-only
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.shutdown.outcome == 'success'
+        with:
+          name: harness-${{ matrix.os }}-${{ matrix.target }}-${{ matrix.seed }}
+          path: |
+            artifacts/harness
+            LiteDB.Fuzz/bin/Release/net8.0
+          if-no-files-found: error
+          retention-days: 14
+
+  reachability-report:
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.tier == 'smoke'
+    needs: [smoke, checksums, determinism]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fuzz-*
+          path: evidence/fuzz
+      - name: Recompute exact-head fuzz reachability
+        run: python .github/scripts/check_reachability.py --runs evidence/fuzz --output evidence/reachability.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p5-fuzz-reachability
+          path: evidence/reachability.json

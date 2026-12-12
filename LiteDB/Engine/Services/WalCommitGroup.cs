@@ -32,9 +32,16 @@ namespace LiteDB.Engine
         // a prefix, so retaining only the current reader limit would be insufficient.
         internal IEnumerable<int> PendingVersions => _pendingVersions;
 
+        // Caller holds the WAL writer monitor. The newest issued ticket that no barrier
+        // has retired yet, or 0. A non-grouped commit appended behind it joins this ticket.
+        internal long PendingTicket => _appended > _durable ? _appended : 0;
+
         // Caller holds the WAL writer monitor, before WAL-index publication.
         internal long Append(int previousVersion, int version)
         {
+#if DEBUG || TESTING
+            OwnershipAssertions.RequireHeld(_disk.WalWriterLock, "WAL append requires the writer monitor.");
+#endif
             if (_appended == _durable) Volatile.Write(ref _readVersionLimit, previousVersion);
             _appendedVersion = version;
             _pendingVersions.Add(version);
@@ -54,7 +61,7 @@ namespace LiteDB.Engine
 
         internal bool TryCommit(TransactionService transaction, HeaderPage header)
         {
-            if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursors.Count != 0) return false;
+            if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursorCount != 0) return false;
             lock (header)
             {
                 transaction.Pages.DeferCommitSync = true;

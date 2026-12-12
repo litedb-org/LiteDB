@@ -95,6 +95,7 @@ namespace LiteDB.Internals
                 table.LiveVersions().Should().BeEquivalentTo(firstVersions.Append(localVersion));
                 var reached = Volatile.Read(ref scans);
                 await first.Kill(sharedFilesRemainOpen: true);
+                WaitForDeadSlotRelease(table);
                 table.LiveVersions().Should().Equal(localVersion);
                 using var second = new MvccProcess("one-file-warm-generations", files.Filename, null, "2");
                 await second.Expect("ready");
@@ -106,6 +107,7 @@ namespace LiteDB.Internals
                 table.LiveVersions().Should().BeEquivalentTo(secondVersions.Append(localVersion));
                 SpinWait.SpinUntil(() => Volatile.Read(ref scans) > reached + 10, TimeSpan.FromSeconds(5)).Should().BeTrue();
                 await second.Kill(sharedFilesRemainOpen: true);
+                WaitForDeadSlotRelease(table);
                 table.LiveVersions().Should().Equal(localVersion);
                 Rows(local).Should().BeEquivalentTo(Enumerable.Range(1, 160).Select(id => Row(id, 0)));
                 scannerStop.Cancel();

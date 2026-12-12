@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -13,7 +13,7 @@ namespace LiteDB.Engine
         /// Read-only databases cannot create an index, but "ensure" of an index that already
         /// exists is a no-op and must keep working (common startup pattern).
         /// </summary>
-        private bool EnsureIndexReadOnly(string collection, string name, string expression, VectorIndexOptions vector = null)
+        private bool EnsureIndexReadOnly(string collection, string name, string expression, VectorIndexOptions vector = null, bool unique = false)
         {
             var exists = this.AutoReadTransaction(transaction =>
             {
@@ -24,6 +24,9 @@ namespace LiteDB.Engine
 
                 // same conflicts the writable path reports
                 if (current.Expression != expression || (vector != null && current.IndexType != 1)) throw LiteException.IndexAlreadyExist(name);
+                if (vector == null) ThrowIfScalarIndexMismatch(current, name, unique);
+
+                if (vector != null) snapshot.ThrowIfDamagedVectorMetadata();
 
                 var metadata = vector == null ? null : snapshot.CollectionPage.GetVectorIndexMetadata(name);
 
@@ -41,10 +44,22 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// An existing index of the requested name and expression satisfies a scalar ensure only
+        /// if it is a scalar index and gives the requested guarantee. A unique index satisfies a
+        /// non-unique request; a non-unique one never satisfies a unique request.
+        /// </summary>
+        private static void ThrowIfScalarIndexMismatch(CollectionIndex current, string name, bool unique)
+        {
+            if (current.IndexType != 0) throw LiteException.IndexAlreadyExist(name);
+            if (unique && !current.Unique) throw LiteException.IndexAlreadyExistNotUnique(name);
+        }
+
+        /// <summary>
         /// Create a new index (or do nothing if already exists) to a collection/field
         /// </summary>
         public bool EnsureIndex(string collection, string name, BsonExpression expression, bool unique)
         {
+            this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
             if (expression == null) throw new ArgumentNullException(nameof(expression));
@@ -58,7 +73,7 @@ namespace LiteDB.Engine
             if (expression.Source == "$._id") return false; // always exists
 
             _state.Validate();
-            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression.Source);
+            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression.Source, unique: unique);
 
             return this.AutoTransaction(transaction =>
             {
@@ -75,6 +90,10 @@ namespace LiteDB.Engine
                 {
                     // but if expression are different, throw error
                     if (current.Expression != expression.Source) throw LiteException.IndexAlreadyExist(name);
+
+                    // Decided on the writer's view, under the collection write lock: a caller's
+                    // read of `$indexes` can predate (or miss a pending) index of this name.
+                    ThrowIfScalarIndexMismatch(current, name, unique);
 
                     return false;
                 }
@@ -134,6 +153,7 @@ namespace LiteDB.Engine
         /// </summary>
         public bool EnsureVectorIndex(string collection, string name, BsonExpression expression, VectorIndexOptions options)
         {
+            this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
             if (expression == null) throw new ArgumentNullException(nameof(expression));
@@ -205,6 +225,7 @@ namespace LiteDB.Engine
         /// </summary>
         public bool DropIndex(string collection, string name)
         {
+            this.ValidatePublicDispatch();
             if (collection.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(collection));
             if (name.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(name));
 

@@ -32,8 +32,9 @@ namespace LiteDB.Engine
                     throw new PageChecksumException(FileOrigin.Log, page.Position);
             }
             recovery.RequireRetirement(checksums.Retirement);
-            if (recovery.InvalidTail || recovery.Sequence != expected.Sequence ||
-                recovery.ConfirmedEnd != expected.LastConfirmedPosition + PAGE_SIZE ||
+            if (recovery.InvalidTail || (expected != null &&
+                (recovery.Sequence != expected.Sequence ||
+                 recovery.ConfirmedEnd != expected.LastConfirmedPosition + PAGE_SIZE)) ||
                 (confirmed != null && !confirmed.SetEquals(expectedTransactions)))
                 throw new PageChecksumException(FileOrigin.Log, recovery.ConfirmedEnd);
             var padding = new byte[length % WalChecksum.FrameSize];

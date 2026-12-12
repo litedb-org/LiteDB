@@ -33,6 +33,8 @@ namespace LiteDB
             try
             {
                 bool abandoned;
+                // The writer request holds a participant reference while this waits; Dispose ends the wait.
+                using (this.EnterAcquiring())
                 using (this.RequestMappedTurn()) abandoned = _owner.Enter(scoped);
 #if NET8_0_OR_GREATER
                 // A queued writer must not replace the current owner's local token.
@@ -103,7 +105,12 @@ namespace LiteDB
         {
             lock (_waitersLock)
             {
-                while (_mutexWaiters > 0) Monitor.Wait(_waitersLock);
+                while (_mutexWaiters > 0)
+                {
+                    var remaining = Engine.TransactionWaitBudget.Remaining(System.TimeSpan.FromDays(20));
+                    if (remaining <= System.TimeSpan.Zero) throw LiteException.LockTimeout("Shared pin waiters", Engine.TransactionWaitBudget.Timeout(System.TimeSpan.FromSeconds(60)));
+                    Engine.TransactionWaitBudget.Wait(_waitersLock, remaining);
+                }
             }
         }
     }

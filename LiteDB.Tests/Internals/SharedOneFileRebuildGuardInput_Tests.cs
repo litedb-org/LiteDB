@@ -167,7 +167,11 @@ namespace LiteDB.Internals
             var directory = Path.GetDirectoryName(settings.Filename);
             var shmPath = settings.Filename + "-shm";
             var shm = File.Exists(shmPath) ? MappedPlatformTestNative.ReadAllBytes(shmPath) : null;
-            var before = Directory.GetFiles(directory).Where(p => !p.EndsWith("-shm"))
+            // -shm and an empty Unix Shared lock file (<database>-lock, which the refused recovery's
+            // bounded main acquisition may create) are coordination artifacts; any content still shows.
+            var lockFile = settings.Filename + "-lock";
+            bool Durable(string p) => !p.EndsWith("-shm") && !(p == lockFile && new FileInfo(p).Length == 0);
+            var before = Directory.GetFiles(directory).Where(Durable)
                 .ToDictionary(p => p, File.ReadAllBytes);
             for (var repeat = 0; repeat < 2; repeat++)
             {
@@ -183,7 +187,7 @@ namespace LiteDB.Internals
                     File.Exists(shmPath).Should().Be(shm != null);
                     if (shm != null) MappedPlatformTestNative.ReadAllBytes(shmPath).SequenceEqual(shm).Should().BeTrue();
                 }
-                Directory.GetFiles(directory).Where(p => !p.EndsWith("-shm")).Should().BeEquivalentTo(before.Keys);
+                Directory.GetFiles(directory).Where(Durable).Should().BeEquivalentTo(before.Keys);
                 foreach (var entry in before) MappedPlatformTestNative.ReadAllBytes(entry.Key).SequenceEqual(entry.Value).Should().BeTrue("guard refusal must preserve {0}", entry.Key);
             }
         }

@@ -21,6 +21,7 @@ namespace LiteDB.Client.Shared
             internal bool Shared, OneFile;
             internal volatile bool Faulted;
             internal int References;
+            internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();
         }
 
         private NativeAdmission(Entry entry) { _entry = entry; }
@@ -31,8 +32,10 @@ namespace LiteDB.Client.Shared
         internal static Action<string, string> ReplacementStage;
 #endif
 
+        // The data file decides: with a custom LogStream or TempStream the engine still
+        // writes, checkpoints, rebuilds and replaces the physical data file, so it needs
+        // admission. Only a custom DataStream makes the engine independent of the file.
         internal static bool IsFile(EngineSettings settings) => settings.DataStream == null &&
-            settings.LogStream == null && settings.TempStream == null &&
             !string.IsNullOrEmpty(settings.Filename) && settings.Filename != ":memory:" && settings.Filename != ":temp:";
 
         internal static void Normalize(EngineSettings settings)
@@ -64,8 +67,13 @@ namespace LiteDB.Client.Shared
                 settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
         }
 
-        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true)
+        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
+            bool readOnlyFallback = false)
         {
+            // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
+            // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
+            // instead when that file cannot be created and the data file has no write bits.
+            var dataInodeFallback = settings.ReadOnly && (!shared || (readOnlyFallback && !settings.Upgrade && !settings.SharedOneFile));
             if (!normalized) Normalize(settings);
 #if NET8_0_OR_GREATER
             // Local idle owners can relinquish synchronously before incompatible
@@ -91,7 +99,7 @@ namespace LiteDB.Client.Shared
                         // ordinary read-only opens retain a read descriptor.
                         file = new DatabaseFileLock(settings.Filename,
                             settings.ReadOnly && (!shared || !settings.Upgrade), false, settings.Filename,
-                            readOnlyFallback: !shared && settings.ReadOnly);
+                            readOnlyFallback: dataInodeFallback);
                     }
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
@@ -102,8 +110,8 @@ namespace LiteDB.Client.Shared
                     {
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                            throw new IOException("Incompatible local Direct/Shared access or database alias.");
-                        if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
+                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                        if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
                         var reference = new NativeAdmission(entry);
                         entry.References++;
                         return reference;
@@ -115,13 +123,19 @@ namespace LiteDB.Client.Shared
                         DatabasePathLock.Claim(file, settings.Filename);
                         ClaimFamily(file, settings.SharedOneFile);
                     }
-                    using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: !shared && settings.ReadOnly))
+                    using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: dataInodeFallback))
                         if (probe.Identity != file.Identity || !probe.Conflicts(DatabaseFileLock.Admission))
                             throw new IOException("Filesystem did not enforce native database admission.");
                     entry = new Entry { File = file, Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1 };
                     Entries.Add(file.Identity, entry);
                     file = null;
                     return new NativeAdmission(entry);
+                }
+                catch (LocalConflictException ex)
+                {
+                    // The holder is this process: say so, never "another process".
+                    throw new IOException("Database admission refused: this process still has the database open in another mode or " +
+                        "under another path (a connection, an open result, or a Shared close still finishing after Dispose). " + ex.Message, ex);
                 }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
@@ -329,6 +343,11 @@ namespace LiteDB.Client.Shared
                 }
                 finally { _path.Dispose(); }
             }
+        }
+
+        private sealed class LocalConflictException : IOException
+        {
+            internal LocalConflictException(string message) : base(message) { }
         }
     }
 }

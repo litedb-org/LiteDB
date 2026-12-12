@@ -26,15 +26,17 @@ namespace LiteDB.Engine
         private readonly TransactionPages _transPages = new TransactionPages();
 
         // transaction info
-        private readonly Thread _ownerThread = Thread.CurrentThread;
+        private readonly Thread _ownerThread;
+        private readonly int _threadID = Thread.CurrentThread.ManagedThreadId;
         private readonly DateTime _startTime;
         private long _headerPosition = long.MaxValue;
         private LockMode _mode = LockMode.Read;
         private TransactionState _state = TransactionState.Active;
 
         // expose (as read only)
-        public int ThreadID => _ownerThread.ManagedThreadId;
-        internal object FacadeOwner => _monitor.Owner;
+        public int ThreadID => _threadID;
+        internal TransactionLease Lease { get; }
+        internal object FacadeOwner => Lease.Facade;
         internal Thread OwnerThread => _ownerThread;
         public uint TransactionID => _transPages.TransactionID;
         public TransactionState State => _state;
@@ -54,17 +56,53 @@ namespace LiteDB.Engine
         // get/set
         public int MaxTransactionSize { get; set; }
 
+        // A cursor can be disposed on another thread than its transaction's: an abandoned
+        // Shared result is disposed by the cleanup worker. Every access is synchronized and
+        // readers get a copy, so that thread never changes a list the owner is using.
+        private readonly List<CursorInfo> _openCursors = new List<CursorInfo>();
+
         /// <summary>
-        /// Get/Set how many open cursor this transaction are running
+        /// A copy of the cursors this transaction is running
         /// </summary>
-        public List<CursorInfo> OpenCursors { get; } = new List<CursorInfo>();
+        public CursorInfo[] OpenCursors
+        {
+            get
+            {
+                // The copy reads the size and then the items: a removal between the two
+                // would leave a null or a duplicate in it. The lock excludes that.
+                lock (_openCursors)
+                {
+                    var copy = new CursorInfo[_openCursors.Count];
+#if DEBUG || TESTING
+                    CopyingOpenCursors?.Invoke(this);
+#endif
+                    _openCursors.CopyTo(copy);
+                    return copy;
+                }
+            }
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Test hook: runs inside a copy of the open cursors, between sizing and copying it.</summary>
+        internal static Action<TransactionService> CopyingOpenCursors;
+#endif
+
+        // A torn read is impossible here: List<T>.Count is a single aligned int read, and any
+        // value it returns is one the list held at some instant, before or after a concurrent
+        // add or removal. No caller holds the lock across its decision, so that is all the
+        // answer can mean. The lock only orders the read with those updates.
+        public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
+
+        public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
+
+        public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
 
         /// <summary>
         /// Get/Set if this transaction was opened by BeginTrans() method (not by AutoTransaction/Cursor)
         /// </summary>
         public volatile bool ExplicitTransaction = false;
 
-        public TransactionService(HeaderPage header, LockService locker, DiskService disk, WalIndexService walIndex, int maxTransactionSize, TransactionMonitor monitor, bool queryOnly)
+        public TransactionService(HeaderPage header, LockService locker, DiskService disk, WalIndexService walIndex, int maxTransactionSize, TransactionMonitor monitor, bool queryOnly, TransactionLease lease = null)
         {
             // retain instances
             _header = header;
@@ -72,6 +110,9 @@ namespace LiteDB.Engine
             _disk = disk;
             _walIndex = walIndex;
             _monitor = monitor;
+            Lease = lease ?? TransactionLease.Legacy(monitor.Owner);
+            _ownerThread = Lease.Thread;
+            _transPages.LockOwner = Lease.LockOwner;
 
             this.QueryOnly = queryOnly;
             this.MaxTransactionSize = maxTransactionSize;
@@ -107,7 +148,7 @@ namespace LiteDB.Engine
                     // Includes can hold secondary collection snapshots not named
                     // by CursorInfo.Collection, so retain conservatively for any cursor.
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
-                    if (snapshot.Mode == LockMode.Read && this.OpenCursors.Count > 0) _cursorSnapshots.Add(snapshot);
+                    if (snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0) _cursorSnapshots.Add(snapshot);
                     else snapshot.Dispose();
                     _snapshots[collection] = snapshot = replacement;
                 }
@@ -329,11 +370,27 @@ namespace LiteDB.Engine
             this.ReleaseCommitSnapshots();
             if (_transPages.CommitTicket != 0)
             {
+#if DEBUG || TESTING
+                OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count + _cursorSnapshots.Count);
+#endif
                 _disk.CompleteCommitTicket(_transPages.CommitTicket);
                 _disk.PublishDurableCommit(_walIndex.CurrentReadVersion);
             }
+
+            // Only a durably committed transaction counts and reports vectors its deletes could not
+            // re-link. On the group-commit path the ticket wait above is the durable log flush.
+            if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
             _state = TransactionState.Committed;
+#if TESTING
+            AfterCommitStateSet?.Invoke(this);
+#endif
         }
+
+#if TESTING
+        // Runs after the state changes to Committed and before the caller releases the
+        // registration and its lease (DirectHostSafety_Tests' Dispose/Commit interleaving).
+        internal static Action<TransactionService> AfterCommitStateSet { get; set; }
+#endif
 
         internal void ReleaseCommitSnapshots()
         {

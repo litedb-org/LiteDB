@@ -27,17 +27,56 @@ namespace LiteDB.Client.Shared
         }
 
 #if NET8_0_OR_GREATER
+        private static readonly string[] QualifiedFormats = { "ext2", "ext3", "ext4", "xfs", "btrfs", "NTFS", "ReFS", "apfs" };
+
         // Shared by runtime qualification and the mapped-test directory fixture.
+        // Never enumerate mounts here: DriveInfo.GetDrives() reaches getmntinfo(3)
+        // on .NET 8/9 macOS, whose process-static buffer makes concurrent opens
+        // fail with an uncatchable AccessViolationException (dotnet/runtime#122637).
         internal static string VolumeFailure(string filename)
         {
-            var comparison = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            var drive = DriveInfo.GetDrives().Where(d => filename.StartsWith(
-                d.RootDirectory.FullName.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, comparison))
-                .OrderByDescending(d => d.RootDirectory.FullName.Length).FirstOrDefault();
-            return drive != null && drive.DriveType == DriveType.Fixed &&
-                new[] { "ext2", "ext3", "ext4", "xfs", "btrfs", "NTFS", "ReFS", "apfs" }.Contains(drive.DriveFormat)
-                ? null : "volume: " + drive?.Name + "/" + drive?.DriveType + "/" + drive?.DriveFormat;
+            DriveInfo drive = null;
+            var type = DriveType.Unknown;
+            string format = null;
+            try
+            {
+                drive = Volume(Path.GetFullPath(filename), out type);
+                if (type == DriveType.Fixed) format = drive.DriveFormat;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                error is ArgumentException || error is NotSupportedException)
+            {
+                return "volume: " + filename + ": " + error.Message;
+            }
+            return type == DriveType.Fixed && QualifiedFormats.Contains(format)
+                ? null : "volume: " + drive?.Name + "/" + type + "/" + format;
+        }
+
+        // Classifies the filesystem that holds the path itself, not the longest
+        // mount-name prefix, so a symlinked directory cannot borrow its parent's
+        // volume. Unix: statfs(path) per property; Windows: the drive-letter root,
+        // the same scope the former drive enumeration matched (UNC stays unqualified).
+        private static DriveInfo Volume(string path, out DriveType type)
+        {
+            type = DriveType.Unknown;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var root = Path.GetPathRoot(path);
+                if (root == null || root.Length != 3 || root[1] != ':' || !char.IsLetter(root[0]) ||
+                    (root[2] != '\\' && root[2] != '/')) return null;
+                var letter = new DriveInfo(root);
+                type = letter.DriveType;
+                return letter;
+            }
+            // A database that does not exist yet is created on its nearest existing ancestor's volume.
+            for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+            {
+                var drive = new DriveInfo(current);
+                type = drive.DriveType;
+                if (type != DriveType.NoRootDirectory) return drive;
+            }
+            type = DriveType.Unknown;
+            return null;
         }
 #endif
 

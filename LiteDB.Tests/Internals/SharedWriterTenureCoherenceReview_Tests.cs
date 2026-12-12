@@ -28,7 +28,11 @@ namespace LiteDB.Internals
                 {
                     remote.Expect("ready").GetAwaiter().GetResult();
                     remote.Send("commit"); remote.Expect("committed").GetAwaiter().GetResult();
-                    if (checkpoint) { remote.Send("checkpoint"); remote.Expect("checkpointed").GetAwaiter().GetResult(); }
+                    if (checkpoint)
+                    {
+                        remote.Send("checkpoint"); remote.Expect("checkpointed").GetAwaiter().GetResult();
+                        new System.IO.FileInfo(files.Log).Length.Should().BeGreaterThan(0, "this process's open reader keeps the WAL: the remote checkpoint is partial");
+                    }
                     for (var n = 0; n < 3; n++) db.GetCollection("docs").FindById(1).As<object>().Should().BeEquivalentTo(Row(1, 1));
                     engine.Update("docs", new[] { Row(2, 2) }).Should().Be(1);
                     Core(engine).Should().NotBeSameAs(original);
