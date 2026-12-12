@@ -1,6 +1,6 @@
 name: perf-macos-lease handoff proof
 # Scratch-branch proof (step perf-macos-lease). Never merge.
-# Tree under test = v6/wip-perf-lease-fix 2ce5c68a1 (handoff test judged against the slice control).
+# Tree under test = v6/wip-perf-lease-fix 3699caa43 (mechanism test + latency vs control).
 # Round 2: the handoff class (latency per wait kind + CPU per waiting second), detailed output, idle runners.
 # before = polling switched off (Polls = false: a20cbd555's 20 ms timed slices), idle runner;
 # after-stress = as is, the handoff class 5 times while every core runs a busy loop (Full CI-like load).
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2ce5c68a189e0489e95c725709afbe73be22b406
+          ref: 3699caa43cf6d9f96cdd9383e78c6dea711f26d6
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
