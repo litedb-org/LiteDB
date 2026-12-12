@@ -305,3 +305,33 @@ test changes session. VSTest's own `/TestCaseFilter` selection
 (`/ListFullyQualifiedTests`) matches the verifier for each new filter. The
 300-second limit, assertions and cases are unchanged. Each new session adds the
 two repeated host-guard results.
+
+## Windows step shards and the remaining split
+
+With every shared session completing, the 28 partitions take about 41 minutes on
+windows-latest x64, but the step that runs them is limited to 40 minutes. On
+e0938a5d9, CI [48969662739](https://github.com/litedb-org/LiteDB/actions/runs/48969662739)
+(.NET 10) and Full CI [48969665545](https://github.com/litedb-org/LiteDB/actions/runs/48969665545)
+(.NET 8) passed every partition up to `remaining`, then the step limit expired in
+`remaining`. The .NET 10 leg of that Full CI finished at 40.1 minutes. The limit
+is kept, so a slowdown in the tests stays visible.
+
+- `remaining` is split. `remaining-regressions` holds `LiteDB.Tests.Regressions.`
+  (about 80 s of the 131 s of test work on windows-latest x64 .NET 8 in 48947830329),
+  and the complement `remaining` holds everything else. The verifier reports 3,176
+  methods with 0 problems. The old `remaining` had 524 discovered entries; the new
+  sessions hold 116 + 410 of them, the same set, and no other test changes session.
+  VSTest's own filter selection matches.
+- `run-ci-tests.ps1 -PartitionSuite -PartitionShard i/2` runs only shard `i`.
+  Shard 1 runs the partitions before `shared-maintenance-crash-death` (15 sessions);
+  shard 2 runs that one and the rest (14). Every shard still runs the exhaustive
+  verifier and writes the complete `evidence-leg.json`, so the Safety evidence job
+  requires a result for every partition. The Windows test job runs the shards as
+  two steps, each with the unchanged 40-minute limit. The second step runs even
+  after the first fails. Linux, ARM64 and macOS still run all partitions in one step.
+
+Wall times on windows-latest x64 .NET 8 in 48969665545 put shard 1 at about
+1,230 s and shard 2 at about 1,220 s, plus about one minute of verification
+each: roughly 21-22 of 40 minutes per step. The runner tests check that the two
+shards are disjoint, that their union is every declared partition, and that a
+shard spec not matching the configured count is refused.

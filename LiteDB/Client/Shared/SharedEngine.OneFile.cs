@@ -50,6 +50,28 @@ namespace LiteDB
 #endif
         }
 
+        // Darwin keeps admission in <directory>/.litedb-admission/<identity>.lock, so in a directory
+        // without create rights the default read-only open fails at admission, before the mapped
+        // authority (UnauthorizedAccess, or EACCES/EROFS/EPERM from the lock file). It keeps the
+        // read-only legacy protocol under the same rules as w1-08-01, plus two Darwin ones:
+        // - no ABI-2 authority file exists, so no ABI-2 participant is live (one that is live has
+        //   its -shm; a retired or unreadable one also refuses, as the lock file's family claim
+        //   cannot be inspected);
+        // - the data file has no write bits (DatabaseFileLock's existing Darwin read-only rule):
+        //   stable permissions fence writers, so the data-inode read lock replaces the lock file.
+        // Otherwise the original permission error is raised.
+        private bool CanFallBackToLegacyReadOnlyAdmission(Exception error)
+        {
+#if NET8_0_OR_GREATER
+            return System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX) &&
+                !_settings.SharedOneFileOverride.HasValue && _settings.SharedOneFile && _admission == null &&
+                _settings.ReadOnly && !_settings.Upgrade && DatabaseLockFile.IsPermissionFailure(error) &&
+                !File.Exists(SharedMemoryAuthority.PathFor(_settings.Filename));
+#else
+            return false;
+#endif
+        }
+
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
         internal SharedMemoryReaderTable MappedReaderTable => (_readers as SharedMemoryReaders)?.Table;
 #endif

@@ -64,8 +64,13 @@ namespace LiteDB.Client.Shared
                 settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
         }
 
-        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true)
+        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
+            bool readOnlyFallback = false)
         {
+            // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
+            // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
+            // instead when that file cannot be created and the data file has no write bits.
+            var dataInodeFallback = settings.ReadOnly && (!shared || (readOnlyFallback && !settings.Upgrade && !settings.SharedOneFile));
             if (!normalized) Normalize(settings);
             using var pathGate = shared ? EnterPath(settings.Filename) : null;
             lock (Gate)
@@ -83,7 +88,7 @@ namespace LiteDB.Client.Shared
                         // ordinary read-only opens retain a read descriptor.
                         file = new DatabaseFileLock(settings.Filename,
                             settings.ReadOnly && (!shared || !settings.Upgrade), false, settings.Filename,
-                            readOnlyFallback: !shared && settings.ReadOnly);
+                            readOnlyFallback: dataInodeFallback);
                     }
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
@@ -107,7 +112,7 @@ namespace LiteDB.Client.Shared
                         DatabasePathLock.Claim(file, settings.Filename);
                         ClaimFamily(file, settings.SharedOneFile);
                     }
-                    using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: !shared && settings.ReadOnly))
+                    using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: dataInodeFallback))
                         if (probe.Identity != file.Identity || !probe.Conflicts(DatabaseFileLock.Admission))
                             throw new IOException("Filesystem did not enforce native database admission.");
                     entry = new Entry { File = file, Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1 };

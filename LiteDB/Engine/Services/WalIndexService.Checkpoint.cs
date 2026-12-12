@@ -136,12 +136,9 @@ namespace LiteDB.Engine
             // to the fenced scan that decides.
             if (peers && !wait && _sharedReaders != null)
             {
-                var preStart = LiteDB.Utils.TenureProbe.Now();
                 var visible = _sharedReaders();
                 if (visible != null && visible.Length != 0)
                 {
-                    LiteDB.Utils.TenureProbe.Time("ckpt.refused:lease", preStart);
-                    LiteDB.Utils.TenureProbe.Hit("ckpt.precheck.skip");
                     _disk.ReportCheckpoint("refused:lease");
                     return 0;
                 }
@@ -150,14 +147,12 @@ namespace LiteDB.Engine
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
-            var probeStart = LiteDB.Utils.TenureProbe.Now();
             var timeout = wait ? READER_WAIT_MILLISECONDS : NO_WAIT_MILLISECONDS;
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: timeout);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
             if (!exclusive && !wait)
             {
-                LiteDB.Utils.TenureProbe.Time("ckpt." + outcome, probeStart);
                 _disk.ReportCheckpoint(outcome);
                 return 0;
             }
@@ -194,10 +189,7 @@ namespace LiteDB.Engine
                     if (shared == null) { outcome = "unreadable"; return 0; }
                     // Still leased after the wait: a reader that stays. Writers go on; say so.
                     if (shared.Length != 0)
-                    {
-                        LiteDB.Utils.TenureProbe.Hit("ckpt.held");
                         mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
-                    }
                 }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
@@ -320,8 +312,6 @@ namespace LiteDB.Engine
                     finally
                     {
                         if (costed && outcome != "truncated") _backoff.Completed(started);
-                        LiteDB.Utils.TenureProbe.Time("ckpt." + outcome, probeStart);
-                        if (wait) LiteDB.Utils.TenureProbe.Hit("ckpt.waiting");
                         _disk.ReportCheckpoint(outcome);
                     }
                 }

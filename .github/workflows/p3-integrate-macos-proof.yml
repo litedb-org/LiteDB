@@ -1,0 +1,48 @@
+name: P3 integrate macOS fallback proof
+# Scratch-branch proof (step p3-integrate-2). Never merge.
+# before = this tree with the three product files of the Darwin fallback fix taken from its parent;
+# after = this tree (= a20cbd555 + this workflow). Expected: before fails the data-only-copy test,
+# after passes every SharedOneFileDefaultFallback_Tests case.
+on:
+  push:
+    branches: ['v6/wip-p3-integrate-measure']
+    paths: ['.github/workflows/p3-integrate-macos-proof.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        sdk: ['8.0.x', '10.0.x']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - name: Take the product files from before the fix
+        if: matrix.variant == 'before'
+        run: |
+          git checkout a20cbd555^ -- LiteDB/Client/Shared/NativeAdmission.cs LiteDB/Client/Shared/SharedEngine.cs LiteDB/Client/Shared/SharedEngine.OneFile.cs
+          git status --short
+          git diff --stat a20cbd555 -- LiteDB LiteDB.Tests
+      - name: Build tests
+        run: dotnet build LiteDB.Tests -c Release -f ${{ matrix.sdk == '8.0.x' && 'net8.0' || 'net10.0' }} -p:TestingEnabled=true
+      - name: Run the fallback class
+        run: >-
+          dotnet test LiteDB.Tests -c Release -f ${{ matrix.sdk == '8.0.x' && 'net8.0' || 'net10.0' }} -p:TestingEnabled=true --no-build
+          --settings tests.runsettings --filter "FullyQualifiedName~SharedOneFileDefaultFallback_Tests"
+          --logger "trx;LogFileName=proof-${{ matrix.variant }}.trx" --logger "console;verbosity=normal"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.variant }}-${{ matrix.sdk }}
+          path: LiteDB.Tests/TestResults/

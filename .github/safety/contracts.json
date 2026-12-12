@@ -973,7 +973,12 @@
         },
         {
           "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights",
-          "proves": "A default read-only connection twice reads every indexed payload of a data-only copy in a directory without create rights, creates nothing, keeps the data bytes, and selects one-file again once rights return."
+          "proves": "A default read-only connection twice reads every indexed payload of a data-only copy in a directory without create rights, creates nothing, keeps the data bytes, and selects one-file again once rights return. On macOS the admission lock file cannot be created there either; with the data file's write bits dropped the open falls back to the data-inode read lock (failed on macOS legs of Full CI 48954662628 / 48969665545 with UnauthorizedAccess from DatabaseLockFile.Open)."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Darwin_default_read_only_without_create_rights_refuses_unfenced_writers_and_an_existing_authority",
+          "model": "exception",
+          "proves": "macOS, directory without create rights: the default read-only open still refuses twice with the permission error, creating and changing no file, when the data file is writable (writers not fenced by permissions) or an ABI-2 authority (-shm) exists (a participant may be live and its family claim cannot be read)."
         },
         {
           "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant",

@@ -42,7 +42,6 @@ namespace LiteDB.Engine
             deadline = _disk.DrainOverride ?? deadline;
 #endif
             var waited = Stopwatch.StartNew();
-            var probeStart = LiteDB.Utils.TenureProbe.Now();
             while (shared != null && shared.Length != 0 && waited.ElapsedMilliseconds < deadline)
             {
                 _disk.CheckpointStage("drain-wait");
@@ -50,7 +49,6 @@ namespace LiteDB.Engine
                 else Thread.Sleep(1);
                 shared = scan();
             }
-            LiteDB.Utils.TenureProbe.Time(shared != null && shared.Length == 0 ? "ckpt.drain.emptied" : "ckpt.drain.gave-up", probeStart);
             return shared;
         }
     }

@@ -203,7 +203,6 @@ namespace LiteDB
 #if DEBUG || TESTING
                 Interlocked.Increment(ref CoordinatedReadHits);
 #endif
-                LiteDB.Utils.TenureProbe.Hit("read.warm");
             }
             return this.ReadCached(collection, query, snapshot, workStarted);
         }
