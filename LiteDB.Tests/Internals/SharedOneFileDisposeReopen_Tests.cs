@@ -28,7 +28,8 @@ namespace LiteDB.Internals
         private static string Leftover(SharedOneFilePublicationFixture files)
         {
             if (Control(files) != 0) return "map not retired (Control=" + Control(files) + ")";
-            using (var locks = new SharedRangeLocks(files.Filename))
+            // DMS lives on the authority's file (-shm), not on the database file.
+            using (var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename)))
                 if (!locks.TryExclusiveDms()) return "DMS still held";
             // Another thread: a named mutex held by any thread of this process refuses it.
             var bootstrapFree = Task.Run(() =>
@@ -64,6 +65,13 @@ namespace LiteDB.Internals
             }
             early.Should().BeNull("the last Dispose must not return while its tenure still releases");
             Leftover(files).Should().BeNull("Dispose returned, so the final close retired the map and let go of DMS and bootstrap");
+            // Positive control: the probe observes a DMS holder on the authority's file.
+            using (var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename)))
+            {
+                holder.ShareDms(Long);
+                Leftover(files).Should().Be("DMS still held", "the probe must see the authority's real DMS lock");
+            }
+            Leftover(files).Should().BeNull();
 
             var stages = new ConcurrentQueue<string>();
             using (var engine = OpenWithStages(files, stages, _ => { }))
