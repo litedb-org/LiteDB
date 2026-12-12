@@ -6,6 +6,37 @@ internal static class SharedWriterTenureHarness
 {
     internal static bool TryRun(string mode, string filename, string[] args)
     {
+        if (mode == "hold-turnstile")
+        {
+            // A waiter queued at the turnstile, to be killed there by the parent.
+            var name = SharedMutexNameFactory.Create(filename, SharedMutexNameStrategy.Default);
+            var turn = SharedMutexFactory.Create(name + ".Turn");
+            if (!turn.WaitOne(TimeSpan.FromSeconds(20))) throw new InvalidOperationException("turnstile busy");
+            Console.WriteLine("held");
+            Console.ReadLine();
+            GC.KeepAlive(turn);
+            return true;
+        }
+        if (mode == "one-file-attach-plain")
+        {
+            // An ordinary attach, timed from its start; it stays attached and idle until told to close.
+            Console.WriteLine("starting");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SharedEngine attached = null;
+            try
+            {
+                attached = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+                Console.WriteLine("attached " + clock.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("failed " + clock.ElapsedMilliseconds + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+            }
+            Console.ReadLine();
+            attached?.Dispose();
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "one-file-attach-lapsed")
         {
             // An attach whose request record lapses while it waits for main: its renewal stops

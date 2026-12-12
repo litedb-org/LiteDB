@@ -111,10 +111,11 @@ namespace LiteDB.Client.Shared
                     var abandoned = false;
                     try
                     {
-                        var limit = TimeSpan.FromSeconds(5);
+                        // An attach has already spent part of the limit waiting for its request's turn.
+                        var limit = current.ValidationRemaining;
                         try { held = turn == null ? main.WaitOne(limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
                         catch (AbandonedMutexException) { held = true; abandoned = true; }
-                        if (!held) throw new IOException("Protected Shared storage validation timed out.");
+                        if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
                         table = new SharedMemoryReaderTable(current, admission, captured)
