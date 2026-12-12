@@ -984,6 +984,20 @@
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Write_request_leaves_a_complete_data_file_and_lingers",
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously"
       ]
+    },
+    {
+      "id": "p5-linger-s3a-shared-linger-partition",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "relocated",
+      "invariant": "Every discovered test method is in exactly one partition and runs on every leg as before; the 300-second session limit and every other partition are unchanged.",
+      "reason": "The Windows x64 .NET 9 'shared' session reached the 300-second limit (Full CI 48954404751: 733 of 735 run, none failed). The LiteDB.Internals.SharedLinger* classes (about 60 s there) move from 'shared' to a new 'shared-linger' partition; tests whose names contain 'process' stay in 'shared-process'. Proof over 3021 discovered tests: 126 moved, all shared -> shared-linger; old shared = new shared + shared-linger; no other partition changed.",
+      "coveredBy": [
+        "scripts/run-ci-tests.ps1",
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs"
+      ]
     }
   ]
 }

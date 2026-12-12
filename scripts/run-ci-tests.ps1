@@ -92,7 +92,9 @@ if ($PartitionSuite) {
         'shared-final-close' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~Process'
         'shared-rebuild' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~Process'
         'shared-writer-tenure' = 'FullyQualifiedName~LiteDB.Internals.SharedWriterTenure&FullyQualifiedName!~Process'
-        shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure'
+        # Shared linger classes (about 60 s on Windows x64) took 'shared' past 300 s.
+        'shared-linger' = 'FullyQualifiedName~LiteDB.Internals.SharedLinger&FullyQualifiedName!~Process'
+        shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure&FullyQualifiedName!~LiteDB.Internals.SharedLinger'
         mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc'
         internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc'
         remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.'
