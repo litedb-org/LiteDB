@@ -36,6 +36,42 @@ namespace LiteDB
             return false;
         }
 
+        // A default read-only open whose mapped authority cannot be created or opened for lack
+        // of permission (a directory without create rights, an unwritable -shm) keeps the
+        // read-only legacy protocol it had before ABI-2 became the default (w1-08-01). The
+        // caller then re-admits the legacy family, which still refuses a live ABI-2 participant.
+        private bool CanFallBackToLegacyReadOnly(Exception error)
+        {
+#if NET8_0_OR_GREATER
+            return !_settings.SharedOneFileOverride.HasValue && _settings.SharedOneFile && _admission != null &&
+                (_settings.ReadOnly || _settings.ReadOnlyStorage) && DatabaseLockFile.IsPermissionFailure(error);
+#else
+            return false;
+#endif
+        }
+
+        // Darwin keeps admission in <directory>/.litedb-admission/<identity>.lock, so in a directory
+        // without create rights the default read-only open fails at admission, before the mapped
+        // authority (UnauthorizedAccess, or EACCES/EROFS/EPERM from the lock file). It keeps the
+        // read-only legacy protocol under the same rules as w1-08-01, plus two Darwin ones:
+        // - no ABI-2 authority file exists, so no ABI-2 participant is live (one that is live has
+        //   its -shm; a retired or unreadable one also refuses, as the lock file's family claim
+        //   cannot be inspected);
+        // - the data file has no write bits (DatabaseFileLock's existing Darwin read-only rule):
+        //   stable permissions fence writers, so the data-inode read lock replaces the lock file.
+        // Otherwise the original permission error is raised.
+        private bool CanFallBackToLegacyReadOnlyAdmission(Exception error)
+        {
+#if NET8_0_OR_GREATER
+            return System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX) &&
+                !_settings.SharedOneFileOverride.HasValue && _settings.SharedOneFile && _admission == null &&
+                _settings.ReadOnly && !_settings.Upgrade && DatabaseLockFile.IsPermissionFailure(error) &&
+                !File.Exists(SharedMemoryAuthority.PathFor(_settings.Filename));
+#else
+            return false;
+#endif
+        }
+
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
         internal SharedMemoryReaderTable MappedReaderTable => (_readers as SharedMemoryReaders)?.Table;
 #endif
@@ -88,12 +124,12 @@ namespace LiteDB
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)
                         throw new ObjectDisposedException(nameof(SharedEngine));
                     return SharedMutexPin.AcquireTenure(_mutex, _turnstile, this.WeakPinWaiters(), this.WeakPinClose(),
-                        new SharedWriterTenure(table));
+                        new SharedWriterTenure(table), this.WeakPinCancelled());
                 }
             }
 #endif
             using (this.RequestMappedTurn())
-                return SharedMutexPin.Acquire(_mutex, _turnstile, this.WeakPinWaiters(), this.WeakPinClose(), this.PinIdleLimit, this.PinHoldLimit);
+                return SharedMutexPin.Acquire(_mutex, _turnstile, this.WeakPinWaiters(), this.WeakPinClose(), this.PinIdleLimit, this.PinHoldLimit, this.WeakPinCancelled());
         }
 
         private bool IsDisposed() => System.Threading.Volatile.Read(ref _disposed) != 0;

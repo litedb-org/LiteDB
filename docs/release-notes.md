@@ -16,6 +16,20 @@ coordinated cross-thread completion.
 Reads keep their existing behavior, and legacy transactions remain thread-bound
 across `await` continuations.
 
+## Shared explicit transactions after a storage failure (v6 migration note)
+
+An I/O failure that stops a Shared connection's engine discards the owner's
+explicit transaction, also when another thread's read of the transaction's
+result (or its `ReadTransform`) caused it. The owner's `Commit` then always
+throws that failure, whichever thread failed and whether the result was disposed
+first; it never returns false for lost writes. `Rollback` returns false instead of
+throwing, as LiteDB 5.x and Direct connections do: it must not replace the error a
+`catch` block is handling, and nothing is left to roll back. Writer ownership of
+that transaction ends only on its owner thread (its completion, its next call,
+disposal of the result on that thread, or the thread's exit); a read or result
+disposal on another thread no longer ends it. See
+[explicit transactions](explicit-transactions.md#a-storage-failure-that-discards-the-transaction-shared).
+
 ## Shared coordination default (v6 migration note)
 
 In v6, physical-file Shared connections default to one-file ABI-2 coordination
@@ -61,6 +75,55 @@ can select different families and will be refused safely.
 Rebuild and mapped maintenance require the only participant. Close other idle
 facades, other processes and outstanding query results/readers before maintenance;
 an idle facade still counts as a participant.
+
+### The WAL while several processes have the database open
+
+With one-file coordination a checkpoint empties the WAL although other processes
+have the database open. Only a read that is still open (a cursor, a streaming
+result) keeps it, for as long as that read lasts; open connections that are idle
+do not. The `-log` file can stay on disk, empty, while more than one process is
+attached; the last process to close removes it.
+
+A reader that never releases its snapshot lets the WAL grow at the write rate:
+writers are not stopped, and the WAL is emptied by the first checkpoint after
+that reader ends. The application can observe it through the `LiteDB.Shared`
+event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
+`checkpointBytes`, `heldMilliseconds`, `processId`). In 5.x the reader blocked
+the writer instead. See
+[WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
+
+## Direct process host: admission and index-ensure changes
+
+- **A unique `EnsureIndex` on an existing non-unique index throws.** The named
+  overloads (`EnsureIndex(name, expression, unique: true)`, the LINQ form with a
+  name) and SQL `CREATE UNIQUE INDEX` now throw `LiteException` code 135
+  (`INDEX_ALREADY_EXIST`, "already exist and is not unique") when an index of that
+  name and expression exists but is not unique; they used to return `false` and
+  leave the weaker index in place. The auto-named overloads already threw. The check
+  runs on the writer's view, so a pending or newer non-unique index is also refused.
+  A unique index still satisfies a non-unique request, and a scalar ensure on a
+  vector index of the same name throws code 135 too. Drop the index first to
+  change it.
+- **A filename with a custom `TempStream` or `LogStream` goes through Direct host
+  admission.** Such an engine still uses the physical data file. It now shares the
+  process host with other openers of that file and must present the same stream
+  instances (otherwise "Incompatible Direct engine settings"). Before, it opened a
+  second, unsynchronized engine on the same file, whose rebuild or checkpoint could
+  replace or overwrite data acknowledged by the other. Only a custom `DataStream`
+  keeps the independent engine.
+- **Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared
+  native admission**, like a plain Shared file connection. It is refused next to a
+  live Direct connection instead of writing beside it.
+
+## Shared mode excludes processes with different named mutexes on Unix
+
+.NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
+containers with a private `/tmp` never shared them, so two Shared processes could
+hold "the" database mutex at once. Shared connections on Unix now also take an
+exclusive flock on a new `<database>-lock` file with every mutex acquisition.
+The empty file is persistent (LiteDB never deletes it, like `-readers`); give every
+participating account read access to it, and delete it together with the database
+only after every participant has closed. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
 ## Shared mapped reads
 

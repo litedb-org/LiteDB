@@ -113,14 +113,14 @@ namespace LiteDB.Internals
             await writer.Expect("committed");
             writer.Send("checkpoint");
             await writer.Expect("checkpointed");
-            new FileInfo(files.Log).Length.Should().BeGreaterThan(0, "this process still holds DMS after its reader was collected");
-            Verify(db, 1);
-            engine.Dispose();
-            writer.Send("checkpoint");
-            await writer.Expect("checkpointed");
-            (File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0).Should().Be(0);
+            (File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0).Should().Be(0,
+                "the collected reader holds no lease: the remote checkpoint truncates next to this attached process");
+            SharedOneFileTruncateFixture.Attached(table).Should().Be(2, "both processes were attached while the remote one truncated");
             writer.Send("exit");
             await writer.Finish();
+            Verify(db, 1);
+            // The emptied WAL and the data file alone hold every row: a cold, indexed reopen.
+            engine.Dispose();
             using var cold = new LiteDatabase(new LiteDB.Engine.LiteEngine(files.Settings));
             Verify(cold, 1);
         }
@@ -238,7 +238,7 @@ namespace LiteDB.Internals
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference Abandon(SharedEngine engine)
+        internal static WeakReference Abandon(SharedEngine engine)
         {
             var reader = engine.Query("docs", new Query());
             reader.Read().Should().BeTrue();
@@ -262,7 +262,7 @@ namespace LiteDB.Internals
             released().Should().BeTrue("deferred cleanup must release the retired generation within five seconds");
         }
 
-        private static void Collect()
+        internal static void Collect()
         {
             for (var i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
         }

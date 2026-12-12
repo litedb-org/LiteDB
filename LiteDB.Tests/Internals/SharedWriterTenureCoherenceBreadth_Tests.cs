@@ -98,6 +98,9 @@ namespace LiteDB.Internals
             {
                 remote.Expect("ready").GetAwaiter().GetResult();
                 engine.Update("docs", new[] { Row(1, 0) });
+                // A third process holds a reader lease throughout: that, and nothing else, keeps
+                // every remote checkpoint of this test partial ("backfill" fails if the WAL is emptied).
+                using var holder = LeaseHolder(files, password);
                 long previousVersion = -1;
                 for (var value = 1; value <= 4; value++)
                 {
@@ -115,6 +118,7 @@ namespace LiteDB.Internals
                     engine.Update("docs", new[] { Row(1, value) }).Should().Be(1);
                     engine.MappedReaderTable.ReadCache.Snapshot.Should().NotBeSameAs(cached);
                 }
+                Release(holder);
                 remote.Send("exit"); remote.Finish().GetAwaiter().GetResult();
             }
             for (var repeat = 0; repeat < 2; repeat++)
@@ -123,10 +127,34 @@ namespace LiteDB.Internals
             }
         }
 
+        // The reader lease of another process: its snapshot is the seed, 160 rows of value 0.
+        private static MvccProcess LeaseHolder(SharedOneFilePublicationFixture files, string password)
+        {
+            var holder = new MvccProcess("one-file-truncate", files.Filename, password);
+            holder.Expect("ready").GetAwaiter().GetResult();
+            holder.Send("hold"); holder.Expect("holding:0").GetAwaiter().GetResult();
+            return holder;
+        }
+
+        private static void Release(MvccProcess holder)
+        {
+            holder.Send("release"); holder.Expect("released:160").GetAwaiter().GetResult();
+            holder.Send("exit"); holder.Finish().GetAwaiter().GetResult();
+        }
+
         [OneFileTheory]
         [InlineData(null, false)] [InlineData(null, true)]
         [InlineData("secret", false)] [InlineData("secret", true)]
-        public void Tenure_release_between_cached_pin_check_and_use_observes_remote_partial_checkpoint(string password, bool legacy)
+        public void Tenure_release_between_cached_pin_check_and_use_observes_remote_partial_checkpoint(string password, bool legacy) =>
+            TenureReleaseObservesRemoteCheckpoint(password, legacy, truncate: false);
+
+        [OneFileTheory]
+        [InlineData(null, false)] [InlineData("secret", true)]
+        public void Tenure_release_between_cached_pin_check_and_use_observes_remote_truncation(string password, bool legacy) =>
+            TenureReleaseObservesRemoteCheckpoint(password, legacy, truncate: true);
+
+        // The remote checkpoint is partial (a third process holds a lease) or empties the WAL.
+        private static void TenureReleaseObservesRemoteCheckpoint(string password, bool legacy, bool truncate)
         {
             using var files = new SharedOneFilePublicationFixture(password, legacy);
             using (var engine = new SharedEngine(files.Settings))
@@ -134,6 +162,7 @@ namespace LiteDB.Internals
             using (var remote = new MvccProcess("one-file-warm-writer", files.Filename, password))
             {
                 remote.Expect("ready").GetAwaiter().GetResult();
+                using var holder = truncate ? null : LeaseHolder(files, password);
                 var reached = 0;
                 for (var value = 1; value <= 4; value++)
                 {
@@ -162,8 +191,9 @@ namespace LiteDB.Internals
                             finishClose.Set();
                             pin.WaitReleased();
                             engine.Pin.Should().BeNull();
-                            remote.Send("backfill " + value);
-                            remote.Expect("backfill-done").GetAwaiter().GetResult();
+                            // Each command fails in the child unless the checkpoint had that outcome.
+                            remote.Send((truncate ? "reset " : "backfill ") + value);
+                            remote.Expect(truncate ? "reset-done" : "backfill-done").GetAwaiter().GetResult();
                         };
                         Verify(db, value);
                     }
@@ -175,6 +205,7 @@ namespace LiteDB.Internals
                     }
                 }
                 reached.Should().Be(4, "every iteration must force the checked pin to detach before use");
+                if (holder != null) Release(holder);
                 remote.Send("exit"); remote.Finish().GetAwaiter().GetResult();
             }
             for (var repeat = 0; repeat < 2; repeat++)

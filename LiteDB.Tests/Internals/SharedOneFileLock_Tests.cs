@@ -52,6 +52,11 @@ namespace LiteDB.Internals
             second.EnterWrite();
             second.ExitWrite();
             second.ReleaseSlot(1);
+            using (var probe = new SharedRangeLocks(Filename))
+            {
+                probe.IsLive(1).Should().BeFalse("releasing a slot releases its liveness byte too");
+                probe.TryClaim(1).Should().BeTrue();
+            }
         }
 
         [Fact]

@@ -24,6 +24,17 @@ namespace LiteDB.Internals
             using var logFile = new TempFile();
             using var data = new FileStream(dataFile.Filename, FileMode.Create, FileAccess.ReadWrite);
             using var log = new PeakLogStream(logFile.Filename);
+            // Setup at the default transaction size. It leaves the same data file, and the asserted
+            // delete below writes the same WAL, as an insert at 32 pages, which only wrote 1.4 GB of
+            // unasserted WAL more (63% of the test's I/O; on slow Windows runners up to 100 s).
+            var setup = new EngineSettings { DataStream = data, LogStream = log, CacheSize = 1024 * 1024 };
+            using (var engine = new LiteEngine(setup))
+            using (var database = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                database.Pragma(Pragmas.CHECKPOINT, 0);
+                database.GetCollection("docs").Insert(CreateDocuments(50000));
+                database.Checkpoint();
+            }
             var settings = new EngineSettings
             {
                 DataStream = data,
@@ -36,8 +47,6 @@ namespace LiteDB.Internals
             {
                 database.Pragma(Pragmas.CHECKPOINT, 0);
                 var collection = database.GetCollection("docs");
-                collection.Insert(CreateDocuments(50000));
-                database.Checkpoint();
                 log.PeakLength = log.Length;
                 var dataLength = data.Length;
 

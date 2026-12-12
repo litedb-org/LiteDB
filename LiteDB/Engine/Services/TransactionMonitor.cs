@@ -72,20 +72,27 @@ namespace LiteDB.Engine
             foreach (var transaction in _transactions.Snapshot())
             {
                 if (!ReferenceEquals(transaction.FacadeOwner, _owner)) continue;
+                // The lease belongs to whoever removes the registration. A concurrent Commit can
+                // release this snapshot's transaction first; its thread may then hold a newer lease
+                // (keyed by the same thread) on a surviving facade, which this Dispose must keep.
+                var removed = false;
                 try
                 {
+#if TESTING
+                    BeforeOwnerTransactionCleanup?.Invoke(transaction);
+#endif
                     if (transaction.State == TransactionState.Active)
                     {
                         if (transaction.Lease.Kind == TransactionOwnerKind.Legacy && transaction.OwnerThread != Thread.CurrentThread && transaction.Mode == LockMode.Write)
                             throw new InvalidOperationException("Dispose a Direct facade's active write transaction on its owning thread.");
                         if (transaction.Lease.Kind == TransactionOwnerKind.Handle || transaction.OwnerThread == Thread.CurrentThread) transaction.Rollback();
                     }
-                    this.RemoveTransaction(transaction, out _);
+                    this.RemoveTransaction(transaction, out removed);
                 }
                 finally
                 {
                     if (ReferenceEquals(_slot.Value, transaction)) _slot.Value = null;
-                    _locker.ExitTransaction(transaction.Lease.Admission);
+                    if (removed) _locker.ExitTransaction(transaction.Lease.Admission);
                 }
             }
             _explicitAborted.Dispose();
@@ -93,6 +100,7 @@ namespace LiteDB.Engine
 
 #if TESTING
         internal Action BeforeTransactionRegistration;
+        internal Action<TransactionService> BeforeOwnerTransactionCleanup { get; set; }
 #endif
 #if DEBUG || TESTING
         internal Action AfterTransactionExit { get; set; }
@@ -207,6 +215,12 @@ namespace LiteDB.Engine
                         // that only the owning facade/thread can complete.
                         throw LiteException.SameThreadTransaction();
                     }
+                    // A query needs a transaction too, and the thread's slot holds the
+                    // other facade's. Refuse it by name, as before writes were narrowed;
+                    // never hand the caller a null transaction.
+                    if (create)
+                        throw new InvalidOperationException(
+                            "Another Direct facade owns this thread's explicit transaction. Complete it before querying through this facade on the same thread.");
                     return null;
                 }
             }

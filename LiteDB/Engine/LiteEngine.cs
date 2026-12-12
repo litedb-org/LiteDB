@@ -143,6 +143,15 @@ namespace LiteDB.Engine
 
         #region Open & Close
 
+        // Refusals that need no storage: the engine checks them again where they are used.
+        private static void ValidateOpenSettings(EngineSettings settings)
+        {
+            if (!Enum.IsDefined(typeof(CompactStorageMode), settings.CompactStorage))
+                throw new ArgumentOutOfRangeException(nameof(settings.CompactStorage));
+            settings.GetCacheSize();
+            if (settings.TransactionPageLimit <= 0) throw new ArgumentOutOfRangeException("transactionPageLimit");
+        }
+
         internal bool Open()
         {
             LOG($"start initializing{(_settings.ReadOnly ? " (readonly)" : "")}", "ENGINE");
@@ -154,6 +163,10 @@ namespace LiteDB.Engine
             {
                 // initialize engine state 
                 _state = new EngineState(this, _settings);
+
+                // Settings-only refusals precede every storage access, so a fenced
+                // Shared open refused here leaves storage provably untouched.
+                ValidateOpenSettings(_settings);
 
                 // A failed rebuild may have left stale data or no canonical file.
                 // Check before upgrade, recovery, or DiskService can create a new file.
@@ -216,6 +229,8 @@ namespace LiteDB.Engine
                     throw new LiteException(0, $"Datafile collation '{_header.Pragmas.Collation}' is different from engine settings. Use Rebuild database to change collation.");
                 }
 
+                _settings.OpenValidated?.Invoke();
+
                 // initialize locker service
                 // WAL recovery can replace the header; waits must use its current pragmas.
                 _locker = new LockService(() => _header.Pragmas.Timeout);
@@ -273,10 +288,13 @@ namespace LiteDB.Engine
 
         internal List<Exception> Close(bool checkpoint = true, bool final = false)
         {
-            if (_state.Disposed) return new List<Exception>();
+            // A close already running on another thread (the close after a failure) may still delete
+            // the WAL by its path: return only once it finished, so a later opener cannot lose a commit.
+            return _state.RunClose(() => this.CloseOwned(checkpoint, final), waitForRunning: true);
+        }
 
-            _state.Disposed = true;
-
+        private List<Exception> CloseOwned(bool checkpoint, bool final)
+        {
             var tc = new TryCatch();
 
             // stop running all transactions
@@ -333,10 +351,14 @@ namespace LiteDB.Engine
         internal List<Exception> Close(Exception ex, EngineState origin = null)
         {
             if (origin != null && !ReferenceEquals(origin, _state)) return new List<Exception>();
-            if (_state.Disposed) return new List<Exception>();
 
-            _state.Disposed = true;
+            // Never waits for a close in progress: that close's checkpoint may wait for locks the
+            // failing caller still holds. The disposing caller waits for this one instead.
+            return _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
+        }
 
+        private List<Exception> CloseOwned(Exception ex)
+        {
             var tc = new TryCatch(ex);
 
             tc.Catch(() => _monitor?.Dispose());
@@ -380,6 +402,8 @@ namespace LiteDB.Engine
         internal Action SimulateBeforeTransactionAdmission { set => _locker.BeforeTransactionAdmission = value; }
         internal Action SimulateBeforeExclusiveAdmission { set => _locker.BeforeExclusiveAdmission = value; }
         internal Action SimulateAfterExclusiveAdmission { set => _locker.AfterExclusiveAdmission = value; }
+        internal Action SimulateBeforeEmptyLogDelete { set => _state.BeforeEmptyLogDelete = value; }
+        internal Action SimulateWaitingForClose { set => _state.WaitingForClose = value; }
 #endif
 
         /// <summary>
@@ -409,6 +433,9 @@ namespace LiteDB.Engine
         }
 
         internal bool StorageUncertain => _state.Stopped || _state.WriteFailure != null;
+
+        /// <summary>The failure that stopped this engine, or null while it runs.</summary>
+        internal Exception StopFailure => _state.Failure;
         internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;

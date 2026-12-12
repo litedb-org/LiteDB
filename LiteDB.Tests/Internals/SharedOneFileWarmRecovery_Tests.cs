@@ -88,7 +88,9 @@ namespace LiteDB.Internals
             engine.MappedReaderTable.LiveVersions().Should().NotBeEmpty();
             db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
             db.Checkpoint();
+            new System.IO.FileInfo(files.Log).Length.Should().BeGreaterThan(0, "the live reader's lease keeps the WAL: this checkpoint is partial");
             await child.Kill(sharedFilesRemainOpen: true);
+            WaitForDeadSlotRelease(engine.MappedReaderTable);
             // WaitForExit can precede Windows native handle cleanup. Establish
             // actual slot release within the existing file-release allowance;
             // scanning before that proof must conservatively retain its floor.

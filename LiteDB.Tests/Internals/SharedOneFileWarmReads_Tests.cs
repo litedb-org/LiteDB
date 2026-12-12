@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -146,6 +147,11 @@ namespace LiteDB.Internals
                 writer.Expect("committed").GetAwaiter().GetResult();
                 writer.Send("checkpoint");
                 writer.Expect("checkpointed").GetAwaiter().GetResult();
+                // Before the record is published nothing holds the WAL and the writer empties it;
+                // after it, the writer's scan sees the lease and the checkpoint stays partial.
+                var log = File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0;
+                if (cut == "cached-status") log.Should().Be(0);
+                else log.Should().BeGreaterThan(0);
             };
             db.GetCollection("docs").FindById(1).As<object>().Should().BeEquivalentTo(Row(1, 1));
             reached.Should().Be(1);
@@ -166,6 +172,12 @@ namespace LiteDB.Internals
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             using var writer = new MvccProcess("one-file-warm-writer", files.Filename, null);
             writer.Expect("ready").GetAwaiter().GetResult();
+            // A third process's lease on the seed keeps the checkpoint below partial: it retires the
+            // superseded frame instead of emptying the WAL (the truncation form of this control is
+            // SharedOneFileTruncateRestored_Tests).
+            using var holder = new MvccProcess("one-file-truncate", files.Filename, null);
+            holder.Expect("ready").GetAwaiter().GetResult();
+            holder.Send("hold"); holder.Expect("holding:0").GetAwaiter().GetResult();
             writer.Send("commit");
             writer.Expect("committed").GetAwaiter().GetResult();
             // Cache a distant page, leaving the target's WAL address unread.
@@ -178,17 +190,19 @@ namespace LiteDB.Internals
                 if (stage != "cached-status") return;
                 engine.CoordinationStage = null;
                 reached++;
-                // Truncation requires sole DMS. Supersede the cached frame instead:
-                // partial checkpoint can retire it before this reader publishes.
+                // Supersede the cached frame: the partial checkpoint retires it before this reader publishes.
                 writer.Send("commit2");
                 writer.Expect("committed").GetAwaiter().GetResult();
                 writer.Send("checkpoint");
                 writer.Expect("checkpointed").GetAwaiter().GetResult();
+                new FileInfo(files.Log).Length.Should().BeGreaterThan(0, "the third process's lease keeps this checkpoint partial");
             };
             Action read = () => db.GetCollection("docs").FindById(1).As<object>().Should().BeEquivalentTo(Row(1, 2));
             if (skipRecheck) read.Should().Throw<Exception>("the negative control reads a reclaimed WAL position");
             else read.Should().NotThrow();
             reached.Should().Be(1);
+            holder.Send("release"); holder.Expect("released:160").GetAwaiter().GetResult();
+            holder.Send("exit"); holder.Finish().GetAwaiter().GetResult();
             writer.Send("exit");
             writer.Finish().GetAwaiter().GetResult();
         }

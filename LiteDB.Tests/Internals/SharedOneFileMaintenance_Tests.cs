@@ -96,9 +96,10 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData(null)]
         [InlineData("secret")]
-        public async Task Checkpoint_backfills_with_an_idle_process_and_truncates_only_after_detach(string password)
+        public async Task Checkpoint_next_to_an_idle_process_truncates_and_the_last_detach_removes_the_log(string password)
         {
             using var files = new SharedOneFilePublicationFixture(password);
+            var empty = password == null ? 0 : Constants.PAGE_SIZE;
             using var engine = new SharedEngine(files.Settings);
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
@@ -108,12 +109,45 @@ namespace LiteDB.Internals
                 db.GetCollection("docs").Update(Row(1, 11));
                 engine.MappedReaderTable.LiveVersions().Should().BeEmpty();
                 engine.Checkpoint().Should().BeGreaterThan(0);
-                new FileInfo(files.Log).Length.Should().BeGreaterThan(0);
+                new FileInfo(files.Log).Length.Should().Be(empty, "an idle attached process holds no lease and does not keep the WAL");
+                // Warm and protected reads of this process, next to the peer that read before the truncation.
+                for (var read = 0; read < 3; read++) Verify(db, 11);
+                await peer.Finish(release: true);
+            }
+            db.Checkpoint();
+            new FileInfo(files.Log).Length.Should().Be(empty);
+            Verify(db, 11);
+            engine.Dispose();
+            File.Exists(files.Log).Should().BeFalse("the last process to leave removes the empty log");
+            using var cold = new LiteDatabase(new LiteEngine(files.Settings));
+            Verify(cold, 11);
+        }
+
+        // SharedTruncateWithPeers off: the rule before truncation next to attached processes.
+        [OneFileTheory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public async Task Checkpoint_backfills_with_an_idle_process_and_truncates_only_after_detach(string password)
+        {
+            using var files = new SharedOneFilePublicationFixture(password);
+            var settings = files.Settings;
+            settings.SharedTruncateWithPeers = false;
+            var empty = password == null ? 0 : Constants.PAGE_SIZE;
+            using var engine = new SharedEngine(settings);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 0;
+            using (var peer = new MvccProcess("one-file-maintenance-idle", files.Filename, password, truncateWithPeers: false))
+            {
+                await peer.Expect("ready");
+                db.GetCollection("docs").Update(Row(1, 11));
+                engine.MappedReaderTable.LiveVersions().Should().BeEmpty();
+                engine.Checkpoint().Should().BeGreaterThan(0);
+                new FileInfo(files.Log).Length.Should().BeGreaterThan(empty, "switched off, an attached process keeps the WAL");
                 Verify(db, 11);
                 await peer.Finish(release: true);
             }
             db.Checkpoint();
-            new FileInfo(files.Log).Length.Should().Be(password == null ? 0 : Constants.PAGE_SIZE);
+            new FileInfo(files.Log).Length.Should().Be(empty);
             Verify(db, 11);
         }
 

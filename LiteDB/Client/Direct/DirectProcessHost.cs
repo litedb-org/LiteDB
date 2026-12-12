@@ -15,6 +15,8 @@ namespace LiteDB.Client.Direct
         // entry. A strong registry root is required while an abandoned facade's
         // finalizer is pending; a weak target could disappear while its streams remain
         // open and let Attach construct a second core for the same physical file.
+        // Nothing reachable from a host may root a facade: its ReadTransform is held
+        // weakly (DirectReadTransform), so abandoned facades still reach their finalizer.
         // Native admission retains this entry across inode replacement. Keying by
         // its changing physical identity would hide the live host during rebuild.
         private static readonly Dictionary<NativeAdmission.Entry, DirectProcessHost> Hosts =
