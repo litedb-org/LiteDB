@@ -166,6 +166,23 @@ internal static class SharedOneFileHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "one-file-attach-refused")
+        {
+            // A writable attach the engine refuses before storage recovery (B1-1-01, B1-10-01).
+            var settings = new LiteDB.Engine.EngineSettings
+            { Filename = filename, SharedOneFile = true, Password = args[3] == "-" ? null : args[3] };
+            if (args[4] == "collation") settings.Collation = new Collation("tr-TR/None");
+            else if (args[4] == "cache") settings.CacheSize = -1;
+            else if (args[4] == "page-limit") settings.TransactionPageLimit = 0;
+            else if (args[4] != "password") throw new ArgumentException(args[4]);
+            try
+            {
+                using var engine = new SharedEngine(settings);
+                Console.WriteLine("attached");
+            }
+            catch (Exception ex) { Console.WriteLine("refused " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' ')); }
+            return true;
+        }
         if (mode == "one-file-bootstrap-cut")
         {
             var settings = new LiteDB.Engine.EngineSettings { Filename = filename, SharedMode = true };

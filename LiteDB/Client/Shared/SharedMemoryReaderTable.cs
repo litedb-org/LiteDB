@@ -135,6 +135,7 @@ namespace LiteDB.Client.Shared
                         var writable = !coreSettings.ReadOnly && !coreSettings.ReadOnlyStorage;
                         LiteEngine core = null;
                         var publish = false;
+                        var validated = false;
                         if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0, abandonedOwner: abandoned);
                         try
                         {
@@ -143,6 +144,7 @@ namespace LiteDB.Client.Shared
                                 coreSettings.SharedWriterTenure = table.WriterTenure;
                                 coreSettings.CoordinationSignals = table;
                                 coreSettings.DurableCommitPublication = table.PublishDurableCommit;
+                                coreSettings.OpenValidated = () => validated = true;
                                 table.BeginOpenRecovery();
                             }
                             core = new LiteEngine(coreSettings);
@@ -158,7 +160,11 @@ namespace LiteDB.Client.Shared
                         finally
                         {
                             try { core?.Close(checkpoint: false); }
-                            finally { if (writable) table.ExitWriter(publish); }
+                            finally
+                            {
+                                coreSettings.OpenValidated = null;
+                                if (writable) table.ExitWriter(publish, unopened: !validated);
+                            }
                         }
                     }
                     finally { if (held) main.ReleaseMutex(); }
@@ -254,7 +260,7 @@ namespace LiteDB.Client.Shared
         public void Stopped(long tenure) => _writer.Stopped(tenure);
         internal void EnterWriter(bool abandonedOwner = false) => _writer.Enter(abandonedOwner: abandonedOwner);
         internal void ValidateWriter() => RequireHeader(Authority);
-        internal void ExitWriter(bool publish) => _writer.Exit(publish);
+        internal void ExitWriter(bool publish, bool unopened = false) => _writer.Exit(publish, unopened);
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
         internal void Opened(int version) => _writer.Opened(version);
         internal void Replaced(int version) => _writer.Replaced(version);

@@ -152,6 +152,10 @@ namespace LiteDB.Engine
                 // initialize engine state 
                 _state = new EngineState(this, _settings);
 
+                // Settings-only refusals precede every storage access, so a fenced
+                // Shared open refused here leaves storage provably untouched.
+                ValidateOpenSettings(_settings);
+
                 // A failed rebuild may have left stale data or no canonical file.
                 // Check before upgrade, recovery, or DiskService can create a new file.
                 RebuildRecovery.EnsureAvailable(_settings);
@@ -213,6 +217,8 @@ namespace LiteDB.Engine
                     throw new LiteException(0, $"Datafile collation '{_header.Pragmas.Collation}' is different from engine settings. Use Rebuild database to change collation.");
                 }
 
+                _settings.OpenValidated?.Invoke();
+
                 // initialize locker service
                 // WAL recovery can replace the header; waits must use its current pragmas.
                 _locker = new LockService(() => _header.Pragmas.Timeout);
@@ -263,6 +269,14 @@ namespace LiteDB.Engine
         /// A shared operation's close checkpoints only a WAL past its threshold; the
         /// connection's <paramref name="final"/> close always does (#3004).
         /// </summary>
+        private static void ValidateOpenSettings(EngineSettings settings)
+        {
+            if (!Enum.IsDefined(typeof(CompactStorageMode), settings.CompactStorage))
+                throw new ArgumentOutOfRangeException(nameof(settings.CompactStorage));
+            settings.GetCacheSize();
+            if (settings.TransactionPageLimit <= 0) throw new ArgumentOutOfRangeException("transactionPageLimit");
+        }
+
         /// <summary>The opened header marks the data file invalid (a rebuild is due).</summary>
         internal bool InvalidDatafileState { get; private set; }
 
