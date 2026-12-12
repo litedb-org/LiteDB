@@ -127,7 +127,11 @@ namespace LiteDB.Internals
             }
             finally { foreach (var reader in readers) reader.Dispose(); }
             db.Checkpoint();
-            Directory.GetFileSystemEntries(_directory).Select(Path.GetFileName)
+            // An empty Unix Shared lock file (test.db-lock) is a persistent coordination artifact, not a
+            // legacy coordination file; any content still shows.
+            Directory.GetFileSystemEntries(_directory)
+                .Where(path => !(Path.GetFileName(path) == "test.db-lock" && new FileInfo(path).Length == 0))
+                .Select(Path.GetFileName)
                 .Should().OnlyContain(name => name == "test.db" || name == "test.db-log" || name == "test.db-shm");
             engine.CoordinatedReadHits.Should().Be(0, "warm mapped admission belongs to slice 6");
         }

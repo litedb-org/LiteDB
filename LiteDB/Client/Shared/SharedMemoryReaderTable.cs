@@ -71,12 +71,13 @@ namespace LiteDB.Client.Shared
                 SharedMemoryReaderTable table = null;
                 SharedMemoryAuthority.Open(captured, admission.Identity, current =>
                 {
-                    using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy));
+                    // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
+                    using var main = new SharedMainMutex(captured);
                     var held = false;
                     var abandoned = false;
                     try
                     {
-                        try { held = main.WaitOne(TimeSpan.FromSeconds(5)); } catch (AbandonedMutexException) { held = true; abandoned = true; }
+                        held = main.TryEnter(TimeSpan.FromSeconds(5), out abandoned);
                         if (!held) throw new IOException("Protected Shared storage validation timed out.");
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
@@ -118,7 +119,7 @@ namespace LiteDB.Client.Shared
                             finally { if (writable) table.ExitWriter(publish); }
                         }
                     }
-                    finally { if (held) main.ReleaseMutex(); }
+                    finally { if (held) main.Exit(); }
                 });
                 return table;
             }
