@@ -20,40 +20,60 @@ namespace LiteDB.Internals
     /// </summary>
     public class SharedMutexHandoff_Tests
     {
-        private const int Rounds = 30;
+        // Pairs of rounds: one cancellable wait and one untimed WaitOne() reference each, in random order.
+        private const int Pairs = 20;
+
+        // The handoff time to a cancellable waiter is compared with the untimed reference measured in the
+        // same rounds: a loaded runner delays the child's wake-up for both alike (hosted Full CI legs, Linux
+        // ARM64 too, showed medians near 10 ms for an exact wake-up), the slices did not. Before the fix,
+        // hosted macOS measured cancellable handoffs of 0-90 ms (median about 40) on an idle runner.
+        private const double AllowedExtraMs = 10.0;
 
         [Fact]
-        public void Cancellable_wait_takes_a_mutex_another_process_released_within_milliseconds()
+        public void Cancellable_wait_takes_a_mutex_another_process_released_as_promptly_as_an_untimed_wait()
         {
             var name = "litedb-handoff-" + Guid.NewGuid().ToString("N");
             using var main = SharedMutexFactory.Create(name);
             // A path, as MvccProcess's cleanup expects; the child names the mutex after its file name.
-            using var child = new MvccProcess("mutex-handoff", System.IO.Path.Combine(System.IO.Path.GetTempPath(), name), null, Rounds.ToString());
+            using var child = new MvccProcess("mutex-handoff", System.IO.Path.Combine(System.IO.Path.GetTempPath(), name), null, (2 * Pairs).ToString());
             Line(child).Should().Be("ready");
             var random = new Random(3155);
-            var latencies = new double[Rounds];
-            for (var round = 0; round < Rounds; round++)
+            var cancellable = new double[Pairs];
+            var untimed = new double[Pairs];
+            for (var pair = 0; pair < Pairs; pair++)
             {
-                // This thread owns main for the whole round; the child released it before its last line.
-                main.WaitOne(TimeSpan.FromSeconds(20)).Should().BeTrue();
-                child.Send("wait");
-                Line(child).Should().Be("waiting");
-                // The child is inside its wait; release at a random point of any slice it may poll in.
-                Thread.Sleep(25 + random.Next(21));
-                var released = Stopwatch.GetTimestamp();
-                main.ReleaseMutex();
-                var line = Line(child);
-                line.Should().StartWith("acquired ");
-                var acquired = long.Parse(line.Substring("acquired ".Length));
-                latencies[round] = (acquired - released) * 1000.0 / Stopwatch.Frequency;
+                var cancellableFirst = random.Next(2) == 0;
+                for (var step = 0; step < 2; step++)
+                {
+                    var isCancellable = (step == 0) == cancellableFirst;
+                    var latency = Handoff(main, child, isCancellable ? "wait" : "block", random);
+                    if (isCancellable) cancellable[pair] = latency; else untimed[pair] = latency;
+                }
             }
             Line(child).Should().Be("done");
             child.Finish().GetAwaiter().GetResult();
-            var sorted = latencies.OrderBy(x => x).ToArray();
-            var median = sorted[Rounds / 2];
-            median.Should().BeLessThan(5.0,
-                "a waiter in another process takes a released mutex within milliseconds, not at the end of a polling slice " +
-                "(latencies ms: " + string.Join(", ", sorted.Select(x => x.ToString("0.00"))) + ")");
+            static double Median(double[] values) => values.OrderBy(x => x).ElementAt(values.Length / 2);
+            static string List(double[] values) => string.Join(", ", values.OrderBy(x => x).Select(x => x.ToString("0.00")));
+            Median(cancellable).Should().BeLessThan(Median(untimed) + AllowedExtraMs,
+                "a cancellable waiter in another process takes a released mutex about as soon as an untimed one, not at the end " +
+                "of a polling slice (cancellable ms: " + List(cancellable) + "; untimed ms: " + List(untimed) + ")");
+        }
+
+        /// <summary>One round: the child waits in <paramref name="mode"/>; milliseconds from release to its acquisition.</summary>
+        private static double Handoff(System.Threading.Mutex main, MvccProcess child, string mode, Random random)
+        {
+            // This thread owns main for the whole round; the child released it before its last line.
+            main.WaitOne(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            child.Send(mode);
+            Line(child).Should().Be("waiting");
+            // The child is inside its wait; release at a random point of any slice it may poll in.
+            Thread.Sleep(25 + random.Next(21));
+            var released = Stopwatch.GetTimestamp();
+            main.ReleaseMutex();
+            var line = Line(child);
+            line.Should().StartWith("acquired ");
+            var acquired = long.Parse(line.Substring("acquired ".Length));
+            return (acquired - released) * 1000.0 / Stopwatch.Frequency;
         }
 
         // The macOS polling path, run on every platform through the per-turnstile test switch.
