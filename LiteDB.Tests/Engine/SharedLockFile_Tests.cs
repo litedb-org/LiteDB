@@ -171,8 +171,59 @@ namespace LiteDB.Tests.Engine
 
             Action enter = () => lockFile.Enter(block: true);
 
-            enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create");
+            enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create")
+                .And.Contain("Pre-create '" + path + "'").And.Contain("readable by every account").And.Contain("create rights");
             lockFile.IsHeld.Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_read_only_open_without_create_rights_needs_a_pre_created_lock_file()
+        {
+            if (Windows) return;
+#if NET8_0_OR_GREATER
+            var lockPath = this.Filename + "-lock";
+            using (var writer = new LiteDatabase(new ConnectionString { Filename = this.Filename, Connection = ConnectionType.Shared }))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            }
+            File.Delete(lockPath);
+            var writable = File.GetUnixFileMode(_directory);
+            var readOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+            int ReadOnlyCount()
+            {
+                using var reader = new LiteDatabase(new ConnectionString
+                {
+                    Filename = this.Filename, Connection = ConnectionType.Shared, ReadOnly = true
+                });
+                return reader.GetCollection("docs").Count();
+            }
+
+            File.SetUnixFileMode(_directory, readOnlyDirectory);
+            try
+            {
+                if (CanCreate(Path.Combine(_directory, "probe"))) return; // root ignores the mode; nothing to model
+
+                Action open = () => ReadOnlyCount();
+                open.Should().Throw<IOException>().Which.Message.Should().Contain("Pre-create '" + lockPath + "'")
+                    .And.Contain("readable by every account").And.Contain("create rights");
+                File.Exists(lockPath).Should().BeFalse();
+
+                // The remedy: an empty lock file that the reading account can only read.
+                File.SetUnixFileMode(_directory, writable);
+                File.WriteAllBytes(lockPath, new byte[0]);
+                File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                File.SetUnixFileMode(_directory, readOnlyDirectory);
+
+                ReadOnlyCount().Should().Be(1);
+                ReadOnlyCount().Should().Be(1, "the lock file stays usable for the next read-only open");
+                new FileInfo(lockPath).Length.Should().Be(0);
+            }
+            finally
+            {
+                File.SetUnixFileMode(_directory, writable);
+            }
+#endif
         }
 
         [Fact]
@@ -218,6 +269,12 @@ namespace LiteDB.Tests.Engine
                 System.Threading.Thread.Sleep(10);
             }
             peer.Exit();
+        }
+
+        private static bool CanCreate(string path)
+        {
+            try { File.WriteAllBytes(path, new byte[0]); File.Delete(path); return true; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static bool CanOpen(string path)
