@@ -74,12 +74,12 @@ namespace LiteDB.Engine
                 if (!held) return false;
                 using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename));
                 if (!locks.TryExclusiveDms()) return false;
-                using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(settings.Filename, settings.SharedMutexNameStrategy));
+                // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
+                using var main = new SharedMainMutex(settings);
                 var mainHeld = false;
                 try
                 {
-                    try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(5)); }
-                    catch (System.Threading.AbandonedMutexException) { mainHeld = true; }
+                    mainHeld = main.TryEnter(TimeSpan.FromSeconds(5), out _);
                     if (!mainHeld) return false;
                     locks.EnterWrite(abandonedOwner: true);
                     Stage("recovery-exclusive");
@@ -96,7 +96,7 @@ namespace LiteDB.Engine
                 finally
                 {
                     try { locks.ExitWrite(); }
-                    finally { if (mainHeld) main.ReleaseMutex(); }
+                    finally { if (mainHeld) main.Exit(); }
                 }
             }
             finally { if (held) bootstrap.ReleaseMutex(); }

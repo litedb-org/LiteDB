@@ -18,8 +18,8 @@ namespace LiteDB.Client.Shared
                 SharedMemoryAuthority.PathFor(table.Settings.Filename)) + ".Bootstrap");
             var held = false;
             var mainHeld = false;
-            using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(
-                table.Settings.Filename, table.Settings.SharedMutexNameStrategy));
+            // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
+            using var main = new SharedMainMutex(table.Settings);
             try
             {
                 try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
@@ -28,9 +28,7 @@ namespace LiteDB.Client.Shared
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null) return;
-                var abandoned = false;
-                try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(2)); }
-                catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
+                mainHeld = main.TryEnter(TimeSpan.FromSeconds(2), out var abandoned);
                 if (!mainHeld || abandoned) return;
                 Stage("main");
                 // A writable facade that joined a read-only first table leaves its commits
@@ -84,7 +82,7 @@ namespace LiteDB.Client.Shared
             }
             finally
             {
-                try { if (mainHeld) { main.ReleaseMutex(); Stage("main-released"); } }
+                try { if (mainHeld) { main.Exit(); Stage("main-released"); } }
                 finally
                 {
                     // Return the slot and DMS after WRITE and main but before

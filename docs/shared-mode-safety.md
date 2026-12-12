@@ -142,10 +142,12 @@ that opens the same file, whatever its account, runtime version or mount
 namespace. Within one mutex domain the lock is always free when the mutex is
 acquired, so it adds two system calls and no waiting. Windows keeps its
 machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
-The mapped one-file path takes the database mutex directly (without the turnstile)
-for its open-time validation; that acquisition takes the same lock file in the
-same order within its existing timeout, so a peer in another mutex domain makes them wait or time out exactly
-like a peer holding the mutex.
+The mapped one-file path takes the database mutex outside an operation for its
+open-time validation (the first opener directly, an attaching opener queued at
+the turnstile), its final close and mapped rebuild recovery; those acquisitions
+take the same lock file in the same order within their existing timeouts, so a
+peer in another mutex domain makes them wait or time out exactly like a peer
+holding the mutex.
 
 Deployment requirements on Unix:
 
