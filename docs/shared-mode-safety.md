@@ -157,6 +157,13 @@ Deployment requirements on Unix:
   connection disposal) skips its checkpoint instead, leaving the WAL for the next
   open. Do not delete or replace the file while any participant is alive: a new
   inode would split the participants again.
+- `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
+  file next to the database with the first mutex acquisition (also by an open that
+  is then refused) and never deletes it, like the `-readers` directory. It holds no
+  data and never needs a backup. When you delete, move or rename a database, do the
+  same with its `-lock` (and `-log`, `-readers`) once every participant has closed;
+  a missing lock file is recreated on the next open. LiteDB itself has no API that
+  deletes a database, so it never removes the file.
 - The database directory must be on a file system that supports `flock` (local
   ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses
   the operation instead of continuing without exclusion. If no C library with
