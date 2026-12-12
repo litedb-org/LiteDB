@@ -17,10 +17,17 @@ namespace LiteDB.Tests.Engine
     {
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+#if NET8_0_OR_GREATER
+        // Control: one-file keeps the core open through its pin, so this passed before the fix too.
+        [OneFileTheory]
+        [InlineData(true, true)]
+        public void Mapped_Result_released_inside_the_completion_window_does_not_fail_a_durable_completion(bool oneFile, bool commit) =>
+            Result_released_inside_the_completion_window_does_not_fail_a_durable_completion(oneFile, commit);
+#endif
+
         [Theory]
         [InlineData(false, true)]
         [InlineData(false, false)]
-        [InlineData(true, true)]
         public void Result_released_inside_the_completion_window_does_not_fail_a_durable_completion(bool oneFile, bool commit)
         {
             using var file = new TempFile();
