@@ -19,9 +19,10 @@ namespace LiteDB.Client.Shared
         private int _disposed;
         internal readonly long Size;
 
-        internal SharedMemoryMap(FileStream file, long size, Guid authority = default(Guid))
+        // A view shorter than the file maps only its first bytes.
+        internal SharedMemoryMap(FileStream file, long size, Guid authority = default(Guid), long view = 0)
         {
-            Size = size;
+            Size = view == 0 ? size : view;
             if (authority != Guid.Empty)
             {
                 _wake = SharedWakeSignal.Open(authority);
@@ -31,7 +32,7 @@ namespace LiteDB.Client.Shared
                 HandleInheritability.None, leaveOpen: true);
             try
             {
-                _view = _map.CreateViewAccessor(0, size, MemoryMappedFileAccess.ReadWrite);
+                _view = _map.CreateViewAccessor(0, Size, MemoryMappedFileAccess.ReadWrite);
                 byte* pointer = null;
                 _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
                 _acquired = true;
