@@ -151,7 +151,11 @@ namespace LiteDB.Internals
             finally { foreach (var reader in readers) reader.Dispose(); }
             db.Checkpoint();
             var logName = Path.GetFileName(FileHelper.GetLogFile(Filename));
-            Directory.GetFiles(_directory).Select(Path.GetFileName)
+            // An empty Unix Shared lock file (test.db-lock) is a persistent coordination artifact, not a
+            // legacy coordination file; any content still shows.
+            Directory.GetFiles(_directory)
+                .Where(path => !(Path.GetFileName(path) == "test.db-lock" && new FileInfo(path).Length == 0))
+                .Select(Path.GetFileName)
                 .Should().OnlyContain(name => name == "test.db" || name == logName || name == "test.db-shm");
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {

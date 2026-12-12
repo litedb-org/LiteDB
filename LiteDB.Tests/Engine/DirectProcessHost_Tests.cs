@@ -128,6 +128,9 @@ namespace LiteDB.Tests.Engine
         [InlineData("pages")]
         [InlineData("upgrade")]
         [InlineData("compact")]
+        [InlineData("temp-stream")]
+        [InlineData("log-stream")]
+        [InlineData("read-transform")]
         public void Incompatible_attach_fails_without_releasing_or_modifying_owner(string setting)
         {
             using var first = Open();
@@ -143,6 +146,9 @@ namespace LiteDB.Tests.Engine
                 case "pages": settings.TransactionPageLimit = 1; break;
                 case "upgrade": settings.Upgrade = true; break;
                 case "compact": settings.CompactStorage = CompactStorageMode.Legacy; break;
+                case "temp-stream": settings.TempStream = new MemoryStream(); break;
+                case "log-stream": settings.LogStream = new MemoryStream(); break;
+                case "read-transform": settings.ReadTransform = (collection, value) => value; break;
             }
             Action attach = () => { using var engine = new LiteEngine(settings); };
             attach.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*");

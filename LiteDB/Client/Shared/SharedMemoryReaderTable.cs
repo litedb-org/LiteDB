@@ -112,7 +112,8 @@ namespace LiteDB.Client.Shared
                 SharedMemoryAuthority.Open(captured, admission.Identity, current =>
                 {
                     var name = SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy);
-                    using var main = SharedMutexFactory.Create(name);
+                    // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
+                    using var main = new SharedMainMutex(captured);
                     // A participant that claimed its slot (bootstrap released) waits at the turnstile,
                     // as every operation does: the holder sees it there for as long as it waits,
                     // whether or not its request record is still renewed, and a dead one releases it.
@@ -124,8 +125,7 @@ namespace LiteDB.Client.Shared
                     {
                         // An attach has already spent part of the limit waiting for its request's turn.
                         var limit = current.ValidationRemaining;
-                        try { held = turn == null ? main.WaitOne(limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
-                        catch (AbandonedMutexException) { held = true; abandoned = true; }
+                        held = turn == null ? main.TryEnter(limit, out abandoned) : main.TryEnterQueued(turn, limit, out abandoned);
                         if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
@@ -183,7 +183,7 @@ namespace LiteDB.Client.Shared
                             }
                         }
                     }
-                    finally { if (held) main.ReleaseMutex(); }
+                    finally { if (held) main.Exit(); }
                 });
                 return table;
             }

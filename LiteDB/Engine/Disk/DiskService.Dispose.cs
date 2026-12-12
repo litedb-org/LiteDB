@@ -31,7 +31,14 @@ namespace LiteDB.Engine
             }
             TryAction(() => _dataPool.Dispose(), errors);
             TryAction(() => _logPool.Dispose(), errors);
-            if (delete) TryAction(() => _logFactory.Delete(), errors);
+#if DEBUG || TESTING
+            if (delete) TryAction(() => _state?.BeforeEmptyLogDelete?.Invoke(), errors);
+#endif
+            if (delete) TryAction(() =>
+            {
+                if (_state == null) _logFactory.Delete();
+                else _state.DeleteEmptyLog(_logFactory.Delete);
+            }, errors);
             if (sole != null) TryAction(() => sole.Dispose(), errors);
             TryAction(() => _cache.Dispose(), errors);
 

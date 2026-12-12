@@ -86,6 +86,39 @@ event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
 the writer instead. See
 [WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
 
+## Direct process host: admission and index-ensure changes
+
+- **A unique `EnsureIndex` on an existing non-unique index throws.** The named
+  overloads (`EnsureIndex(name, expression, unique: true)`, the LINQ form with a
+  name) and SQL `CREATE UNIQUE INDEX` now throw `LiteException` code 135
+  (`INDEX_ALREADY_EXIST`, "already exist and is not unique") when an index of that
+  name and expression exists but is not unique; they used to return `false` and
+  leave the weaker index in place. The auto-named overloads already threw. The check
+  runs on the writer's view, so a pending or newer non-unique index is also refused.
+  A unique index still satisfies a non-unique request, and a scalar ensure on a
+  vector index of the same name throws code 135 too. Drop the index first to
+  change it.
+- **A filename with a custom `TempStream` or `LogStream` goes through Direct host
+  admission.** Such an engine still uses the physical data file. It now shares the
+  process host with other openers of that file and must present the same stream
+  instances (otherwise "Incompatible Direct engine settings"). Before, it opened a
+  second, unsynchronized engine on the same file, whose rebuild or checkpoint could
+  replace or overwrite data acknowledged by the other. Only a custom `DataStream`
+  keeps the independent engine.
+- **Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared
+  native admission**, like a plain Shared file connection. It is refused next to a
+  live Direct connection instead of writing beside it.
+
+## Shared mode excludes processes with different named mutexes on Unix
+
+.NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
+containers with a private `/tmp` never shared them, so two Shared processes could
+hold "the" database mutex at once. Shared connections on Unix now also take an
+exclusive flock on a new `<database>-lock` file with every mutex acquisition.
+The empty file is persistent (LiteDB never deletes it, like `-readers`); give every
+participating account read access to it, and delete it together with the database
+only after every participant has closed. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+
 ## Shared mapped reads
 
 Repeated Shared queries on qualified .NET 8+ local filesystems can retain a read-only

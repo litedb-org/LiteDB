@@ -320,7 +320,7 @@ namespace LiteDB.Client.Shared
             try { _close(this, abandoned); }
             catch (Exception ex) { error = error ?? ex; }
             SharedOwnershipEvents.Release(_mutex);
-            try { _mutex.ReleaseMutex(); }
+            try { _turnstile.Release(_mutex); }
             catch (Exception ex) { error = error ?? ex; }
 #if NET8_0_OR_GREATER
             // The tenure's participant reference can be the last one: its release then runs the final close here.

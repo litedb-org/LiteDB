@@ -58,6 +58,41 @@ internal static class SharedFollowupHarness
             Console.ReadLine();
             owner.GetType().GetMethod("Exit")!.Invoke(owner, new object[] { -1 });
         }
+        else if (mode == "followup-split-hold")
+        {
+            engine.BeginTrans();
+            engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+            Console.WriteLine("ready");
+            Console.ReadLine();
+            engine.Commit();
+        }
+        else if (mode == "followup-split-probe")
+        {
+            // While another process holds the database mutex: is this process's named mutex the same object?
+            var mutex = (Mutex)typeof(SharedEngine).GetField("_mutex", Private)!.GetValue(engine)!;
+            var split = mutex.WaitOne(0);
+            if (split) mutex.ReleaseMutex();
+            Console.WriteLine(split ? "split" : "shared");
+        }
+        else if (mode == "followup-split-write")
+        {
+            // Report reaching the contested acquisition, and (split mutex stores) finding the
+            // holder's lock file held, so the parent never mistakes a slow start for exclusion.
+            var turn = typeof(SharedEngine).GetField("_turnstile", Private)!.GetValue(engine)!;
+            var waiting = 0;
+            turn.GetType().GetProperty("BeforeMainWait", Private)!.SetValue(turn, (Action)(() =>
+            {
+                if (Interlocked.Exchange(ref waiting, 1) == 0) Console.WriteLine("waiting");
+            }));
+            var contended = 0;
+            typeof(SharedEngine).Assembly.GetType("LiteDB.Client.Shared.SharedLockFile")!
+                .GetField("Contended", BindingFlags.Static | BindingFlags.NonPublic)!
+                .SetValue(null, (Action<string>)(_ =>
+                {
+                    if (Interlocked.Exchange(ref contended, 1) == 0) Console.WriteLine("contended");
+                }));
+            engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 3 } }, BsonAutoId.Int32);
+        }
         else if (mode == "followup-pin")
         {
             typeof(SharedEngine).GetProperty("PinHoldLimit", Private)!.SetValue(engine, TimeSpan.FromMinutes(1));
