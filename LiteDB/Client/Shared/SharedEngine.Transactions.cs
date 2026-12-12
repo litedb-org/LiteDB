@@ -71,8 +71,9 @@ namespace LiteDB
                         // A pinned transaction keeps the pin until it completes.
                         _transactionUse = use;
                         _transactionCore = _engine;
-                        // A new transaction supersedes an unreported loss of this thread's last one.
-                        if (ReferenceEquals(_lostThread, Thread.CurrentThread)) { _lostThread = null; _lostFailure = null; }
+                        // A new transaction supersedes an unreported loss of this thread's last
+                        // one, never another owner's.
+                        this.RemoveLostLocked(Thread.CurrentThread);
                     }
                     use?.ToHold();
                 }
@@ -234,10 +235,19 @@ namespace LiteDB
         // the core was detached (a forced pin close detaches it before ending).
         private LiteEngine _transactionCore;
 
-        // Under _transactionEnd: the owner thread whose transaction a stopped core
-        // discarded, and that stop's failure, until that owner completes or begins.
-        private Thread _lostThread;
-        private Exception _lostFailure;
+        // Under _transactionEnd: each owner thread whose transaction a stopped core
+        // discarded, with that stop's failure, until that owner completes or begins.
+        // One entry per owner: owners use the facade one after another, and a later
+        // owner's loss must not replace an earlier owner's unreported one. Weak keys:
+        // an entry never keeps its thread alive, and entries of exited or collected
+        // threads (which nobody can report to any more) are dropped on the next change.
+        private System.Collections.Generic.List<LostTransaction> _lost;
+
+        private sealed class LostTransaction
+        {
+            public WeakReference<Thread> Owner;
+            public Exception Failure;
+        }
 
         private struct TransactionClaim
         {
@@ -262,9 +272,17 @@ namespace LiteDB
             if (claim.Running && core != null && core.StorageUncertain)
             {
                 // The stopped core discarded this transaction's work; its owner's Commit reports it.
-                _lostThread = _transactionThread;
-                _lostFailure = core.StopFailure ?? new IOException(
-                    "The explicit transaction was discarded after a storage failure. Dispose and reopen the database before retrying.");
+                var owner = _transactionThread;
+                if (owner != null)
+                {
+                    this.RemoveLostLocked(owner);
+                    (_lost ??= new System.Collections.Generic.List<LostTransaction>()).Add(new LostTransaction
+                    {
+                        Owner = new WeakReference<Thread>(owner),
+                        Failure = core.StopFailure ?? new IOException(
+                            "The explicit transaction was discarded after a storage failure. Dispose and reopen the database before retrying.")
+                    });
+                }
             }
             _transactionUse = null;
             _transactionRunning = false;
@@ -276,14 +294,29 @@ namespace LiteDB
         /// <summary>The stop failure that discarded this thread's last transaction, once; else null.</summary>
         private Exception TakeLostTransaction()
         {
-            lock (_transactionEnd)
+            lock (_transactionEnd) return this.RemoveLostLocked(Thread.CurrentThread);
+        }
+
+        /// <summary>
+        /// Under <see cref="_transactionEnd"/>: remove and return <paramref name="owner"/>'s
+        /// pending loss (null if none), dropping entries whose thread exited or was collected.
+        /// </summary>
+        private Exception RemoveLostLocked(Thread owner)
+        {
+            if (_lost == null) return null;
+            Exception failure = null;
+            for (var i = _lost.Count - 1; i >= 0; i--)
             {
-                if (!ReferenceEquals(_lostThread, Thread.CurrentThread)) return null;
-                var failure = _lostFailure;
-                _lostThread = null;
-                _lostFailure = null;
-                return failure;
+                if (!_lost[i].Owner.TryGetTarget(out var thread) || !thread.IsAlive)
+                    _lost.RemoveAt(i);
+                else if (ReferenceEquals(thread, owner))
+                {
+                    failure = _lost[i].Failure;
+                    _lost.RemoveAt(i);
+                }
             }
+            if (_lost.Count == 0) _lost = null;
+            return failure;
         }
 
         /// <summary>A lost transaction: a commit throws its failure; a rollback returns true (completed, nothing to roll back).</summary>

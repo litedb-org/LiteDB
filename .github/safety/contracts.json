@@ -756,6 +756,16 @@
           "proves": "A BeginTrans after an unreported loss supersedes it: the new transaction commits and only its row persists."
         },
         {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Losses_of_two_owner_threads_are_each_reported_to_their_owner",
+          "model": "exception",
+          "proves": "Lease-file: two live owner threads use one facade one after the other and a stopped core discards each one's transaction; the second owner's loss does not replace the first's unreported one, so each owner's Commit throws its own stop once (then false), and a fourth owner's new BeginTrans supersedes only its own loss while a third owner's pending loss stays reportable; a cold open shows only the superseding commit. Fails before the fix with the first owner's Commit returning false."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_losses_of_two_owner_threads_are_each_reported_to_their_owner",
+          "model": "exception",
+          "proves": "One-file row of the two-owner loss report: each owner's Commit throws its own stop; skipped where ABI-2 is not qualified."
+        },
+        {
           "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_one_file_transaction_to_its_owner",
           "model": "exception",
           "proves": "One-file row of the public-API off-thread stop: the owner keeps its transaction until its own completion; skipped (not passed) where ABI-2 is not qualified."

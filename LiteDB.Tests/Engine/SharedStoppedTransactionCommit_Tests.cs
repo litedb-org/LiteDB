@@ -41,6 +41,10 @@ namespace LiteDB.Tests.Engine
         [OneFileFact]
         public void One_file_commit_that_stops_the_core_reports_its_failure_once() =>
             this.Commit_that_stops_the_core_reports_its_failure_once(oneFile: true);
+
+        [OneFileFact]
+        public void One_file_losses_of_two_owner_threads_are_each_reported_to_their_owner() =>
+            this.Losses_of_two_owner_threads_are_each_reported_to_their_owner(oneFile: true);
 #endif
 
         [Theory]
@@ -171,6 +175,134 @@ namespace LiteDB.Tests.Engine
             Volatile.Write(ref stopper, null);
             reader.Dispose();
             return (engine, reader);
+        }
+
+        /// <summary>
+        /// Two owner threads use one facade one after the other, and a stopped core discards each
+        /// one's transaction. The second owner's loss must not replace the first owner's unreported
+        /// one: each owner's Commit throws its own stop, once. A new BeginTrans on the first owner
+        /// supersedes only its own loss.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        public void Losses_of_two_owner_threads_are_each_reported_to_their_owner(bool oneFile)
+        {
+            using var file = new TempFile();
+            SharedAbandonedReader_Tests.Seed(file.Filename);
+            Thread stopper = null;
+            Func<string, BsonValue, BsonValue> stopping = (_, row) =>
+            {
+                if (ReferenceEquals(Thread.CurrentThread, Volatile.Read(ref stopper)))
+                    throw new IOException("read stopped the core on " + Thread.CurrentThread.Name);
+                return row;
+            };
+            var settings = new EngineSettings { Filename = file.Filename, SharedOneFile = oneFile, ReadTransform = stopping };
+            var engine = new SharedEngine(settings);
+            var wait = TimeSpan.FromSeconds(30);
+            using var aStopped = new ManualResetEventSlim();
+            using var bStopped = new ManualResetEventSlim();
+            using var bDone = new ManualResetEventSlim();
+            using var aDone = new ManualResetEventSlim();
+            Exception aError = null, bError = null;
+            Exception aCommit = null, bCommit = null, aSecondCommit = null;
+            bool? aSecond = null, bSecond = null;
+
+            // Begin, write, stop the core through this thread's own streamed read and dispose the result.
+            void BeginWriteAndStop(int id)
+            {
+                engine.BeginTrans().Should().BeTrue();
+                engine.Insert("other", new[] { new BsonDocument { ["_id"] = id } }, BsonAutoId.Int32);
+                var reader = engine.Query("docs", new Query());
+                reader.Should().BeOfType<SharedDataReader>("the result must stream beyond the buffering budget");
+                reader.Read().Should().BeTrue();
+                Volatile.Write(ref stopper, Thread.CurrentThread);
+                Record.Exception(() => reader.Read()).Should().BeOfType<IOException>("the read must actually stop the core");
+                Volatile.Write(ref stopper, null);
+                reader.Dispose();
+            }
+
+            var a = new Thread(() => aError = Record.Exception(() =>
+            {
+                try
+                {
+                    BeginWriteAndStop(1);
+                    aStopped.Set();
+                    // Stay alive, without completing, while B begins, loses and reports its own transaction.
+                    bDone.Wait(wait).Should().BeTrue();
+                    aCommit = Record.Exception(() => engine.Commit());
+                    aSecond = engine.Commit();
+                }
+                finally { aDone.Set(); }
+            })) { IsBackground = true, Name = "owner-a" };
+            var b = new Thread(() => bError = Record.Exception(() =>
+            {
+                try
+                {
+                    aStopped.Wait(wait).Should().BeTrue();
+                    BeginWriteAndStop(2);
+                    bStopped.Set();
+                    bCommit = Record.Exception(() => engine.Commit());
+                    bSecond = engine.Commit();
+                }
+                finally { bDone.Set(); }
+                // Stay alive until A reported: an exited owner's entry may be dropped.
+                aDone.Wait(wait);
+            })) { IsBackground = true, Name = "owner-b" };
+            try
+            {
+                a.Start();
+                b.Start();
+                a.Join(wait).Should().BeTrue();
+                b.Join(wait).Should().BeTrue();
+                aError.Should().BeNull();
+                bError.Should().BeNull();
+
+                bCommit.Should().BeOfType<IOException>("B's commit reports B's discarded work")
+                    .Which.Message.Should().Contain("owner-b");
+                bSecond.Should().BeFalse("B's loss is reported once");
+                aCommit.Should().BeOfType<IOException>("B's loss must not replace A's unreported one")
+                    .Which.Message.Should().Contain("owner-a");
+                aSecond.Should().BeFalse("A's loss is reported once");
+
+                // Positive control: a new BeginTrans supersedes only the caller's own loss.
+                using var cStopped = new ManualResetEventSlim();
+                using var cRelease = new ManualResetEventSlim();
+                Exception cError = null, cCommit = null;
+                var c = new Thread(() => cError = Record.Exception(() =>
+                {
+                    BeginWriteAndStop(3);
+                    cStopped.Set();
+                    cRelease.Wait(wait).Should().BeTrue();
+                    cCommit = Record.Exception(() => engine.Commit());
+                })) { IsBackground = true, Name = "owner-c" };
+                c.Start();
+                try
+                {
+                    cStopped.Wait(wait).Should().BeTrue();
+                    Exception dError = null;
+                    var d = new Thread(() => dError = Record.Exception(() =>
+                    {
+                        BeginWriteAndStop(4);
+                        // D supersedes its own loss with a new transaction, which commits.
+                        engine.BeginTrans().Should().BeTrue();
+                        engine.Insert("other", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32);
+                        engine.Commit().Should().BeTrue("D's new transaction superseded only D's own loss");
+                    })) { IsBackground = true, Name = "owner-d" };
+                    d.Start();
+                    d.Join(wait).Should().BeTrue();
+                    dError.Should().BeNull();
+                }
+                finally { cRelease.Set(); }
+                c.Join(wait).Should().BeTrue();
+                cError.Should().BeNull();
+                cCommit.Should().BeOfType<IOException>("D's new transaction must not consume C's loss")
+                    .Which.Message.Should().Contain("owner-c");
+            }
+            finally { engine.Dispose(); }
+
+            using var db = new LiteDatabase(file.Filename);
+            db.GetCollection("docs").Count().Should().Be(160);
+            db.GetCollection("other").FindAll().Should().ContainSingle().Which["_id"].AsInt32.Should().Be(5);
         }
 
         /// <summary>A new BeginTrans supersedes an unreported loss: the new transaction commits normally.</summary>
