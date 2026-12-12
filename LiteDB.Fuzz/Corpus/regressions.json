@@ -271,6 +271,30 @@
       "inputHash": "5EE622EAA659938AC8F8BDA43E1E38A31EFCEF2F44B5CCF27C428C3A22A29C38",
       "traceHash": "EA8D2ADB6361BAF9619B26E8E35E29035A77CD74075A63C176D57C9A19419D1C",
       "reason": "Full checkpoint from a published v13 retirement root survives lost/torn writes, failed journal/data/header syncs and two torn repairs while preserving complete documents, indexes, read-only bytes and safe root/salt retirement."
+    },
+    {
+      "target": "vector",
+      "seed": 661989234,
+      "count": 320,
+      "inputHash": "71AC4A943C54EB5428E82473994E13F9844251D220BF0B5A3C5B4CBF0DBF7604",
+      "traceHash": "FE1E671D31A5D6957E3E4B77472B919CD03D02FE3E386D1357B9DE70944C7CDC",
+      "reason": "Two-dimensional cosine churn deletes the only short link between two neighbourhoods (step 222): the graph stayed connected and reciprocal, yet a neighbour a bounded query found before the update was no longer returned for its own value. Deletion must keep former neighbours searchable."
+    },
+    {
+      "target": "vector",
+      "seed": 7700014,
+      "count": 320,
+      "inputHash": "6FC20FE753B5C5FB5E537FAF81C0535E6FE546DF34CD76DBA71C7D8D958B7BE2",
+      "traceHash": "D553B0EB9F1B377C0A7B5F465250B16DD9FCF7C16187C3D13FA01954906410B7",
+      "reason": "256-dimension dot-product churn. While the target gave every node one level, a non-exhaustive random-target Top-K missed the best vector at step 291 with every structural check intact; with varying levels that query no longer misses. Kept as a high-dimensional dot-product run on which every exhaustive query stays exact and no delete or update hides a neighbour; recall of non-exhaustive queries is issue #3156."
+    },
+    {
+      "target": "vector",
+      "seed": 8800031,
+      "count": 320,
+      "inputHash": "D0DB72BC061717B565A50ADC30258A9DC0466E3098886854D849B36482E55350",
+      "traceHash": "988E12D617061293206E0AC548847C4FADA71F235616835BCB4307CDAFAC28E3",
+      "reason": "2048-dimension dot-product churn whose non-exhaustive random-target Top-K missed the best vector at step 291 with every structural check intact. The target no longer asserts recall of such a query (issue #3156); every exhaustive query stays exact and no delete or update hides a neighbour."
     }
   ]
 }

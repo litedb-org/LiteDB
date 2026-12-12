@@ -21,7 +21,9 @@ internal static class Program
 
     // Oracle self-tests that fail by design: selectable by exact name, never by "all".
     private static readonly IFuzzTarget[] SelfTestTargets =
-        { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer() };
+        { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer(),
+          new SelfTests.BudgetFailureSelfTestFuzzer(), new SelfTests.BudgetFillerSelfTestFuzzer(),
+          new SelfTests.BudgetHangSelfTestFuzzer(), new SelfTests.MinimizationSelfTestFuzzer() };
 
     internal static async Task<int> Main(string[] args)
     {
@@ -45,7 +47,8 @@ internal static class Program
             try
             {
                 options = FuzzOptions.FromReplay(FuzzArtifacts.ReadReplay(options.Replay),
-                    options.ArtifactDirectory, options.Replay, options.HangTimeout, options.MinimizationTimeout);
+                    options.ArtifactDirectory, options.Replay, options.HangTimeout, options.MinimizationTimeout,
+                    options.HangDumpType);
             }
             catch (Exception error) { Console.Error.WriteLine($"Invalid replay file: {error.Message}"); return 2; }
         }
@@ -85,6 +88,9 @@ internal static class Program
             Console.WriteLine($"TOTAL BUDGET {options.Duration.Value:c}: {requestedRuns} runs, " +
                 $"{parallel} slots, {allocatedDuration.Value:c} per target/worker shard");
         }
+        // Only a campaign that finishes its final corpus merge below marks the corpus complete (the nightly
+        // saves its cache on that marker); a stale marker must not survive into this campaign.
+        if (!replaying) FuzzArtifacts.ClearCorpusComplete(options.ArtifactDirectory);
         // Read every corpus before any worker starts: passed epochs rewrite the interesting and
         // coverage files as they finish, which these reads would otherwise race.
         var corpusCases = replaying ? new List<FuzzCorpusCase>() : FuzzCorpus.Load()
@@ -98,7 +104,7 @@ internal static class Program
         {
             var target = selected.Single(item => item.Name == corpusCase.Target);
             runs.Add(FuzzProcessRunner.RunEpochsAsync(target,
-                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory), 0));
+                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0));
         }
         var results = (await Task.WhenAll(runs)).SelectMany(result => result).ToArray();
         // Passed duration epochs were already merged and pruned as they finished.
@@ -107,6 +113,7 @@ internal static class Program
         if (options.CoverageGuided) FuzzArtifacts.MergeCoverageCorpus(pending, options.ArtifactDirectory);
         foreach (var result in pending.Where(item => item.Passed && item.PruneSuccessfulArtifacts))
             FuzzArtifacts.PruneSuccessfulDurationRun(result.Directory);
+        if (!replaying) FuzzArtifacts.MarkCorpusComplete(options.ArtifactDirectory, results);
         var failed = results.Count(result => result.BlocksBuild);
         var recorded = results.Count(result => !result.Passed && !result.BlocksBuild);
         Console.WriteLine($"FUZZ SUMMARY: {results.Count(result => result.Passed)} passed, " +
@@ -171,6 +178,8 @@ internal static class Program
         var seed = context.Seed;
         var failureText = error.ToString();
         Console.Error.WriteLine($"FUZZ FAILURE {target.Name} seed={seed} step={context.Steps}\n{failureText}");
+        // The identity first: a budget stop before run.json exists must still record this failure as itself.
+        await FuzzArtifacts.WriteFailureIdentityAsync(directory, FailureIdentity.Get(error));
         await File.WriteAllTextAsync(Path.Combine(directory, "failure-before-minimization.txt"), failureText);
         FuzzMarkers.Write(context);
         // Persist the original failure and flush recorded input before minimization replays it.
@@ -202,6 +211,7 @@ internal static class Program
         const int maximumSteps = 100_000;
         var low = 1;
         var high = Math.Min(Math.Max(1, failed.Steps), maximumSteps);
+        string reproducing = null;
         if ((await Replay(high)).FailureId != failureId) return null;
         while (low < high)
         {
@@ -217,6 +227,14 @@ internal static class Program
             var result = await FuzzProcessRunner.RunTrialAsync(target.Name, failed.Seed, count,
                 failed.DurationBound, directory, failed.Input.OutputPath, trialTimeout, parentHeartbeat);
             failed.PulseHeartbeat();
+            // Keep only the shortest reproducing trial (and the record of a timed-out one): every trial
+            // writes its own databases, and a minimizing run must not grow toward the artifact budget (#3032).
+            if (result.FailureId == failureId)
+            {
+                if (reproducing != null) FuzzArtifacts.PruneTrial(reproducing);
+                reproducing = directory;
+            }
+            else FuzzArtifacts.PruneTrial(directory);
             return result;
         }
     }
@@ -238,6 +256,7 @@ internal static class Program
         Console.WriteLine("  --duration <hh:mm:ss|Nm>    total wall-clock budget shared across selected runs");
         Console.WriteLine("  --epoch-duration <Nm>       fresh-process epoch bound (default: 30s)");
         Console.WriteLine("  --hang-timeout <Nm>         no-progress watchdog (default: 90s)");
+        Console.WriteLine("  --hang-dump-type <type>     Mini, Triage, Heap or Full (default: Mini under an artifact budget, Full without)");
         Console.WriteLine("  --minimization-timeout <Nm> per-prefix minimization bound (default: 30s)");
         Console.WriteLine("  --workers <int>             parallel deterministic seed shards");
         Console.WriteLine("  --artifact-dir <path>       raw traces and summaries");
