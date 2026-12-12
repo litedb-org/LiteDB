@@ -23,7 +23,20 @@ namespace LiteDB.Client.Shared
         private FileStream _file;
         private bool _disposed;
         internal static string PathFor(string path) => path + "-shm";
+        // Opening precedes reading persisted pragmas: one default TIMEOUT covers
+        // both DMS waits made under bootstrap.
+        private static TimeSpan DmsBudget
+        {
+            get
+            {
 #if DEBUG || TESTING
+                if (DmsWait.HasValue) return DmsWait.Value;
+#endif
+                return TimeSpan.FromSeconds(60);
+            }
+        }
+#if DEBUG || TESTING
+        [ThreadStatic] internal static TimeSpan? DmsWait;
         [ThreadStatic] internal static Action<string> BootstrapStage;
         [ThreadStatic] internal static Func<FileStream, long, int> AllocateFile;
         [ThreadStatic] internal static Func<FileStream, long, SharedMemoryMap> MapFile;
@@ -46,6 +59,7 @@ namespace LiteDB.Client.Shared
             SharedMemoryAuthority result = null;
             try
             {
+                Stage("bootstrap-wait");
                 try { held = bootstrap.WaitOne(TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { held = true; }
                 if (!held) throw new IOException("Shared bootstrap is busy.");
@@ -58,8 +72,33 @@ namespace LiteDB.Client.Shared
                 using (var verify = new DatabaseFileLock(path, false, false))
                     if (verify.Identity != result.Locks.Identity) throw new IOException("Shared pathname replaced during open.");
                 var first = result.Locks.TryExclusiveDms();
-                if (first) result.Locks.EnterWrite();
-                else result.Locks.ShareDms();
+                if (!first)
+                {
+                    var budget = DmsBudget;
+                    var waited = System.Diagnostics.Stopwatch.StartNew();
+                    Stage("dms-share-wait");
+                    var remaining = budget - waited.Elapsed;
+                    result.Locks.ShareDms(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                    // Retiring needs exclusive DMS, so a retired or never-Ready map
+                    // with another DMS holder is a holder on its way out: a killed
+                    // closer whose descriptors are still closing, or a process it
+                    // forked that has not exec'd. Bootstrap is ours; once that
+                    // holder leaves, open as the sole participant.
+                    if (!result.IsReady())
+                    {
+                        Stage("not-ready-wait");
+                        if (!result.WaitSole(waited, budget))
+                            throw new IOException("Live Shared authority is not Ready: another process still holds the " +
+                                "coordination lock (DMS) on '" + path + "'. Look for a LiteDB process that is hung or " +
+                                "stopped while closing this database, or a process it forked that has not exec'd.");
+                        first = true;
+                    }
+                }
+                // Bootstrap plus sole DMS exclude every live participant. A killed
+                // holder's teardown frees the mutex (robust, not always reported as
+                // abandoned) and DMS before its WRITE descriptor closes: wait for the
+                // lock itself, as MappedRebuildRecovery does; never infer its release.
+                if (first) result.Locks.EnterWrite(abandonedOwner: true);
                 var old = result.ReadExisting(settings.Filename, identity, first, settings.SharedMutexNameStrategy);
                 var requested = SharedMemoryEnvelope.Create(settings, identity);
                 var reuse = old != null && first && result.CanReuse(old, requested, identity, settings.Filename,
@@ -152,6 +191,28 @@ namespace LiteDB.Client.Shared
             }
             catch { result?.Dispose(); throw; }
             finally { if (held) bootstrap.ReleaseMutex(); }
+        }
+
+        // Bootstrap is ours, so nobody new attaches while the holder leaves.
+        // Returns false, keeping shared DMS, if it stays past the budget.
+        private bool WaitSole(System.Diagnostics.Stopwatch elapsed, TimeSpan budget)
+        {
+            while (!Locks.TryExclusiveDms())
+            {
+                if (elapsed.Elapsed >= budget) return false;
+                Stage("not-ready-retry");
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
+        // Control is stored Ready only after both envelopes and storage validation.
+        private bool IsReady()
+        {
+            var length = _file.Length;
+            if (length < SharedMemoryLayout.Blocks || length > SharedMemoryEnvelope.MaximumSize) return false;
+            using var map = new SharedMemoryMap(_file, length, view: SharedMemoryLayout.Blocks);
+            return map.Load(SharedMemoryLayout.Control) == 1 && map.Load(SharedMemoryLayout.Control + 8) != 0;
         }
 
         private SharedMemoryEnvelope ReadExisting(string path, string identity, bool first, SharedMutexNameStrategy strategy)

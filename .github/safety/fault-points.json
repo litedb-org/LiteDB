@@ -2086,6 +2086,24 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Every_bootstrap_process_death_boundary_recovers_after_repeated_death",
           "model": "process-death",
           "proves": "Two kills at each reached bootstrap/close boundary then protected storage validation before Ready."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_after_close_waits_for_a_descriptor_that_outlived_the_closer",
+          "model": "interleaving",
+          "proves": "At dms-share-wait the inherited exclusive DMS holder leaves; the opener reaches not-ready-wait, takes over the retired map as sole participant and reads complete indexed rows."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Open_waiting_on_a_closer_killed_after_retiring_recovers",
+          "model": "process-death",
+          "proves": "A closer process paused after retiring is killed while the opener waits on bootstrap; the opener recovers through either the first-opener or takeover path and reads every committed row.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map",
+          "model": "interleaving",
+          "proves": "A peer started at the bootstrapper's odd stage reaches no stage until bootstrap is released, then attaches at dms-share-wait without not-ready-wait."
         }
       ],
       "gap": "Linux x64 only; no device reset or ARM memory-ordering claim."
