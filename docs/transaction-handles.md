@@ -10,7 +10,9 @@ before starting a transaction. Legacy `BeginTrans`, database `Commit` and databa
 Get collections and queries from the handle. Ordinary database collections never
 enlist in it. Use one handle sequentially: another `Thread` can take over after the
 previous call returns, including completion after the creator thread exits.
-Overlapping and callback reentrant calls are rejected. Close bound readers before
+Overlapping and callback reentrant calls are rejected. Disposing a Direct engine
+from inside one of its own handle operations, even through an ordinary database
+call nested in a callback, throws `InvalidOperationException`. Close bound readers before
 commit; bound objects cannot be reused after completion or disposal.
 
 The following complete program is extracted, compiled with warnings as errors and
