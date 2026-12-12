@@ -28,6 +28,11 @@ namespace LiteDB.Client.Shared
             !(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
               (RuntimeInformation.ProcessArchitecture == Architecture.X64 || RuntimeInformation.ProcessArchitecture == Architecture.X86));
 
+#if DEBUG || TESTING
+        /// <summary>Test hook: finite blocking WaitOne calls (timeout above zero) this thread made here.</summary>
+        [ThreadStatic] internal static int BlockingTimedWaits;
+#endif
+
         /// <summary>The pause before the next try, by how long the wait has lasted.</summary>
         internal static int PauseMilliseconds(long waitedMilliseconds) =>
             waitedMilliseconds < 20 ? 1 : waitedMilliseconds < 200 ? 2 : 4;
@@ -43,7 +48,13 @@ namespace LiteDB.Client.Shared
         {
             // Zero is already a single try; Infinite blocks on the lock itself; any other negative
             // value throws exactly as before.
-            if (!polls || timeout <= TimeSpan.Zero) return mutex.WaitOne(timeout);
+            if (!polls || timeout <= TimeSpan.Zero)
+            {
+#if DEBUG || TESTING
+                if (timeout > TimeSpan.Zero) BlockingTimedWaits++;
+#endif
+                return mutex.WaitOne(timeout);
+            }
             var clock = Stopwatch.StartNew();
             while (true)
             {
@@ -66,8 +77,14 @@ namespace LiteDB.Client.Shared
         {
             if (!polls)
             {
-                while (!mutex.WaitOne(slice)) ThrowIfCancelled(cancelled);
-                return;
+                while (true)
+                {
+#if DEBUG || TESTING
+                    BlockingTimedWaits++;
+#endif
+                    if (mutex.WaitOne(slice)) return;
+                    ThrowIfCancelled(cancelled);
+                }
             }
             var clock = Stopwatch.StartNew();
             while (!mutex.WaitOne(0))

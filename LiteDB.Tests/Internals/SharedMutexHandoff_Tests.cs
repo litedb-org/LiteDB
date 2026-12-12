@@ -74,17 +74,65 @@ namespace LiteDB.Internals
             else
             {
                 // Where waits poll they wake within the sleep resolution: about 1 ms on Linux ARM64, about
-                // 10 ms on hosted macOS VMs (Full CI medians 8-13 ms). The blocking 200 ms slice is the
-                // control: on file-lock mutexes it must be visibly late (else this test could not see the
-                // delay), and every production wait must be at least three times faster than it. Before the
-                // fix the production 20 ms slices measured a median near 40 ms on idle hosted macOS (run
-                // 49025806461); the control measured 60-100 ms medians there and on Linux ARM64.
+                // 10 ms on hosted macOS VMs (Full CI medians 8-13 ms), which is too close to what 20 ms
+                // slices measure there (idle medians 19-40 ms) for a timing bound to tell them apart; the
+                // mechanism is pinned by Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks.
+                // Here: the blocking 200 ms slice must be visibly late on file-lock mutexes (else this test
+                // could not see the delay), and every production wait must beat it.
                 if (FileLockMutexes)
                     control.Should().BeGreaterThan(reference + AllowedExtraMs,
                         $"a blocking timed wait on a file-lock named mutex notices a release late ({report})");
                 foreach (var mode in new[] { "wait", "poll", "timed" })
-                    Median(latencies[mode]).Should().BeLessThan(Math.Max(control / 3, reference + AllowedExtraMs),
-                        $"a {mode} waiter polls and notices a release far sooner than a blocking timed wait ({report})");
+                    Median(latencies[mode]).Should().BeLessThan(Math.Max(control, reference + AllowedExtraMs),
+                        $"a {mode} waiter polls and notices a release sooner than a blocking timed wait ({report})");
+            }
+        }
+
+        // The mechanism itself: where a named mutex is a file lock, a finite WaitOne polls with sleeps of up
+        // to 100 ms and makes untimed waiters poll too (dotnet/runtime pal mutex.cpp), so no wait may block
+        // in one there; elsewhere the cancellable wait blocks in slices (the counter works). Run against a
+        // mutex another thread holds for 100 ms: the cancellable turnstile wait and the open path's timed wait.
+        [Fact]
+        public void Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks()
+        {
+            var name = "litedb-handoff-mechanism-" + Guid.NewGuid().ToString("N");
+            using var main = SharedMutexFactory.Create(name);
+            using var turn = SharedMutexFactory.Create(name + ".Turn");
+            var turnstile = new SharedMutexTurnstile(turn);
+            void HoldBriefly()
+            {
+                using var holding = new ManualResetEventSlim();
+                var holder = new Thread(() =>
+                {
+                    main.WaitOne();
+                    holding.Set();
+                    Thread.Sleep(100);
+                    main.ReleaseMutex();
+                }) { IsBackground = true };
+                holder.Start();
+                holding.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            }
+            SharedNamedMutexWait.BlockingTimedWaits = 0;
+            HoldBriefly();
+            turnstile.WaitCancellable(main, () => false);
+            main.ReleaseMutex();
+            var cancellable = SharedNamedMutexWait.BlockingTimedWaits;
+            SharedNamedMutexWait.BlockingTimedWaits = 0;
+            HoldBriefly();
+            SharedNamedMutexWait.WaitOne(main, TimeSpan.FromSeconds(20)).Should().BeTrue();
+            main.ReleaseMutex();
+            var timed = SharedNamedMutexWait.BlockingTimedWaits;
+            _output.WriteLine($"polls={SharedNamedMutexWait.PollsByDefault} blocking timed WaitOne calls: cancellable {cancellable}, timed {timed}");
+            if (FileLockMutexes) SharedNamedMutexWait.PollsByDefault.Should().BeTrue("named mutexes are file locks here");
+            if (SharedNamedMutexWait.PollsByDefault)
+            {
+                cancellable.Should().Be(0, "a cancellable wait polls with WaitOne(0) where named mutexes are file locks");
+                timed.Should().Be(0, "a timed wait polls with WaitOne(0) where named mutexes are file locks");
+            }
+            else
+            {
+                cancellable.Should().BeGreaterThan(0, "the cancellable wait blocks in timed slices where they wake on release");
+                timed.Should().Be(1, "the timed wait is one blocking WaitOne where it wakes on release");
             }
         }
 
