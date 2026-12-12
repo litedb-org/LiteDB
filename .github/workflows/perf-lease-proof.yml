@@ -1,7 +1,7 @@
 name: perf-macos-lease handoff proof
 # Scratch-branch proof (step perf-macos-lease). Never merge.
-# Tree under test = v6/wip-perf-lease-fix 57939f360 (handoff test compared with an untimed waiter).
-# before = polling switched off (PollNamedMutexes = false: a20cbd555's 20 ms timed slices), idle runner;
+# Tree under test = v6/wip-perf-lease-fix 3ff5f12ff (polling wherever named mutexes are file locks).
+# before = polling switched off (Polls = false: a20cbd555's 20 ms timed slices), idle runner;
 # after-stress = as is, the handoff class 5 times while every core runs a busy loop (Full CI-like load).
 on:
   push:
@@ -18,23 +18,26 @@ jobs:
       matrix:
         include:
           - { os: macos-15, variant: before, repeats: 1, stress: false }
+          - { os: ubuntu-24.04-arm, variant: before, repeats: 1, stress: false }
           - { os: macos-15, variant: after-stress, repeats: 5, stress: true }
           - { os: ubuntu-24.04-arm, variant: after-stress, repeats: 5, stress: true }
+          - { os: ubuntu-24.04, variant: after-stress, repeats: 5, stress: true }
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 57939f360dc51be11a8dca37e76e8f51123d9892
+          ref: 3ff5f12ffeaf2aa649d2914ee8df4a1486b421a4
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
             10.0.x
             8.0.x
-      - name: Switch the macOS polling off
+      - name: Switch the polling off
         if: matrix.variant == 'before'
+        shell: bash
         run: |
-          sed -i '' 's/private static readonly bool PollNamedMutexes = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);/private static readonly bool PollNamedMutexes = false;/' LiteDB/Client/Shared/SharedMutexTurnstile.cs
-          grep -n "PollNamedMutexes =" LiteDB/Client/Shared/SharedMutexTurnstile.cs
+          perl -0pi -e 's/internal bool Polls \{ get; set; \} = PollNamedMutexes;/internal bool Polls { get; set; } = false;/' LiteDB/Client/Shared/SharedMutexTurnstile.cs
+          grep -n "internal bool Polls" LiteDB/Client/Shared/SharedMutexTurnstile.cs
       - name: Build tests
         run: dotnet build LiteDB.Tests -c Release -f net8.0 -p:TestingEnabled=true
       - name: Run the handoff class
