@@ -22,6 +22,9 @@ namespace LiteDB.Engine
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
+        /// <summary>The failure that stopped this engine, or null.</summary>
+        internal Exception Failure => Volatile.Read(ref _exception);
+
         /// <summary>
         /// The write or sync failure recorded before the stop it caused; null when none, or when the
         /// engine stopped otherwise.

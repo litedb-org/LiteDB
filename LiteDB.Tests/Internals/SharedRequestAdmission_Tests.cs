@@ -27,6 +27,22 @@ namespace LiteDB.Internals
                 await seed.Expect("ready");
                 await seed.Kill();
             }
+            await this.OpenUseDisposeBehindDms();
+        }
+
+        // The fixture as first written (failed on macOS and Windows with "Live
+        // Shared authority is not Ready"): a graceful close retires the map, and
+        // the DMS holder stands for a closer or forked child still leaving it.
+        [Fact]
+        public async Task Concurrent_processes_open_use_dispose_behind_a_retired_map_and_a_departing_dms_holder()
+        {
+            using (var seed = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
+                seed.GetCollection("sentinel").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "untouched" });
+            await this.OpenUseDisposeBehindDms();
+        }
+
+        private async Task OpenUseDisposeBehindDms()
+        {
             var workers = Enumerable.Range(0, 4).Select(id => new MvccProcess("request-open-loop", Filename, null, id.ToString())).ToArray();
             try
             {

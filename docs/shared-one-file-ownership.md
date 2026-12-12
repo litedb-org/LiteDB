@@ -57,9 +57,21 @@ The transaction transition is:
    Operations reconcile an inner implicit abort or Stop before returning their
    extra native use, including legacy Shared's same-thread refusal lease and
    native transaction hold. Initial and streamed query failures reconcile too.
-   The former core may already be closed when the call fails. Legacy owner-exit
-   diagnostic markers remain until the next opener, while their refusal lease
-   is released during owner-exit cleanup.
+   Every end of a facade transaction (completion, reconcile, abandon, dispose,
+   pin close) claims its state in one step under one lock, and a reconcile
+   checks and claims in that same step, so the hold is returned once whoever
+   ends it. On phase 3 the lock is defence in depth (only the owner thread can
+   return a hold); it matters for enders that are not the owner thread, such
+   as transaction handles that share the pin's hold count. A reconcile claims only where it can return the hold: a legacy
+   transaction's hold is its owner's mutex recursion (another thread cannot end
+   it), so a result read or released on another thread, including by the
+   abandoned-result reaper and inside the owner's Commit, Rollback or failed
+   operation, leaves the transaction to the owner. The owner's completion or
+   next operation ends it; a Rollback of a transaction the core already
+   discarded rolls back nothing. Owner-exit cleanup ends it if the
+   owner thread is gone. The former core may already be closed when the call
+   fails. Legacy owner-exit diagnostic markers remain until the next opener,
+   while their refusal lease is released during owner-exit cleanup.
 5. **Abandon.** Ordinary owner-exit and pin-holder cleanup close their core while
    native main is still owned. Both run the same terminal transition in `finally`.
    They have already drained the native use count, so they do not return an
@@ -84,6 +96,57 @@ cleanup to its holder. In both cases the callback and underlying read return
 before teardown starts. Stale results fail their native generation/pin check and
 cannot enter a successor core. Holder teardown waits only for retained reads;
 unrelated facade calls may already be waiting for that holder to release main.
+
+**What `Dispose` guarantees.** When the last connection's `Dispose` returns,
+within its bound, the participant's final close has finished on the calling
+thread: checkpoint and retirement as the final-close rules allow, then slot,
+DMS, mapping, native admission and every handle released. Dispose gets there by
+waiting, under one bound (`DisposeCallWait`, 10 s), for the connection's own
+writer work on other threads:
+
+- every pin of the connection whose close has started, including a writer tenure
+  that ended on its own (for a waiter, on its limits) and is still releasing on
+  its holder thread: that holder releases main first and its participant
+  reference afterwards;
+- every operation of the connection still waiting for the writer on another
+  thread, at the connection's own ownership gate (behind another thread of the
+  connection, including the disposer's own open transaction), at the turnstile
+  or at main. Its wait gives up (polled every 20 ms) and the call fails with
+  `ObjectDisposedException`, as any call after `Dispose`; its writer request and
+  ticket are withdrawn and the turnstile is released, so no writer keeps yielding
+  to it;
+- calls admitted before `Dispose` started.
+
+A `Dispose` made from inside one of the connection's own calls or callbacks is
+completed by the outermost call: that call returns only after the close. A second
+`Dispose` on another thread returns only after the first has finished. Not
+waited for: a pin holder's own thread (code running there cannot wait for
+itself); a `Dispose` inside the holder's teardown frames is refused
+(`InvalidOperationException`, as any reentry there). Both Shared families
+behave the same; the lease-file family's pins hold no participant reference, so
+only the deferred and waiting-operation cases apply there.
+
+Past the bound `Dispose` returns without an error and raises the `LiteDB.Shared`
+warning event `DisposeCloseOverdue` (id 3: file, milliseconds waited). The
+participant then stays attached until that work ends, and the final close runs
+on its thread. Meanwhile a Shared open attaches to the participant and an
+in-process Direct open is refused with a message that names this process.
+
+What the caller can rely on once the last `Dispose` returned:
+
+- Linux and macOS: this process holds no descriptor, mapping or OFD lock of the
+  database files. An in-process or cross-process Direct open, a copy, move or
+  delete succeeds.
+- Windows: the same for this process; its byte-range locks go when its handles
+  close. A process that was killed releases its locks asynchronously after its
+  exit, and a third party (a scanner, an indexer) can hold its own handle; the
+  engine cannot wait for either. Shared openers wait out a dead process's tail
+  where they already wait for a dying holder (DMS, the first opener's WRITE, a
+  slot's liveness byte for up to the 500 ms claim deadline). A Direct open does
+  not wait and is refused.
+- Not covered: with Shared linger on (a later phase) the participant stays
+  attached while idle by design; the live-pin release wait (`WaitReleased`, a
+  forced end of the connection's own live tenure) is not bounded.
 
 Dead-owner handoff can overlap a new reserved call. Cleanup only sees the old
 published lease; it cannot erase a successor's pending reservation. The local

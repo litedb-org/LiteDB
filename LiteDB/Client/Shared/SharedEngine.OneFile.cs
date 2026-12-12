@@ -88,12 +88,12 @@ namespace LiteDB
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)
                         throw new ObjectDisposedException(nameof(SharedEngine));
                     return SharedMutexPin.AcquireTenure(_mutex, _turnstile, this.HasMutexWaiters, this.ClosePin,
-                        new SharedWriterTenure(table));
+                        new SharedWriterTenure(table), this.IsDisposed);
                 }
             }
 #endif
             using (this.RequestMappedTurn())
-                return SharedMutexPin.Acquire(_mutex, _turnstile, this.HasMutexWaiters, this.ClosePin, this.PinIdleLimit, this.PinHoldLimit);
+                return SharedMutexPin.Acquire(_mutex, _turnstile, this.HasMutexWaiters, this.ClosePin, this.PinIdleLimit, this.PinHoldLimit, this.IsDisposed);
         }
 
         private bool IsDisposed() => System.Threading.Volatile.Read(ref _disposed) != 0;

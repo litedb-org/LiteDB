@@ -25,11 +25,13 @@ internal static class MvccHarness
         if (DirectHostHarness.TryRun(mode, filename, password)) return true;
         if (mode == "group-review-kill") return GroupCommitReviewHarness.Run(filename, args[4]);
         if (SharedPolicyHarness.TryRun(mode, filename, password)) return true;
+        if (SharedConcurrentOpenHarness.TryRun(mode, filename, args)) return true;
         if (SharedMappedHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedFollowupHarness.TryRun(mode, filename, password)) return true;
         if (SharedSafetyHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedStorageHarness.TryRun(mode, filename, password, args)) return true;
         if (CoordinatorHarness.TryRun(mode, filename, password, args)) return true;
+        if (SharedLegacyConversionHarness.TryRun(mode, filename, password, args)) return true;
         var settings = new EngineSettings
         {
             SharedOneFile = false,

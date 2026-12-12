@@ -54,7 +54,7 @@ namespace LiteDB.Engine
 
         internal bool TryCommit(TransactionService transaction, HeaderPage header)
         {
-            if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursors.Count != 0) return false;
+            if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursorCount != 0) return false;
             lock (header)
             {
                 transaction.Pages.DeferCommitSync = true;

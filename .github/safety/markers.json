@@ -306,6 +306,34 @@
       "reason": "Shared Dispose finds another thread's admitted call still running and drains it (SharedEngine.WaitForAdmittedCalls)."
     },
     {
+      "name": "maintenance:shared-slot-liveness-busy",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedRangeLocks.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#A_liveness_byte_held_past_the_bound_is_treated_as_owned_and_its_claim_given_back"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target holds a free slot's liveness byte past the bound; reached by the listed xUnit test, which does not record markers.",
+      "reason": "A claimer owned a slot's claim byte but its liveness byte stayed held for the rest of the claim deadline (ClaimWait) (a dying owner's lingering lock); it gives the claim byte back and treats the slot as owned (SharedRangeLocks.TryClaim)."
+    },
+    {
+      "name": "maintenance:shared-dispose-pin-release-bound",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.PinRelease.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Past_its_bound_dispose_returns_and_the_holder_completes_the_close"
+      ],
+      "doc": "docs/shared-one-file-ownership.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target holds a releasing holder past DisposeCallWait; reached by the listed xUnit test, which does not record markers.",
+      "reason": "Shared Dispose waited DisposeCallWait for a pin of its connection that is still releasing on its holder thread and returns without it (SharedEngine.AwaitPinsReleased)."
+    },
+    {
       "name": "maintenance:shared-dispose-during-pin",
       "kind": "maintenance",
       "paths": [
@@ -855,6 +883,28 @@
       "gate": "advisory",
       "gateReason": "No PR smoke target or identified test reaches it yet; reachability gap to close with a fuzz dimension.",
       "reason": "Appending transaction pages while a header publication footer is active is forbidden."
+    },
+    {
+      "name": "situation:api-boundary-header-refusal",
+      "kind": "situation",
+      "paths": [
+        "LiteDB.Fuzz/Targets/ApiBoundaryFuzzer.cs"
+      ],
+      "targets": [
+        "api-boundary"
+      ],
+      "reason": "Collection names fill the header until the documented INVALID_COLLECTION_NAME refusal; the refused name stays unpublished and the database stays usable."
+    },
+    {
+      "name": "situation:api-boundary-header-space-reused",
+      "kind": "situation",
+      "paths": [
+        "LiteDB.Fuzz/Targets/ApiBoundaryFuzzer.cs"
+      ],
+      "targets": [
+        "api-boundary"
+      ],
+      "reason": "After reopening a full header, dropping one collection frees space that a new name of the same length reuses."
     },
     {
       "name": "situation:chaos-explicit-rollback",

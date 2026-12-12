@@ -80,8 +80,13 @@ namespace LiteDB.Client.Shared
             finally
             {
                 try { if (mainHeld) { main.ReleaseMutex(); Stage("main-released"); } }
-                finally { if (held) bootstrap.ReleaseMutex(); }
-                // Authority.Dispose returns the slot and DMS after WRITE and main.
+                finally
+                {
+                    // Return the slot and DMS after WRITE and main but before
+                    // bootstrap: no opener can find a retired map behind our DMS.
+                    try { if (held) authority.Dispose(); }
+                    finally { if (held) bootstrap.ReleaseMutex(); }
+                }
             }
         }
 #if DEBUG || TESTING

@@ -81,8 +81,7 @@ namespace LiteDB
                 if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                 {
                     Volatile.Write(ref _disposeAfterCall, null);
-                    this.WaitForAdmittedCalls();
-                    this.DisposeOwnedResources();
+                    this.CompleteDeferredDispose();
                 }
             }
         }
@@ -123,7 +122,11 @@ namespace LiteDB
             return new SharedDataReader(reader, () =>
             {
                 try { if (retains()) this.ReconcileTransaction(); }
-                finally { dispose(); }
+                finally
+                {
+                    this.AtOwnershipStage("result-reconciled");
+                    dispose();
+                }
             }, _mutexName, this, retains,
                 () => this.ReadRetained(reader, use, generation));
         }

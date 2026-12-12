@@ -82,7 +82,7 @@ namespace LiteDB
 
                 throw new PlatformNotSupportedException("Shared mode is not supported in platforms that do not implement named mutex.", ex);
             }
-            _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited);
+            _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
             try
             {
                 if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
@@ -235,7 +235,7 @@ namespace LiteDB
             }
             finally
             {
-                if (!_transactionRunning) _transactionThread = null;
+                this.ForgetEndedTransactionThread();
                 // Every OpenDatabase call acquires a recursion, even when it borrows.
                 // Any thread may end it, for example when disposing a reader.
                 _owner.Exit(generation);
@@ -362,10 +362,22 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (!disposing || Volatile.Read(ref _disposed) != 0) return;
+            if (!disposing) return;
+            // A later Dispose returns only once the first has closed the connection.
+            if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
+            _disposingThread = Thread.CurrentThread;
+            var deferred = false;
+            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
+            // to the outermost call, which signals when it has finished.
+            try { deferred = this.DisposeFirst(); }
+            finally { if (!deferred) _disposeDone.Set(); }
+        }
 
+        /// <summary>The first Dispose. Returns true when the close was deferred to the outermost call.</summary>
+        private bool DisposeFirst()
+        {
             this.RetireCoordinatedReads();
             // Any thread can end a pin; its holder closes the engine and releases. Read
             // under the lock that orders a starting pin's publication with this Dispose.
@@ -380,7 +392,10 @@ namespace LiteDB
                 {
                     // The pin's holder still closes its engine; its streams close on return.
                     this.DeferNativeRelease();
-                    return;
+                    // The outermost call of this thread waits for that close when it returns.
+                    Volatile.Write(ref _deferredPin, pin);
+                    Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
+                    return true;
                 }
                 try { pin.WaitReleased(); }
                 catch
@@ -396,11 +411,14 @@ namespace LiteDB
                 // Dispose from an ordinary operation or retained Read cannot close
                 // the core under its own callback. The outer call drains it.
                 Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
-                return;
+                return true;
             }
+            // A pin that ended on its own may still be releasing on its holder thread.
+            this.AwaitPinsReleased();
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();
+            return false;
         }
     }
 }
