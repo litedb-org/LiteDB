@@ -140,6 +140,15 @@ namespace LiteDB.Engine
 
         #region Open & Close
 
+        // Refusals that need no storage: the engine checks them again where they are used.
+        private static void ValidateOpenSettings(EngineSettings settings)
+        {
+            if (!Enum.IsDefined(typeof(CompactStorageMode), settings.CompactStorage))
+                throw new ArgumentOutOfRangeException(nameof(settings.CompactStorage));
+            settings.GetCacheSize();
+            if (settings.TransactionPageLimit <= 0) throw new ArgumentOutOfRangeException("transactionPageLimit");
+        }
+
         internal bool Open()
         {
             LOG($"start initializing{(_settings.ReadOnly ? " (readonly)" : "")}", "ENGINE");
@@ -269,14 +278,6 @@ namespace LiteDB.Engine
         /// A shared operation's close checkpoints only a WAL past its threshold; the
         /// connection's <paramref name="final"/> close always does (#3004).
         /// </summary>
-        private static void ValidateOpenSettings(EngineSettings settings)
-        {
-            if (!Enum.IsDefined(typeof(CompactStorageMode), settings.CompactStorage))
-                throw new ArgumentOutOfRangeException(nameof(settings.CompactStorage));
-            settings.GetCacheSize();
-            if (settings.TransactionPageLimit <= 0) throw new ArgumentOutOfRangeException("transactionPageLimit");
-        }
-
         /// <summary>The opened header marks the data file invalid (a rebuild is due).</summary>
         internal bool InvalidDatafileState { get; private set; }
 

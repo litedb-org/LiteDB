@@ -2104,6 +2104,19 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map",
           "model": "interleaving",
           "proves": "A peer started at the bootstrapper's odd stage reaches no stage until bootstrap is released, then attaches at dms-share-wait without not-ready-wait."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Byte_prefix_cut_inside_an_envelope_copy_resets_under_exclusive_dms_then_reuses",
+          "model": "exception",
+          "proves": "At envelope-a the cut keeps only a byte prefix of A (B zero) or of B (A complete), 14 prefixes, twice; the next opener resets, validates storage once and then reuses the authority."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Process_death_inside_envelope_b_recovers_after_repeated_death",
+          "model": "process-death",
+          "proves": "A child writes a 1-, 224- or 255-byte prefix of envelope B at envelope-a and is killed twice; the next opener reaches Ready with two equal envelopes.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
         }
       ],
       "gap": "Linux x64 only; no device reset or ARM memory-ordering claim."
@@ -2127,6 +2140,11 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Allocation_and_mapping_failures_preserve_storage_and_release_bootstrap",
           "model": "exception",
           "proves": "Modeled ENOSPC and map failure repeat twice, preserve DB bytes and release all partial locks before validated retry."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Byte_prefix_cut_inside_an_envelope_copy_resets_under_exclusive_dms_then_reuses",
+          "model": "exception",
+          "proves": "The injected map is the production mapping; through it the cut leaves a byte prefix inside an envelope copy, and the failed opener's disposal releases it before the recovering open."
         }
       ]
     },

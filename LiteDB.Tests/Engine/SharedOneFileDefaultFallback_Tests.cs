@@ -2,7 +2,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading.Tasks;
@@ -149,29 +148,7 @@ namespace LiteDB.Tests.Engine
         // Windows: deny CreateFiles/CreateDirectories; Unix: drop the directory's write bits.
         private static Denial DenyCreate(string directory)
         {
-            var denial = new Denial();
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                var info = new DirectoryInfo(directory);
-                var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,
-                    FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles,
-                    InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny);
-                var security = info.GetAccessControl();
-                security.AddAccessRule(rule);
-                info.SetAccessControl(security);
-                denial.Restore = () =>
-                {
-                    var current = info.GetAccessControl();
-                    current.RemoveAccessRule(rule);
-                    info.SetAccessControl(current);
-                };
-            }
-            else
-            {
-                var mode = File.GetUnixFileMode(directory);
-                File.SetUnixFileMode(directory, mode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
-                denial.Restore = () => File.SetUnixFileMode(directory, mode);
-            }
+            var denial = new Denial { Restore = OperatingSystem.IsWindows() ? DenyCreateWindows(directory) : DropWriteBits(directory) };
             var probe = Path.Combine(directory, "probe-" + Guid.NewGuid().ToString("N"));
             try { using (File.Create(probe)) { } File.Delete(probe); }
             catch (UnauthorizedAccessException) { denial.Enforced = true; }
@@ -180,21 +157,42 @@ namespace LiteDB.Tests.Engine
 
         private static Denial DenyWrite(string file)
         {
-            var denial = new Denial();
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
-                denial.Restore = () => File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-            }
-            else
-            {
-                var mode = File.GetUnixFileMode(file);
-                File.SetUnixFileMode(file, mode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
-                denial.Restore = () => File.SetUnixFileMode(file, mode);
-            }
+            var denial = new Denial { Restore = OperatingSystem.IsWindows() ? SetReadOnlyAttribute(file) : DropWriteBits(file) };
             try { using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) { } }
             catch (UnauthorizedAccessException) { denial.Enforced = true; }
             return denial;
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private static Action DenyCreateWindows(string directory)
+        {
+            var info = new DirectoryInfo(directory);
+            var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,
+                FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles,
+                InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny);
+            var security = info.GetAccessControl();
+            security.AddAccessRule(rule);
+            info.SetAccessControl(security);
+            return () =>
+            {
+                var current = info.GetAccessControl();
+                current.RemoveAccessRule(rule);
+                info.SetAccessControl(current);
+            };
+        }
+
+        private static Action SetReadOnlyAttribute(string file)
+        {
+            File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+            return () => File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        }
+
+        [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+        private static Action DropWriteBits(string path)
+        {
+            var mode = File.GetUnixFileMode(path);
+            File.SetUnixFileMode(path, mode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+            return () => File.SetUnixFileMode(path, mode);
         }
 
         private static void WithDirectory(Action<string> test)
