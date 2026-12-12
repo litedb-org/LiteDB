@@ -1274,6 +1274,21 @@
       "reason": "A ninth idle participant makes the one idle longest leave the idle state; its drain is queued (unchanged lane when its content words still match)."
     },
     {
+      "name": "situation:linger-content-moved-drain",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Stamp_voided_by_a_remote_commit_drains_within_one_tick",
+        "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Commit_elsewhere_while_idle_drains_within_one_tick_and_is_seen_on_the_next_open"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Another process moved the content words (commit, checkpoint or repair) while this participant was idle: it leaves at that tick, before its deadline, and its coordinated drain finishes the other process's commits once it is alone."
+    },
+    {
       "name": "refusal:linger-tick-evaluation-failed",
       "kind": "refusal",
       "paths": [

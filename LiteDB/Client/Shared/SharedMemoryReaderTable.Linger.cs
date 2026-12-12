@@ -121,14 +121,27 @@ namespace LiteDB.Client.Shared
         /// has no ready slot yet but already holds DMS, so nothing can be truncated next to it
         /// either way.
         /// </summary>
-        internal bool HasAttachedPeer()
+        internal bool HasAttachedPeer() => this.AttachedPeer(inUseOnly: false);
+
+        /// <summary>
+        /// Another attached process (as <see cref="HasAttachedPeer"/>) is in use: its idle marker
+        /// is zero. A peer that lingers, or whose close began from idle, has a non-zero marker
+        /// (design 7.1) and holds no reader lease, writer tenure or core. The marker is trusted
+        /// only for a slot that is Ready and whose lock is held (review r-linger-s3a F7): a slot
+        /// that is not live keeps the value of its last drain until the next claim zeroes it.
+        /// A build without linger never writes the marker, so its process always counts as in use.
+        /// </summary>
+        internal bool HasPeerInUse() => this.AttachedPeer(inUseOnly: true);
+
+        private bool AttachedPeer(bool inUseOnly)
         {
             var authority = Authority;
             for (var slot = 0; slot < authority.Header.Processes; slot++)
             {
                 if (slot == authority.Slot) continue;
-                if (authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride) == 1 &&
-                    authority.Locks.IsLive(slot)) return true;
+                var block = SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride;
+                if (authority.Map.Load(block) != 1 || !authority.Locks.IsLive(slot)) continue;
+                if (!inUseOnly || authority.Map.Load(block + SharedMemoryLayout.IdleUntil) == 0) return true;
             }
             return false;
         }
@@ -185,19 +198,28 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The ticker, with no gate held (design 5.3). Slice S3a: the deadline only; S3b adds the
-        /// content words and S4 the exclusive sequence. A due participant leaves the idle state
-        /// here (T3) and its drain goes to the worker, never onto the timer thread.
+        /// The ticker, with no gate held (design 5.3). Due at the deadline, or as soon as the
+        /// content words (V, S, U, R) moved: another process committed, checkpointed or repaired,
+        /// so this process no longer stays next to that writer and its drain finishes the other
+        /// process's commits when it is alone (S3b). The writer epoch, the fence and a set writer
+        /// owner are not triggers: a cold attach elsewhere moves them without changing content.
+        /// S4 adds the exclusive sequence. A due participant leaves the idle state here (T3) and
+        /// its drain goes to the worker, never onto the timer thread.
         /// </summary>
         internal void TickIdle(long interval, long now)
         {
             SharedIdleStamp stamp;
+            bool moved;
             lock (_gate)
             {
-                if (!_idle || _idleInterval != interval || now < _idleDeadline) return;
+                if (!_idle || _idleInterval != interval) return;
+                // Four mapped loads under the gate, as at idle entry; no file I/O.
+                moved = !this.Unchanged(_stamp);
+                if (!moved && now < _idleDeadline) return;
                 stamp = this.BeginIdleClose();
             }
-            SharedIdleTicker.Queue(this, stamp, this.Unchanged(stamp));
+            if (moved) Reachability.Sometimes("situation:linger-content-moved-drain");
+            SharedIdleTicker.Queue(this, stamp, !moved && this.Unchanged(stamp));
         }
 
         /// <summary>

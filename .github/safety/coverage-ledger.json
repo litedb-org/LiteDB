@@ -998,6 +998,20 @@
         "scripts/run-ci-tests.ps1",
         "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs"
       ]
+    },
+    {
+      "id": "p5-linger-s3b-read-only-drain-by-tick",
+      "kind": "conditional-attribute",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCloseReport_Tests.Idle_read_only_participant_that_drains_last_writes_nothing_and_reports_the_lapse"
+      ],
+      "disposition": "strengthened",
+      "invariant": "An idle read-only participant whose content words another writable process moved drains last without opening storage, retires the authority under exclusive DMS, runs no sweep, leaves the WAL for the next writable open and reports read-only-last-leaver, whether ReleaseIdle or the ticker starts that drain.",
+      "reason": "Linger slice S3b makes the ticker drain an idle participant at the first tick after another process moves the content words, so the original schedule (drain by ReleaseIdle after the writer left) became a race with the tick. The fact becomes a theory of two executed cases under the same OneFile gate: the tick is held at this participant's evaluation until the writer has left, then ReleaseIdle starts the drain (the original case) or the held tick does (new). Every assertion is kept for both cases; nothing is skipped.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs",
+        "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+      ]
     }
   ]
 }

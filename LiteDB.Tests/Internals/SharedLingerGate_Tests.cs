@@ -153,6 +153,9 @@ namespace LiteDB.Internals
                 Docs(db).Should().Equal("1=saved");
             }
             table.Idle.Should().BeTrue();
+            // From S3b the moved content words alone would start the drain at the next tick, on the
+            // worker; hold the tick so the drain under test is the one started under the gate.
+            using var tick = new SharedLingerTickHold(table);
             // Another process commits and stays: the drain is coordinated, not alone, and the WAL
             // has content, so a sweep would run and could wait for that process's bootstrap mutex.
             var peer = StartPeer(0);

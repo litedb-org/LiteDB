@@ -72,9 +72,11 @@ the connection is marked disposed, and only when all of these hold:
 - it is the participant's last connection, no streaming result is open, and this
   process committed since the participant last became active;
 - `-log` has content;
-- no other process is attached: no other slot is marked ready with its lock held. This is
-  attachment, not writer pressure, so it does not change with tenure policy (idle peers are
-  told apart in slice S3b);
+- no other process is attached and in use: no other slot is marked ready with its lock held
+  and an idle marker of zero. This is attachment, not writer pressure, so it does not change
+  with tenure policy. Peers that are all idle, or draining from idle, do not prevent the step
+  (slice S3b); the marker is trusted only for a slot that is ready and live, and a build
+  without linger never sets it, so such a process always counts as in use;
 - the connection holds a writer tenure that is idle and can be entered without
   waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting);
 - the `CHECKPOINT` pragma is above zero.
@@ -82,7 +84,12 @@ the connection is marked disposed, and only when all of these hold:
 It then validates the mapped authority and calls the engine's explicit checkpoint
 inside that tenure. Alone, this truncates the WAL and rotates its salt; the
 tenure's ordinary close removes the empty `-log`, and the participant goes idle
-with a stamp taken after the truncation. If any condition fails, nothing is
+with a stamp taken after the truncation. Next to peers that are only idle it
+backfills every page and syncs the data file, so `.db` alone is complete when
+`Dispose` returns; the WAL stays (it cannot be truncated while they are attached),
+this participant does not linger, and its sweep or the idle peers' drains empty it:
+the commit moved the content words, so each idle peer leaves at its next tick and
+whoever detaches last truncates. If any condition fails, nothing is
 attempted and the close is the one without linger, which checkpoints when the
 process is alone.
 
@@ -205,10 +212,17 @@ cold open and close (the same checkpoint, on the same WAL) when this process is
 the last one out, and at most the 2 s bootstrap wait when another process holds
 the bootstrap mutex for that long.
 
-**Limits until later slices.** Next to another attached process no idle checkpoint
-is attempted, and an idle writable process notices a commit elsewhere only at its
-next use or deadline, so with several processes `.db` alone can lag for up to one
-interval (S3b). When the process that leaves last is read-only, or has
+**Limits until later slices.** Next to another attached process that is in use no
+idle checkpoint is attempted. The step runs only through a tenure the connection
+still holds at `Dispose`. On this line any attached process, idle ones included,
+is writer pressure, so a writer next to an idle peer keeps its tenure for at most
+the 1 ms / 8-transaction budget after the pressure is first seen. A `Dispose` that
+comes later finds no tenure and skips the step (`no-tenure`). The data file then
+waits for the idle peer's next tick: the peer drains and, once it is alone,
+finishes the WAL. With several processes `.db` alone can therefore lag by one
+tick plus a drain (about 20 ms, 32 ms on Windows) after such a `Dispose`. The
+phase 3 line does not count attachment alone as pressure, so this lag does not
+arise there; optional slice S10 would remove it here. When the process that leaves last is read-only, or has
 `shared linger=0` and closes together with another one, the WAL waits for the next
 writable open, however long that takes. A process killed between its detach and
 its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
@@ -222,9 +236,16 @@ the armed flag: whenever that lock is free, the set is non-empty only if a timer
 is armed. The timer is one-shot, due every 20 ms, re-armed at the end of each
 tick while the set is non-empty, so callbacks never overlap and a participant
 that becomes idle during a tick is seen by the next one. Each participant is
-evaluated in its own `try`; one whose evaluation throws is treated as due. In
-this slice a tick checks only the deadline (another process's commit and an
-exclusive request are slices S3b and S4). Each idle interval has its own number,
+evaluated in its own `try`; one whose evaluation throws is treated as due. A tick
+checks the deadline and, since slice S3b, the four content words (committed
+version, structural, reuse and reset epochs) against the stamp. A commit,
+checkpoint or repair by another process moves at least one of them, so an idle
+process leaves at the first tick after it and does not stay next to that writer;
+its drain is coordinated and finishes the other process's commits once it is
+alone. The writer epoch, the fence and a set writer owner are not triggers: a cold
+attach elsewhere moves them without changing content, so processes that only read
+keep lingering side by side, with read-only or writable connection strings. The
+exclusive request is slice S4. Each idle interval has its own number,
 so a tick that copied the set before a participant was reused cannot close it or
 its next interval.
 
@@ -281,8 +302,9 @@ runtime field is ever missing, the participant still leaves at its deadline.
 **Idle marker.** Each process block of the mapped file has a word at offset 96
 (`IdleUntil`): 0 while the process is active, the tick at which its idle interval
 ends while it is idle, and the start of its drain from then until the slot is
-cleared. Only the owning process writes it; nothing reads it yet (slices S3b and
-S4 will). The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
+cleared. Only the owning process writes it. The idle checkpoint reads it (slice
+S3b) to tell idle peers from peers in use, only for slots that are ready and
+whose lock is held; S4's requester will read it too. The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
 block) and no earlier build reads them, so the layout keeps its envelope, version
 and capability bits: a non-zero optional capability would make every existing
 ABI-2 peer refuse the map.

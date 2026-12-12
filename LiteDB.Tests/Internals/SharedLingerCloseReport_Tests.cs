@@ -82,8 +82,12 @@ namespace LiteDB.Internals
         }
 
         // F-A, scenario 2: the read-only process is idle and lingering when the writer commits.
-        [OneFileFact]
-        public void Idle_read_only_participant_that_drains_last_writes_nothing_and_reports_the_lapse()
+        // From S3b the moved content words alone start the drain at the next tick; the tick is held
+        // until the writer has left, and the drain is started by that tick or by ReleaseIdle.
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Idle_read_only_participant_that_drains_last_writes_nothing_and_reports_the_lapse(bool byTick)
         {
             Seed();
             var events = Listen();
@@ -94,14 +98,28 @@ namespace LiteDB.Internals
                 Docs(db).Should().Equal("1=saved");
             }
             table.Idle.Should().BeTrue();
-            var writer = StartPeer(Lingering);
-            writer.Do("open");
-            writer.Do("write:2");
-            writer.Do("close").Should().NotBe("closed:0");
-            writer.Exit();
             var final = new List<string>();
-            SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
-            var sweeps = SweepStages(() => LiteDatabase.ReleaseIdle(Filename));
+            List<string> sweeps;
+            using (var tick = new SharedLingerTickHold(table))
+            {
+                var writer = StartPeer(Lingering);
+                writer.Do("open");
+                writer.Do("write:2");
+                writer.Do("close").Should().NotBe("closed:0");
+                writer.Exit();
+                table.Idle.Should().BeTrue();
+                SharedMemoryFinalClose.FinalCloseStage = stage => { lock (final) final.Add(stage); };
+                sweeps = SweepStages(() =>
+                {
+                    if (!byTick) LiteDatabase.ReleaseIdle(Filename);
+                    else
+                    {
+                        tick.Release();
+                        SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue("the content words moved");
+                        tick.QueuedAt.Should().Be(1);
+                    }
+                });
+            }
             SharedMemoryFinalClose.FinalCloseStage = null;
             table.Closed.Should().BeTrue();
             final.Should().Contain("exclusive").And.NotContain("write");

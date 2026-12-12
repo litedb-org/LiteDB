@@ -170,14 +170,19 @@ namespace LiteDB.Internals
         {
             CaptureThenReplay();
             var table = SeedAndLinger();
-            // A commit elsewhere moves the committed version; the replayed probe hides its WAL.
-            await MvccProcess.Run("one-file-linger-change", Filename, null);
-            if (drain) SharedParticipantRegistry.ReleaseIdle(Filename).Should().BeTrue();
-            else
+            // From S3b the ticker drains on moved content words by itself; hold it so that this
+            // validation (the drain's, or the reuse's in Attach) is the one that sees the commit.
+            using (new SharedLingerTickHold(table))
             {
-                using var db = new LiteDatabase(Connection(60000));
-                Engine(db).MappedReaderTable.Should().NotBeSameAs(table);
-                Docs(db).Should().Equal("1=changed");
+                // A commit elsewhere moves the committed version; the replayed probe hides its WAL.
+                await MvccProcess.Run("one-file-linger-change", Filename, null);
+                if (drain) SharedParticipantRegistry.ReleaseIdle(Filename).Should().BeTrue();
+                else
+                {
+                    using var db = new LiteDatabase(Connection(60000));
+                    Engine(db).MappedReaderTable.Should().NotBeSameAs(table);
+                    Docs(db).Should().Equal("1=changed");
+                }
             }
             table.Closed.Should().BeTrue();
             _stages.Should().Contain("write", "a coordinated mismatch drains through the full final close");

@@ -24,7 +24,8 @@ namespace LiteDB.Client.Shared
             _transactionBudget = transactionBudget;
             _millisecondBudget = millisecondBudget;
         }
-        internal SharedWriterTenure(SharedMemoryReaderTable table) : this(table.Authority)
+        internal SharedWriterTenure(SharedMemoryReaderTable table)
+            : this(table.Authority, Budget(TransactionBudget), Budget(MillisecondBudget))
         {
             if (!table.TryRetain()) throw new ObjectDisposedException(nameof(SharedMemoryReaderTable));
             _table = table;
@@ -66,6 +67,19 @@ namespace LiteDB.Client.Shared
             _authority.Map.WaitWake(observed, timeout);
         }
         internal void Wake() => _authority.Map.Wake();
+
+#if DEBUG || TESTING
+        /// <summary>
+        /// Tests: both budgets of the mapped tenures created from now on; null keeps the constants.
+        /// The Shared linger tests use it in a second process to keep a writer's tenure until its
+        /// Dispose next to an idle peer, which the phase 3 line does by policy (attachment alone is
+        /// not pressure there), so they hold on both lines.
+        /// </summary>
+        internal static int? BudgetOverride;
+        private static int Budget(int value) => BudgetOverride ?? value;
+#else
+        private static int Budget(int value) => value;
+#endif
     }
 }
 #endif

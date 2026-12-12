@@ -58,9 +58,13 @@ namespace LiteDB
                     IdleStage("skip:reentrant");
                     return;
                 }
-                // Until idle peers are told apart (S3b) any other attached process is in use: it
-                // holds shared DMS, so nothing could truncate and the work would be repeated.
-                if (table.HasAttachedPeer())
+                // Another attached process in use holds shared DMS and may still write: nothing could
+                // truncate and the work would be repeated, so it is that process's duty when it
+                // leaves. Peers that are all idle (or draining) do not prevent the step (S3b): the
+                // checkpoint backfills and syncs the data file next to them, and they leave at their
+                // next tick because this commit moved the content words; whoever detaches last
+                // empties the WAL (design 3.5).
+                if (table.HasPeerInUse())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-peer");
                     table.IdleDecision = SharedIdleSkip.PeerAttached;

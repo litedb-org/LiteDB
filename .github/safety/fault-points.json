@@ -2368,6 +2368,15 @@
             "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Writer_that_leaves_next_to_an_idle_process_completes_the_data_file",
+          "model": "interleaving",
+          "proves": "A second process held after its idle checkpoint next to a peer that is only idle has already completed the data file; the peer's tick then drains it while the writer is still attached, and the writer's final close, alone by then, empties the WAL.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
         }
       ],
       "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close (unhookedTransitions). The mapped whole path has no modelled power-loss claim."
@@ -2485,6 +2494,22 @@
           "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Idle_entry_racing_an_eviction_never_makes_ten_hold_resources",
           "model": "interleaving",
           "proves": "A participant that becomes idle while the cap's eviction of the oldest is between leaving the idle set and counting its drain is refused: at most 8 idle and one drain hold resources."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Writer_that_leaves_next_to_an_idle_process_completes_the_data_file",
+          "model": "interleaving",
+          "proves": "With this process's tick held at the idle participant's evaluation, another process's commit is forced before, inside and after that process's Dispose: the first tick after the hold drains the participant on its moved content words, the data file alone is complete when the writer's Dispose returns, and the WAL is empty once both have detached.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Stamp_voided_by_a_remote_commit_drains_within_one_tick",
+          "model": "interleaving",
+          "proves": "A commit by another process while the tick is held voids the stamp: the first evaluation after the hold queues the coordinated drain, which finishes and truncates that commit.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+          ]
         }
       ],
       "gap": "In-process interleavings and exceptions only. A drain is the existing final close and sweep (FinalCloseStage, SweepStage); the ticker writes only the idle marker of its own process block."

@@ -286,7 +286,6 @@ namespace LiteDB.Internals
             using (var seed = new LiteDatabase(Connection(Lingering))) seed.GetCollection("docs").Insert(Row(1));
             var coordinated = IdleTable(Filename);
             var other = IdleTable(Other("other.db"));
-            CommitElsewhere();
             using var held = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
             (string, bool) heldOn = default;
@@ -299,6 +298,9 @@ namespace LiteDB.Internals
             };
             try
             {
+                // From S3b the moved words alone start the coordinated drain at the next tick; the
+                // hold is installed first so that drain is the one held.
+                CommitElsewhere();
                 Expire();
                 held.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the coordinated drain started");
                 SpinWait.SpinUntil(() => other.Closed, TimeSpan.FromSeconds(2)).Should().BeTrue(
@@ -456,6 +458,9 @@ namespace LiteDB.Internals
         {
             using (var seed = new LiteDatabase(Connection(Lingering))) seed.GetCollection("docs").Insert(Row(1));
             var oldest = IdleTable(Filename);
+            // From S3b a participant whose words moved leaves at the next tick. Hold the ticker at
+            // the oldest's evaluation so the cap, not the tick, is what makes it leave.
+            using var tick = new SharedLingerTickHold(oldest);
             CommitElsewhere();
             for (var i = 1; i < SharedIdleTicker.Cap; i++) IdleTable(Other("db" + i + ".db"));
             oldest.Idle.Should().BeTrue();

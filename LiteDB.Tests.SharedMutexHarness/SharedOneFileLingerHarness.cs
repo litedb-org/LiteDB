@@ -32,6 +32,11 @@ internal static class SharedOneFileLingerHarness
         EngineState.SimulateProcessCrash = stage => At("crash", stage);
         SharedEngine.IdleCheckpointStage = stage => At("idle", stage); // S2
         SharedLogSweep.SweepStage = stage => At("sweep", stage); // S2
+        // S3b: this process's idle participants handed to the drain worker.
+        SharedIdleTicker.TickerStage = (stage, _) => { if (stage == "queued") At("ticker", stage); };
+        // S3b: a participant keeps its number for its lifetime, so equal numbers mean it was reused.
+        var participants = new System.Runtime.CompilerServices.ConditionalWeakTable<SharedMemoryReaderTable, object>();
+        var numbered = 0;
         Console.WriteLine("ready");
         while (true)
         {
@@ -80,6 +85,20 @@ internal static class SharedOneFileLingerHarness
             {
                 LiteDatabase.ReleaseAllIdle();
                 Console.WriteLine("released");
+            }
+            else if (command == "keep-tenure")
+            {
+                // S3b: tenures opened from now on last until Dispose next to an idle peer, as on the
+                // phase 3 line where an attached process that asks for nothing is not pressure.
+                SharedWriterTenure.BudgetOverride = int.MaxValue;
+                Console.WriteLine(command);
+            }
+            else if (command == "participant")
+            {
+                var engine = (SharedEngine)typeof(LiteDatabase).GetField("_engine",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(db)!;
+                var number = participants.GetValue(engine.MappedReaderTable, _ => ++numbered);
+                Console.WriteLine("participant:" + number);
             }
             else if (command == "seen")
             {
