@@ -278,6 +278,20 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Raw equals-sign paths and unknown single `key=value` inputs are filenames | Use a `ConnectionString` object for arbitrary paths; verify option spelling | [Parsing](connection-string-parsing.md) |
 | Checkpoint can retain WAL | Verify empty WAL under exclusion before data-only backup, or snapshot the pair | [Checkpoint/backup](release-notes.md#snapshot-aware-checkpoints-format-v13) |
 
+### Behaviour changes from the phase fix rounds
+
+Listed here until the tables above absorb them; details are in the release notes.
+
+| Change | Application fix | Details |
+| --- | --- | --- |
+| A named or SQL unique `EnsureIndex` on an existing non-unique index of that name throws 135 (`INDEX_ALREADY_EXIST`) instead of returning false; so does a scalar ensure on a vector index of that name | Drop the index first to change it | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| A filename with a custom `TempStream` or `LogStream` goes through Direct host admission and must present the same stream instances as other openers of the file | Share the stream instances, or open with a custom `DataStream` for an independent engine | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared native admission and is refused next to a live Direct connection | Do not mix Direct and Shared on one file | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| A Shared explicit transaction discarded by a storage failure (also one another thread's read caused) makes the owner's `Commit` throw that failure; `Rollback` returns false | Treat the exception as "writes lost"; dispose and reopen before retrying | [Release notes](release-notes.md#shared-explicit-transactions-after-a-storage-failure-v6-migration-note) |
+| One-file Shared checkpoints empty the WAL next to attached processes; only an open read keeps it (`WalHeldByReader` event) | Dispose results and cursors promptly | [Release notes](release-notes.md#the-wal-while-several-processes-have-the-database-open) |
+| Unix Shared mode takes an exclusive flock on a persistent empty `<database>-lock` with every mutex acquisition | Give every account read access; move or delete it with the database only after all participants closed | [Cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix) |
+| A Unix read-only Shared open in a directory the account cannot write is refused unless `<database>-lock` exists (v6 prereleases read through the legacy read-only fallback) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
+
 ## Troubleshooting
 
 Numeric constants below are defined in [LiteException](../LiteDB/Utils/LiteException.cs).
