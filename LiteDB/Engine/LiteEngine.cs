@@ -417,6 +417,7 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
+            this.RefuseDisposeInsideHandleCall();
             this.Dispose(true);
             GC.SuppressFinalize(this);
         }

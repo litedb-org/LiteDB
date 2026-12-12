@@ -81,5 +81,55 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(cold.GetCollection("sentinel").FindById(9));
             Assert.Equal(1, cold.GetCollection("ordinary").Count());
         }
+    
+
+        // W1-13-1: a nested ordinary operation masks the handle binding but keeps its
+        // execution frame. Raw Dispose from its input used to pass the bound-callback
+        // guard and then drain the very handle call it runs inside, forever.
+        [Fact]
+        public void Raw_dispose_from_a_nested_ordinary_input_inside_a_handle_call_is_refused()
+        {
+            using var file = new TempFile();
+            using var entered = new System.Threading.ManualResetEventSlim();
+            Exception failure = null, refusal = null;
+            // All engine work stays on this worker: a broken drain must never wedge the runner.
+            var worker = new System.Threading.Thread(() => failure = Record.Exception(() =>
+            {
+                using (var engine = new LiteEngine(new EngineSettings { Filename = file }))
+                using (var db = new LiteDatabase(engine, disposeOnClose: false))
+                {
+                    db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                    db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                    using var tx = db.BeginTransaction();
+                    IEnumerable<BsonDocument> Inner()
+                    {
+                        entered.Set();
+                        refusal = Record.Exception(engine.Dispose);
+                        yield return new BsonDocument { ["_id"] = 2 };
+                    }
+                    IEnumerable<BsonDocument> Outer()
+                    {
+                        db.GetCollection("other").Insert(Inner());
+                        yield return new BsonDocument { ["_id"] = 2 };
+                    }
+                    tx.GetCollection("rows").Insert(Outer());
+                    Assert.Equal(LiteTransactionState.Active, tx.State);
+                    tx.Commit();
+                    Assert.NotNull(db.GetCollection("rows").FindById(2));
+                    Assert.NotNull(db.GetCollection("other").FindById(2));
+                }
+            })) { IsBackground = true };
+            worker.Start();
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)), "The nested input never ran. " + failure);
+            Assert.True(worker.Join(TimeSpan.FromSeconds(30)), "Raw Dispose waited for its own handle call.");
+            Assert.Null(failure);
+            Assert.IsType<InvalidOperationException>(refusal);
+            for (var pass = 0; pass < 2; pass++)
+            {
+                using var cold = new LiteDatabase(file);
+                Assert.Equal(2, cold.GetCollection("rows").Count());
+                Assert.Equal(2, cold.GetCollection("other").Count());
+            }
+        }
     }
 }
