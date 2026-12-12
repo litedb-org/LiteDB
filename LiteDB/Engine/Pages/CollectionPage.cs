@@ -73,15 +73,10 @@ namespace LiteDB.Engine
                     _indexes[index.Name] = index;
                 }
 
-                var vectorCount = r.ReadByte();
-
-                for (var i = 0; i < vectorCount; i++)
-                {
-                    var name = r.ReadCString();
-                    var metadata = new VectorIndexMetadata(r);
-
-                    _vectorIndexes[name] = metadata;
-                }
+                // Released v5 engines wrote only ordinary indexes (IndexType 0) and never cleared the
+                // bytes after the index list, so a dropped index leaves a stale tail there. Every
+                // writer of a vector index (IndexType 1) stores its section right after the list.
+                if (_indexes.Values.Any(x => x.IndexType == 1)) this.ReadVectorSection(r);
             }
         }
 

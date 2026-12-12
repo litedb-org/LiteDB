@@ -44,8 +44,19 @@ internal static class FuzzProcessRunner
                     break;
                 }
                 var result = await RunCoreAsync(target, options, worker, epoch, duration, null);
+                if (result.BudgetStopped)
+                {
+                    // The shared root filled while this epoch ran; it stops like an epoch that never started.
+                    results.Add(result);
+                    break;
+                }
                 if (!result.Passed) result = FuzzFindingRegistry.Classify(result);
-                else result = CompactPassedEpoch(result, options);
+                else
+                {
+                    result = CompactPassedEpoch(result, options);
+                    // Its scratch allowance was kept until the epoch was merged and pruned.
+                    FuzzArtifactBudget.For(options, MaxParallelism)?.Unregister(result.Directory);
+                }
                 results.Add(result);
                 if (!ShouldContinueDiscovery(result)) break;
             }
@@ -74,9 +85,9 @@ internal static class FuzzProcessRunner
 
     private static bool BudgetReached(FuzzOptions options, IFuzzTarget target, int worker)
     {
-        if (options.MaxArtifactBytes <= 0) return false;
-        var used = FuzzArtifacts.DirectorySize(options.ArtifactDirectory);
-        if (used < options.MaxArtifactBytes) return false;
+        var budget = options.MaxArtifactBytes > 0 ? FuzzArtifactBudget.For(options, MaxParallelism) : null;
+        if (budget == null || !budget.Exhausted()) return false;
+        var used = budget.Accounted;
         lock (ConsoleLock)
         {
             Console.WriteLine($"ARTIFACT BUDGET {options.MaxArtifactBytes / (1024 * 1024)} MB reached " +
@@ -131,6 +142,39 @@ internal static class FuzzProcessRunner
         Add("--minimization-timeout", options.MinimizationTimeout.ToString("c", CultureInfo.InvariantCulture));
         if (options.DurationReplay) start.ArgumentList.Add("--duration-mode");
 
+        // A corpus run is tracked under its parent's budget (its bytes are in the same root) but only the
+        // invocation's own runs are polled, stopped and blamed.
+        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
+        var enforced = options.MaxArtifactBytes > 0;
+        budget?.Register(directory, exempt: !enforced);
+        var compacting = false;
+        try
+        {
+            var result = await RunProcessAsync(target, options, seed, directory, heartbeat, start, duration, input,
+                enforced ? budget : null);
+            // A passed duration epoch still holds its last step's databases until RunEpochsAsync merges and
+            // prunes it. Keep its allowance (never as a victim) until then, so that cleanup-pending bytes
+            // do not get another run stopped.
+            compacting = enforced && result.Passed && result.PruneSuccessfulArtifacts;
+            if (compacting) budget.Retire(directory);
+            return result;
+        }
+        finally
+        {
+            if (!compacting) budget?.Unregister(directory);
+        }
+
+        void Add(string name, string value)
+        {
+            start.ArgumentList.Add(name);
+            start.ArgumentList.Add(value);
+        }
+    }
+
+    private static async Task<RunResult> RunProcessAsync(IFuzzTarget target, FuzzOptions options, int seed,
+        string directory, string heartbeat, ProcessStartInfo start, TimeSpan? duration, string input,
+        FuzzArtifactBudget budget)
+    {
         var started = DateTimeOffset.UtcNow;
         using var process = Process.Start(start) ??
             throw new InvalidOperationException($"Could not start isolated target {target.Name}.");
@@ -139,30 +183,38 @@ internal static class FuzzProcessRunner
         var exitTask = process.WaitForExitAsync();
         var lastProgress = started;
         var hung = false;
-        long? overBudget = null;
+        var verdict = FuzzBudgetVerdict.Continue;
         while (!exitTask.IsCompleted)
         {
             await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(2)));
-            if (options.MaxArtifactBytes > 0)
-            {
-                var size = FuzzArtifacts.DirectorySize(directory);
-                if (size > options.MaxArtifactBytes)
-                {
-                    overBudget = size;
-                    try { process.Kill(entireProcessTree: true); }
-                    catch (InvalidOperationException) { }
-                    break;
-                }
-            }
             if (File.Exists(heartbeat)) lastProgress = File.GetLastWriteTimeUtc(heartbeat);
-            if (DateTimeOffset.UtcNow - lastProgress <= options.HangTimeout) continue;
+            var silent = DateTimeOffset.UtcNow - lastProgress;
+            if (silent <= options.HangTimeout)
+            {
+                if (budget == null || exitTask.IsCompleted) continue;
+                // The whole root, every active run included, is held to the budget. A run that has stopped
+                // making progress may be hanging: its verdict waits, so the hang watchdog captures it as a
+                // hang (dump, HANG_<target>) instead of the budget deleting or relabelling it.
+                var assigned = budget.Poll(directory);
+                if (assigned == FuzzBudgetVerdict.Continue || silent > options.HangTimeout / 2) continue;
+                verdict = assigned;
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                break;
+            }
             hung = true;
-            await TryCaptureDumpAsync(process, Path.Combine(directory, "hang.dmp"));
+            await TryCaptureDumpAsync(process, Path.Combine(directory, "hang.dmp"), HangDumpType(options));
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             break;
         }
         await exitTask;
+        // A child can exit between two polls. A passed count-bound run keeps everything it wrote, so it is
+        // judged once more now, which also delivers a verdict another poll already assigned to it. A passed
+        // duration epoch is pruned right after, and a failed run keeps its own identity.
+        if (budget != null && verdict == FuzzBudgetVerdict.Continue && !duration.HasValue && !hung &&
+            process.ExitCode == 0)
+            verdict = budget.Poll(directory, force: true);
         var output = await outputTask;
         var error = await errorTask;
         lock (ConsoleLock)
@@ -171,27 +223,51 @@ internal static class FuzzProcessRunner
             if (error.Length != 0) Console.Error.Write(error);
         }
 
-        if (overBudget.HasValue)
+        if (verdict != FuzzBudgetVerdict.Continue && FuzzArtifacts.RecordedFailureId(directory) != null)
         {
-            // A single run outgrew the whole budget: keep its metadata and output, drop the bulk,
-            // and fail loudly so the offending target gets fixed instead of silently filling disks.
-            await FuzzArtifacts.WriteArtifactBudgetFailureAsync(directory, target.Name, seed, options.Count,
-                started, overBudget.Value, options.MaxArtifactBytes, output, error, input);
+            // The run had already recorded a failure (and was minimizing it). A budget stop must never erase
+            // or rename a real finding: keep its identity and replayable input, drop only the trials.
+            lock (ConsoleLock)
+            {
+                Console.WriteLine($"ARTIFACT BUDGET {budget.MaxBytes / (1024 * 1024)} MB reached " +
+                    $"({budget.Accounted / (1024 * 1024)} MB accounted); stopped {target.Name} seed={seed} " +
+                    "after it recorded a failure; the failure is kept.");
+            }
+            await FuzzArtifacts.KeepFailureAfterBudgetStopAsync(directory, target.Name, seed, options.Count, started,
+                verdict.ToString(), budget.Accounted, budget.MaxBytes, output, error, input, duration.HasValue);
             return new RunResult(target.Name, seed, directory, false, duration.HasValue);
+        }
+        if (verdict == FuzzBudgetVerdict.Offender)
+        {
+            // This run's bytes beyond its allowance overflowed the root: keep its metadata, output and
+            // replay input, drop the bulk, and fail loudly so the offending target gets fixed.
+            await FuzzArtifacts.WriteArtifactBudgetFailureAsync(directory, target.Name, seed, options.Count,
+                started, FuzzArtifacts.DirectorySize(directory), budget.Accounted, budget.MaxBytes, budget.RunShare,
+                output, error, input, duration.HasValue);
+            return new RunResult(target.Name, seed, directory, false, duration.HasValue);
+        }
+        if (verdict == FuzzBudgetVerdict.Exhausted)
+        {
+            // Retained evidence filled the root; this run's excess did not cause it. Its partial epoch
+            // is not a finding; free its bytes and stop the shard like an epoch that could not start.
+            lock (ConsoleLock)
+            {
+                Console.WriteLine($"ARTIFACT BUDGET {budget.MaxBytes / (1024 * 1024)} MB reached " +
+                    $"({budget.Accounted / (1024 * 1024)} MB accounted, {budget.Used / (1024 * 1024)} MB in {budget.Root}); " +
+                    $"stopped {target.Name} seed={seed}, which did not cause it.");
+            }
+            try { Directory.Delete(directory, true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return new RunResult(target.Name, seed, options.ArtifactDirectory, Passed: false, BudgetStopped: true);
         }
         var passed = process.ExitCode == 0 && !hung;
         if (!File.Exists(Path.Combine(directory, "run.json")))
         {
             await FuzzArtifacts.WriteAbnormalTerminationAsync(directory, target.Name, seed, options.Count,
-                started, process.ExitCode, hung, output, error, input);
+                started, process.ExitCode, hung, output, error, input, durationBound: duration.HasValue);
         }
         return new RunResult(target.Name, seed, directory, passed, duration.HasValue);
-
-        void Add(string name, string value)
-        {
-            start.ArgumentList.Add(name);
-            start.ArgumentList.Add(value);
-        }
     }
 
     internal static async Task<FuzzTrialResult> RunTrialAsync(string target, int seed, int count,
@@ -291,20 +367,29 @@ internal static class FuzzProcessRunner
         return start;
     }
 
-    private static async Task TryCaptureDumpAsync(Process process, string path)
+    /// <summary>
+    /// The dump a hang gets. Under an artifact budget (discovery runs and their corpus runs) a mini dump: every
+    /// thread's managed stack and lock owners in ~10 MB, where a full dump was ~460 MB and alone filled the
+    /// 512 MB budget (#3032). Without a budget (a --replay investigation) a full dump, which also keeps the heap
+    /// and async state. --hang-dump-type overrides both.
+    /// </summary>
+    internal static string HangDumpType(FuzzOptions options) =>
+        options.HangDumpType ?? (FuzzArtifactBudget.For(options, MaxParallelism) != null ? "Mini" : "Full");
+
+    internal static ProcessStartInfo DumpStartInfo(int processId, string path, string type)
+    {
+        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
+        foreach (var argument in new[] { "tool", "run", "dotnet-dump", "collect", "--process-id",
+            processId.ToString(CultureInfo.InvariantCulture), "--type", type, "--output", path })
+            start.ArgumentList.Add(argument);
+        return start;
+    }
+
+    private static async Task TryCaptureDumpAsync(Process process, string path, string type)
     {
         try
         {
-            var start = new ProcessStartInfo("dotnet") { UseShellExecute = false };
-            start.ArgumentList.Add("tool");
-            start.ArgumentList.Add("run");
-            start.ArgumentList.Add("dotnet-dump");
-            start.ArgumentList.Add("collect");
-            start.ArgumentList.Add("--process-id");
-            start.ArgumentList.Add(process.Id.ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add("--output");
-            start.ArgumentList.Add(path);
-            using var dump = Process.Start(start);
+            using var dump = Process.Start(DumpStartInfo(process.Id, path, type));
             if (dump == null) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await dump.WaitForExitAsync(timeout.Token); }

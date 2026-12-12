@@ -24,14 +24,26 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $temporary = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 if (!$RuntimeDirectory) {
     $RuntimeDirectory = Join-Path $temporary "litedb-runtime-$RuntimeMajor-$Architecture"
+    # Explicit versions bypass aka.ms, which can point at an unavailable release.
+    $metadataUrl = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$RuntimeMajor.0/releases.json"
+    try {
+        $metadata = Invoke-RestMethod -Uri $metadataUrl -ErrorAction Stop
+    } catch {
+        throw "Could not fetch .NET $RuntimeMajor runtime release metadata from ${metadataUrl}: $($_.Exception.Message)"
+    }
+    $runtimeVersion = $metadata.'latest-runtime'
+    if ($runtimeVersion -notmatch "^$RuntimeMajor\.0\.\d+$") {
+        throw "Invalid latest-runtime '$runtimeVersion' in .NET $RuntimeMajor release metadata from $metadataUrl."
+    }
+    Write-Host "Installing .NET runtime $runtimeVersion ($Architecture)."
     if ($IsWindows) {
         $installer = Join-Path $temporary 'litedb-dotnet-install.ps1'
         Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer
-        & $installer -Runtime dotnet -Channel "$RuntimeMajor.0" -Architecture $Architecture -InstallDir $RuntimeDirectory -NoPath
+        & $installer -Runtime dotnet -Version $runtimeVersion -Architecture $Architecture -InstallDir $RuntimeDirectory -NoPath
     } else {
         $installer = Join-Path $temporary 'litedb-dotnet-install.sh'
         Invoke-WebRequest 'https://dot.net/v1/dotnet-install.sh' -OutFile $installer
-        & bash $installer --runtime dotnet --channel "$RuntimeMajor.0" --architecture $Architecture --install-dir $RuntimeDirectory --no-path
+        & bash $installer --runtime dotnet --version $runtimeVersion --architecture $Architecture --install-dir $RuntimeDirectory --no-path
         if ($LASTEXITCODE -ne 0) { throw 'Runtime installation failed.' }
     }
 }
@@ -45,7 +57,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Test runtime host could not start.' }
 # The final complement includes new namespaces automatically. Every slice also runs
 # the runtime/architecture and hook guards below; no tests are sampled or skipped.
 # Each partition is a conjunction of FullyQualifiedName contains (~) / not-contains (!~)
-# clauses, so the coverage check below can evaluate it exactly as VSTest does.
+# clauses. A clause can contain OR alternatives (|), so the coverage check below
+# can evaluate the filters exactly as VSTest does.
 if ($PartitionSuite) {
     if ($Filter) { throw 'PartitionSuite cannot be combined with Filter.' }
     $groups = [ordered]@{
@@ -53,11 +66,25 @@ if ($PartitionSuite) {
         rebuild = 'FullyQualifiedName~LiteDB.Tests.Engine.Rebuild'
         'engine-compact' = 'FullyQualifiedName~LiteDB.Tests.Engine.Compact'
         'engine-index' = 'FullyQualifiedName~LiteDB.Tests.Engine.Index'
-        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index'
+        # Windows x86 TRX timings: separate shared coordination and allocation work
+        # from the engine complement (docs/ci-partition-capacity.md).
+        'engine-shared' = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation'
+        # Keep the observed x86 allocation stall below the 180-second capacity
+        # target by isolating WAL failures and the three other heavy classes.
+        'engine-allocation-wal' = 'FullyQualifiedName~LiteDB.Tests.Engine.AllocationWalFailure_Tests'
+        'engine-allocation-stress' = 'FullyQualifiedName~LiteDB.Tests.Engine.AllocationConcurrent_Tests|FullyQualifiedName~LiteDB.Tests.Engine.AllocationPowerLoss_Tests|FullyQualifiedName~LiteDB.Tests.Engine.AllocationOracle_Tests'
+        # This complement intentionally catches future Allocation test classes.
+        'engine-allocation' = 'FullyQualifiedName~LiteDB.Tests.Engine.Allocation&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationWalFailure_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationConcurrent_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationPowerLoss_Tests&FullyQualifiedName!~LiteDB.Tests.Engine.AllocationOracle_Tests'
+        engine = 'FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation'
         'query-not-equal' = 'FullyQualifiedName~LiteDB.Tests.QueryTest.NotEqualIndex_Tests'
-        query = 'FullyQualifiedName~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Tests.QueryTest.NotEqualIndex_Tests'
-        # Keep process-heavy Shared coverage within the per-session timeout on Windows x86.
-        'shared-process' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName~Process'
+        # Keep deterministic 5k/20k qualification out of the general query session.
+        # The four cases still run on every complete-suite leg, with the same timeout.
+        'vector-mutation-counts' = 'FullyQualifiedName~LiteDB.Tests.QueryTest.VectorIndex_Tests.Seeded_ordinary_mutations_count_deferral_without_timing'
+        query = 'FullyQualifiedName~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Tests.QueryTest.NotEqualIndex_Tests&FullyQualifiedName!~LiteDB.Tests.QueryTest.VectorIndex_Tests.Seeded_ordinary_mutations_count_deferral_without_timing'
+        # Mapped storage and coordination upgrades dominate shared-process timings.
+        'shared-mapped-process' = 'FullyQualifiedName~LiteDB.Internals.SharedMappedProcess'
+        'shared-upgrade-process' = 'FullyQualifiedName~LiteDB.Internals.SharedCoordinationUpgradeProcess'
+        'shared-process' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName~Process&FullyQualifiedName!~LiteDB.Internals.SharedMappedProcess&FullyQualifiedName!~LiteDB.Internals.SharedCoordinationUpgradeProcess'
         shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process'
         mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc'
         internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc'
@@ -121,12 +148,25 @@ if ($VerifyPartitions) {
     $problems = @()
     foreach ($name in $names) {
         $matched = @($partitions.PSObject.Properties | Where-Object {
-            $clauses = $_.Value -split '&'
-            @($clauses | Where-Object {
-                if ($_ -like 'FullyQualifiedName!~*') { $name.Contains($_.Substring(20)) }
-                elseif ($_ -like 'FullyQualifiedName~*') { !$name.Contains($_.Substring(19)) }
-                else { throw "Unsupported partition clause: $_" }
-            }).Count -eq 0
+            $allClausesMatch = $true
+            foreach ($clause in ($_.Value -split '&')) {
+                $clauseMatches = $false
+                foreach ($alternative in ($clause -split '\|')) {
+                    $alternative = $alternative.Trim('() ')
+                    if ($alternative -like 'FullyQualifiedName!~*') {
+                        $clauseMatches = $clauseMatches -or !$name.Contains($alternative.Substring(20), [StringComparison]::OrdinalIgnoreCase)
+                    }
+                    elseif ($alternative -like 'FullyQualifiedName~*') {
+                        $clauseMatches = $clauseMatches -or $name.Contains($alternative.Substring(19), [StringComparison]::OrdinalIgnoreCase)
+                    }
+                    else { throw "Unsupported partition clause: $alternative" }
+                }
+                if (!$clauseMatches) {
+                    $allClausesMatch = $false
+                    break
+                }
+            }
+            $allClausesMatch
         } | ForEach-Object { $_.Name })
         if ($matched.Count -ne 1) { $problems += "$name -> [$($matched -join ', ')]" }
     }
@@ -150,18 +190,19 @@ $arguments += '--', "RunConfiguration.DotNetHostPath=$testHost"
 $exitCode = $LASTEXITCODE
 if ($exitCode -ne 0 -and !(Test-Path $resultPath)) {
     # VSTest occasionally exits on macOS runners without any output or result file
-    # (seen in the query partition). Record what is known and retry once with a
-    # diagnostic log; the guards below still decide whether the retry counts.
+    # (seen in the query partition). Missing results can also mean a crash after
+    # test entry. Retry only for diagnostics; the original failure remains fatal.
     Write-Host "VSTest exited with $exitCode and wrote no result file ($resultPath); retrying once with diagnostics."
     $diag = Join-Path $results "vstest-diag-$([IO.Path]::GetFileNameWithoutExtension($ResultFile)).log"
     $retry = @($arguments[0..($arguments.IndexOf('--') - 1)]) + "/Diag:$diag" + @($arguments[$arguments.IndexOf('--')..($arguments.Count - 1)])
     & dotnet @retry
-    $exitCode = $LASTEXITCODE
+    $retryExitCode = $LASTEXITCODE
     foreach ($log in @(Get-ChildItem -Path $results -Filter 'vstest-diag-*' -ErrorAction SilentlyContinue)) {
         Write-Host "--- last lines of $($log.Name)"
         Get-Content $log.FullName -Tail 40 | ForEach-Object { Write-Host $_ }
     }
-    if ($exitCode -ne 0 -and !(Test-Path $resultPath)) { Write-Host "Retry also wrote no result file." }
+    if ($retryExitCode -ne 0 -and !(Test-Path $resultPath)) { Write-Host "Retry also wrote no result file." }
+    Write-Host "::error::VSTest originally exited with $exitCode without results ($resultPath). Diagnostic retry exited with $retryExitCode; this partition remains failed."
 }
 if ($exitCode -ne 0) { exit $exitCode }
 

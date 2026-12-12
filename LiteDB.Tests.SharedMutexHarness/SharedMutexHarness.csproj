@@ -4,9 +4,18 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Keep the stall hook probe separate from standalone non-testing builds. -->
+    <OutputPath Condition="'$(TestingEnabled)' == 'true'">bin/$(Configuration)/testing/</OutputPath>
+    <IntermediateOutputPath Condition="'$(TestingEnabled)' == 'true'">obj/$(Configuration)/testing/</IntermediateOutputPath>
+    <DefineConstants Condition="'$(TestingEnabled)' == 'true'">$(DefineConstants);TESTING</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LiteDB\LiteDB.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../LiteDB.Tests/Engine/AllocationWorkload.cs" Link="AllocationWorkload.cs" />
+    <Compile Include="../LiteDB.Tests/Utils/ChildProcessTermination.cs" Link="ChildProcessTermination.cs" />
+    <Compile Include="../LiteDB.Tests/Utils/WindowsFileRelease.cs" Link="WindowsFileRelease.cs" />
   </ItemGroup>
 </Project>
 

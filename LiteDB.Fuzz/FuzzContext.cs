@@ -1,3 +1,4 @@
+using System.IO.MemoryMappedFiles;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,11 +13,16 @@ internal sealed class FuzzContext : IDisposable
     private int _steps;
     private readonly HashSet<string> _novelty = new(StringComparer.Ordinal);
     private readonly StreamWriter _interesting;
-    private readonly StreamWriter _inputOffsets;
+    private readonly BinaryWriter _inputOffsets;
+    private readonly MemoryMappedFile _stepsMap;
+    private readonly MemoryMappedViewAccessor _stepsView;
+    private bool _offsetNeeded;
 
     private readonly string _heartbeatPath;
     private DateTimeOffset _lastHeartbeat;
     private readonly List<string> _stepFiles = new();
+    private readonly object _oracleLock = new();
+    private FuzzOracleState _oracles;
 
     internal FuzzContext(string target, int seed, int count, TimeSpan? duration, string directory,
         bool durationBoundReplay = false, string inputPath = null, string heartbeatPath = null)
@@ -26,15 +32,27 @@ internal sealed class FuzzContext : IDisposable
         Count = count;
         DirectoryPath = directory;
         Directory.CreateDirectory(directory);
-        Input = new FuzzInputRandom(seed, Path.Combine(directory, "input.bin"), inputPath);
+        _heartbeatPath = heartbeatPath;
+        // The started-step count in a mapped file: a write reaches the OS at once, so a child the runner
+        // kills (artifact budget) still leaves the exact number of steps its replay must run.
+        var steps = new FileStream(Path.Combine(directory, FuzzArtifacts.StepsFile), FileMode.Create,
+            FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        steps.SetLength(sizeof(long));
+        _stepsMap = MemoryMappedFile.CreateFromFile(steps, null, sizeof(long), MemoryMappedFileAccess.ReadWrite,
+            HandleInheritability.None, leaveOpen: false);
+        _stepsView = _stepsMap.CreateViewAccessor(0, sizeof(long));
+        Input = new FuzzInputRandom(seed, Path.Combine(directory, "input.bin"), inputPath,
+            () => TouchHeartbeat(false));
         Random = Input;
         _trace = CreateJsonLinesWriter(Path.Combine(directory, "trace.jsonl"));
         _interesting = CreateJsonLinesWriter(Path.Combine(directory, "interesting.jsonl"));
-        _inputOffsets = CreateJsonLinesWriter(Path.Combine(directory, "input-offsets.jsonl"));
+        // One little-endian u64 per step: the input offset where that step starts (#3032). The JSON
+        // lines this replaced cost ~40 bytes and a write call per step, 120 MB a minute for page.
+        _inputOffsets = new BinaryWriter(new FileStream(Path.Combine(directory, FuzzArtifacts.InputOffsetsFile),
+            FileMode.Create, FileAccess.Write, FileShare.Read));
         _deadline = duration.HasValue ? DateTimeOffset.UtcNow + duration.Value : DateTimeOffset.MaxValue;
         DurationBound = duration.HasValue || durationBoundReplay;
         RequestedDuration = duration;
-        _heartbeatPath = heartbeatPath;
         TouchHeartbeat(true);
     }
 
@@ -51,6 +69,30 @@ internal sealed class FuzzContext : IDisposable
     internal TimeSpan? RequestedDuration { get; }
     internal int? MinimizedCount { get; set; }
 
+    /// <summary>The runner's no-progress watchdog; every declared operation deadline stays below it.</summary>
+    internal TimeSpan HangTimeout { get; set; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Records a deadline failure through the run's ordinary failure path (run.json, replay,
+    /// minimization). Called on the watchdog thread; the process exits when it returns.
+    /// </summary>
+    internal Func<FuzzFailureException, Task> DeadlineFailureHandler { get; set; }
+
+    /// <summary>Trial children report identity without repeating their parent's stack capture.</summary>
+    internal bool SkipStackCapture { get; set; }
+
+    /// <summary>Invariant oracle state (evidence files, deadline watchdog, ownership monitor); see <see cref="FuzzOracles"/>.</summary>
+    /// <summary>Fail the run with a violation an oracle latched outside any oracle call (none: no-op).</summary>
+    internal void ThrowLatchedOracleFailures()
+    {
+        lock (_oracleLock) _oracles?.ThrowLatched();
+    }
+
+    internal FuzzOracleState Oracles
+    {
+        get { lock (_oracleLock) return _oracles ??= new FuzzOracleState(this); }
+    }
+
     internal string TraceHash()
     {
         _trace.Flush();
@@ -66,8 +108,15 @@ internal sealed class FuzzContext : IDisposable
         // The previous step passed, so its scratch databases are no longer evidence.
         DeleteStepFiles();
         _steps++;
-        _inputOffsets.WriteLine(System.Text.Json.JsonSerializer.Serialize(
-            new { step = _steps, byteOffset = Input.Position }));
+        _stepsView.Write(0, (long)_steps);
+        _inputOffsets.Write(Input.Position);
+        // The entry a retained novelty prefix needs (the step after the novelty) reaches the file at once,
+        // so a killed child still leaves it; other entries are flushed with the heartbeat.
+        if (_offsetNeeded)
+        {
+            _inputOffsets.Flush();
+            _offsetNeeded = false;
+        }
         TouchHeartbeat(false);
         return true;
     }
@@ -95,6 +144,7 @@ internal sealed class FuzzContext : IDisposable
         var value = System.Text.Json.JsonSerializer.Serialize(new { category, features });
         var signature = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16];
         if (!_novelty.Add(signature)) return;
+        _offsetNeeded = true;
         _interesting.WriteLine(System.Text.Json.JsonSerializer.Serialize(
             new { Target, Seed, step = _steps, category, signature, features }));
         Metrics["novelStates"] = _novelty.Count;
@@ -159,8 +209,13 @@ internal sealed class FuzzContext : IDisposable
 
     public void Dispose()
     {
+        FuzzOracleState oracles;
+        lock (_oracleLock) oracles = _oracles;
+        oracles?.Dispose();
         _interesting.Dispose();
         _inputOffsets.Dispose();
+        _stepsView.Dispose();
+        _stepsMap.Dispose();
         _trace.Dispose();
         Input.Dispose();
     }
@@ -177,6 +232,7 @@ internal sealed class FuzzContext : IDisposable
         var now = DateTimeOffset.UtcNow;
         if (!force && now - _lastHeartbeat < TimeSpan.FromSeconds(1)) return;
         File.WriteAllText(_heartbeatPath, $"{now:O} step={_steps}");
+        _inputOffsets?.Flush();
         _lastHeartbeat = now;
     }
 }

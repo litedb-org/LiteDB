@@ -28,6 +28,11 @@ stop unsafe continuation, and make detected corruption visible.
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.
+- A transaction's dirty-page map is keyed by page ID, and freed page IDs are reused
+  across collections. Only its write snapshots may resolve pages through it; a read
+  snapshot always reads the version it pinned. The one exception is the "$" page
+  view behind `$dump` and `$page_list`: it is not a collection snapshot and shows the
+  transaction's own pages.
 
 Read [explicit transactions](../explicit-transactions.md),
 [reader ownership](../issue-2991-reader-ownership.md), and
@@ -77,3 +82,16 @@ Borrowed views cannot outlive the page/buffer that backs them. `byte[]` storage
 marshalled into structs may contain only unmanaged data; keep managed references
 in GC-visible storage. Do not remove cache lifetime synchronization as a mechanical
 performance tweak. See [memory lifecycle audit](../memory-lifecycle-audit.md).
+
+Abandonment cleanup roots must contain only callback-free resource state. A cursor,
+engine, settings object, caller stream or release delegate can indirectly refer to
+its escaping wrapper through request state; rooting that graph defeats the wrapper's
+finalizer. Root page storage and native lease files separately, and transfer built-in
+reader finalization to the cleanup owner before publishing the result. Keep cursor
+disposal before lease release, with a non-blocking publication-only finalizer and
+retryable normal-thread dispatch. See `SharedReaderCleanupCycles_Tests` alongside
+the existing abandoned-reader, blocked-release and dispatch-failure guards.
+Every Shared result that escapes with a cursor needs that owner, including one
+served from a connection's cached snapshot (`SharedCachedAbandonedReader_Tests`).
+The worker disposes a cursor away from its transaction's thread, so whatever that
+disposal touches in the transaction (its open-cursor list) must be synchronized.

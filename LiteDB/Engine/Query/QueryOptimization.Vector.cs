@@ -13,6 +13,11 @@ namespace LiteDB.Engine
             // SQL uses ordinary indexes and the streaming, disk-backed query pipeline.
             if (_query.VectorTarget == null) return false;
 
+            // A file may still be opened for inspection after its page checksum validates
+            // (a legacy one read-only), but a vector query must not fall back to scalar cosine
+            // when the declared index metadata is damaged. The fallback would change the metric.
+            _snapshot.ThrowIfDamagedVectorMetadata();
+
             // API arguments choose the index and target. Scalar VECTOR_SIM predicates
             // always mean cosine distance and must remain in the ordinary filter pipeline.
             var expression = CanonicalVectorExpression(_query.VectorField);
@@ -52,7 +57,7 @@ namespace LiteDB.Engine
 
                 // ANN top-k is only valid when no remaining operation can discard or reorder candidates.
                 // All other shapes use a complete document scan, including unbounded vector queries.
-                int? limit = _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
+                int? limit = !candidate.VectorRepairDeferred && _query.Limit > 0 && _query.Limit < int.MaxValue && _query.Offset == 0 &&
                     _query.GroupBy == null && _query.Includes.Count == 0 &&
                     (_terms.Count == 0 || (_terms.Count == 1 && _terms[0] == consumedTerm)) &&
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;

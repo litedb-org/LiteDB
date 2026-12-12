@@ -4,7 +4,10 @@
   "proofs": [
     {
       "repro": "Issue_2586_RollbackTransaction",
-      "knownBad": {"kind": "package", "version": "5.0.20"},
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.20"
+      },
       "permanentGuard": [
         "LiteDB.Tests/Engine/Transactions_Tests.cs#Transaction_Rollback_Should_Skip_ReadOnly_Buffers_From_Safepoint",
         "LiteDB.Tests/Engine/Transactions_Tests.cs#Transaction_Rollback_Should_Discard_Writable_Dirty_Pages",
@@ -13,15 +16,46 @@
     },
     {
       "repro": "Issue_2614_DiskServiceDispose",
-      "knownBad": {"kind": "package", "version": "5.0.21"},
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
       "permanentGuard": [
         "LiteDB.Tests/Issues/Issue2614_InitializationCleanup_Tests.cs#FailedInitialization_ReleasesFileHandle_AndAllowsRetry",
         "LiteDB.Tests/Internals/StreamOwnership_Tests.cs#DiskServiceCtor_Failure_DisposesWrappers_ButNotCallerStreams"
       ]
     },
     {
+      "repro": "Issue_3027_StreamDatabaseDispose",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Second_dispose_does_not_throw",
+        "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Dispose_with_an_open_transaction_rolls_back_and_releases_the_file",
+        "LiteDB.Tests/Regressions/StreamDatabaseDispose_Tests.cs#Opening_through_a_stream_does_not_persistently_change_the_checkpoint_pragma"
+      ]
+    },
+    {
+      "repro": "Issue_3027_LegacyReadOnlyStream",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_5_0_21_database_can_be_queried",
+        "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_5_0_21_database_accepts_transactions_and_rejects_writes",
+        "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Crash_images_over_non_writable_streams_open_without_any_change",
+        "LiteDB.Tests/Regressions/LegacyReadOnlyStream_Tests.cs#Read_only_stream_of_a_current_database_keeps_transactions_that_change_nothing"
+      ]
+    },
+    {
       "repro": "Issue_3071_SharedPeerCallback",
-      "knownBad": {"kind": "package", "version": "6.0.0-prerelease.319"},
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
       "permanentGuard": [
         "LiteDB.Tests/Engine/SharedPeerCallback_Tests.cs#Peer_call_from_input_callback_is_refused_instead_of_waiting",
         "LiteDB.Tests/Engine/SharedPeerCallback_Tests.cs#Caught_refusal_lets_the_outer_write_complete",
@@ -42,6 +76,408 @@
         "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Self_call_during_core_close_cannot_wait_or_release_native_ownership",
         "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Ordinary_same_connection_getter_recursion_still_completes",
         "LiteDB.Tests/Engine/SharedSelfCloseCallback_Tests.cs#Other_database_remains_callable_during_core_close"
+      ]
+    },
+    {
+      "repro": "Issue_3027_SharedMutexNameLength",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/SharedMutexNameLength_Tests.cs#Shared_connection_opens_a_database_in_a_directory_with_a_non_ascii_name",
+        "LiteDB.Tests/Regressions/SharedMutexNameLength_Tests.cs#Unix_names_are_hashed_only_beyond_the_runtime_limit"
+      ]
+    },
+    {
+      "repro": "Issue_3092_ReadSnapshotReusedPage",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.322"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/ReadSnapshotReusedPage_Tests.cs#Legacy_read_snapshot_ignores_its_own_writes_to_a_reused_page"
+      ]
+    },
+    {
+      "repro": "Issue_3094_SharedRetryWriterRelease",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.322"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Retry_after_duplicate_key_releases_writer_ownership",
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Repeated_retries_return_each_obsolete_hold_exactly_once",
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Failed_retry_preserves_old_ownership_until_retry_or_rollback",
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Ordinary_transaction_keeps_guards_and_releases_on_completion",
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Retry_retains_same_connection_recursion_and_peer_callback_guard",
+        "LiteDB.Tests/Engine/SharedRetryWriterRelease_Tests.cs#Child_process_can_write_after_retry_commit"
+      ]
+    },
+    {
+      "repro": "Issue_3027_LegacyDroppedIndex",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Collection_with_an_index_dropped_by_5_0_21_stays_writable",
+        "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Other_5_0_21_drop_layouts_stay_writable",
+        "scripts/test-5021-regression-compatibility.py"
+      ]
+    },
+    {
+      "repro": "Issue_3060_DamagedVectorMetadata",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "b3c4406231908c6ca29f6d4b2769aa08351d6fc2",
+        "reason": "The regression was confirmed on origin/dev before this fix; no published package contains the affected current-file behavior."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs#Current_file_refuses_damaged_vector_queries_and_writes_without_mutation",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Damaged_metadata_cannot_admit_queries_or_writes",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Healthy_indexes_keep_their_metric_and_maintain_writes",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Legacy_corrupt_metadata_still_allows_read_only_document_inspection",
+        "LiteDB.Tests/Regressions/LegacyDroppedIndex_Tests.cs#Collection_with_an_index_dropped_by_5_0_21_stays_writable",
+        "LiteDB.Tests/Regressions/PrereleaseVectorFile_Tests.cs#Prerelease_vector_indexes_stay_usable_after_the_writable_open",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_keeps_a_healthy_sibling_vector_index",
+        "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Refusal_names_the_damaged_index_page_and_failed_check",
+        "LiteDB.Tests/Regressions/VectorMetadataLegacyRead_Tests.cs#Read_only_legacy_vector_query_refuses_damaged_metadata"
+      ]
+    },
+    {
+      "repro": "Issue_3059_ReadOnlyStorageNoLog",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ReadOnlyStorageNoLog_Tests.cs#Non_writable_data_without_a_log_refuses_writes_before_acknowledgement",
+        "LiteDB.Tests/Regressions/ReadOnlyStorageNoLog_Tests.cs#Non_writable_data_with_a_caller_file_log_retains_commits_on_reopen"
+      ]
+    },
+    {
+      "repro": "Issue_3099_TimeoutAfterWalRestore",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.322"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/TimeoutAfterWalRestore_Tests.cs#Contended_locks_use_the_current_timeout",
+        "LiteDB.Tests/Engine/TimeoutAfterWalRestore_Tests.cs#Setter_and_checkpoint_reopen_keep_using_the_live_pragmas"
+      ]
+    },
+    {
+      "repro": "Issue_3082_AllocationPublication",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/AllocationPublication_Tests.cs#Abandoned_allocations_leave_a_complete_reusable_page_graph",
+        "LiteDB.Tests/Engine/AllocationProcess_Tests.cs#Killed_allocator_preserves_acknowledged_rows_and_page_graph",
+        "LiteDB.Tests/Engine/AllocationPowerLoss_Tests.cs#Every_physical_publication_boundary_recovers_a_complete_graph",
+        "LiteDB.Tests/Engine/AllocationConcurrent_Tests.cs#Multiple_owners_commit_rollback_and_checkpoint_out_of_allocation_order"
+      ]
+    },
+    {
+      "repro": "Issue_3027_DumpInTransaction",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/DumpPinnedWalSlot_Tests.cs#System_collection_inside_an_explicit_transaction_does_not_break_the_next_commit",
+        "LiteDB.Tests/Regressions/DumpPinnedWalSlot_Tests.cs#Pinned_slots_of_a_file_database_survive_commit_retirement_and_recovery"
+      ]
+    },
+    {
+      "repro": "Issue_3027_TornWalAppend",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/TornWalAppend_Tests.cs#Failed_truncation_of_a_torn_append_stops_the_engine",
+        "LiteDB.Tests/Regressions/TornWalAppend_Tests.cs#Truncated_torn_append_is_rewritten_by_the_next_commit",
+        "LiteDB.Tests/Regressions/TornWalAppend_Tests.cs#Buffering_log_stream_that_tears_a_frame_loses_no_acknowledged_commit",
+        "LiteDB.Tests/Regressions/TornSlotRewrite_Tests.cs#Failed_in_place_rewrite_stops_the_engine_and_keeps_every_acknowledged_commit",
+        "LiteDB.Tests/Regressions/TornSlotRewrite_Tests.cs#Commit_waiting_for_the_writer_during_a_failed_rewrite_is_never_acknowledged_and_lost"
+      ]
+    },
+    {
+      "repro": "Issue_3027_FailedSafepointWrite",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/FailedSafepointWrite_Tests.cs#Transaction_whose_query_safepoint_failed_to_write_only_rolls_back",
+        "LiteDB.Tests/Regressions/FailedSafepointWrite_Tests.cs#File_backed_transaction_whose_safepoint_write_was_refused_only_rolls_back"
+      ]
+    },
+    {
+      "repro": "Issue_3027_LegacyWalConversion",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/LegacyWalSharedMigration_Tests.cs#Blocked_conversion_changes_nothing_and_recovers_once_unblocked",
+        "LiteDB.Tests/Regressions/LegacyWalSharedMigration_Tests.cs#Shared_connection_with_an_unreadable_reader_registry_keeps_the_5_0_21_wal",
+        "scripts/test-5021-regression-compatibility.py",
+        "LiteDB.Tests/Regressions/LegacyWalCallerStream_Tests.cs#Non_writable_legacy_pair_preserves_commits_and_refuses_new_writes"
+      ]
+    },
+    {
+      "repro": "Issue_3027_ForeignLegacyWal",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/LegacyWalPageBound_Tests.cs#Log_of_another_database_fails_the_open",
+        "LiteDB.Tests/Regressions/LegacyWalPageBound_Tests.cs#Header_of_another_database_does_not_raise_the_bound",
+        "LiteDB.Tests/Regressions/LegacyWalPageBound_Tests.cs#Committed_legacy_page_beyond_both_files_fails_the_open",
+        "LiteDB.Tests/Regressions/LegacyWalPageBound_Tests.cs#Committed_legacy_page_that_is_not_a_page_fails_the_open",
+        "LiteDB.Tests/Regressions/ConvertedWalBesideLegacyHeader_Tests.cs#Legacy_header_beside_a_converted_wal_is_refused",
+        "scripts/test-5021-regression-compatibility.py",
+        "LiteDB.Tests/Regressions/LegacyWalCallerStream_Tests.cs#Foreign_legacy_wal_is_refused_without_mutation_even_when_streams_cannot_be_written"
+      ]
+    },
+    {
+      "repro": "Issue_3141_HnswConnectivity",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexConnectivity_Tests.cs#Replayed_levels_keep_every_node_reachable_and_restore_exhaustive_recall",
+        "LiteDB.Tests/Query/VectorIndexConnectivity_Tests.cs#Seeded_mutations_preserve_connectivity_and_exhaustive_recall",
+        "LiteDB.Tests/Query/VectorIndexConnectivity_Tests.cs#Equal_vectors_remain_reachable_after_saturated_neighborhoods_and_root_deletion",
+        "LiteDB.Tests/Query/VectorIndexConnectivity_Tests.cs#Deleting_an_articulation_point_reconnects_every_surviving_component",
+        "LiteDB.Tests/Query/VectorIndexConnectivityRecovery_Tests.cs#Lost_and_torn_graph_wal_writes_recover_whole_transactions_twice",
+        "LiteDB.Tests/Query/VectorIndexConnectivityRecovery_Tests.cs#Graph_mutations_rollback_and_committed_wal_recover_complete_documents_and_recall",
+        "LiteDB.Tests/Query/VectorIndexConnectivityRecovery_Tests.cs#Existing_disconnected_graph_reads_unchanged_and_rebuild_restores_recall"
+      ]
+    },
+    {
+      "repro": "Issue_3142_DeferredAnn",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "6b2ecd3af26829c52d964da9dc0c33d67c7753a4",
+        "reason": "Refusal was introduced in this unmerged PR; no published package contains it.",
+        "pr": 3142
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexBoundedRepair_Tests.cs#Budget_exhaustion_succeeds_bounds_writes_and_survives_rollback_reopen_and_rebuild"
+      ]
+    },
+    {
+      "repro": "Issue_3142_AsymmetricDelete",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "6b2ecd3af26829c52d964da9dc0c33d67c7753a4",
+        "reason": "This repair queue crash was introduced in this unmerged PR; no published package contains it.",
+        "pr": 3142
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexHnswbReview_Tests.cs#Review2_delete_with_asymmetric_saturated_components_does_not_throw",
+        "LiteDB.Tests/Query/VectorIndexDeferredRetry_Tests.cs#Persisted_asymmetric_graph_defers_before_mutation_and_retries_from_current_documents"
+      ]
+    },
+    {
+      "repro": "Issue_3141_IncomingOnlyDelete",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Incoming_only_links_at_every_level_retain_tombstone_until_reconciliation",
+        "LiteDB.Tests/Query/VectorIndexHnswcReview_Tests.cs#Review2_hnswc_asymmetric_fixture_endpoint_delete_never_frees_a_referenced_node"
+      ]
+    },
+    {
+      "repro": "Issue_3141_DisconnectedDrop",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.319"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_fixture_drop_and_rebuild_release_all_allocated_vector_pages",
+        "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_retry_and_drop_reclaim_pages_and_preserve_sibling_indexes"
+      ]
+    },
+    {
+      "repro": "Issue_3142_ForeignPageCensus",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "2e89d62bc95adf0ac2b4d8c5caadf8c9ab747f37",
+        "reason": "The physical vector census was introduced in this unmerged PR; no published package contains it.",
+        "pr": 3142
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Query/VectorIndexCensusVersion_Tests.cs#Review2_hnswd_census_accepts_foreign_pages_committed_after_writer_snapshot",
+        "LiteDB.Tests/Query/VectorIndexCensusVersion_Tests.cs#Vector_census_preserves_foreign_commits_and_writer_atomicity",
+        "LiteDB.Tests/Query/VectorIndexCensusVersion_Tests.cs#Vector_read_census_keeps_pinned_pages_after_foreign_growth_and_reuse",
+        "LiteDB.Tests/Query/VectorIndexCensusRace_Tests.cs#Review2_hnswe_census_latest_frame_survives_supersede_and_checkpoint",
+        "LiteDB.Tests/Query/VectorIndexCensusRace_Tests.cs#Census_latest_read_pin_survives_checkpoint_and_is_released_on_success_or_failure"
+      ]
+    },
+    {
+      "repro": "Issue_3124_ModernWalLegacyReplay",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Damaged_modern_wal_beside_legacy_data_refuses_twice_without_mutation",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Genuine_5_0_21_wal_recovers_both_rows_and_reopens",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#First_page_header_alone_identifies_a_nonlegacy_wal",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Incomplete_encrypted_preamble_does_not_hide_legacy_data",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Matching_modern_header_still_opens_with_a_truncated_first_frame",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Later_nonlegacy_committed_page_is_not_admitted_to_legacy_replay",
+        "LiteDB.Tests/Regressions/ConvertedWalUnconfirmed_Tests.cs#Later_nonlegacy_unconfirmed_page_refuses_before_cleanup_and_preserves_both_files",
+        "LiteDB.Tests/Regressions/ConvertedWalJournal_Tests.cs#Foreign_page_after_valid_legacy_journal_refuses_before_header_repair",
+        "LiteDB.Tests/Regressions/ConvertedWalJournal_Tests.cs#Invalid_page_type_does_not_mask_later_nonlegacy_format",
+        "LiteDB.Tests/Regressions/ConvertedWalJournal_Tests.cs#Valid_legacy_journal_and_later_legacy_commit_still_recover",
+        "LiteDB.Tests/Regressions/ConvertedWalJournal_Tests.cs#Nonpage_initial_tail_is_not_mistaken_for_a_format_marker",
+        "LiteDB.Tests/Internals/ConversionJournalCrash_Tests.cs#EveryConversionRedoWrite_CanTearWithoutPublishingPartialData"
+      ]
+    },
+    {
+      "repro": "Issue_3124_ModernJournalLegacyPrimary",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ModernHeaderJournalPair_Tests.cs#Modern_journal_beside_legacy_primary_refuses_before_repair_or_truncation",
+        "LiteDB.Tests/Regressions/ModernHeaderJournalPair_Tests.cs#Matching_modern_journal_recovers_committed_rows_and_modern_collection_twice"
+      ]
+    },
+    {
+      "repro": "Issue_3137_TornPromotionJournal",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "5d3cc5c248b9fa40f6793783b70a9780ebedc773",
+        "reason": "R3 introduced this regression only in PR 3137; untouched dev b3c440623 recovers both original fuzz seeds.",
+        "pr": 3137
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/PromotionJournalAuthority_Tests.cs#Durable_journal_recovers_erased_identity_after_two_torn_repairs",
+        "fuzz:compact-power-loss"
+      ]
+    },
+    {
+      "repro": "Issue_3137_DamagedPrimaryIdentity",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "fc39c52da8c5c6bab4ae5baffdb5ae81b0aa3a99",
+        "pr": 3137,
+        "reason": "F-3137f introduced false refusal of torn same-database creation identity in this PR; dev recovers. Re-pinned after V-3137g disproved the earlier damaged-foreign identity assumption."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/JournalRecoveryGeneration_Tests.cs#Damaged_primary_fields_do_not_override_verified_journal_recovery",
+        "LiteDB.Tests/Regressions/Review3137g_Tests.cs#Partially_erased_creation_with_matching_generation_and_valid_redo_recovers",
+        "LiteDB.Tests/Regressions/Review3137g_Tests.cs#Partially_erased_ciphertext_creation_block_with_valid_redo_recovers",
+        "LiteDB.Tests/Regressions/Review3137gMatrix_Tests.cs#Extended_torn_header_matrix_recovers_all_committed_data"
+      ]
+    },
+    {
+      "repro": "Issue_3137_PreparedJournalSuffix",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "7c206728b423dc3f0b8bac8ba3d6f7941a11d718",
+        "pr": 3137,
+        "reason": "The review finding is reproduced at this exact pre-merge PR head; no published package has been verified for this scenario."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ConvertedWalJournal_Tests.cs#Foreign_page_in_prepared_confirmation_slot_refuses_before_header_repair"
+      ]
+    },
+    {
+      "repro": "Issue_3137_MultifieldHeaderTear",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "49adf618d067fbeecc1c107ec510214617ba50c5",
+        "pr": 3137,
+        "reason": "V-3137i independently reproduced false refusal after version and both modern marker tears; dev recovers. This state was introduced only in PR 3137."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/Review3137i_Tests.cs#Version_and_both_modern_markers_torn_with_valid_same_database_redo_recovers",
+        "LiteDB.Tests/Regressions/Review3137iMatrix_Tests.cs#Multifield_and_ciphertext_tear_matrix_recovers_all_committed_data"
+      ]
+    },
+    {
+      "repro": "Issue_3124_LinqSignedZero",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/LinqNumericSemantics_Tests.cs#Signed_zero_queries_match_CLR_after_BSON_roundtrip"
+      ]
+    },
+    {
+      "repro": "Issue_3124_LinqLiftedNulls",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Lifted_comparisons_match_CLR_for_scan_index_and_direct_execution",
+        "LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs#Computed_lifted_comparisons_compose_inside_logical_predicates"
+      ]
+    },
+    {
+      "repro": "Issue_2722_MapperCloneAttributes",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
+      ]
+    },
+    {
+      "repro": "SharedSymlinkedTmpfsCoordination",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+        "reason": "The mount-name volume check is on origin/dev; this fix lands on dev directly."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Symlinked_directory_is_classified_by_its_target_volume",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Linux_tmpfs_paths_are_refused",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Unix_virtual_filesystem_paths_are_refused",
+        "LiteDB.Tests/Engine/SharedVolumeQualification_Tests.cs#Qualified_directory_qualifies_existing_and_not_yet_created_paths",
+        "LiteDB.Tests/Engine/SharedConcurrentOpen_Tests.cs#Concurrent_shared_connections_in_fresh_processes_never_crash"
+      ]
+    },
+    {
+      "repro": "Issue_3135_WarmAbandonedReader",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+        "reason": "Confirmed on origin/dev e80e43e6e before this fix; no published package contains the #3135 cleanup this gap belongs to."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedCachedAbandonedReader_Tests.cs#Collected_cached_snapshot_stream_releases_its_reader_count_lease_and_pins"
+      ]
+    },
+    {
+      "repro": "Issue_3135_OffThreadCursorRemoval",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "e80e43e6ed1d27ef307f7c3737b89df12db32a57",
+        "reason": "Confirmed on origin/dev e80e43e6e before this fix; #3135 made the Shared cleanup worker dispose transaction cursors off-thread and is in no published package."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/TransactionOpenCursors_Tests.cs#Cursors_disposed_on_another_thread_keep_the_transaction_count_exact",
+        "LiteDB.Tests/Engine/SharedAbandonedReader_Tests.cs#Collected_transaction_reader_does_not_change_open_cursors_under_its_owner"
       ]
     }
   ]

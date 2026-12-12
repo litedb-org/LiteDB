@@ -45,14 +45,33 @@ class ReproMatrixTests(unittest.TestCase):
                 for m in [json.loads(path.read_text())]]
 
     def test_fixed_repros_are_replaced_by_real_test_methods_in_both_tiers(self):
-        for tier, count in [("pr", 2), ("full", 3)]:
+        retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
+        platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
+        active = [repro for repro in self.inventory() if repro["name"] not in retired]
+        self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
+                          "Issue_3082_AllocationPublication",
+                          "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
+                          "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
+                          "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
+                          "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
+                          "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
+                          "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
+                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
+                          "SharedSymlinkedTmpfsCoordination",
+                          "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval"},
+                         {repro["name"] for repro in active})
+        for tier in ("pr", "full"):
             with self.subTest(tier=tier):
                 entries, skipped, _ = self.compose(self.inventory(), tier)
-                self.assertEqual(count, len(entries))
-                self.assertEqual({"Issue_2561_TransactionMonitor"}, {e["repro"] for e in entries})
+                expected = {(repro["name"], platform, label) for repro in active
+                            for platform, labels in platforms.items()
+                            if "any" in repro["supports"] or platform in repro["supports"]
+                            for label in (labels[:1] if tier == "pr" else labels)}
+                self.assertEqual(len(expected), len(entries))
+                self.assertEqual(expected, {(entry["repro"], entry["platform"], entry["os"]) for entry in entries})
                 # Every retired repro is reported as skipped, none silently dropped.
-                retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
                 self.assertEqual(len(retired), len(skipped))
+                self.assertEqual(set(retired), {entry.split(" (", 1)[0] for entry in skipped})
 
     def test_manual_override_keeps_historical_reproductions_available(self):
         entries, skipped, _ = self.compose(self.inventory(), include_retired=True)
@@ -63,6 +82,24 @@ class ReproMatrixTests(unittest.TestCase):
                     for label in labels}
         self.assertEqual(expected, {(entry["repro"], entry["os"]) for entry in entries})
         self.assertEqual(len(expected), len(entries))
+        self.assertEqual([], skipped)
+
+    def test_damaged_vector_metadata_repro_has_matrix_guards_and_remains_manually_runnable(self):
+        name = "Issue_3060_DamagedVectorMetadata"
+        policy = json.loads((ROOT / ".github/repro-ci.json").read_text())
+        self.assertIn(
+            "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Damaged_metadata_cannot_admit_queries_or_writes",
+            policy[name]["tests"])
+        self.assertIn(
+            "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Healthy_indexes_keep_their_metric_and_maintain_writes",
+            policy[name]["tests"])
+        entries, skipped, _ = self.compose([repro for repro in self.inventory() if repro["name"] == name])
+        self.assertEqual([], entries)
+        self.assertEqual([name], [entry.split(" (", 1)[0] for entry in skipped])
+        entries, skipped, _ = self.compose(
+            [repro for repro in self.inventory() if repro["name"] == name], include_retired=True)
+        self.assertTrue(entries)
+        self.assertEqual({name}, {entry["repro"] for entry in entries})
         self.assertEqual([], skipped)
 
     def test_new_repros_are_not_silently_retired(self):

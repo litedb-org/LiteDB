@@ -17,6 +17,9 @@ public sealed class FuzzReliability_Tests
             System.Text.Json.JsonSerializer.Serialize(shorter),
             System.Text.Json.JsonSerializer.Serialize(longer)
         });
+        // The longer descriptor's recorded input is present, as a merge or a restored cache leaves it.
+        Directory.CreateDirectory(Path.Combine(directory.Path, "interesting-inputs"));
+        File.WriteAllBytes(Path.Combine(directory.Path, "interesting-inputs", "B.bin"), new byte[8]);
 
         var retained = Assert.Single(FuzzCorpus.LoadInteresting(directory.Path));
 
@@ -95,7 +98,7 @@ public sealed class FuzzReliability_Tests
 
         await new OracleSelfTestFuzzer().RunAsync(context);
 
-        Assert.Equal(8, context.Metrics["controlledMutationsKilled"]);
+        Assert.Equal(12, context.Metrics["controlledMutationsKilled"]);
     }
 
     [Fact]
