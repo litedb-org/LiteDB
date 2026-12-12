@@ -303,6 +303,10 @@
         {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Refused_pair_beside_legacy_coordination_files_stays_intact_through_the_default_Shared_open", "proves": "With legacy coordination files present, the default Shared open (writable: offline coordination upgrade first; read-only: legacy fallback) refuses a converted WAL beside legacy data twice with both database files byte-identical; after the log is moved aside the same default open returns every legacy row and the writable one completes the coordination upgrade."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Genuine_5_0_21_data_and_log_are_replayed_read_only_by_default_and_converted_by_lease_file_Shared", "proves": "A data file and log written by released 5.0.21 are not refused through Shared openers: the read-only default (one-file) open replays the log-only commit twice without changing either file, a writable lease-file open drains and converts, and one-file and Direct opens of the converted database return both rows."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Crash_image_of_a_retained_tenure_is_accepted_by_every_opener", "model": "process-death", "proves": "A copy of data and log taken while a one-file writer tenure holds a committed, never checkpointed update and spilled pages of an open transaction opens through read-only and writable default Shared (twice each; read-only leaves the log byte-identical) and Direct with the committed update and none of the uncommitted rows."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Genuine_5_0_21_pair_with_a_leftover_log_is_converted_by_the_default_writable_Shared_open", "proves": "Data and a non-empty log written by released 5.0.21 (plain and encrypted, through SharedEngine and through a Shared connection string, and beside retired legacy coordination files) are converted by the default writable (one-file) Shared open as the only participant: both committed rows, every collection, index, user version and collation equal what Direct produces from the same pair, the legacy log is replaced by a checksummed WAL in the same state as Direct's, and default, read-only, lease-file and Direct opens then return the same content twice each. Fails before the fix with LOCK_TIMEOUT."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Leftover_log_beside_5_x_data_gets_the_Direct_outcome_on_the_default_writable_Shared_open", "model": "corrupt-input", "proves": "Differential against Direct on the same pair, twice: a checksummed WAL beside legacy data (plain and encrypted) and a legacy log committing a page of an invalid type are refused by the default writable Shared open with Direct's error code and both files byte-identical (#3137 validation runs before the conversion); a torn legacy tail and a legacy log of another 5.0.21 database are accepted with Direct's exact content."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Killed_conversion_is_recovered_by_the_next_opener_of_any_mode", "model": "process-death", "proves": "A process killed inside the default writable Shared conversion of a genuine 5.0.21 pair (before the drain's first data-page write, after its data flush, and before and after the migration commit's durable WAL flush) leaves a pair that the next default, read-only (which changes neither file), lease-file or Direct open recovers to Direct's content of the untouched pair, and every mode then opens it twice."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Attached_participant_blocks_the_conversion_until_it_is_gone", "model": "process-death", "proves": "While another process is attached as a read-only one-file participant streaming the replayed 5.x log, the default writable open refuses the conversion with LOCK_TIMEOUT twice and changes neither file; after that participant dies the same open converts and returns both rows."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Converted_wal_beside_legacy_data_is_refused_by_one_file_Shared_without_mutation", "proves": "A one-file Shared process attach (plain/encrypted, writable/read-only) refuses a converted WAL beside legacy data twice with both files byte-identical and no participant left behind; after the log is moved aside the same opener returns every legacy row."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Converted_wal_beside_legacy_data_is_refused_by_leased_Shared_without_mutation", "proves": "The lease-file Shared path refuses the same pair on its first operation, twice, without changing either file, and reads the data file alone afterwards."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Short_wal_deleted_before_inspection_opens_as_a_missing_wal_in_one_file_Shared", "model": "exception", "proves": "A short log removed between the length check and the inspection open of the one-file attach's own recovery engine is treated as absent; the inspection is reached exactly once and every legacy row is returned."},
@@ -321,7 +325,9 @@
         {"test": "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Refusal_names_the_damaged_index_page_and_failed_check", "model": "corrupt-input", "proves": "A refused write on damaged vector metadata names the collection page and the failed check (slot, dimensions, metric or a repeated entry), and attributes an entry failure only to the damaged index, never to its healthy sibling."},
         {"test": "LiteDB.Tests/Regressions/VectorMetadataLegacyRead_Tests.cs#Read_only_legacy_vector_query_refuses_damaged_metadata", "model": "corrupt-input", "proves": "A plain or encrypted legacy file with malformed, incomplete, duplicate, bad-slot, zero-dimension or unknown-metric vector metadata, opened read-only with a legacy index scan, refuses the vector query instead of a scalar cosine fallback on every retry, keeps documents readable and leaves data and WAL bytes unchanged; the healthy file serves the query from its vector index."},
         {"test": "LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs#Current_file_refuses_damaged_vector_queries_and_writes_without_mutation", "model": "corrupt-input", "proves": "A CRC-valid logical damage to current vector metadata is refused for plain and encrypted vector queries and writes, with actionable recovery guidance and byte-preserved data/WAL; the healthy Euclidean control returns the expected nearest row."},
-        {"fuzz": "compatibility", "model": "exception", "proves": "Plain/encrypted v4/v7 fixtures are upgraded with every publication phase interrupted and resumed, then extended with indexes, FileStorage, dirty WAL and read-only opens."}
+        {"fuzz": "compatibility", "model": "exception", "proves": "Plain/encrypted v4/v7 fixtures are upgraded with every publication phase interrupted and resumed, then extended with indexes, FileStorage, dirty WAL and read-only opens."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Attached_participant_blocks_the_conversion_of_a_pair_with_an_empty_log", "model": "process-death", "proves": "With an empty legacy log (nothing for the drain to protect) and another process attached as a read-only one-file participant, the default writable open refuses the conversion up front with LOCK_TIMEOUT twice, the data file byte-identical and the log still empty; after the participant dies the same open converts."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileConversionPowerLoss_Tests.cs#Every_power_loss_image_of_the_default_Shared_conversion_opens_in_every_mode", "model": "modeled-power-loss", "proves": "The conversion the default writable one-file open runs on a genuine 5.0.21 pair with a leftover log (plain and encrypted), driven on the modelled device under the bootstrap core's coordination (sole truncate lease, unpublished reader registry): every distinct durable image at every write, torn write, sync and truncate boundary opens through default writable, read-only (no byte changed), lease-file and Direct openers with the content Direct converts from the untouched pair, and later default and Direct opens agree. Gap: the real one-file WAL writer's handle writes and the mapped -shm are outside the device."}
       ],
       "gaps": [
         {"text": "Fixtures lack provenance manifests (producer, recipe, hashes, expected outcome)."}
@@ -654,6 +660,81 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Lease_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "On the lease-file Shared path a streamed result of an explicit transaction that another thread disposes or reads, or that the abandoned-result reaper releases, inside the owner's Rollback, Commit, failed-operation abort or Dispose (after the core ended the transaction, before the facade did) leaves the transaction to its owner thread: no mutex recursion or engine user remains, a peer facade writes within 10 s, the owner begins and commits again, and a cold Direct open sees exactly the committed rows. Fails before the fix with the owner's leaked recursion."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#One_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "The same off-thread release, read and reaper rows on the one-file tenure path return every pin hold and operation exactly once (holds and operations 0 afterwards), let a peer write and keep the committed rows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "Public API only: a read on another thread whose ReadTransform stops the core does not end the owner's explicit transaction there; the owner's Rollback rolls back nothing (false, repeatable) and returns its ownership, a peer writes and the owner continues, on the lease-file and one-file paths."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "Every claim of a still-running facade transaction is forced to meet a second one before either clears it (OwnershipStage transaction-claim barrier) while another thread releases the transaction's result inside the owner's Rollback and is held before returning the result's own hold; a new legacy transaction then begins on the facade. The transaction's hold is returned exactly once (no second claim meets the barrier; one-file pin holds equal the outstanding holds), the victim keeps writer ownership (a peer write stays blocked until the victim commits) and every hold is gone afterwards, on the lease-file and one-file paths. With both the owner-thread rule and the claim lock removed the one-file rows fail with the doubled release."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "A read whose ReadTransform stops the core discards the owner's explicit transaction; the owner's Commit throws that stop failure on the lease-file and one-file paths whether the read ran on the owner thread or another one and whether the owner disposed the result before or after Commit (it never returns false for lost work); Rollback then returns false, the loss is reported once, a peer writes, the owner commits a new transaction and a cold open shows only that commit."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_to_the_owner_thread_only",
+          "model": "exception",
+          "proves": "Another thread's Commit and Rollback neither see nor consume the owner's lost transaction; the owner's next Commit throws once and the one after returns false."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
+          "model": "exception",
+          "proves": "Lease-file: another thread disposing the owner's mutex-retaining result is paused between checking that no transaction runs and forgetting the ended transaction's thread while the owner begins a new transaction; the owner keeps its live transaction (no \"owner thread exited\"), commits, returns its recursion and a peer writes."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedRetainedReadReconcile_Tests.cs#Owner_read_that_stops_the_core_releases_the_tenure_before_the_result_is_disposed",
+          "model": "exception",
+          "proves": "One-file: when the owner's own read of its transaction's result stops the core, that read ends the transaction and forces the tenure to end at once: a peer writes before the owner disposes the result or calls again, and the owner's Commit then throws the stop."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "A Commit whose own write stops the core throws, and the next Commit and Rollback return false (reported once), on both Shared paths; the row is absent on reopen."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_while_another_connection_holds_the_database",
+          "model": "exception",
+          "proves": "The owner's Commit reports a stop-discarded transaction even when it cannot acquire ownership because another connection's transaction holds the database."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#New_transaction_after_an_unreported_loss_commits",
+          "model": "exception",
+          "proves": "A BeginTrans after an unreported loss supersedes it: the new transaction commits and only its row persists."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_one_file_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "One-file row of the public-API off-thread stop: the owner keeps its transaction until its own completion; skipped (not passed) where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_one_file_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "One-file rows of the forced double end (with and without a victim transaction): the pin hold is returned exactly once; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "One-file rows of the stop report (owner/off thread x result disposed before/after): Commit throws the stop; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "One-file row: a Commit that stops the core reports it once; skipped where ABI-2 is not qualified."
         }
       ],
       "gaps": [

@@ -62,11 +62,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Backfill every frame and empty the WAL, or change nothing and return false: when a
         /// snapshot of this or another process may still read the WAL, or the shared reader
-        /// registry cannot be inspected.
+        /// registry cannot be inspected. <paramref name="soleParticipant"/>: see <see cref="SharedReaders"/>.
         /// </summary>
-        public bool TryDrain()
+        public bool TryDrain(bool soleParticipant = false)
         {
-            this.TryCheckpoint(rationed: false, drain: true);
+            this.TryCheckpoint(rationed: false, drain: true, soleParticipant: soleParticipant);
             return _disk.GetFileLength(FileOrigin.Log) == 0;
         }
 
@@ -74,12 +74,22 @@ namespace LiteDB.Engine
         /// Whether a drain would change nothing now because another connection may read the WAL:
         /// it is not empty and a shared reader holds a snapshot, or the registry cannot be inspected.
         /// </summary>
-        public bool DrainBlocked()
+        public bool DrainBlocked(bool soleParticipant = false)
         {
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return false;
-            var shared = _sharedReaders == null ? new int[0] : _sharedReaders();
+            var shared = this.SharedReaders(soleParticipant);
             return shared == null || shared.Length > 0;
         }
+
+        /// <summary>
+        /// Snapshot versions other connections hold, or null when the registry cannot be
+        /// inspected. A caller that proved it is the only participant (a mapped legacy
+        /// conversion holds the bootstrap mutex and exclusive DMS, so no other process can be
+        /// attached or attach, and admission excludes every other family) has none, also while
+        /// its own registry is not published yet and so cannot be inspected.
+        /// </summary>
+        private int[] SharedReaders(bool soleParticipant) =>
+            _sharedReaders == null || soleParticipant ? new int[0] : _sharedReaders();
 
         public int TryCheckpoint() => this.TryCheckpoint(rationed: false);
 
@@ -95,11 +105,11 @@ namespace LiteDB.Engine
         /// Backfill only committed versions visible to every snapshot. Frames that
         /// no live or future snapshot can resolve are cleared and become reusable.
         /// </summary>
-        private int TryCheckpoint(bool rationed, bool drain = false)
+        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false)
         {
             var stopBegun = false;
             var stopOwned = false;
-            try { return TryCheckpointCore(rationed, drain, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -107,7 +117,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, ref bool stopBegun, ref bool stopOwned)
         {
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
@@ -139,7 +149,7 @@ namespace LiteDB.Engine
                 }
                 // Scanning lease files is filesystem work; keep it outside the index
                 // lock. The database mutex already orders it with lease registration.
-                var shared = _sharedReaders == null ? new int[0] : _sharedReaders();
+                var shared = this.SharedReaders(soleParticipant);
                 // Null means the external reader registry could not be inspected.
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.

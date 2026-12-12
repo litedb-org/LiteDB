@@ -336,7 +336,7 @@ namespace LiteDB
                         {
                             if (release)
                             {
-                                if (!_transactionRunning) _transactionThread = null;
+                                this.ForgetEndedTransactionThread();
                                 this.ReleaseSnapshotUse(use);
                             }
                         }

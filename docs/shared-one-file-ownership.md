@@ -57,9 +57,21 @@ The transaction transition is:
    Operations reconcile an inner implicit abort or Stop before returning their
    extra native use, including legacy Shared's same-thread refusal lease and
    native transaction hold. Initial and streamed query failures reconcile too.
-   The former core may already be closed when the call fails. Legacy owner-exit
-   diagnostic markers remain until the next opener, while their refusal lease
-   is released during owner-exit cleanup.
+   Every end of a facade transaction (completion, reconcile, abandon, dispose,
+   pin close) claims its state in one step under one lock, and a reconcile
+   checks and claims in that same step, so the hold is returned once whoever
+   ends it. On phase 3 the lock is defence in depth (only the owner thread can
+   return a hold); it matters for enders that are not the owner thread, such
+   as transaction handles that share the pin's hold count. A reconcile claims only where it can return the hold: a legacy
+   transaction's hold is its owner's mutex recursion (another thread cannot end
+   it), so a result read or released on another thread, including by the
+   abandoned-result reaper and inside the owner's Commit, Rollback or failed
+   operation, leaves the transaction to the owner. The owner's completion or
+   next operation ends it; a Rollback of a transaction the core already
+   discarded rolls back nothing. Owner-exit cleanup ends it if the
+   owner thread is gone. The former core may already be closed when the call
+   fails. Legacy owner-exit diagnostic markers remain until the next opener,
+   while their refusal lease is released during owner-exit cleanup.
 5. **Abandon.** Ordinary owner-exit and pin-holder cleanup close their core while
    native main is still owned. Both run the same terminal transition in `finally`.
    They have already drained the native use count, so they do not return an

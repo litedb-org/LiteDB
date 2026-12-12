@@ -123,7 +123,11 @@ namespace LiteDB
             return new SharedDataReader(reader, () =>
             {
                 try { if (retains()) this.ReconcileTransaction(); }
-                finally { dispose(); }
+                finally
+                {
+                    this.AtOwnershipStage("result-reconciled");
+                    dispose();
+                }
             }, _mutexName, this, retains,
                 () => this.ReadRetained(reader, use, generation));
         }

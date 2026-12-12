@@ -404,6 +404,9 @@ namespace LiteDB.Engine
         }
 
         internal bool StorageUncertain => _state.Stopped || _state.WriteFailure != null;
+
+        /// <summary>The failure that stopped this engine, or null while it runs.</summary>
+        internal Exception StopFailure => _state.Failure;
         internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;
