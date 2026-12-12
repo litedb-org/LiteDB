@@ -11,8 +11,17 @@ internal sealed record FuzzReplay(string Target, int Seed, int Count, bool Durat
     double? OriginalDurationSeconds = null, string FailureId = null, string InputFile = null,
     string InputHash = null, string TraceHash = null);
 
-internal static class FuzzArtifacts
+internal static partial class FuzzArtifacts
 {
+    /// <summary>Step start offsets in the decoded input stream: entry <c>i</c> (a u64) is where step <c>i + 1</c> starts.</summary>
+    internal const string InputOffsetsFile = "input-offsets.bin";
+    /// <summary>The JSON-lines offsets of recordings made before #3032, still read for their artifacts.</summary>
+    internal const string LegacyInputOffsetsFile = "input-offsets.jsonl";
+    /// <summary>The started-step count (a little-endian u64, memory-mapped by the child so a kill cannot lose it).</summary>
+    internal const string StepsFile = "steps.bin";
+    // Stands in for a candidate's trace prefix hash until the candidate is kept.
+    private static readonly string PendingTraceHash = new('?', 1);
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 #if NET10_0_OR_GREATER
     private const string TargetFramework = "net10.0";
@@ -96,9 +105,14 @@ internal static class FuzzArtifacts
         var removedFiles = 0;
         long removedBytes = 0;
         // coverage.xml has been folded into coverage-signatures.txt/coverage-novelty.json by now, and
-        // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both.
+        // the trace's hash is recorded in run.json/replay.json; the seed replay regenerates both. The
+        // oracle evidence files of a passed run record only checks that passed (#3032: they grew the
+        // root by ~10 MB per concurrent epoch); markers.json keeps its reachability evidence. Its
+        // interesting.jsonl has been merged into interesting-corpus.jsonl (compact-codec writes ~60 MB
+        // of it in 30 seconds).
         foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) is "input.bin" or "input-offsets.jsonl" or "coverage.xml" or "trace.jsonl" ||
+            .Where(path => Path.GetFileName(path) is "input.bin" or InputOffsetsFile or LegacyInputOffsetsFile or "coverage.xml" or "trace.jsonl" or "interesting.jsonl" or
+                FuzzOracleState.OutcomesFile or FuzzOracleState.ConnectionCleanFile or FuzzOracleState.QuiescentFile or FuzzOracleState.FaultsFile ||
                 path.EndsWith(".db", StringComparison.OrdinalIgnoreCase)))
         {
             removedBytes += new FileInfo(path).Length;
@@ -114,22 +128,49 @@ internal static class FuzzArtifacts
                 policy = "successful-duration-run",
                 removedFiles,
                 removedBytes,
-                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "novelty data", "coverage novelty" },
+                retained = new[] { "run metadata and hashes", "seed replay", "trace hash", "merged novelty corpus", "coverage novelty", "reachability markers" },
                 failureArtifactsAlwaysRetained = true
             }, JsonOptions));
     }
 
     internal static async Task WriteAbnormalTerminationAsync(string directory, string target, int seed,
         int count, DateTimeOffset started, int exitCode, bool hung, string output, string error, string input,
-        string failureIdOverride = null)
+        string failureIdOverride = null, bool durationBound = false, TimeSpan? hashLimit = null)
     {
         Directory.CreateDirectory(directory);
+        // A duration epoch ignores the campaign count: its replay runs the steps the child started, in
+        // duration mode, so it reaches the step that hung, crashed or was stopped.
+        if (durationBound) count = Math.Max(1, ExecutedSteps(directory));
         var failureId = failureIdOverride ?? (hung ? $"HANG_{Safe(target).ToUpperInvariant()}" :
             $"CHILD_EXIT_{Safe(target).ToUpperInvariant()}_{exitCode}");
         var replayInput = "input.bin";
         var localInput = Path.Combine(directory, replayInput);
         if (input != null && File.Exists(input) && !File.Exists(localInput)) File.Copy(input, localInput, true);
-        var inputHash = File.Exists(localInput) ? Hash(localInput) : null;
+        string inputHash = null;
+        if (File.Exists(localInput))
+        {
+            // An input the child rejected (an unsupported record, say) must not stop the parent from
+            // recording the termination: keep the input as it is and say why it has no hash.
+            // A compact input can declare far more words than were ever drawn; nothing else bounds this hash.
+            var limit = hashLimit ?? TimeSpan.FromMinutes(2);
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                inputHash = FuzzInputFormat.Hash(localInput, () =>
+                {
+                    if (clock.Elapsed > limit) throw new TimeoutException();
+                });
+            }
+            catch (InvalidDataException invalid)
+            {
+                error += $"{Environment.NewLine}input.bin could not be decoded: {invalid.Message}{Environment.NewLine}";
+            }
+            catch (TimeoutException)
+            {
+                error += $"{Environment.NewLine}input.bin was not hashed: decoding it took longer than " +
+                    $"{limit.TotalSeconds:F0} s.{Environment.NewLine}";
+            }
+        }
         var tracePath = Path.Combine(directory, "trace.jsonl");
         var traceHash = File.Exists(tracePath) ? Hash(tracePath) : null;
         var result = new
@@ -141,32 +182,13 @@ internal static class FuzzArtifacts
         await File.WriteAllTextAsync(Path.Combine(directory, "run.json"),
             System.Text.Json.JsonSerializer.Serialize(result, JsonOptions));
         await File.WriteAllTextAsync(Path.Combine(directory, "replay.json"),
-            System.Text.Json.JsonSerializer.Serialize(new FuzzReplay(target, seed, count, false, null,
+            System.Text.Json.JsonSerializer.Serialize(new FuzzReplay(target, seed, count, durationBound, null,
                 failureId, File.Exists(localInput) ? replayInput : null, inputHash, traceHash), JsonOptions));
         await File.WriteAllTextAsync(Path.Combine(directory, "stdout.txt"), output);
         await File.WriteAllTextAsync(Path.Combine(directory, "stderr.txt"), error);
         await File.WriteAllTextAsync(Path.Combine(directory, "summary.md"),
             $"# LiteDB fuzz result: {target}\n\n- Status: **{(hung ? "HANG" : "CRASH")}**\n" +
             $"- Seed: `{seed}`\n- Exit code: `{exitCode}`\n- Failure ID: `{failureId}`\n");
-    }
-
-    internal static async Task WriteArtifactBudgetFailureAsync(string directory, string target, int seed, int count,
-        DateTimeOffset started, long size, long budget, string output, string error, string input)
-    {
-        long removedBytes = 0;
-        foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .Where(path => path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetFileName(path) is "coverage.xml" or "hang.dmp"))
-        {
-            try { removedBytes += new FileInfo(path).Length; File.Delete(path); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        var note = $"ARTIFACT BUDGET: run directory reached {size} bytes (budget {budget}); " +
-            $"removed {removedBytes} bytes of databases/coverage. The seed replay reproduces the run.";
-        await WriteAbnormalTerminationAsync(directory, target, seed, count, started, -1, false,
-            output + Environment.NewLine + note + Environment.NewLine, error, input,
-            $"ARTIFACT_BUDGET_{Safe(target).ToUpperInvariant()}");
     }
 
     internal static void MergeInterestingCorpus(IEnumerable<RunResult> results, string root)
@@ -178,7 +200,8 @@ internal static class FuzzArtifacts
             foreach (var line in File.ReadLines(retained))
             {
                 var item = FuzzCorpus.ParseInteresting(line);
-                if (item != null) Add(new InterestingCandidate(item, null, null));
+                // A case without its input file cannot replay (FuzzCorpus.LoadInteresting reports it); do not list it again.
+                if (item != null && FuzzCorpus.HasInput(root, item)) Add(new InterestingCandidate(item, null, null));
             }
         }
         foreach (var result in results.OrderBy(item => item.Target).ThenBy(item => item.Seed))
@@ -188,13 +211,15 @@ internal static class FuzzArtifacts
             var replayPath = Path.Combine(result.Directory, "replay.json");
             if (!File.Exists(replayPath)) continue;
             var replay = ReadReplay(replayPath);
+            var input = Path.Combine(result.Directory, "input.bin");
+            var hasInput = File.Exists(input);
+            var hasTrace = File.Exists(Path.Combine(result.Directory, "trace.jsonl"));
             foreach (var line in File.ReadLines(path))
             {
                 var novelty = FuzzCorpus.ParseInteresting(line);
                 if (novelty?.Signature == null) continue;
                 var relativeInput = Path.Combine("interesting-inputs",
                     $"{Safe(novelty.Target)}-s{novelty.Seed}-{Safe(novelty.Signature)}.bin");
-                var input = Path.Combine(result.Directory, "input.bin");
                 var count = Math.Max(1, novelty.Count);
                 var item = novelty with
                 {
@@ -202,12 +227,14 @@ internal static class FuzzArtifacts
                     Reason = $"Retained semantic-coverage signature {novelty.Signature} from a previous campaign.",
                     DurationBound = replay.DurationBound,
                     OriginalDurationSeconds = replay.OriginalDurationSeconds,
-                    InputFile = File.Exists(input) ? relativeInput.Replace('\\', '/') : null,
+                    InputFile = hasInput ? relativeInput.Replace('\\', '/') : null,
                     InputHash = null,
-                    TraceHash = TracePrefixHash(Path.Combine(result.Directory, "trace.jsonl"), count)
+                    // Selection only asks whether a trace hash exists; the hash itself, which reads the whole
+                    // trace, is computed below for the few kept cases. Doing it per novelty line was quadratic
+                    // (#3032: compact-codec records a signature every step and stalled the runner for hours).
+                    TraceHash = hasTrace ? PendingTraceHash : null
                 };
-                var inputLength = File.Exists(input) ? InputLengthForStep(result.Directory, count) : (long?)null;
-                Add(new InterestingCandidate(item, input, inputLength));
+                Add(new InterestingCandidate(item, hasInput ? input : null, result.Directory));
             }
         }
         Directory.CreateDirectory(root);
@@ -218,11 +245,20 @@ internal static class FuzzArtifacts
             .Select(pair => pair.Value), candidate => candidate.Case);
         foreach (var candidate in kept)
         {
-            if (candidate.SourceInput == null || candidate.Case.InputFile == null || !candidate.InputLength.HasValue) continue;
+            if (candidate.RunDirectory == null) continue;
+            if (ReferenceEquals(candidate.Case.TraceHash, PendingTraceHash))
+            {
+                candidate.Case = candidate.Case with
+                {
+                    TraceHash = TracePrefixHash(Path.Combine(candidate.RunDirectory, "trace.jsonl"), candidate.Case.Count)
+                };
+            }
+            if (candidate.SourceInput == null || candidate.Case.InputFile == null) continue;
             var destination = Path.Combine(root, candidate.Case.InputFile);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            CopyPrefix(candidate.SourceInput, destination, candidate.InputLength.Value);
-            candidate.Case = candidate.Case with { InputHash = Hash(destination) };
+            FuzzInputFormat.CopyPrefix(candidate.SourceInput, destination,
+                InputLengthForStep(candidate.RunDirectory, candidate.Case.Count));
+            candidate.Case = candidate.Case with { InputHash = FuzzInputFormat.Hash(destination) };
         }
         File.WriteAllLines(retained, kept.Select(candidate => System.Text.Json.JsonSerializer.Serialize(candidate.Case)));
         DeleteUnreferencedInputs(root, kept.Select(candidate => candidate.Case.InputFile));
@@ -267,9 +303,20 @@ internal static class FuzzArtifacts
 
     private static long InputLengthForStep(string directory, int count)
     {
-        var input = Path.Combine(directory, "input.bin");
-        var length = new FileInfo(input).Length;
-        var offsets = Path.Combine(directory, "input-offsets.jsonl");
+        // Offsets and lengths are in the decoded word stream, whatever the file's encoding.
+        var length = FuzzInputFormat.LogicalLength(Path.Combine(directory, "input.bin"));
+        var binary = Path.Combine(directory, InputOffsetsFile);
+        if (File.Exists(binary))
+        {
+            using var stream = new FileStream(binary, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // Step count + 1 starts at entry count; a run that ended at step count has no entry and keeps everything.
+            var entry = (long)count * sizeof(long);
+            if (stream.Length < entry + sizeof(long)) return length;
+            stream.Position = entry;
+            using var reader = new BinaryReader(stream);
+            return reader.ReadInt64();
+        }
+        var offsets = Path.Combine(directory, LegacyInputOffsetsFile);
         if (!File.Exists(offsets)) return length;
         foreach (var line in File.ReadLines(offsets))
         {
@@ -292,21 +339,6 @@ internal static class FuzzArtifacts
             hash.AppendData(Encoding.UTF8.GetBytes(line + "\n"));
         }
         return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
-    private static void CopyPrefix(string source, string destination, long length)
-    {
-        using var input = File.OpenRead(source);
-        using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
-        var buffer = new byte[81920];
-        var remaining = Math.Min(length, input.Length);
-        while (remaining > 0)
-        {
-            var read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-            if (read == 0) throw new EndOfStreamException("Fuzz input ended before the retained prefix.");
-            output.Write(buffer, 0, read);
-            remaining -= read;
-        }
     }
 
     private static int CorpusFidelity(FuzzCorpusCase item) =>
@@ -411,15 +443,15 @@ internal static class FuzzArtifacts
 
     private sealed class InterestingCandidate
     {
-        internal InterestingCandidate(FuzzCorpusCase item, string sourceInput, long? inputLength)
+        internal InterestingCandidate(FuzzCorpusCase item, string sourceInput, string runDirectory)
         {
             Case = item;
             SourceInput = sourceInput;
-            InputLength = inputLength;
+            RunDirectory = runDirectory;
         }
 
         internal FuzzCorpusCase Case { get; set; }
         internal string SourceInput { get; }
-        internal long? InputLength { get; }
+        internal string RunDirectory { get; }
     }
 }

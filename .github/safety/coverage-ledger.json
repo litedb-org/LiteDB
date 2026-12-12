@@ -26,6 +26,16 @@
   ],
   "dispositions": [
     {
+      "id": "hnswc-count-session-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered vector mutation count case runs exactly once per complete-suite leg with unchanged runtime/hook guards and 300-second session timeout.",
+      "reason": "Put the four additive 5k/20k deterministic workload cases in their own disjoint session instead of consuming the general query session's budget. No old test case, assertion, CI leg or timeout is removed or changed; existing partition coverage and complete evidence checks still account for every discovered case."
+    },
+    {
       "id": "shared-retry-completed-write-watchdog",
       "kind": "assertions-reduced",
       "subjects": [
@@ -305,6 +315,16 @@
       "disposition": "strengthened",
       "invariant": "Released dropped-index and prerelease vector fixtures remain pinned and hash-verified alongside the S01 corpus scaffold.",
       "reason": "S01 has an empty fixture map at revision 88b857f6; preserve the two S05 entries and their unchanged hashes at e059a85e1cbd641e4a682882a70b1c84906d393f. No fixture is removed or repinned."
+    },
+    {
+      "id": "3032-fuzz-triage-dropped-corpus",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-fuzz-finding-triage.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Fuzz finding normalization, registry statuses, triage actions and the blocking count stay as tested.",
+      "reason": "Only adds tests: the run summary now reports retained corpus cases the harness dropped for a missing input (count, reasons, targets) and adds nothing when none were dropped. No existing test or assertion changed."
     },
     {
       "id": "3060-preserve-corpus-producer",
@@ -592,6 +612,34 @@
       "reason": "Initial forced fixture gracefully retired its seed authority, then held DMS as if a Ready participant remained. Correct the artificial state: seed in a separate process, acknowledge sentinel commit, kill it without graceful final-close retirement, then simulate delayed DMS release. This matches the actual abandoned-owner case. Previous after failure Live Shared authority is not Ready is retained; no product readiness guard is weakened.",
       "coveredBy": [
         "LiteDB.Tests/Internals/SharedRequestAdmission_Tests.cs#Concurrent_processes_open_use_dispose_default_Shared_preserve_all_commits"
+      ]
+    },
+    {
+      "id": "hnswc-external-pinned-fixture-transport",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Historical vector and WAL fixtures retain immutable bytes and SHA-256 validation while old-graph HNSW regressions remain permanent.",
+      "reason": "Pin artifacts commit d2d34f3de6373953644b037248533530bbebb87b, retain all seven prior manifest paths and hashes, and add three original-head HNSW ZIPs. Move candidate-only embedded fixtures to the external repository without changing bytes or test cases; both repros and tests use ArtifactFixtures.Path. Source generators and writer provenance remain available. Maintainer artifacts-branch merge is required before #3142 merges.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Query/VectorIndexDeferredRetry_Tests.cs#Persisted_asymmetric_graph_defers_before_mutation_and_retries_from_current_documents",
+        "LiteDB.Tests/Query/VectorIndexMutationCounts_Tests.cs#Seeded_ordinary_mutations_count_deferral_without_timing"
+      ]
+    },
+    {
+      "id": "hnswg-portable-numeric-graph-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Utils/HnswFixtureRuntime.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "All historical graph and document bytes, immutable fixture archives, and before/after proof oracles are preserved across ICU and NLS runtimes.",
+      "reason": "Test-local copies of four SHA-256 allowlisted numeric-only inputs clear only the producer runtime signature and recompute the header checksum. The actual engine performs legacy index-order validation read-only; the helper rejects secondary scalar indexes and nonnumeric primary keys. No product validation changes or synthetic graph mutations. Added tests enforce original-byte preservation, exact allowed header differences and refusal of damaged inputs.",
+      "coveredBy": [
+        "LiteDB.Tests/Query/HnswFixtureRuntime_Tests.cs#Portable_copy_preserves_every_graph_and_document_byte_and_original"
       ]
     },
     {
