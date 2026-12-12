@@ -63,30 +63,66 @@ namespace LiteDB.Tests.Internals
                 Dump(db, r)["pageType"].AsString.Should().Be("Empty");
                 new[] { p, q, r }.Distinct().Should().HaveCount(3);
 
-                using var gate = new GroupCommitBarrierGate();
+                using var held = new ManualResetEventSlim();
+                using var release = new ManualResetEventSlim();
+                var confirmed = 0;
+                var barriers = 0;
+                EngineState.SimulateProcessCrash = phase =>
+                {
+                    if (phase == "wal-after-index-confirmation") Interlocked.Increment(ref confirmed);
+                    if (phase != "wal-before-durable-flush" || Interlocked.Increment(ref barriers) != 1) return;
+                    held.Set();
+                    release.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                };
+
+                Task<Exception> Run(Action action) => Task.Factory.StartNew(() =>
+                {
+                    try { action(); return null; }
+                    catch (Exception error) { return error; }
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+                async Task Confirmed(int count)
+                {
+                    var deadline = DateTime.UtcNow.AddSeconds(15);
+                    while (Volatile.Read(ref confirmed) < count && DateTime.UtcNow < deadline) await Task.Delay(5);
+                    Volatile.Read(ref confirmed).Should().Be(count);
+                }
+
                 Task<Exception> a = null, b = null, c = null;
                 try
                 {
                     // A consumes P and Q, confirms and parks on its grouped barrier.
-                    a = GroupCommitBarrierGate.Run(() => rows.Insert(new[] { Large(201, 0xA1), Large(202, 0xA2, SurvivorPayload) }));
-                    gate.Held();
-                    await gate.Confirmed(1);
+                    a = Run(() => rows.Insert(new[] { Large(201, 0xA1), Large(202, 0xA2, SurvivorPayload) }));
+                    held.Wait(TimeSpan.FromSeconds(15)).Should().BeTrue();
+                    await Confirmed(1);
                     header.FreeEmptyPageList.Should().Be(r, "A consumed P and Q");
 
                     // B deletes A's document on P: P is relinked in front of the live R.
-                    b = GroupCommitBarrierGate.Run(() => rows.Delete(201).Should().BeTrue());
-                    await gate.Confirmed(2);
+                    b = Run(() => rows.Delete(201).Should().BeTrue());
+                    await Confirmed(2);
                     header.FreeEmptyPageList.Should().Be(p, "B's deleted P now heads the live free list");
 
                     // C consumes two pages: it must see B's P (next R), never the
                     // durable Empty(P, next Q), and must never reuse A's live Q.
-                    c = GroupCommitBarrierGate.Run(() => rows.Insert(new[] { Large(301, 0xC1), Large(302, 0xC2) }));
-                    await gate.Confirmed(3);
-                    gate.Barriers.Should().Be(1, "every commit is still pending behind A's barrier");
+                    c = Run(() => rows.Insert(new[] { Large(301, 0xC1), Large(302, 0xC2) }));
+                    await Confirmed(3);
+                    barriers.Should().Be(1, "every commit is still pending behind A's barrier");
                     // Readers stay on the durable prefix while the barrier is held.
                     rows.FindAll().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Seeds);
                 }
-                finally { await gate.ReleaseAndAwait(a, b, c); }
+                finally
+                {
+                    release.Set();
+                    try
+                    {
+                        foreach (var task in new[] { a, b, c }.Where(x => x != null))
+                        {
+                            (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(20)))).Should().BeSameAs(task);
+                            (await task).Should().BeNull();
+                        }
+                    }
+                    finally { EngineState.SimulateProcessCrash = null; }
+                }
 
                 Verify(db);
                 // Placement: C took P and R; A's surviving document still owns Q.
