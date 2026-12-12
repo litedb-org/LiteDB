@@ -54,6 +54,54 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(first.GetCollection("docs").FindById(3));
         }
 
+        /// <summary>
+        /// Sibling Direct facades share one thread-bound transaction slot. While facade A's explicit
+        /// transaction is open on this thread, a query through facade B has no transaction of its own
+        /// to run in: it is refused with an error that names the cause (never a NullReferenceException),
+        /// on user and system collections, through the engine and the LiteDatabase wrapper. A keeps its
+        /// transaction and completes it; B queries normally afterwards.
+        /// </summary>
+        [Theory]
+        [InlineData("docs", false)]
+        [InlineData("$transactions", false)]
+        [InlineData("docs", true)]
+        [InlineData("$transactions", true)]
+        public void Foreign_facade_query_during_an_explicit_transaction_is_refused_by_name(string collection, bool engine)
+        {
+            using (var seed = Open()) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            using var a = new LiteEngine(new EngineSettings { Filename = Filename });
+            using var b = new LiteEngine(new EngineSettings { Filename = Filename });
+            using var wrapper = new LiteDatabase(b, disposeOnClose: false);
+            int Count(ILiteEngine through, string name)
+            {
+                var rows = 0;
+                if (engine || ReferenceEquals(through, a))
+                {
+                    using var reader = through.Query(name, new Query());
+                    while (reader.Read()) rows++;
+                }
+                else
+                {
+                    using var reader = wrapper.Execute("SELECT $ FROM " + name);
+                    while (reader.Read()) rows++;
+                }
+                return rows;
+            }
+
+            a.BeginTrans().Should().BeTrue();
+            a.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32).Should().Be(1);
+            Action query = () => Count(b, collection);
+            query.Should().Throw<InvalidOperationException>()
+                .WithMessage("*Another Direct facade owns this thread's explicit transaction*");
+            query.Should().Throw<InvalidOperationException>("the refusal leaves nothing behind and repeats");
+
+            Count(a, "docs").Should().Be(2, "A's transaction is untouched and sees its own write");
+            if (engine) a.Commit().Should().BeTrue();
+            else a.Rollback().Should().BeTrue();
+            Count(b, "docs").Should().Be(engine ? 2 : 1, "B queries normally once A completed");
+            Count(b, "$transactions").Should().Be(1, "only B's own query transaction is open; A's ended");
+        }
+
         [Fact]
         public void Disposing_transaction_owner_rolls_back_without_damaging_peer_or_reopen()
         {

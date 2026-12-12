@@ -173,6 +173,12 @@ namespace LiteDB.Engine
                         // that only the owning facade/thread can complete.
                         throw LiteException.SameThreadTransaction();
                     }
+                    // A query needs a transaction too, and the thread's slot holds the
+                    // other facade's. Refuse it by name, as before writes were narrowed;
+                    // never hand the caller a null transaction.
+                    if (create)
+                        throw new InvalidOperationException(
+                            "Another Direct facade owns this thread's explicit transaction. Complete it before querying through this facade on the same thread.");
                     return null;
                 }
             }
