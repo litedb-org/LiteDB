@@ -40,6 +40,7 @@ namespace LiteDB.Engine
         private EngineSettings _settings;
 
         private DirectProcessHost _host;
+        // The host holds this facade's ReadTransform only weakly; the facade roots it.
         private readonly Func<string, BsonValue, BsonValue> _directReadTransform;
         private DirectFacadeLifetime _lifetime;
         private NativeAdmission _sharedAdmission;
