@@ -37,8 +37,8 @@ jobs:
         if: matrix.variant == 'before'
         shell: bash
         run: |
-          perl -0pi -e 's/internal bool Polls \{ get; set; \} = PollNamedMutexes;/internal bool Polls { get; set; } = false;/' LiteDB/Client/Shared/SharedMutexTurnstile.cs
-          grep -n "internal bool Polls" LiteDB/Client/Shared/SharedMutexTurnstile.cs
+          perl -0pi -e 's/internal bool Polls \{ get; set; \} = SharedNamedMutexWait.PollsByDefault;/internal bool Polls { get; set; } = false;/' LiteDB/Client/Shared/SharedMutexTurnstile.cs
+          grep -n "internal bool Polls { get; set; } = false;" LiteDB/Client/Shared/SharedMutexTurnstile.cs
       - name: Build tests
         run: dotnet build LiteDB.Tests -c Release -f net8.0 -p:TestingEnabled=true
       - name: Run the handoff class
