@@ -8,6 +8,7 @@ internal static class SharedOneFileHarness
         if (SharedDarwinAllocationHarness.TryRun(mode, filename, args)) return true;
         if (SharedOfflineUpgradeHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileMaintenanceHarness.TryRun(mode, filename, args)) return true;
+        if (SharedOneFileTruncateHarness.TryRun(mode, filename, args)) return true;
         if (SharedWriterTenureHarness.TryRun(mode, filename, args)) return true;
         if (SharedRequestAdmissionHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileProductionReuseHarness.TryRun(mode, filename, args)) return true;

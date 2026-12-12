@@ -56,6 +56,11 @@ namespace LiteDB.Client.Shared
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
+        public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
+        public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
+        private readonly SharedWalReport _walReport = new SharedWalReport();
+        public void WalHeld(long walBytes, long checkpointBytes, int oldestVersion) =>
+            _walReport.Held(Authority, Settings.Filename, walBytes, checkpointBytes, oldestVersion);
         internal void BeginMaintenance()
         {
             lock (_gate)
@@ -312,12 +317,21 @@ namespace LiteDB.Client.Shared
             this.Release();
         }
 
+        public int[] FencedReaders()
+        {
+            lock (_gate)
+            {
+                if (_references == 0) return null;
+                return _writer.ScanFenced(Settings.SharedTruncateWithPeers);
+            }
+        }
+
         internal int[] LiveVersions()
         {
             lock (_gate)
             {
                 if (_references == 0) return null;
-                return _writer.Scan();
+                return _writer.Scan(Settings.SharedTruncateWithPeers);
             }
         }
 
@@ -331,7 +345,12 @@ namespace LiteDB.Client.Shared
 
         // Caller holds main ownership. Unknown liveness/records means NO checkpoint
         // or reclamation; not a synthetic minimum which could lose exact floors.
-        internal static int[] Scan(SharedMemoryAuthority authority, bool allowWriterFence = false)
+        // skipFree: a slot that is blank where it matters (block word 0 and no generation word
+        // set) is free, being claimed or being released: it publishes no generation whoever
+        // holds its liveness lock, so that lock is not probed. A block word of 0 next to a
+        // generation word is damage, and a live slot in that state still makes the scan unknown.
+        // Otherwise every slot costs one lock probe per scan, whatever the number of processes.
+        internal static int[] Scan(SharedMemoryAuthority authority, bool allowWriterFence = false, bool skipFree = false)
         {
             try
             {
@@ -343,8 +362,10 @@ namespace LiteDB.Client.Shared
                 var versions = new HashSet<int>();
                 for (var process = 0; process < authority.Header.Processes; process++)
                 {
-                    if (!authority.Locks.IsLive(process)) continue;
                     var block = SharedMemoryLayout.Blocks + (long)process * authority.Header.Stride;
+                    if (skipFree && authority.Map.Load(block) == 0 &&
+                        authority.Map.IsZero(block + SharedMemoryLayout.ReaderOffset, authority.Header.Generations * 8)) continue;
+                    if (!authority.Locks.IsLive(process)) continue;
                     if (authority.Map.Load(block) != 1 ||
                         SharedMemoryEnvelope.IsZero(authority.Map.Read(block + 16, 16)) ||
                         !authority.Map.Read(block + 32, 16).SequenceEqual(authority.Header.Authority.ToByteArray())) return null;

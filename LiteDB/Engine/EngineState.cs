@@ -44,6 +44,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         public Action<long, FileOrigin> BeforePageRead;
         public Action<string> CheckpointStage;
+        public Action<string> CheckpointOutcome;
+        public int? CheckpointDrainMilliseconds;
         public Action<PageBuffer> SimulateDiskReadFail = null;
         public Action<PageBuffer> SimulateDiskWriteFail = null;
 
@@ -70,6 +72,8 @@ namespace LiteDB.Engine
             (settings?.CoordinationSignals as IWriteAdmissionSignals)?.BindState(this, _sharedWriterTenure);
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
+            CheckpointOutcome = settings?.CheckpointOutcome;
+            CheckpointDrainMilliseconds = settings?.CheckpointDrainMilliseconds;
 #endif
         }
 

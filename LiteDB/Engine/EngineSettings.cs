@@ -20,6 +20,12 @@ namespace LiteDB.Engine
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
         internal Action<string> CheckpointStage { get; set; }
+        // What each checkpoint attempt of this engine did: "truncated", "partial:<why>",
+        // "backfilled:<why>", "refused:<why>", "nothing:<why>" or "unreadable".
+        internal Action<string> CheckpointOutcome { get; set; }
+        // Replaces the drain deadline of a waiting checkpoint attempt, so a test can decide
+        // inside the wait what the readers do without racing the clock.
+        internal int? CheckpointDrainMilliseconds { get; set; }
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
@@ -85,6 +91,13 @@ namespace LiteDB.Engine
             set => SharedOneFileOverride = value;
         }
         internal bool? SharedOneFileOverride { get; set; }
+        // One-file Shared: empty the WAL at a checkpoint although other processes are attached.
+        internal bool SharedTruncateWithPeers
+        {
+            get => SharedTruncateWithPeersOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.TruncateWithPeers;
+            set => SharedTruncateWithPeersOverride = value;
+        }
+        internal bool? SharedTruncateWithPeersOverride { get; set; }
         /// <summary>Coordination bytes at first initialization; zero derives size from capacities. No live resize.</summary>
         public long SharedMemorySize { get; set; }
         /// <summary>Process capacity chosen by the initializing first opener (default 256).</summary>
@@ -263,6 +276,19 @@ namespace LiteDB.Engine
         /// <summary>
         /// Create new IStreamFactory for logfile
         /// </summary>
+        /// <summary>
+        /// The one definition of an empty WAL file for one-file Shared: its logical length is 0.
+        /// The file is absent, zero bytes long, or encrypted and no longer than its preamble
+        /// (an emptied encrypted log keeps that page). Reads the directory entry only, except
+        /// for a short encrypted file.
+        /// </summary>
+        internal bool SharedLogIsEmpty()
+        {
+            try { return this.CreateLogFactory().GetLength() == 0; }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
+        }
+
         internal IStreamFactory CreateLogFactory()
         {
             if (this.LogStream != null)

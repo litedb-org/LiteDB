@@ -33,9 +33,24 @@ namespace LiteDB.Client.Shared
                 if (_writerDepth != 0 && Tenure == tenure) FenceUncertain();
         }
         internal SharedMemoryWriter(SharedMemoryAuthority authority) => Authority = authority;
-        internal int[] Scan()
+        internal int[] Scan(bool skipFree = false)
         {
-            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain);
+            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain, skipFree);
+        }
+        /// <summary>
+        /// The lease scan that decides a truncation next to attached processes: refused (null)
+        /// unless this process holds WRITE and its fence is open when the scan starts. Only this
+        /// writer can close that fence, so it stays open for the whole scan.
+        /// </summary>
+        internal int[] ScanFenced(bool skipFree)
+        {
+            lock (_writerGate)
+            {
+                if (_writerDepth == 0 || _uncertain ||
+                    (Authority.Map.Load(SharedMemoryLayout.Control + 8) & 1) == 0) return null;
+                SharedMemoryReaderTable.PublishStage("fenced-scan");
+                return SharedMemoryReaderTable.Scan(Authority, allowWriterFence: true, skipFree);
+            }
         }
         public void ValidateWrite()
         {

@@ -1,0 +1,86 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// Under a reader lease that stays, a commit over the threshold still tries at once (that try
+    /// is what truncates as soon as the lease is gone), while the waiting attempts, which stall
+    /// the committer and every new reader, follow their own cost.
+    /// </summary>
+    public class SharedOneFileTruncateBackoff_Tests
+    {
+        private static long Ticks(int milliseconds) => milliseconds * Stopwatch.Frequency / 1000;
+
+        [OneFileTheory]
+        [InlineData(true, 1, 1, 2)]
+        // Today's rule knows only its delay: 50 ms after the first attempt began, doubling.
+        [InlineData(false, 2, 3, 4)]
+        public void Waiting_attempts_under_a_held_lease_follow_their_cost(bool on, int atOnce, int afterHalfASecond, int afterNineTenths)
+        {
+            using var fixture = new SharedOneFileTruncateFixture();
+            var engine = fixture.Open(on);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var readers = fixture.Open(on);
+            var settings = (EngineSettings)typeof(SharedEngine)
+                .GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            var backoff = settings.CheckpointBackoff;
+            var now = Stopwatch.Frequency;
+            backoff.Timestamp = () => now;
+            db.CheckpointSize = 0;
+            db.GetCollection("docs").Update(SharedOneFileTruncateFixture.Row(1, 1));
+            using var reader = readers.Query("docs", new Query());
+            reader.Read().Should().BeTrue();
+            db.CheckpointSize = 1;
+            // Setting the pragma is itself a commit over the threshold; start from a clear back-off.
+            backoff.Reset();
+            var before = backoff.WaitingAttempts;
+            int Attempts() => backoff.WaitingAttempts - before;
+            var value = 1;
+            void Commit() => db.GetCollection("docs").Update(SharedOneFileTruncateFixture.Row(1, ++value));
+
+            // The first commit over the threshold makes the waiting attempt; it takes 100 ms.
+            var charged = false;
+            fixture.Stage = stage =>
+            {
+                if (stage != "before-commit-lock" || charged) return;
+                charged = true;
+                now += Ticks(100);
+            };
+            lock (fixture.Outcomes) fixture.Outcomes.Clear();
+            Commit();
+            Attempts().Should().Be(1);
+            charged.Should().BeTrue();
+
+            for (var i = 0; i < 5; i++) Commit();
+            Attempts().Should().Be(atOnce, "following cost, no commit waits for 900 ms after an attempt that took 100 ms");
+            lock (fixture.Outcomes) fixture.Outcomes.Count(outcome => outcome == "refused:lease").Should().Be(6 - atOnce,
+                "every commit over the threshold still tries without waiting: that try truncates once the lease is gone");
+
+            now += Ticks(500);
+            Commit();
+            Attempts().Should().Be(afterHalfASecond);
+            now += Ticks(400);
+            Commit();
+            Attempts().Should().Be(afterNineTenths);
+
+            var seen = 1;
+            while (reader.Read()) seen++;
+            seen.Should().Be(160, "the held reader keeps its snapshot through every attempt");
+            reader.Dispose();
+            fixture.Stage = null;
+            lock (fixture.Outcomes) fixture.Outcomes.Clear();
+            Commit();
+            lock (fixture.Outcomes) fixture.Outcomes.Last().Should().Be("truncated", "without the lease the next commit truncates, back-off or not");
+            SharedOneFileTruncateFixture.Verify(db, value);
+        }
+    }
+}
+#endif

@@ -13,6 +13,59 @@
   "hooks": [
     {
       "family": "checkpoint-stage",
+      "name": "before-reset-lease",
+      "protocol": "checkpoint truncation next to attached processes",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Bootstrap_is_held_only_around_the_steps_that_remove_WAL_data",
+          "model": "interleaving",
+          "proves": "At the stage (validation, backfill and both syncs are behind it) another thread takes the bootstrap mutex without waiting; at before-reclaim and after-reclaim it cannot, and after the checkpoint it can again."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaches_while_a_checkpoint_validates_and_backfills",
+          "model": "interleaving",
+          "proves": "With a real writer process paused at the stage, another process claims its slot under the bootstrap mutex; the writer then truncates and the attacher reads the committed value.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Writer_killed_at_each_truncation_step_leaves_attached_processes_a_complete_database",
+          "model": "process-death",
+          "proves": "A writer process killed at the stage (backfill synced, WAL in place) leaves an attached process and a third one the committed value, twice, and a later truncation.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        }
+      ],
+      "gap": "Interleaving and process death; no modeled power loss at this stage: the files are those of a partial checkpoint after its data sync."
+    },
+    {
+      "family": "checkpoint-stage",
+      "name": "drain-wait",
+      "protocol": "checkpoint truncation next to attached processes",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Lease_released_during_the_drain_lets_the_same_attempt_truncate",
+          "model": "interleaving",
+          "proves": "A lease of another process, visible at the scan, is released at the stage; the same attempt truncates, the reader finished its 160-row snapshot first and then reads the new value.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Read_that_starts_during_the_drain_waits_and_sees_the_latest_commit",
+          "model": "interleaving",
+          "proves": "A read another process starts at the stage is not answered while the fence is held and returns the latest commit after the truncation.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        }
+      ],
+      "gap": "Interleaving only: nothing durable changes while the attempt waits, so no process-death or power-loss claim is made for this stage."
+    },
+    {
+      "family": "checkpoint-stage",
       "name": "after-reclaim",
       "protocol": "checkpoint reclamation",
       "evidence": [
@@ -2420,6 +2473,7 @@
     "Observer": "Reachability observer: runs on the thread that hit a marker (for example a fault-point site) so a fuzz oracle can evaluate an invariant there; it never injects a fault.",
     "ObserveSortSpill": "Measurement hook proving a sort spilled to disk; not a fault boundary.",
     "Releasing": "Ownership observer: runs just before a Shared connection releases its native writer mutex so an oracle can check every protected core finished teardown; it never injects a fault.",
+    "CheckpointOutcome": "Reports what each checkpoint attempt of one engine did (truncated, partial, backfilled, refused or nothing, with the reason) after the attempt has released its locks; it never injects a fault and changes no state. SharedOneFileTruncateBackoff_Tests and the SharedOneFileTruncate suites assert it.",
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
     "UnsupportedVolume": "Overrides native volume qualification for fail-closed admission capability testing; no fallback is enabled.",
