@@ -19,6 +19,12 @@ namespace LiteDB.Engine
         private Exception _exception;
         private WriteFailure _writeFailure;
 
+        // Close ownership: the managed thread id of the close that runs teardown (0 while open), and
+        // whether that teardown finished. Disposed alone means only that a close started.
+        private int _closeOwner;
+        private bool _closeFinished;
+        private readonly object _closeGate = new object();
+
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
@@ -71,6 +77,50 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
 #endif
+        }
+
+        /// <summary>
+        /// Run this engine's teardown once: only the first close (a normal close, or the close after a
+        /// failure) runs it, and claiming it marks the engine disposed. A later close returns at once,
+        /// or with <paramref name="waitForRunning"/> only after the running teardown finished, so that
+        /// returning from Dispose means the files are released: a later opener of the same file must not
+        /// overlap a teardown that still deletes the WAL by its path. The thread running the teardown (a
+        /// callback inside it) never waits for itself.
+        /// </summary>
+        internal List<Exception> RunClose(Func<List<Exception>> teardown, bool waitForRunning)
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            var owner = Interlocked.CompareExchange(ref _closeOwner, thread, 0);
+            if (owner != 0)
+            {
+                if (waitForRunning && owner != thread) this.WaitForClose();
+                return new List<Exception>();
+            }
+
+            this.Disposed = true;
+            try
+            {
+                return teardown();
+            }
+            finally
+            {
+                lock (_closeGate)
+                {
+                    _closeFinished = true;
+                    Monitor.PulseAll(_closeGate);
+                }
+            }
+        }
+
+        private void WaitForClose()
+        {
+#if DEBUG || TESTING
+            if (!Volatile.Read(ref _closeFinished)) WaitingForClose?.Invoke();
+#endif
+            lock (_closeGate)
+            {
+                while (!_closeFinished) Monitor.Wait(_closeGate);
+            }
         }
 
         public void Validate()
