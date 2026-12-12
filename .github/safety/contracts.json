@@ -583,6 +583,10 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAdmissionSafety_Tests.cs#Nested_calls_join_the_current_transaction_while_a_same_or_sibling_facade_waits_at_native_main",
+          "proves": "Nested Begin joins before a queued local reservation waiting at native main; nested writes/queries preserve exact cold rows and foreign facade callbacks refuse."
         }
       ],
       "gaps": [
