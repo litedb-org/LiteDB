@@ -16,16 +16,19 @@ dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build -- \
 ```
 
 Every run writes `run.json`, `summary.md`, `trace.jsonl`, `input.bin`,
-`input-offsets.jsonl`, `replay.json` and `markers.json`; targets that apply the
+`input-offsets.bin`, `steps.bin` (the started-step count, kept by a killed child), `replay.json` and `markers.json`; targets that apply the
 invariant oracles also write `outcomes.jsonl`, `connection-clean.jsonl`,
 `quiescent.jsonl` and `faults.jsonl` (see
 [Invariant oracles](#invariant-oracles) and [Reachability markers](#reachability-markers)).
 
 Successful duration-bound epochs are compacted as soon as their isolated process
 exits, not at campaign end: their novelty and coverage are merged into the retained
-corpora first, then `input.bin`, input offsets, `trace.jsonl`, `coverage.xml` and
-database files are removed. Run metadata, input/trace hashes, the seed replay and
-novelty data stay; the seed replay regenerates everything else. `retention.json`
+corpora first, then `input.bin`, input offsets, `trace.jsonl`, `coverage.xml`, the
+merged `interesting.jsonl`, the passed oracle evidence files (`outcomes.jsonl`,
+`connection-clean.jsonl`, `quiescent.jsonl`, `faults.jsonl`) and database files are
+removed. Run metadata, input/trace hashes, the seed replay, the merged novelty corpus,
+coverage novelty and `markers.json` stay; the seed
+replay regenerates everything else (thread-scheduled oracle records only approximately). `retention.json`
 records the applied policy and byte count. Failed, crashed, and hung runs always
 retain their exact recorded input, trace and database state (including `state-*`
 copies of registered databases, which passing runs no longer make).
@@ -34,12 +37,19 @@ Targets that create a database per step use `FuzzContext.StepFile`: the previous
 step's database and its `-log`/`-tmp`/`-backup` companions are deleted when the next
 step starts, so a failing step keeps its own files while a long run holds one step's.
 
-`--max-artifact-mb` (default 512, `0` disables) bounds the artifact root. Before each
-epoch the runner stops scheduling further epochs for that target/worker once the root
-exceeds the budget (`ARTIFACT BUDGET ... reached`). A single run whose own directory
-exceeds the budget is stopped, its databases are dropped, and it fails as
-`ARTIFACT_BUDGET_<TARGET>` with its seed replay, so an artifact regression is fixed
-rather than silently filling the disk. Replays and corpus cases are not budgeted.
+`--max-artifact-mb` (default 512, `0` disables) bounds the whole artifact root,
+including every run that is still writing (#3032). Each active run has a scratch
+allowance of the budget divided by the process slots for the databases its steps work
+on; everything retained plus every active run's bytes beyond that allowance must fit the
+budget, so the root holds at most about the budget plus one allowance per slot. Before
+each epoch the runner stops scheduling further epochs for that target/worker once the
+accounted bytes reach the budget (`ARTIFACT BUDGET ... reached`). While runs execute,
+an overflow stops the largest active run first, one at a time. If its own excess caused
+the overflow, its databases are dropped and it fails as `ARTIFACT_BUDGET_<TARGET>` with
+its replay input, so an artifact regression is fixed rather than silently filling the
+disk; otherwise retained evidence filled the root, and the run is discarded and reported
+as budget-stopped. Replays and corpus cases are not budgeted, but their bytes count
+toward the root.
 Novel state signatures and their replayable seeds are retained in
 `interesting.jsonl`; the parent runner deduplicates them across isolated target
 processes into `interesting-corpus.jsonl`. Existing entries are preserved and
@@ -66,9 +76,18 @@ Workers are deterministic seed shards (`seed + worker * 1,000,003`).
 Long shards are split into fresh-process epochs (30 seconds by default, configurable
 with `--epoch-duration`) whose seeds include the epoch. This bounds replay time and
 varies configuration inside one campaign. Every epoch resets LiteDB's static caches.
-Fuzz-owned randomness is persisted as raw little-endian words in `input.bin`;
-replay consumes that data instead of regenerating it. Operation offsets make the
-stream usable by deletion/mutation reducers and external engines such as SharpFuzz.
+Fuzz-owned randomness is recorded in `input.bin` as a stream of little-endian 32-bit
+words, one per draw (`NextBytes` draws one word per byte); replay consumes that data
+instead of regenerating it. New recordings use the compact version 2 encoding of
+`FuzzInputFormat`: a magic header and xorshift32 run records (first word, word count),
+so a generated run's file stays a few bytes however much bulk data it drew. Version 1
+files (raw words, no header) remain readable. Offsets in `input-offsets.bin` and the
+input SHA-256 are defined on the decoded word stream, so they equal the values a
+version 1 recording of the same draws has, and existing corpus pins still apply.
+`input-offsets.bin` holds one little-endian 64-bit offset per step (entry `i` is where
+step `i + 1` starts); older artifacts have the same data as `input-offsets.jsonl`, which
+is still read. Operation offsets make the stream usable by deletion/mutation reducers
+and external engines such as SharpFuzz.
 Permanent corpus entries pin both input and trace SHA-256 hashes, so generator
 changes cannot silently change a regression.
 Duration failures store their actual executed prefix and duration-mode metadata,
@@ -77,7 +96,10 @@ also carry stable call-site IDs; prefix minimization accepts only the same ID.
 The failure path flushes its random-input recording before spawning minimizer
 children, so their replay includes the final words of the failing step.
 The parent watches a heartbeat updated by `Next()`. Ninety seconds without progress
-is recorded as a stable `HANG_*` failure after attempting a process dump; hard exits
+is recorded as a stable `HANG_*` failure after attempting a process dump (`hang.dmp`, a
+`dotnet-dump --type Mini` dump under an artifact budget: every thread's managed stack and
+lock owners in ~10 MB, as a full dump of ~460 MB alone filled the budget, #3032; a `--replay`
+run, which has no budget, takes a full dump, and `--hang-dump-type` chooses explicitly); hard exits
 also receive parent-written `run.json`, stderr/stdout, and replay metadata.
 The original failure artifacts are written before minimization begins. Every
 minimization prefix has its own 30-second bound (configurable with
@@ -192,7 +214,7 @@ oracle evidence even when the path-filtered Fuzz workflow does not run.
 | `read-only` | byte-identical data/WAL across generated read and read-only workloads |
 | `sql-dml` | SQL DML/DDL/transaction/pragma differential against equivalent API state |
 | `compatibility` | v4 plain/encrypted upgrade plus dirty WAL, index, storage, and read-only states |
-| `api-boundary` | auto IDs, typed storage IDs, names, JSON, pragmas, system collections, and dates |
+| `api-boundary` | auto IDs, typed storage IDs, names (incl. filling the header's collection-name space: documented refusal, usable/intact database, space freed by a drop), JSON, pragmas, system collections, and dates |
 | `storage-failure` | throwing user streams, typed IDs, open-reader overwrite, and random seeks |
 | `pressure` | observed cache eviction under tiny auto-checkpoints and pinned readers |
 | `malformed-file` | grammar-aware header/page/WAL corruption and truncation contracts |
@@ -247,7 +269,12 @@ harness executes the `netstandard2.0` BSON/index/sort paths under NLS. Scheduled
 nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget under
 execution-coverage collection, bounded by the three-hour shard timeout; the v5
 differential also runs nightly. Failures are grouped by stable ID, summarized, and
-open or update one upstream issue while retaining raw artifacts. A manual `campaign` dispatch
+open or update one upstream issue while retaining raw artifacts. The retained corpus
+(`interesting-corpus.jsonl` with the `interesting-inputs/` its cases replay, and the coverage
+corpus) travels between nights through `actions/cache`: it is restored before the run under a
+versioned key (`fuzz-corpus-v2-...`) and saved whenever the campaign finished its final corpus
+merge without a budget stop (`corpus-complete.json`), also on a night that findings make red.
+A restored case whose input is missing is dropped and reported in the run summary. A manual `campaign` dispatch
 accepts hour/day durations and requires a self-hosted runner labeled
 `self-hosted`, `linux`, `x64`, and `litedb-fuzz`; it is intentionally never
 scheduled because GitHub-hosted jobs cannot complete 24–72 hour campaigns.
