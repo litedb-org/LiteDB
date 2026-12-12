@@ -72,11 +72,11 @@ namespace LiteDB.Engine
             // get current transaction (if contains a explicit transaction) or a query-only transaction
             var transaction = _monitor.GetTransaction(true, true, out var isNew);
 
-            transaction.OpenCursors.Add(_cursor);
+            transaction.AddCursor(_cursor);
 
             var enumerable = RunQuery();
 
-            enumerable = enumerable.OnDispose(() => transaction.OpenCursors.Remove(_cursor));
+            enumerable = enumerable.OnDispose(() => transaction.RemoveCursor(_cursor));
 
             if (isNew)
             {
