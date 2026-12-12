@@ -2381,7 +2381,6 @@
     }
   ],
   "observers": {
-    "CheckpointOutcome": "Reports what each checkpoint attempt of one engine did (truncated, partial, backfilled, refused or nothing, with the reason) after the attempt has released its locks; it never injects a fault and changes no state. SharedOneFileTruncateBackoff_Tests and the SharedOneFileTruncate suites assert it.",
     "HandoffPublication": "Carries the existing thread-local PublicationStage injector from an operation to its retained holder teardown; no additional publication boundary.",
     "AtCrashPoint": "Per-engine delivery of the process-crash family's named points (CrashPoint also calls SimulateProcessCrash); each name is registered under hooks with its own evidence, so this delegate adds no boundary of its own.",
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",
@@ -2398,6 +2397,7 @@
     "Observer": "Reachability observer: runs on the thread that hit a marker (for example a fault-point site) so a fuzz oracle can evaluate an invariant there; it never injects a fault.",
     "ObserveSortSpill": "Measurement hook proving a sort spilled to disk; not a fault boundary.",
     "Releasing": "Ownership observer: runs just before a Shared connection releases its native writer mutex so an oracle can check every protected core finished teardown; it never injects a fault.",
+    "CheckpointOutcome": "Reports what each checkpoint attempt of one engine did (truncated, partial, backfilled, refused or nothing, with the reason) after the attempt has released its locks; it never injects a fault and changes no state. SharedOneFileTruncateBackoff_Tests and the SharedOneFileTruncate suites assert it.",
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
     "UnsupportedVolume": "Overrides native volume qualification for fail-closed admission capability testing; no fallback is enabled.",
