@@ -145,12 +145,18 @@ machine-wide `Global\` mutex with a world-accessible ACL and creates no lock fil
 
 Deployment requirements on Unix:
 
-- The first connection creates `<database>-lock` (it is never deleted). Every
-  participating account needs read access to it; flock needs no write access, so
-  the default `0644` file of another account is enough. If the file is missing and
-  cannot be created, or cannot be opened, the connection refuses with an
-  `IOException` naming the file. Do not delete or replace it while any participant
-  is alive: a new inode would split the participants again.
+- The first connection creates `<database>-lock` (it is never deleted), so the
+  first account to open the database needs permission to create files in its
+  directory. Every participating account needs **read** access to the file; flock
+  needs no write access, and an existing file is opened without `O_CREAT`, so the
+  default `0644` file of another account is enough, including in a sticky
+  world-writable directory under `fs.protected_regular` (a concurrent creator that
+  wins the race is accepted the same way). If the file is missing and cannot be
+  created, or cannot be opened for reading, operations refuse with an
+  `IOException` naming the file; best-effort cleanup (the checkpoint on reader or
+  connection disposal) skips its checkpoint instead, leaving the WAL for the next
+  open. Do not delete or replace the file while any participant is alive: a new
+  inode would split the participants again.
 - The database directory must be on a file system that supports `flock` (local
   ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses
   the operation instead of continuing without exclusion. If no C library with

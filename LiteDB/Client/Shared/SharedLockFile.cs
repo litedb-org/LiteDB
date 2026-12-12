@@ -29,12 +29,19 @@ namespace LiteDB.Client.Shared
 
         private readonly object _sync = new object();
         private readonly string _path;
+        private readonly Action<string> _create;
         private int _descriptor = -1;
         private int _holds;
+#if DEBUG || TESTING
+        /// <summary>Observer: a blocking acquisition found the lock held by another mutex domain (path).</summary>
+        internal static Action<string> Contended;
+#endif
 
-        internal SharedLockFile(string path)
+        /// <param name="create">Creates a missing file; tests replace it to model a concurrent creator.</param>
+        internal SharedLockFile(string path, Action<string> create = null)
         {
             _path = path;
+            _create = create ?? CreateFile;
         }
 
         internal string Path => _path;
@@ -86,6 +93,9 @@ namespace LiteDB.Client.Shared
                         close(descriptor);
                         return false;
                     }
+#if DEBUG || TESTING
+                    if (wait.Ticks == TimeSpan.TicksPerMillisecond) Volatile.Read(ref Contended)?.Invoke(_path);
+#endif
                     Thread.Sleep(wait);
                     if (wait < MaxPoll) wait = TimeSpan.FromTicks(wait.Ticks * 2);
                 }
@@ -142,11 +152,14 @@ namespace LiteDB.Client.Shared
         {
             try
             {
-                using (new FileStream(_path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
+                _create(_path);
             }
-            catch (IOException) when (File.Exists(_path))
+            catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && File.Exists(_path))
             {
-                // Another process created it and already holds the lock.
+                // A concurrent creator won: its lock may refuse our shared open (IOException), or
+                // fs.protected_regular may refuse O_CREAT on its file in a sticky world-writable
+                // directory (access denied). The caller reopens the existing file without O_CREAT,
+                // which needs read access only and still refuses an unreadable file.
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -154,12 +167,17 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        private static void CreateFile(string path)
+        {
+            using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
+        }
+
         private IOException Failure(string call, int errno) =>
             new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
 
         private string Requirement() =>
             "Shared mode on Unix excludes other processes with an exclusive flock on '" + _path +
-            "', which every process opening the database must be able to create or read, on a file system that supports flock.";
+            "': the first process must be able to create it, every process must be able to read it, and the file system must support flock.";
 
         private static void Bind(out NativeLibc.OpenCall open, out NativeLibc.FlockCall flock, out NativeLibc.CloseCall close)
         {
