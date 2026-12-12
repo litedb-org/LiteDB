@@ -34,7 +34,10 @@ LocalTimeZone, ReadTransform delegate identity, SharedMutexNameStrategy and the
 internal SharedReaderFiles delegate identity. An explicit Collation must match the
 live database collation. For automatic default selection, ReadOnly may differ:
 read-only and writable facades coexist in either opening order, and read-only
-writes remain forbidden. Explicit ABI-2 opt-in retains its strict ReadOnly match.
+writes remain forbidden. The participant's final close follows the writable
+access once any writable facade attached, whichever facade opened it first: the
+last Dispose completes that facade's commits in the data file. Explicit ABI-2
+opt-in retains its strict ReadOnly match.
 Mapped
 capacity/size requests use the live header declarations. All processes must use
 the same coordination family and database identity; platform/runtime differences
@@ -74,6 +77,20 @@ this does not authorize moving an explicit transaction across threads.
 SharedMemoryLayout fixes the bootstrap and lock offsets. Configurable block stride,
 capacities and map size are declared in two checksummed envelopes. Locks are beyond
 the maximum payload at 1 GiB so Windows range locks never intersect mapped data.
+Each process slot has two bytes: a claim byte and a liveness byte, both held by the
+slot's owner for its life. A claimer takes the claim byte (held: owned, skip), then
+waits briefly for the liveness byte, which only a probe or a dying owner's lingering
+lock can hold once the claim byte is ours. Probes test only the liveness byte. On
+Windows a probe can test a range only by taking it, so probing the claim byte made a
+claimer skip a free slot, or refuse an open at full capacity. The whole claim has one
+500 ms deadline for such waits, because it holds the bootstrap mutex other openers
+wait 5 s for. Envelope capability word 2 marks this protocol. A participant with
+another word never shares a map with this one: while one is attached, this build
+refuses and names the older or newer build; a map left with another word is reset
+by the next first opener (bootstrap held, exclusive DMS: nobody of any build is
+attached), never otherwise. This relies on the bootstrap mutex name and the DMS
+byte staying the same across builds of ABI major 2. An unknown major or layout is
+refused without reset.
 Process requests and wake words have separate cache lines. A reserved 512-byte
 coordinator region has no semantics yet; no coordinator is implemented. A newcomer
 must eventually claim/publish/wake without the writer mutex (slice 8); slot

@@ -9,6 +9,28 @@ namespace LiteDB.Engine
         void BindState(EngineState state, long tenure);
         /// <summary>Try to exclude every process for WAL truncation; null keeps the WAL.</summary>
         System.IDisposable TryEnterTruncate();
+        /// <summary>
+        /// A checkpoint may empty the WAL while other processes are attached: no reader lease of
+        /// any process under the structural fence is enough, without <see cref="TryEnterTruncate"/>.
+        /// </summary>
+        bool TruncateWithPeers { get; }
+        /// <summary>
+        /// Try, without waiting, to keep processes from attaching or leaving while the WAL is
+        /// emptied; null leaves the WAL. Held only around the steps that remove WAL data.
+        /// </summary>
+        System.IDisposable TryEnterReset();
+        /// <summary>
+        /// The reader leases of every process, scanned only while this writer's structural fence is
+        /// open: the scan that may decide to empty the WAL next to attached processes. Null when the
+        /// fence is not open at the scan (a reader could then publish a lease right after it) or the
+        /// leases cannot be told.
+        /// </summary>
+        int[] FencedReaders();
+        /// <summary>
+        /// A waiting checkpoint attempt left a WAL of <paramref name="walBytes"/> in place because
+        /// the snapshot at <paramref name="oldestVersion"/> is still open. May raise a diagnostic event.
+        /// </summary>
+        void WalHeld(long walBytes, long checkpointBytes, int oldestVersion);
     }
 
     /// <summary>

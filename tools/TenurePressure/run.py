@@ -28,6 +28,8 @@ def sample(cell, dll, requests):
     try:
         subprocess.run(command("seed"), check=True, timeout=120, capture_output=True, text=True, env=env)
         workers = range(1 if cell["peer"] == "none" else 2)
+        if cell["peer"] == "alternate":
+            (root / "turn").write_text("0")
         for worker in workers:
             children.append(subprocess.Popen(command("writer", worker), stdout=subprocess.PIPE,
                                              stderr=subprocess.PIPE, text=True, env=env))
@@ -39,18 +41,21 @@ def sample(cell, dll, requests):
         release = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(milliseconds=250)
         (root / "release").write_text(release.isoformat())
         (root / "release").rename(root / "go")
-        deadline = time.monotonic() + 900
+        deadline = time.monotonic() + 3000
         while not all((root / f"done-{i}.json").exists() for i in workers):
             if time.monotonic() > deadline or any(p.poll() not in (None, 0) for p in children):
-                raise RuntimeError("worker failed in measurement or exceeded 900 seconds")
-            time.sleep(.001)
+                raise RuntimeError("worker failed in measurement or exceeded 3000 seconds")
+            time.sleep(.005)
         for child in children:
-            stdout, stderr = child.communicate(timeout=60)
+            stdout, stderr = child.communicate(timeout=120)
             if child.returncode:
                 raise RuntimeError(f"exit {child.returncode}: {stdout}{stderr}")
         rows = [json.loads((root / f"done-{i}.json").read_text()) for i in workers]
         peer_writes = rows[1]["peerWrites"] if len(rows) > 1 else 0
-        subprocess.run(command("verify", peer_writes), check=True, timeout=300, capture_output=True, text=True, env=env)
+        # A capped writer did fewer inserts than asked: verify exactly what it reported.
+        verify = command("verify", peer_writes)
+        verify[6] = str(rows[0]["completed"])
+        subprocess.run(verify, check=True, timeout=1800, capture_output=True, text=True, env=env)
         w = rows[0]
         return dict(meanMs=w["meanMs"], medianMs=w["medianMs"], p90Ms=w["p90Ms"], p99Ms=w["p99Ms"], maxMs=w["maxMs"],
                     verified=True, processes=rows, sampleSeconds=time.perf_counter() - started)

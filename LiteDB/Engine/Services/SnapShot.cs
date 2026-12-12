@@ -45,6 +45,16 @@ namespace LiteDB.Engine
         internal Action Safepoint => _safepoint;
         internal int Epoch => _epoch;
 
+        /// <summary>
+        /// Explicit vector reads (a vector-index query, a read-only EnsureIndex) refuse recorded damage
+        /// on every file. A legacy file opened read-only never reaches the migration that reports it,
+        /// and without metadata its vector query would fall back to a scalar cosine scan.
+        /// </summary>
+        internal void ThrowIfDamagedVectorMetadata()
+        {
+            _collectionPage?.ThrowIfDamagedVectorMetadata(_collectionName);
+        }
+
         /// <summary>Maximum chain traversal count for this snapshot's engine.</summary>
         internal uint MaxItemsCount => _disk.MAX_ITEMS_COUNT;
 
@@ -90,6 +100,15 @@ namespace LiteDB.Engine
                 }
                 srv.Get(_collectionName, collectionPageID, addIfNotExists, ref _collectionPage);
                 if (_collectionPage != null) _localPages.Remove(_collectionPage.PageID);
+
+                // A current file must never acknowledge a write while a declared vector
+                // index has no trustworthy metric metadata. Legacy files are allowed to
+                // reach their migration/rebuild path, where the damaged index is handled
+                // separately instead of silently maintaining it as an ordinary index.
+                if (_mode == LockMode.Write && _header.Pragmas.IndexesOrdered)
+                {
+                    _collectionPage?.ThrowIfDamagedVectorMetadata(_collectionName);
+                }
             }
             catch
             {
@@ -218,20 +237,19 @@ namespace LiteDB.Engine
             // collection read snapshot keeps its pinned version even if a page ID it reaches was reused here.
             var walPosition = default(PagePosition);
             var dirty = (_mode == LockMode.Write || _collectionName == "$") && _transPages.DirtyPages.TryGetValue(pageID, out walPosition);
+            PageBuffer buffer;
             if (dirty)
             {
                 origin = FileOrigin.Log;
                 position = walPosition.Position;
                 walVersion = _readVersion;
+                buffer = _reader.ReadPage(position, _mode == LockMode.Write, origin);
             }
             else
             {
-                position = _walIndex.GetPageIndex(pageID, useLatestVersion ? int.MaxValue : _readVersion, out walVersion);
-                origin = position == long.MaxValue ? FileOrigin.Data : FileOrigin.Log;
-                if (origin == FileOrigin.Data) position = BasePage.GetPagePosition(pageID);
+                buffer = this.ReadCommittedPage(pageID, useLatestVersion, out origin, out position, out walVersion);
             }
 
-            var buffer = _reader.ReadPage(position, _mode == LockMode.Write, origin);
             try
             {
                 var page = BasePage.ReadPage<T>(buffer);
@@ -637,7 +655,6 @@ namespace LiteDB.Engine
             ENSURE(!_disposed, "the snapshot is disposed");
 
             var indexer = new IndexService(this, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-            VectorIndexService vectorIndexer = null;
             
             // CollectionPage will be last deleted page (there is no NextPageID from CollectionPage)
             _transPages.FirstDeletedPageID = _collectionPage.PageID;
@@ -670,10 +687,9 @@ namespace LiteDB.Engine
             }
             
             
-            foreach (var (_, metadata) in _collectionPage.GetVectorIndexes())
+            if (_collectionPage.GetVectorIndexes().Any())
             {
-                vectorIndexer ??= new VectorIndexService(this, _header.Pragmas.Collation);
-                vectorIndexer.Drop(metadata);
+                new VectorIndexService(this, _header.Pragmas.Collation).DropAll();
 
                 safePoint();
             }

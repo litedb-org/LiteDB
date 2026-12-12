@@ -171,9 +171,7 @@ namespace LiteDB.Engine
             if (_logDirectorySynced || _logFlushDegraded || _logDirectoryUnsyncable) return;
             try
             {
-                var probe = LiteDB.Utils.TenureProbe.Now();
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();
-                LiteDB.Utils.TenureProbe.Time("sync.directory", probe);
                 _logDirectorySynced = true;
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))

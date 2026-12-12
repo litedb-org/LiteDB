@@ -84,6 +84,10 @@ namespace LiteDB.Internals
                 using var db = new LiteDatabase(engine, disposeOnClose: false);
                 db.CheckpointSize = 0;
                 db.GetCollection("docs").Update(Row(1, 1));
+                // The attached reader asked for nothing, so the writer keeps its tenure. This route
+                // needs main and WRITE free for the abandoning thread: ask for the handoff.
+                var pin = engine.Pin;
+                using (engine.MappedReaderTable.Authority.Requests.Enter()) pin.WaitReleased();
             }
             using var blocked = new SharedRangeLocks(files.Filename + "-shm");
             var settings = files.Settings;

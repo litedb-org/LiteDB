@@ -62,11 +62,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Backfill every frame and empty the WAL, or change nothing and return false: when a
         /// snapshot of this or another process may still read the WAL, or the shared reader
-        /// registry cannot be inspected.
+        /// registry cannot be inspected. <paramref name="soleParticipant"/>: see <see cref="SharedReaders"/>.
         /// </summary>
-        public bool TryDrain()
+        public bool TryDrain(bool soleParticipant = false)
         {
-            this.TryCheckpoint(rationed: false, drain: true);
+            this.TryCheckpoint(rationed: false, drain: true, soleParticipant: soleParticipant);
             return _disk.GetFileLength(FileOrigin.Log) == 0;
         }
 
@@ -74,12 +74,22 @@ namespace LiteDB.Engine
         /// Whether a drain would change nothing now because another connection may read the WAL:
         /// it is not empty and a shared reader holds a snapshot, or the registry cannot be inspected.
         /// </summary>
-        public bool DrainBlocked()
+        public bool DrainBlocked(bool soleParticipant = false)
         {
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return false;
-            var shared = _sharedReaders == null ? new int[0] : _sharedReaders();
+            var shared = this.SharedReaders(soleParticipant);
             return shared == null || shared.Length > 0;
         }
+
+        /// <summary>
+        /// Snapshot versions other connections hold, or null when the registry cannot be
+        /// inspected. A caller that proved it is the only participant (a mapped legacy
+        /// conversion holds the bootstrap mutex and exclusive DMS, so no other process can be
+        /// attached or attach, and admission excludes every other family) has none, also while
+        /// its own registry is not published yet and so cannot be inspected.
+        /// </summary>
+        private int[] SharedReaders(bool soleParticipant) =>
+            _sharedReaders == null || soleParticipant ? new int[0] : _sharedReaders();
 
         public int TryCheckpoint() => this.TryCheckpoint(rationed: false);
 
@@ -95,23 +105,11 @@ namespace LiteDB.Engine
         /// Backfill only committed versions visible to every snapshot. Frames that
         /// no live or future snapshot can resolve are cleared and become reusable.
         /// </summary>
-        private int TryCheckpoint(bool rationed, bool drain = false)
-        {
-            var probe = LiteDB.Utils.TenureProbe.Now();
-            var logBefore = _disk.GetFileLength(FileOrigin.Log);
-            try { return this.TryCheckpointProbed(rationed, drain); }
-            finally
-            {
-                LiteDB.Utils.TenureProbe.Time(rationed ? "checkpoint.rationed" : "checkpoint.full", probe);
-                if (_disk.GetFileLength(FileOrigin.Log) < logBefore) LiteDB.Utils.TenureProbe.Hit("checkpoint.wal-shrunk");
-            }
-        }
-
-        private int TryCheckpointProbed(bool rationed, bool drain = false)
+        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false)
         {
             var stopBegun = false;
             var stopOwned = false;
-            try { return TryCheckpointCore(rationed, drain, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -119,20 +117,50 @@ namespace LiteDB.Engine
             }
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, ref bool stopBegun, ref bool stopOwned)
         {
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
 
+            // One-file Shared may empty the WAL next to attached processes: reader leases and
+            // the structural fence protect them. A legacy-format drain still needs sole access.
+            var mapped = _signals as IWriteAdmissionSignals;
+            var peers = !drain && mapped != null && mapped.TruncateWithPeers;
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var wait = !rationed || _backoff.TryClaimWaitingAttempt();
+            // A non-waiting attempt next to attached processes can only truncate where no lease is
+            // visible. Look first, without the fence or a lock: a lease seen here means the attempt
+            // would change nothing, and skipping is always safe. An empty or unknown scan goes on
+            // to the fenced scan that decides.
+            if (peers && !wait && _sharedReaders != null)
+            {
+                var preStart = LiteDB.Utils.TenureProbe.Now();
+                var visible = _sharedReaders();
+                if (visible != null && visible.Length != 0)
+                {
+                    LiteDB.Utils.TenureProbe.Time("ckpt.refused:lease", preStart);
+                    LiteDB.Utils.TenureProbe.Hit("ckpt.precheck.skip");
+                    _disk.ReportCheckpoint("refused:lease");
+                    return 0;
+                }
+            }
+            // A rationed waiting attempt that leaves the WAL in place pays for itself (see Completed).
+            var costed = peers && rationed && wait;
+            var started = costed ? _backoff.Now() : 0;
+            var outcome = "refused:local-transaction";
+            var probeStart = LiteDB.Utils.TenureProbe.Now();
             var timeout = wait ? READER_WAIT_MILLISECONDS : NO_WAIT_MILLISECONDS;
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: timeout);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
-            if (!exclusive && !wait) return 0;
+            if (!exclusive && !wait)
+            {
+                LiteDB.Utils.TenureProbe.Time("ckpt." + outcome, probeStart);
+                _disk.ReportCheckpoint(outcome);
+                return 0;
+            }
             var indexEntered = false;
             var commitEntered = false;
             var writerEntered = false;
@@ -151,11 +179,26 @@ namespace LiteDB.Engine
                 }
                 // Scanning lease files is filesystem work; keep it outside the index
                 // lock. The database mutex already orders it with lease registration.
-                var shared = _sharedReaders == null ? new int[0] : _sharedReaders();
+                // Next to attached processes the scan decides a truncation: it is refused
+                // (unknown) unless the fence is open at the scan itself. A drain (the only caller
+                // that may pass soleParticipant) never takes the peer path.
+                var shared = peers ? mapped.FencedReaders() : this.SharedReaders(soleParticipant);
                 // Null means the external reader registry could not be inspected.
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.
-                if (shared == null) return 0;
+                if (shared == null) { outcome = "unreadable"; return 0; }
+                // A waiting attempt outwaits the leases it can see: the fence admits no new one.
+                if (peers && wait && exclusive && shared.Length != 0)
+                {
+                    shared = this.DrainLeases(shared, mapped.FencedReaders);
+                    if (shared == null) { outcome = "unreadable"; return 0; }
+                    // Still leased after the wait: a reader that stays. Writers go on; say so.
+                    if (shared.Length != 0)
+                    {
+                        LiteDB.Utils.TenureProbe.Hit("ckpt.held");
+                        mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
+                    }
+                }
                 _disk.CheckpointStage("before-commit-lock");
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
                 _disk.CheckpointStage("before-index-lock");
@@ -167,7 +210,8 @@ namespace LiteDB.Engine
                 var live = this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
-                if (reclaim && _signals is IWriteAdmissionSignals mapped)
+                var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
+                if (reclaim && mapped != null && !peers)
                 {
                     // No live snapshots is enough for backfill, but an idle process
                     // still owns its mapping and WAL incarnation. DMS conversion also
@@ -175,7 +219,7 @@ namespace LiteDB.Engine
                     truncate = mapped.TryEnterTruncate();
                     reclaim = truncate != null;
                 }
-                if (drain && !reclaim) return 0;
+                if (drain && !reclaim) { outcome = "refused:" + why; return 0; }
                 // A drain (legacy conversion) runs before the open trims partial pages. Trim them
                 // now, before this checkpoint appends its header journal at the physical WAL end:
                 // a torn legacy frame completed by journal bytes would pass as a committed page.
@@ -185,7 +229,7 @@ namespace LiteDB.Engine
                 // back-off; otherwise an unclaimed commit skips partial work, which
                 // starts with a full WAL validation.
                 if (reclaim) _backoff.Reset();
-                else if (!wait) return 0;
+                else if (!wait) { outcome = "refused:" + why; return 0; }
 #if DEBUG || TESTING
                 if (!reclaim) Reachability.Sometimes("maintenance:checkpoint-during-active-readers");
 #endif
@@ -202,7 +246,7 @@ namespace LiteDB.Engine
                 }
 
                 var obsolete = reclaim ? new List<long>() : this.FindObsoleteFrames(live);
-                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) return 0;
+                if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) { outcome = "nothing:" + why; return 0; }
 
                 // WAL must be durable before its pages can reach the data file.
                 // The data flush completes before truncation can become durable.
@@ -211,6 +255,18 @@ namespace LiteDB.Engine
                 _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null);
                 _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages));
                 _backfillVersion = target;
+
+                if (reclaim && peers)
+                {
+                    // Everything is backfilled and synced. Only now, and only for the steps that
+                    // remove WAL data, keep other processes from attaching or leaving. Busy: this
+                    // attempt ends as a complete backfill and the next commit tries again.
+                    _disk.CheckpointStage("before-reset-lease");
+                    truncate = mapped.TryEnterReset();
+                    reclaim = truncate != null;
+                    why = "bootstrap";
+                }
+                outcome = reclaim ? "truncating" : (why == "bootstrap" ? "backfilled:" : "partial:") + why;
 
                 if (!reclaim) _disk.CompletePartialCheckpoint(retirement);
 
@@ -241,6 +297,7 @@ namespace LiteDB.Engine
                     _lastTransactionID = 0;
                     _currentReadVersion = 0;
                     _backfillVersion = 0;
+                    outcome = "truncated";
                 }
                 return pages.Count;
             }
@@ -257,7 +314,17 @@ namespace LiteDB.Engine
                 if (commitEntered) System.Threading.Monitor.Exit(commitLock);
                 if (mustExit) _locker.ExitExclusive();
                 try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
-                finally { truncate?.Dispose(); }
+                finally
+                {
+                    try { truncate?.Dispose(); }
+                    finally
+                    {
+                        if (costed && outcome != "truncated") _backoff.Completed(started);
+                        LiteDB.Utils.TenureProbe.Time("ckpt." + outcome, probeStart);
+                        if (wait) LiteDB.Utils.TenureProbe.Hit("ckpt.waiting");
+                        _disk.ReportCheckpoint(outcome);
+                    }
+                }
             }
         }
     }

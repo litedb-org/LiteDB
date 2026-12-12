@@ -38,9 +38,7 @@ namespace LiteDB
         {
             if (stream is FileStream fstream)
             {
-                var probe = LiteDB.Utils.TenureProbe.Now();
                 NativeFileSync.FlushToDisk(fstream);
-                LiteDB.Utils.TenureProbe.Time(fstream.Name.EndsWith("-log.db") ? "sync.file.wal" : "sync.file.data", probe);
             }
             else if (stream is AesStream encrypted)
             {

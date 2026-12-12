@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 
 namespace LiteDB.Client.Shared
@@ -30,15 +31,31 @@ namespace LiteDB.Client.Shared
         /// Block until <paramref name="mutex"/> is owned, queued at the turnstile.
         /// Throws <see cref="AbandonedMutexException"/> as <see cref="WaitHandle.WaitOne()"/> does.
         /// </summary>
-        public void Wait(Mutex mutex)
+        public void Wait(Mutex mutex) => this.WaitCancellable(mutex, null);
+
+        // How often a cancellable wait looks at its cancellation; it blocks in between.
+        private static readonly TimeSpan CancelPoll = TimeSpan.FromMilliseconds(20);
+
+        /// <summary>
+        /// As <see cref="Wait(Mutex)"/>, but gives up both gates and throws
+        /// <see cref="ObjectDisposedException"/> once <paramref name="cancelled"/> turns true (the
+        /// connection was disposed). Named mutexes cannot join a WaitAny on every platform, so the
+        /// wait blocks in short slices. Holding the turnstile meanwhile keeps every other waiter
+        /// behind it, so leaving the main mutex's queue between slices loses no turn.
+        /// </summary>
+        public void WaitCancellable(Mutex mutex, Func<bool> cancelled)
         {
-            var queued = this.Enter();
+            var queued = this.Enter(cancelled);
             try
             {
 #if DEBUG || TESTING
                 this.BeforeMainWait?.Invoke();
 #endif
-                try { mutex.WaitOne(); }
+                try
+                {
+                    if (cancelled == null) mutex.WaitOne();
+                    else while (!mutex.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
+                }
                 catch (AbandonedMutexException)
                 {
 #if DEBUG || TESTING
@@ -54,6 +71,38 @@ namespace LiteDB.Client.Shared
             {
                 if (queued) _turn.ReleaseMutex();
             }
+        }
+
+        /// <summary>
+        /// Wait for <paramref name="mutex"/> queued at the turnstile, as <see cref="Wait"/> does,
+        /// for at most <paramref name="timeout"/> in all. False when it is not owned by then.
+        /// Throws <see cref="AbandonedMutexException"/> for an abandoned <paramref name="mutex"/>.
+        /// </summary>
+        public bool TryWait(Mutex mutex, System.TimeSpan timeout)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool queued;
+            try { queued = _turn.WaitOne(timeout); }
+            catch (AbandonedMutexException) { queued = true; }
+            if (!queued) return false;
+            try
+            {
+#if DEBUG || TESTING
+                this.BeforeMainWait?.Invoke();
+#endif
+                var remaining = timeout - clock.Elapsed;
+                var acquired = false;
+                try { acquired = mutex.WaitOne(remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero); }
+                catch (AbandonedMutexException) { acquired = true; throw; }
+                finally
+                {
+#if DEBUG || TESTING
+                    if (acquired) MainAcquisitions++;
+#endif
+                }
+                return acquired;
+            }
+            finally { _turn.ReleaseMutex(); }
         }
 
         /// <summary>Try both gates without barging ahead of an already queued waiter.</summary>
@@ -92,11 +141,18 @@ namespace LiteDB.Client.Shared
             return false;
         }
 
-        private bool Enter()
+        private static void ThrowIfCancelled(Func<bool> cancelled)
+        {
+            if (cancelled()) throw new ObjectDisposedException(nameof(SharedEngine));
+        }
+
+        private bool Enter(Func<bool> cancelled)
         {
             try
             {
-                return _turn.WaitOne();
+                if (cancelled == null) return _turn.WaitOne();
+                while (!_turn.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
+                return true;
             }
             catch (AbandonedMutexException)
             {

@@ -10,6 +10,20 @@ thread-independent transaction handles for coordinated cross-thread completion.
 Reads keep their existing behavior, and legacy transactions remain thread-bound
 across `await` continuations.
 
+## Shared explicit transactions after a storage failure (v6 migration note)
+
+An I/O failure that stops a Shared connection's engine discards the owner's
+explicit transaction, also when another thread's read of the transaction's
+result (or its `ReadTransform`) caused it. The owner's `Commit` then always
+throws that failure, whichever thread failed and whether the result was disposed
+first; it never returns false for lost writes. `Rollback` returns false instead of
+throwing, as LiteDB 5.x and Direct connections do: it must not replace the error a
+`catch` block is handling, and nothing is left to roll back. Writer ownership of
+that transaction ends only on its owner thread (its completion, its next call,
+disposal of the result on that thread, or the thread's exit); a read or result
+disposal on another thread no longer ends it. See
+[explicit transactions](explicit-transactions.md#a-storage-failure-that-discards-the-transaction-shared).
+
 ## Shared coordination default (v6 migration note)
 
 In v6, physical-file Shared connections default to one-file ABI-2 coordination
@@ -55,6 +69,22 @@ can select different families and will be refused safely.
 Rebuild and mapped maintenance require the only participant. Close other idle
 facades, other processes and outstanding query results/readers before maintenance;
 an idle facade still counts as a participant.
+
+### The WAL while several processes have the database open
+
+With one-file coordination a checkpoint empties the WAL although other processes
+have the database open. Only a read that is still open (a cursor, a streaming
+result) keeps it, for as long as that read lasts; open connections that are idle
+do not. The `-log` file can stay on disk, empty, while more than one process is
+attached; the last process to close removes it.
+
+A reader that never releases its snapshot lets the WAL grow at the write rate:
+writers are not stopped, and the WAL is emptied by the first checkpoint after
+that reader ends. The application can observe it through the `LiteDB.Shared`
+event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
+`checkpointBytes`, `heldMilliseconds`, `processId`). In 5.x the reader blocked
+the writer instead. See
+[WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
 
 ## Shared mapped reads
 

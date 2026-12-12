@@ -22,14 +22,27 @@ namespace LiteDB.Client.Shared
         private int _disposed;
 #if TESTING
         internal Func<WaitCallback, object, bool> DispatchOverride;
+        // Pauses the periodic drain only. Taking the gate waits for a timer drain that is
+        // already running, so after a pause no timer drain can take a published owner.
+        internal static readonly object TimerGate = new object();
+        internal static bool TimerPaused;
 #endif
 
         private static Timer CreateReaper()
         {
             // A process-wide reaper must not retain its first caller's ambient
             // ExecutionContext (which can itself contain a facade or request).
-            if (ExecutionContext.IsFlowSuppressed()) return new Timer(_ => Drain(), null, 20, 20);
-            using (ExecutionContext.SuppressFlow()) return new Timer(_ => Drain(), null, 20, 20);
+            if (ExecutionContext.IsFlowSuppressed()) return new Timer(_ => TimerDrain(), null, 20, 20);
+            using (ExecutionContext.SuppressFlow()) return new Timer(_ => TimerDrain(), null, 20, 20);
+        }
+
+        private static void TimerDrain()
+        {
+#if TESTING
+            lock (TimerGate) if (!TimerPaused) Drain();
+#else
+            Drain();
+#endif
         }
 
         internal SharedReaderCleanup(IBsonDataReader reader, Action release,
@@ -93,7 +106,11 @@ namespace LiteDB.Client.Shared
 
         private static void Reap(object state)
         {
-            try { ((SharedReaderCleanup)state).Dispose(); }
+            try
+            {
+                Reachability.Sometimes("maintenance:shared-abandoned-reader-cleanup");
+                ((SharedReaderCleanup)state).Dispose();
+            }
             catch (Exception) { /* Abandoned cleanup cannot escape the worker. */ }
         }
 

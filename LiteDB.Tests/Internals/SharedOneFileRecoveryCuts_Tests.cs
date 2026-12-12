@@ -50,6 +50,7 @@ namespace LiteDB.Internals
                 using var successor = new MvccProcess("one-file-publication-hold", files.Filename, null, stage);
                 await successor.Expect("ready");
                 await successor.Kill(sharedFilesRemainOpen: true);
+                files.WaitForDeadWriteRelease();
                 files.WriteIsFree();
                 table.Authority.Header.Authority.Should().Be(authority, "DMS stayed alive; this is repair, not first-opener reset");
                 table.Authority.Incarnation.Should().Be(incarnation);

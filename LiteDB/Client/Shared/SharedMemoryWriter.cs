@@ -15,6 +15,9 @@ namespace LiteDB.Client.Shared
         private Thread _writerThread;
         private int _writerDepth;
         private bool _openFence, _uncertain, _borrowedWrite;
+        // The publication was healthy at Enter and nothing this tenure signalled can have
+        // changed storage since: a refused open may restore it (see Exit).
+        private bool _restorable;
         private int _structuralDepth;
         private long _writerMarker;
         private EngineState _state;
@@ -30,19 +33,35 @@ namespace LiteDB.Client.Shared
                 if (_writerDepth != 0 && Tenure == tenure) FenceUncertain();
         }
         internal SharedMemoryWriter(SharedMemoryAuthority authority) => Authority = authority;
-        internal int[] Scan()
+        internal int[] Scan(bool skipFree = false)
         {
-            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain);
+            lock (_writerGate) return SharedMemoryReaderTable.Scan(Authority, _writerDepth != 0 && !_uncertain, skipFree);
+        }
+        /// <summary>
+        /// The lease scan that decides a truncation next to attached processes: refused (null)
+        /// unless this process holds WRITE and its fence is open when the scan starts. Only this
+        /// writer can close that fence, so it stays open for the whole scan.
+        /// </summary>
+        internal int[] ScanFenced(bool skipFree)
+        {
+            lock (_writerGate)
+            {
+                if (_writerDepth == 0 || _uncertain ||
+                    (Authority.Map.Load(SharedMemoryLayout.Control + 8) & 1) == 0) return null;
+                SharedMemoryReaderTable.PublishStage("fenced-scan");
+                return SharedMemoryReaderTable.Scan(Authority, allowWriterFence: true, skipFree);
+            }
         }
         public void ValidateWrite()
         {
-            lock (_writerGate) EnsureWriter();
+            lock (_writerGate) { EnsureWriter(); _restorable = false; }
         }
         public void FenceUncertain()
         {
             lock (_writerGate)
             {
                 _uncertain = true;
+                _restorable = false;
                 BeginFence();
                 Authority.Map.Store(SharedMemoryLayout.FastAdmissionDisabled, 1);
                 SharedMemoryReaderTable.PublishStage("fast-admission-disabled");
@@ -81,6 +100,10 @@ namespace LiteDB.Client.Shared
                     _writerThread = Thread.CurrentThread;
                     _writerDepth = 1;
                     _writerMarker = Marker();
+                    _restorable = (sequence & 1) == 0 &&
+                        Authority.Map.Load(SharedMemoryLayout.RecoveryOwner) == 0 &&
+                        Authority.Map.Load(SharedMemoryLayout.WriterOwner) == 0 &&
+                        Authority.Map.Load(SharedMemoryLayout.FastAdmissionDisabled) == 0;
                     BeginFence();
                     Authority.Map.Store(SharedMemoryLayout.WriterTenureEpoch, epoch);
                     SharedMemoryReaderTable.PublishStage("writer-epoch");
@@ -100,7 +123,15 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        internal void Exit(bool publish)
+        /// <summary>
+        /// End the tenure. <paramref name="unopened"/>: the open fenced by BeginOpenRecovery was
+        /// refused before its engine passed credential, collation and settings validation
+        /// (EngineSettings.OpenValidated never ran). If the publication was healthy at Enter and no
+        /// structural scope or WAL write was signalled since, storage is unchanged: restore that
+        /// healthy publication instead of leaving it recovery-fenced (B1-1-01, B1-10-01). An
+        /// already uncertain fence is never cleared here.
+        /// </summary>
+        internal void Exit(bool publish, bool unopened = false)
         {
             lock (_writerGate)
             {
@@ -118,6 +149,15 @@ namespace LiteDB.Client.Shared
                         Authority.Map.Store(SharedMemoryLayout.WriterOwner, 0);
                         EndFence();
                         SharedMemoryReaderTable.PublishStage("writer-end");
+                    }
+                    else if (unopened && _restorable && _openFence && !_uncertain && _structuralDepth == 0)
+                    {
+                        SharedMemoryReaderTable.RequireHeader(Authority, _borrowedWrite);
+                        _openFence = false;
+                        ClearRecoveryOwner();
+                        Authority.Map.Store(SharedMemoryLayout.WriterOwner, 0);
+                        EndFence();
+                        SharedMemoryReaderTable.PublishStage("writer-restored");
                     }
                     else FenceUncertain();
                 }
@@ -137,6 +177,7 @@ namespace LiteDB.Client.Shared
             _writerMarker = 0;
             Tenure = 0;
             _state = null;
+            _restorable = false;
             try { if (!_borrowedWrite) Authority.Locks.ExitWrite(); }
             finally { _borrowedWrite = false; Monitor.PulseAll(_writerGate); }
             SharedMemoryReaderTable.PublishStage("write-released");
@@ -238,6 +279,7 @@ namespace LiteDB.Client.Shared
             lock (_writerGate)
             {
                 EnsureWriter();
+                _restorable = false;
                 if (_structuralDepth++ != 0) return;
                 BeginFence();
                 var epoch = Authority.Map.Load(SharedMemoryLayout.StructuralEpoch);
@@ -290,7 +332,6 @@ namespace LiteDB.Client.Shared
                 // A slower completion must not reset the epoch or erase a newer
                 // barrier's publication. Resets belong only to recovery/checkpoint.
                 if (version < Authority.Map.Load(SharedMemoryLayout.CommittedVersion)) return;
-                LiteDB.Utils.TenureProbe.Hit("publish.commit-version");
                 var ownFence = (Authority.Map.Load(SharedMemoryLayout.Control + 8) & 1) == 0;
                 if (ownFence) BeginFence();
                 SetVersion(version);

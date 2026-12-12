@@ -23,13 +23,17 @@ internal sealed class FuzzOptions
     internal string InputFile { get; private set; }
     internal string HeartbeatFile { get; private set; }
     internal TimeSpan HangTimeout { get; private set; } = TimeSpan.FromSeconds(90);
+    /// <summary>dotnet-dump type for a hang (Mini, Triage, Heap, Full); null chooses by budget (see FuzzProcessRunner.HangDumpType).</summary>
+    internal string HangDumpType { get; private set; }
     internal TimeSpan EpochDuration { get; private set; } = TimeSpan.FromSeconds(30);
     internal TimeSpan MinimizationTimeout { get; private set; } = TimeSpan.FromSeconds(30);
     internal bool DeterminismCheck { get; private set; }
     internal string ExpectedInputHash { get; private set; }
     internal string ExpectedTraceHash { get; private set; }
-    /// <summary>Artifact-root budget; 0 disables it. Checked before each epoch and while a run executes.</summary>
+    /// <summary>Artifact-root budget; 0 disables it. Checked before each epoch and, for the whole root including every active run, while runs execute.</summary>
     internal long MaxArtifactBytes { get; private set; } = 512L * 1024 * 1024;
+    /// <summary>A corpus run's parent budget: the run is tracked under it but never stopped or blamed (#3032).</summary>
+    internal long TrackedArtifactBytes { get; private set; }
 
     internal static FuzzOptions Parse(string[] args)
     {
@@ -58,6 +62,7 @@ internal sealed class FuzzOptions
                 case "--input": options.InputFile = Value(); break;
                 case "--heartbeat": options.HeartbeatFile = Value(); break;
                 case "--hang-timeout": options.HangTimeout = ParseDuration(Value()); break;
+                case "--hang-dump-type": options.HangDumpType = ParseDumpType(Value()); break;
                 case "--epoch-duration": options.EpochDuration = ParseDuration(Value()); break;
                 case "--minimization-timeout": options.MinimizationTimeout = ParseDuration(Value()); break;
                 case "--determinism-check": options.DeterminismCheck = true; break;
@@ -72,10 +77,11 @@ internal sealed class FuzzOptions
     }
 
     internal static FuzzOptions FromReplay(FuzzReplay replay, string artifactDirectory, string replayPath,
-        TimeSpan hangTimeout, TimeSpan minimizationTimeout)
+        TimeSpan hangTimeout, TimeSpan minimizationTimeout, string hangDumpType = null)
     {
         return new FuzzOptions
         {
+            HangDumpType = hangDumpType,
             Targets = new[] { replay.Target }, Seed = replay.Seed, Count = replay.Count,
             Workers = 1, ArtifactDirectory = artifactDirectory, DurationReplay = replay.DurationBound,
             InputFile = replay.InputFile == null ? null : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(replayPath)!, replay.InputFile)),
@@ -85,17 +91,23 @@ internal sealed class FuzzOptions
         };
     }
 
-    internal static FuzzOptions FromCorpus(FuzzCorpusCase corpusCase, string artifactDirectory)
+    internal static FuzzOptions FromCorpus(FuzzCorpusCase corpusCase, string artifactDirectory,
+        long trackedArtifactBytes = 0)
     {
         return new FuzzOptions
         {
             Targets = new[] { corpusCase.Target }, Seed = corpusCase.Seed, Count = corpusCase.Count,
             Workers = 1, ArtifactDirectory = artifactDirectory, ExpectedInputHash = corpusCase.InputHash,
             ExpectedTraceHash = corpusCase.TraceHash, DurationReplay = corpusCase.DurationBound, MaxArtifactBytes = 0,
+            TrackedArtifactBytes = trackedArtifactBytes,
             InputFile = corpusCase.InputFile == null ? null :
                 Path.GetFullPath(Path.Combine(artifactDirectory, corpusCase.InputFile))
         };
     }
+
+    private static string ParseDumpType(string text) =>
+        new[] { "Mini", "Triage", "Heap", "Full" }.FirstOrDefault(type => type.Equals(text, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"Unknown hang dump type '{text}'; use Mini, Triage, Heap or Full.");
 
     private static int NonNegative(string text, string name)
     {

@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
-using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -83,12 +82,9 @@ namespace LiteDB
         {
             this.ThrowIfForeignLocalTransaction(writing: true);
             var pin = _pin;
-            var probeEnter = TenureProbe.Now();
-            SharedMutexPin use;
-            if (this.TryEnterPin(pin)) { use = pin; TenureProbe.Time("write.enter.reused-pin", probeEnter); }
-            else if (this.CanPin()) { use = this.StartPin(); TenureProbe.Time("write.enter.started-pin", probeEnter); }
-            else { use = this.OpenDatabase(scoped && this.CanScope, writing: true); TenureProbe.Time("write.enter.open-database", probeEnter); }
-            var probeBody = TenureProbe.Now();
+            var use = this.TryEnterPin(pin) ? pin
+                : this.CanPin() ? this.StartPin()
+                : this.OpenDatabase(scoped && this.CanScope, writing: true);
             try
             {
                 // Reused pins still validate the live authority before every
@@ -99,11 +95,8 @@ namespace LiteDB
             }
             finally
             {
-                TenureProbe.Time("write.body", probeBody);
-                var probeExit = TenureProbe.Now();
                 try { this.ReconcileTransaction(); }
                 finally { this.CloseDatabase(use); }
-                TenureProbe.Time("write.exit", probeExit);
             }
         });
 
@@ -138,7 +131,6 @@ namespace LiteDB
             this.RetireCoordinatedReads();
             var other = _pin;
             if (other != null) other.RequestRelease(force: false);
-            var probeStart = TenureProbe.Now();
 
             // A pin that ended for a waiting thread of this instance must not be replaced
             // ahead of it: let the waiters take the mutex first. This cannot deadlock. A
@@ -147,7 +139,13 @@ namespace LiteDB
             // which it does only without operations in flight, so this thread is not
             // inside one of its operations either. Nothing a waiter needs is held here.
             this.WaitForMutexWaiters();
-            TenureProbe.Time("pin.start.wait-local-waiters", probeStart);
+            // From the writer request until the pin is published or given back, this thread holds
+            // participant references; Dispose ends the wait and waits for it.
+            using (this.EnterAcquiring()) return this.AcquireAndPublishPin();
+        }
+
+        private SharedMutexPin AcquireAndPublishPin()
+        {
             SharedMutexPin pin;
             // Counted while acquiring, so that another pin of this instance ends for us too.
             this.AddMutexWaiter();
@@ -165,9 +163,7 @@ namespace LiteDB
                 if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
                 RejectAbandonedTransaction();
                 var open = Stopwatch.StartNew();
-                var probeOpen = TenureProbe.Now();
-                if (_engine == null) { this.OpenEngine(pin.RecoveredAbandonedOwner, writing: true); TenureProbe.Time("pin.start.open-engine", probeOpen); }
-                else TenureProbe.Hit("pin.start.engine-already-open");
+                if (_engine == null) this.OpenEngine(pin.RecoveredAbandonedOwner, writing: true);
                 _databaseUsers++;
                 pin.MarkReady(open.Elapsed + _lastPinClose);
                 lock (_useLock)
@@ -225,6 +221,7 @@ namespace LiteDB
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
             if (ReferenceEquals(_pin, pin)) _pin = null;
+            this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
             try
@@ -237,7 +234,6 @@ namespace LiteDB
                     var engine = _engine;
                     _engine = null;
                     var close = Stopwatch.StartNew();
-                    var probeClose = TenureProbe.Now();
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                     var previous = SharedMemoryReaderTable.PublicationStage;
                     SharedMemoryReaderTable.PublicationStage = HandoffPublication;
@@ -257,7 +253,6 @@ namespace LiteDB
 #endif
                     }
                     _lastPinClose = close.Elapsed;
-                    TenureProbe.Time("pin.close.core+exit-writer", probeClose);
                 }
             }
             finally

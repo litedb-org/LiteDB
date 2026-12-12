@@ -19,9 +19,10 @@ namespace LiteDB.Client.Shared
         private int _disposed;
         internal readonly long Size;
 
-        internal SharedMemoryMap(FileStream file, long size, Guid authority = default(Guid))
+        // A view shorter than the file maps only its first bytes.
+        internal SharedMemoryMap(FileStream file, long size, Guid authority = default(Guid), long view = 0)
         {
-            Size = size;
+            Size = view == 0 ? size : view;
             if (authority != Guid.Empty)
             {
                 _wake = SharedWakeSignal.Open(authority);
@@ -31,7 +32,7 @@ namespace LiteDB.Client.Shared
                 HandleInheritability.None, leaveOpen: true);
             try
             {
-                _view = _map.CreateViewAccessor(0, size, MemoryMappedFileAccess.ReadWrite);
+                _view = _map.CreateViewAccessor(0, Size, MemoryMappedFileAccess.ReadWrite);
                 byte* pointer = null;
                 _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
                 _acquired = true;
@@ -49,6 +50,13 @@ namespace LiteDB.Client.Shared
             var result = new byte[count];
             _view.ReadArray(offset, result, 0, count);
             return result;
+        }
+        // No snapshot: the answer is about the bytes as they are while the caller looks, which
+        // is enough to tell a blank region from one that somebody has written to.
+        internal bool IsZero(long offset, int count)
+        {
+            this.Require(offset, count);
+            return new ReadOnlySpan<byte>(_pointer + offset, count).IndexOfAnyExcept((byte)0) < 0;
         }
         internal long CompareExchange(long offset, long value, long expected)
         { this.Require(offset, 8); return Interlocked.CompareExchange(ref *(long*)(_pointer + offset), value, expected); }
@@ -79,6 +87,16 @@ namespace LiteDB.Client.Shared
         // The mapping remains pinned until every holder/request lease drains.
         internal void Wake()
         {
+#if DEBUG || TESTING
+            // A requester can stop between publishing its record and this call. Dropping the
+            // sequence increment and the native signal together models that lost wake.
+            var lose = SimulateLostWake;
+            if (lose != null)
+            {
+                LiteDB.Utils.Reachability.FaultPoint("SimulateLostWake");
+                if (lose()) return;
+            }
+#endif
             Increment(SharedMemoryLayout.WriterWake);
             if (_wakeLifetime != null)
             {
@@ -109,7 +127,7 @@ namespace LiteDB.Client.Shared
                 finally { _wakeLifetime.ExitReadLock(); }
                 return;
             }
-            var timeout = new Timespec { Seconds = 0, Nanoseconds = milliseconds * 1000000L };
+            var timeout = new Timespec { Seconds = milliseconds / 1000, Nanoseconds = milliseconds % 1000 * 1000000L };
             ObserveWait("syscall", milliseconds);
             var result = syscall(FutexSyscall, (IntPtr)(_pointer + SharedMemoryLayout.WriterWake), 0,
                 unchecked((int)observed), (IntPtr)(&timeout));
@@ -130,6 +148,7 @@ namespace LiteDB.Client.Shared
         internal IntPtr WakeAddress => (IntPtr)(_pointer + SharedMemoryLayout.WriterWake);
         internal Action<string, int> WaitObserved;
         internal Func<int, int> SimulateWaitError;
+        internal Func<bool> SimulateLostWake;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
         internal void ObserveWait(string stage, int value)

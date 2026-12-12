@@ -21,6 +21,17 @@ namespace LiteDB.Client.Shared
         private readonly NativeAdmission _admission;
         internal NativeAdmission Admission => _admission;
         internal readonly EngineSettings Settings;
+        // Access is per facade (default protocol: read-only and writable facades share
+        // one table), so the first facade's captured ReadOnly cannot decide the final
+        // close. Once a writable facade attached, its acknowledged commits may still be
+        // only in the WAL when the last facade leaves; final close completes them.
+        private volatile bool _writableAttached;
+        internal void NoteAccess(EngineSettings requested)
+        {
+            if (!requested.ReadOnly && !requested.ReadOnlyStorage) _writableAttached = true;
+        }
+        /// <summary>Whether final close may open a writable core and checkpoint.</summary>
+        internal bool WritableFinalClose => _writableAttached || (!Settings.ReadOnly && !Settings.ReadOnlyStorage);
         internal WeakReference<Func<string, BsonValue, BsonValue>> ReadTransform;
         internal bool HasReadTransform;
         internal readonly SharedSnapshotCache ReadCache = new SharedSnapshotCache();
@@ -45,6 +56,11 @@ namespace LiteDB.Client.Shared
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
+        public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
+        public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
+        private readonly SharedWalReport _walReport = new SharedWalReport();
+        public void WalHeld(long walBytes, long checkpointBytes, int oldestVersion) =>
+            _walReport.Held(Authority, Settings.Filename, walBytes, checkpointBytes, oldestVersion);
         internal void BeginMaintenance()
         {
             lock (_gate)
@@ -95,13 +111,22 @@ namespace LiteDB.Client.Shared
                 SharedMemoryReaderTable table = null;
                 SharedMemoryAuthority.Open(captured, admission.Identity, current =>
                 {
-                    using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy));
+                    var name = SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy);
+                    using var main = SharedMutexFactory.Create(name);
+                    // A participant that claimed its slot (bootstrap released) waits at the turnstile,
+                    // as every operation does: the holder sees it there for as long as it waits,
+                    // whether or not its request record is still renewed, and a dead one releases it.
+                    // The first opener holds bootstrap and sole DMS: nobody else is attached.
+                    using var turn = current.Slot >= 0 ? SharedMutexFactory.Create(name + ".Turn") : null;
                     var held = false;
                     var abandoned = false;
                     try
                     {
-                        try { held = main.WaitOne(TimeSpan.FromSeconds(5)); } catch (AbandonedMutexException) { held = true; abandoned = true; }
-                        if (!held) throw new IOException("Protected Shared storage validation timed out.");
+                        // An attach has already spent part of the limit waiting for its request's turn.
+                        var limit = current.ValidationRemaining;
+                        try { held = turn == null ? main.WaitOne(limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
+                        catch (AbandonedMutexException) { held = true; abandoned = true; }
+                        if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
                         table = new SharedMemoryReaderTable(current, admission, captured)
@@ -126,6 +151,7 @@ namespace LiteDB.Client.Shared
                         var writable = !coreSettings.ReadOnly && !coreSettings.ReadOnlyStorage;
                         LiteEngine core = null;
                         var publish = false;
+                        var validated = false;
                         if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0, abandonedOwner: abandoned);
                         try
                         {
@@ -134,6 +160,7 @@ namespace LiteDB.Client.Shared
                                 coreSettings.SharedWriterTenure = table.WriterTenure;
                                 coreSettings.CoordinationSignals = table;
                                 coreSettings.DurableCommitPublication = table.PublishDurableCommit;
+                                coreSettings.OpenValidated = () => validated = true;
                                 table.BeginOpenRecovery();
                             }
                             core = new LiteEngine(coreSettings);
@@ -149,7 +176,11 @@ namespace LiteDB.Client.Shared
                         finally
                         {
                             try { core?.Close(checkpoint: false); }
-                            finally { if (writable) table.ExitWriter(publish); }
+                            finally
+                            {
+                                coreSettings.OpenValidated = null;
+                                if (writable) table.ExitWriter(publish, unopened: !validated);
+                            }
                         }
                     }
                     finally { if (held) main.ReleaseMutex(); }
@@ -245,7 +276,7 @@ namespace LiteDB.Client.Shared
         public void Stopped(long tenure) => _writer.Stopped(tenure);
         internal void EnterWriter(bool abandonedOwner = false) => _writer.Enter(abandonedOwner: abandonedOwner);
         internal void ValidateWriter() => RequireHeader(Authority);
-        internal void ExitWriter(bool publish) => _writer.Exit(publish);
+        internal void ExitWriter(bool publish, bool unopened = false) => _writer.Exit(publish, unopened);
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
         internal void Opened(int version) => _writer.Opened(version);
         internal void Replaced(int version) => _writer.Replaced(version);
@@ -286,12 +317,24 @@ namespace LiteDB.Client.Shared
             this.Release();
         }
 
+        public int[] FencedReaders()
+        {
+            lock (_gate)
+            {
+                // The final close checkpoints after the last reference was released (_closing):
+                // it still holds bootstrap, exclusive DMS, main, WRITE and the structural fence,
+                // so its fenced scan decides as any other. A closed table refuses.
+                if (_references == 0 && !_closing) return null;
+                return _writer.ScanFenced(Settings.SharedTruncateWithPeers);
+            }
+        }
+
         internal int[] LiveVersions()
         {
             lock (_gate)
             {
                 if (_references == 0) return null;
-                return _writer.Scan();
+                return _writer.Scan(Settings.SharedTruncateWithPeers);
             }
         }
 
@@ -305,7 +348,12 @@ namespace LiteDB.Client.Shared
 
         // Caller holds main ownership. Unknown liveness/records means NO checkpoint
         // or reclamation; not a synthetic minimum which could lose exact floors.
-        internal static int[] Scan(SharedMemoryAuthority authority, bool allowWriterFence = false)
+        // skipFree: a slot that is blank where it matters (block word 0 and no generation word
+        // set) is free, being claimed or being released: it publishes no generation whoever
+        // holds its liveness lock, so that lock is not probed. A block word of 0 next to a
+        // generation word is damage, and a live slot in that state still makes the scan unknown.
+        // Otherwise every slot costs one lock probe per scan, whatever the number of processes.
+        internal static int[] Scan(SharedMemoryAuthority authority, bool allowWriterFence = false, bool skipFree = false)
         {
             try
             {
@@ -317,8 +365,10 @@ namespace LiteDB.Client.Shared
                 var versions = new HashSet<int>();
                 for (var process = 0; process < authority.Header.Processes; process++)
                 {
-                    if (!authority.Locks.IsLive(process)) continue;
                     var block = SharedMemoryLayout.Blocks + (long)process * authority.Header.Stride;
+                    if (skipFree && authority.Map.Load(block) == 0 &&
+                        authority.Map.IsZero(block + SharedMemoryLayout.ReaderOffset, authority.Header.Generations * 8)) continue;
+                    if (!authority.Locks.IsLive(process)) continue;
                     if (authority.Map.Load(block) != 1 ||
                         SharedMemoryEnvelope.IsZero(authority.Map.Read(block + 16, 16)) ||
                         !authority.Map.Read(block + 32, 16).SequenceEqual(authority.Header.Authority.ToByteArray())) return null;

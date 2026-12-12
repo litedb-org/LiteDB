@@ -93,6 +93,10 @@ reader finalization to the cleanup owner before publishing the result. Keep curs
 disposal before lease release, with a non-blocking publication-only finalizer and
 retryable normal-thread dispatch. See `SharedReaderCleanupCycles_Tests` alongside
 the existing abandoned-reader, blocked-release and dispatch-failure guards.
+Every Shared result that escapes with a cursor needs that owner, including one
+served from a connection's cached snapshot (`SharedCachedAbandonedReader_Tests`).
+The worker disposes a cursor away from its transaction's thread, so whatever that
+disposal touches in the transaction (its open-cursor list) must be synchronized.
 
 Process-wide participants must not publish user callback targets through retained
 settings or cached cores. Preserve opening compatibility without strongly retaining

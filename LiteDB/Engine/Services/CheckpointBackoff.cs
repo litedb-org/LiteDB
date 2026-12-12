@@ -13,6 +13,9 @@ namespace LiteDB.Engine
         private const int INITIAL_DELAY_MILLISECONDS = 50;
         private const int MAX_DELAY_MILLISECONDS = 1000;
         private const int MILLISECONDS_PER_SECOND = 1000;
+        // A waiting attempt that changed nothing costs the committer its whole duration, which
+        // grows with the WAL. Attempts then take at most one part in COST_FACTOR + 1 of its time.
+        internal const int COST_FACTOR = 9;
 
         private static readonly long _initialDelay = ToTicks(INITIAL_DELAY_MILLISECONDS);
         private static readonly long _maxDelay = ToTicks(MAX_DELAY_MILLISECONDS);
@@ -47,6 +50,23 @@ namespace LiteDB.Engine
                 this.WaitingAttempts++;
 #endif
                 return true;
+            }
+        }
+
+        /// <summary>The clock for <see cref="Completed"/>.</summary>
+        public long Now() => Timestamp();
+
+        /// <summary>
+        /// A waiting attempt that began at <paramref name="started"/> ended without emptying the WAL:
+        /// the next one comes no sooner than COST_FACTOR times its duration, whatever the delay says.
+        /// </summary>
+        public void Completed(long started)
+        {
+            lock (_sync)
+            {
+                var now = Timestamp();
+                var cost = Math.Max(0, now - started);
+                _retryAt = Math.Max(_retryAt, now + cost * COST_FACTOR);
             }
         }
 

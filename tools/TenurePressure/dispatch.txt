@@ -1,2 +1,2 @@
-int2
-step p3-integrate-2: idle-peer, attacher and four-process cells for p3 b90e80190, int 5349b2705, int2 e0938a5d9
+int2wal
+step p3-integrate-2: alone/lease/lease-control on the second integration e0938a5d9 (+counters) vs wal-truncate af42491e3

@@ -8,6 +8,7 @@ internal static class SharedOneFileHarness
         if (SharedDarwinAllocationHarness.TryRun(mode, filename, args)) return true;
         if (SharedOfflineUpgradeHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileMaintenanceHarness.TryRun(mode, filename, args)) return true;
+        if (SharedOneFileTruncateHarness.TryRun(mode, filename, args)) return true;
         if (SharedWriterTenureHarness.TryRun(mode, filename, args)) return true;
         if (SharedRequestAdmissionHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileProductionReuseHarness.TryRun(mode, filename, args)) return true;
@@ -166,13 +167,42 @@ internal static class SharedOneFileHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "one-file-attach-refused")
+        {
+            // A writable attach the engine refuses before storage recovery (B1-1-01, B1-10-01).
+            var settings = new LiteDB.Engine.EngineSettings
+            { Filename = filename, SharedOneFile = true, Password = args[3] == "-" ? null : args[3] };
+            if (args[4] == "collation") settings.Collation = new Collation("tr-TR/None");
+            else if (args[4] == "cache") settings.CacheSize = -1;
+            else if (args[4] == "page-limit") settings.TransactionPageLimit = 0;
+            else if (args[4] != "password") throw new ArgumentException(args[4]);
+            try
+            {
+                using var engine = new SharedEngine(settings);
+                Console.WriteLine("attached");
+            }
+            catch (Exception ex) { Console.WriteLine("refused " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' ')); }
+            return true;
+        }
         if (mode == "one-file-bootstrap-cut")
         {
             var settings = new LiteDB.Engine.EngineSettings { Filename = filename, SharedMode = true };
             using var admission = NativeAdmission.Open(settings, true);
+            // "envelope-b@N": die inside the second envelope copy, after its first N bytes.
+            var cut = args[4];
+            var prefix = -1;
+            if (cut.StartsWith("envelope-b@", StringComparison.Ordinal))
+            {
+                prefix = int.Parse(cut.Substring("envelope-b@".Length), System.Globalization.CultureInfo.InvariantCulture);
+                cut = "envelope-a";
+            }
+            SharedMemoryMap map = null;
+            if (prefix >= 0) SharedMemoryAuthority.MapFile = (file, size) => map = new SharedMemoryMap(file, size);
             SharedMemoryAuthority.BootstrapStage = stage =>
             {
-                if (stage != args[4]) return;
+                if (stage != cut) return;
+                if (prefix >= 0)
+                    map.Write(SharedMemoryLayout.Page, map.Read(0, SharedMemoryLayout.EnvelopeBytes).Take(prefix).ToArray());
                 Console.WriteLine("ready");
                 Console.ReadLine();
             };

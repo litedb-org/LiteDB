@@ -37,6 +37,7 @@ namespace LiteDB.Client.Shared
         private readonly TimeSpan _idleLimit;
         private readonly TimeSpan _holdLimit;
         private readonly Action<SharedMutexPin, bool> _close;
+        private Func<bool> _cancelled;
         private readonly object _sync = new object();
         private readonly AutoResetEvent _signal = new AutoResetEvent(false);
         private readonly ManualResetEventSlim _acquired = new ManualResetEventSlim(false);
@@ -57,9 +58,6 @@ namespace LiteDB.Client.Shared
         private TimeSpan _readyAt;
         private TimeSpan _idle;
         private TimeSpan _hold;
-        // Probe: outer operations entered under this pin, and when its end was first asked for.
-        private int _probeOperations = 1;
-        private long _probeEndAsked;
 
         private SharedMutexPin(Mutex mutex, SharedMutexTurnstile turnstile, Func<bool> localWaiters,
             Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit)
@@ -74,6 +72,8 @@ namespace LiteDB.Client.Shared
         }
 
         private volatile Thread _owner;
+        // The thread that holds the mutex and runs the close; set before it starts.
+        private Thread _holder;
         public Thread Owner => _owner;
 
         internal bool IsIdle { get { lock (_sync) return _accepting && _operations == 0 && _holds == 0; } }
@@ -110,10 +110,11 @@ namespace LiteDB.Client.Shared
         /// the holder, before release; its flag reports an abandoned or forced end.
         /// </summary>
         public static SharedMutexPin Acquire(Mutex mutex, SharedMutexTurnstile turnstile, Func<bool> localWaiters,
-            Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit)
+            Action<SharedMutexPin, bool> close, TimeSpan idleLimit, TimeSpan holdLimit, Func<bool> cancelled = null)
         {
-            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, holdLimit);
+            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, holdLimit) { _cancelled = cancelled };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB shared mutex holder" };
+            pin._holder = holder;
             SharedBackground.Start(holder);
             pin._acquired.Wait();
             if (pin._error != null)
@@ -126,15 +127,14 @@ namespace LiteDB.Client.Shared
 
 #if NET8_0_OR_GREATER
         internal static SharedMutexPin AcquireTenure(Mutex mutex, SharedMutexTurnstile turnstile,
-            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure)
+            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure, Func<bool> cancelled = null)
         {
-            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure };
+            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure, _cancelled = cancelled };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB mapped writer holder" };
-            var probeStart = LiteDB.Utils.TenureProbe.Now();
+            pin._holder = holder;
             try { holder.Start(); }
             catch { tenure.Dispose(); throw; }
             pin._acquired.Wait();
-            LiteDB.Utils.TenureProbe.Time("pin.acquire.holder-thread-start+mutex", probeStart);
             if (pin._error != null)
             {
                 holder.Join();
@@ -166,14 +166,18 @@ namespace LiteDB.Client.Shared
                 if (!_accepting) return false;
                 if (_operations == 0 && _holds == 0 && this.ShouldEnd())
                 {
+#if NET8_0_OR_GREATER
+                    // As in Exit: a tenure holder sleeps on the mapped wake word, not on _signal.
+                    // Wake it while still accepting; close may detach the participant afterwards.
+                    // The holder is in its pressured wait here, so this saves at most one timer tick
+                    // (about 15.6 ms on Windows); no test tells the two apart.
+                    _tenure?.Wake();
+#endif
                     _accepting = false;
-                    if (_probeEndAsked == 0) _probeEndAsked = LiteDB.Utils.TenureProbe.Now();
-                    LiteDB.Utils.TenureProbe.Hit("pin.entry-refused");
                     _signal.Set();
                     return false;
                 }
                 _operations++;
-                _probeOperations++;
                 return true;
             }
         }
@@ -190,7 +194,11 @@ namespace LiteDB.Client.Shared
                 if (_tenure != null && _operations == 0 && _holds == 0 && _tenure.ShouldEnd(boundary: true))
                 {
                     _requested = true;
-                    if (_probeEndAsked == 0) _probeEndAsked = LiteDB.Utils.TenureProbe.Now();
+                    // The holder sleeps on the mapped wake word, not on _signal. Without
+                    // this wake an owner that goes idle after ending its own tenure keeps
+                    // main until the holder's next timed wake, while a requester waits.
+                    // As in RequestRelease: never wake once close may detach the participant.
+                    if (_accepting) _tenure.Wake();
                 }
 #endif
             }
@@ -249,6 +257,16 @@ namespace LiteDB.Client.Shared
             lock (_sync) return ReferenceEquals(thread, this.Owner) && _operations > 0;
         }
 
+        /// <summary>True on the holder thread itself, which can never wait for its own release.</summary>
+        public bool IsHolder(Thread thread) => ReferenceEquals(thread, _holder);
+
+        /// <summary>
+        /// Wait up to <paramref name="timeout"/> until the holder has closed, released the mutex and
+        /// (a writer tenure) its participant reference. Unlike <see cref="WaitReleased"/> it reports
+        /// nothing: the close error of a pin that ended on its own is not this caller's.
+        /// </summary>
+        public bool WaitEnded(TimeSpan timeout) => _released.Wait(timeout);
+
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()
         {
@@ -256,12 +274,17 @@ namespace LiteDB.Client.Shared
             if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
         }
 
+        [ThreadStatic] private static bool t_onHolder;
+        /// <summary>True on any pin's holder thread.</summary>
+        internal static bool OnHolderThread => t_onHolder;
+
         private void Hold()
         {
-            var probeMutex = LiteDB.Utils.TenureProbe.Now();
+            t_onHolder = true;
             try
             {
-                try { _turnstile.Wait(_mutex); }
+                // A disposed connection ends the wait: the acquiring call fails as any call after Dispose.
+                try { _turnstile.WaitCancellable(_mutex, _cancelled); }
                 catch (AbandonedMutexException) { this.RecoveredAbandonedOwner = true; }
             }
             catch (Exception ex)
@@ -275,14 +298,10 @@ namespace LiteDB.Client.Shared
                 return;
             }
 
-#if NET8_0_OR_GREATER
-            LiteDB.Utils.TenureProbe.Time(_tenure != null ? "pin.acquire.turnstile+main-mutex" : "legacy-pin.acquire.turnstile+main-mutex", probeMutex);
-#endif
             _lastUse = _clock.Elapsed;
             _acquired.Set();
             var abandoned = true;
             Exception error = null;
-            var probeHeld = LiteDB.Utils.TenureProbe.Now();
             try { abandoned = this.WaitForEnd(); }
             catch (Exception ex)
             {
@@ -298,25 +317,14 @@ namespace LiteDB.Client.Shared
                     _signal.WaitOne(Poll);
                 }
             }
-#if NET8_0_OR_GREATER
-            if (_tenure != null)
-            {
-                LiteDB.Utils.TenureProbe.Time("pin.held", probeHeld);
-                if (_probeEndAsked != 0) LiteDB.Utils.TenureProbe.Time("pin.end.asked-to-holder-closing", _probeEndAsked);
-                LiteDB.Utils.TenureProbe.Hit("pin.operations", _probeOperations);
-                LiteDB.Utils.TenureProbe.Hit(_probeOperations == 1 ? "pin.ended-after-1-operation"
-                    : _probeOperations <= 8 ? "pin.ended-after-2..8-operations" : "pin.ended-after-9+-operations");
-                LiteDB.Utils.TenureProbe.Hit(_forced ? "pin.end.forced" : _requested ? "pin.end.requested" : "pin.end.other");
-            }
-#endif
-            var probeClose = LiteDB.Utils.TenureProbe.Now();
             try { _close(this, abandoned); }
             catch (Exception ex) { error = error ?? ex; }
-            LiteDB.Utils.TenureProbe.Time("pin.close", probeClose);
             SharedOwnershipEvents.Release(_mutex);
             try { _mutex.ReleaseMutex(); }
             catch (Exception ex) { error = error ?? ex; }
 #if NET8_0_OR_GREATER
+            // The tenure's participant reference can be the last one: its release then runs the final close here.
+            if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
             try { _tenure?.Dispose(); }
             catch (Exception ex) { error = error ?? ex; }
 #endif
@@ -343,16 +351,25 @@ namespace LiteDB.Client.Shared
                         return ownerExited || _forced;
                     }
                     var now = _clock.Elapsed;
+                    // A tenure holder probes too. Its pressure normally arrives as a published
+                    // request with a wake, but a record lapses when its renewal timer does not
+                    // run (a starved thread pool, a stopped process), and is invisible until it
+                    // is renewed. Every waiter for main, an attaching participant included,
+                    // queues here and stays here until it owns main or dies.
                     probe = _accepting && !_waiterSeen && now - _lastProbe >= Poll;
-#if NET8_0_OR_GREATER
-                    if (_tenure != null) probe = false;
-#endif
                     if (probe) _lastProbe = now;
                 }
                 // Outside the lock: the owner's operations never wait for a probe.
-                if (probe && _turnstile.HasWaiter())
+                var waiter = probe && _turnstile.HasWaiter();
+                if (waiter)
                 {
-                    lock (_sync) _waiterSeen = true;
+                    lock (_sync)
+                    {
+                        _waiterSeen = true;
+#if NET8_0_OR_GREATER
+                        _tenure?.WaiterQueued();
+#endif
+                    }
                     continue;
                 }
 #if NET8_0_OR_GREATER
@@ -370,7 +387,7 @@ namespace LiteDB.Client.Shared
             if (_holds > 0) return false;
             if (_requested || !this.Counted || _localWaiters()) return true;
 #if NET8_0_OR_GREATER
-            if (_tenure != null) return _tenure.ShouldEnd();
+            if (_tenure != null) return _tenure.ShouldEnd(idle: _clock.Elapsed - _lastUse);
 #endif
             var now = _clock.Elapsed;
             if (_waiterSeen && now - _readyAt >= _yield) return true;

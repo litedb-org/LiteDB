@@ -271,3 +271,37 @@ cases now use separate death (42), repeated recovery (14), and rollback (12)
 sessions. Full CI uses a complement for rollback and future theories; macOS
 qualification discovers the existing theory methods and runs guards in every
 session. All crash cuts, per-case repetitions and the 300-second limit remain.
+
+## Windows x64 shared complement split
+
+The `shared` complement above grew with later Phase 3 classes. In Full CI
+[48947830329](https://github.com/litedb-org/LiteDB/actions/runs/48947830329)
+(and its base run 48923890952), Windows x64 executed 640 cases in that session.
+The .NET 10 legs completed only 615 (windows-latest) and 622 (windows-2022) cases,
+with 289 s and 297 s of test work, before the 300-second session abort. None
+failed. The .NET 8 and .NET 9 legs finished with 228-268 s of test work. WAL
+truncation next to peers adds about 41 s more (TruncateLeases, TruncateRestored,
+Truncate, TruncateFence, TruncateBackoff, EmptyLog and WalHeld, measured on
+windows-latest x64 .NET 8 in run 48928767989).
+
+The session is therefore split into three slices and a complement. Each slice is
+the old `shared` filter AND one list of class prefixes. The complement is the old
+filter AND NOT every prefix. Their union is the old selection, so classes added
+later still land in the complement. Estimates use the windows-2022 x64 .NET 10
+TRX of 48947830329 plus the truncation classes above:
+
+| Session | Class prefixes (`LiteDB.Internals.`) | Estimated test work |
+| --- | --- | ---: |
+| shared-reuse-recovery | SharedOneFileProductionReuse, SharedOneFileReuse, SharedOneFileRecoveryCuts, SharedOneFileConversionPowerLoss, SharedOneFileReplacementReplay, SharedOneFileEnvelopeCut | ~80 s |
+| shared-warm-readers | SharedOneFileWarm, SharedOneFileAbandoned, SharedOneFileTenureAbandonedReader, SharedReaderCleanup | ~70 s |
+| shared-truncate-dispose | SharedOneFileTruncate, SharedOneFileWalHeld, SharedOneFileEmptyLog, SharedOneFileDisposeCompletion, SharedDisposeCompletion, SharedOneFileMaintenance (crash classes stay in their sessions) | ~95 s |
+| shared (complement) | everything else of the old selection | ~110 s |
+
+On the integration tree, the runner's exhaustive verifier reports 3,176 discovered
+methods, with 0 that are not in exactly one partition, for both the old 25-session
+table and the new 28-session table. The old `shared` session had 266 methods. The
+new sessions hold 14 + 45 + 55 + 152 = 266 of them, the same set, and no other
+test changes session. VSTest's own `/TestCaseFilter` selection
+(`/ListFullyQualifiedTests`) matches the verifier for each new filter. The
+300-second limit, assertions and cases are unchanged. Each new session adds the
+two repeated host-guard results.

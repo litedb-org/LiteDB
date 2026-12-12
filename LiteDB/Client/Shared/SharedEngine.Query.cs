@@ -141,7 +141,7 @@ namespace LiteDB
                 settings.ReadOnly = true;
                 settings.Upgrade = false;
                 settings.AutoRebuild = false;
-                settings.SharedReadSnapshot = true;
+                settings.SharedReadSnapshot = true; LiteDB.Utils.TenureProbe.Hit("read.cold");
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
                 var reader = snapshot.Query(collection, query);
@@ -157,6 +157,8 @@ namespace LiteDB
                         finally { this.RemoveLocalReader(owner); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                // The escaping result now owns disposal; a lease finalizer must
+                // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
                 snapshot = null;
                 lease = null;
@@ -313,6 +315,8 @@ namespace LiteDB
                         finally { this.RemoveLocalReader(owner); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                // The escaping result now owns disposal; a lease finalizer must
+                // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
                 snapshot = null;
                 lease = null;
@@ -332,7 +336,7 @@ namespace LiteDB
                         {
                             if (release)
                             {
-                                if (!_transactionRunning) _transactionThread = null;
+                                this.ForgetEndedTransactionThread();
                                 this.ReleaseSnapshotUse(use);
                             }
                         }
@@ -388,7 +392,7 @@ namespace LiteDB
             settings.ReadOnly = true;
             settings.Upgrade = false;
             settings.AutoRebuild = false;
-            settings.SharedReadSnapshot = true;
+            settings.SharedReadSnapshot = true; LiteDB.Utils.TenureProbe.Hit("read.cold");
             settings.CoordinationSignals = null;
 #if NET8_0_OR_GREATER
             if (_readers is SharedMemoryReaders mapped)
