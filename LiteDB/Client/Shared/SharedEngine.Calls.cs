@@ -81,8 +81,7 @@ namespace LiteDB
                 if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                 {
                     Volatile.Write(ref _disposeAfterCall, null);
-                    this.WaitForAdmittedCalls();
-                    this.DisposeOwnedResources();
+                    this.CompleteDeferredDispose();
                 }
             }
         }

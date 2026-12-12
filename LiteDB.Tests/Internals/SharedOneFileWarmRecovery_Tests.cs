@@ -85,6 +85,7 @@ namespace LiteDB.Internals
             db.Checkpoint();
             new System.IO.FileInfo(files.Log).Length.Should().BeGreaterThan(0, "the live reader's lease keeps the WAL: this checkpoint is partial");
             await child.Kill(sharedFilesRemainOpen: true);
+            WaitForDeadSlotRelease(engine.MappedReaderTable);
             engine.MappedReaderTable.LiveVersions().Should().BeEmpty("dead mapped records are ignored only after kernel proof");
             for (var recovery = 0; recovery < 2; recovery++) { db.Checkpoint(); Verify(db, 1); }
         }

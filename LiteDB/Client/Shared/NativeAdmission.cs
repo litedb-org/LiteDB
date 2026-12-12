@@ -94,8 +94,8 @@ namespace LiteDB.Client.Shared
                     {
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                            throw new IOException("Incompatible local Direct/Shared access or database alias.");
-                        if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
+                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                        if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
                         var reference = new NativeAdmission(entry);
                         entry.References++;
                         return reference;
@@ -114,6 +114,12 @@ namespace LiteDB.Client.Shared
                     Entries.Add(file.Identity, entry);
                     file = null;
                     return new NativeAdmission(entry);
+                }
+                catch (LocalConflictException ex)
+                {
+                    // The holder is this process: say so, never "another process".
+                    throw new IOException("Database admission refused: this process still has the database open in another mode or " +
+                        "under another path (a connection, an open result, or a Shared close still finishing after Dispose). " + ex.Message, ex);
                 }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
@@ -321,6 +327,11 @@ namespace LiteDB.Client.Shared
                 }
                 finally { _path.Dispose(); }
             }
+        }
+
+        private sealed class LocalConflictException : IOException
+        {
+            internal LocalConflictException(string message) : base(message) { }
         }
     }
 }

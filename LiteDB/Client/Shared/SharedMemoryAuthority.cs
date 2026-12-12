@@ -54,6 +54,7 @@ namespace LiteDB.Client.Shared
 #endif
 
         private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        private Guid _otherBuildAuthority;
 
         internal static SharedMemoryAuthority Open(EngineSettings settings, string identity, Action validateStorage) =>
             Open(settings, identity, _ => validateStorage());
@@ -89,6 +90,7 @@ namespace LiteDB.Client.Shared
                 if (first && !reuse)
                 {
                     if (old != null) SharedWakeSignal.Retire(old.Authority);
+                    else if (result._otherBuildAuthority != Guid.Empty) SharedWakeSignal.Retire(result._otherBuildAuthority);
 #if DEBUG || TESTING
                     Interlocked.Increment(ref BootstrapResetCount);
 #endif
@@ -198,6 +200,14 @@ namespace LiteDB.Client.Shared
                 if (bytes.Length < offset + SharedMemoryLayout.EnvelopeBytes)
                     throw new IOException("Partial Shared envelope: stop participants and remove the damaged ephemeral authority.");
                 var candidate = bytes.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
+                // A map left by a build with other coordination capabilities: as the first opener
+                // (bootstrap held, exclusive DMS) nobody of any build is attached, so reset it and
+                // retire its wake name. A live one refuses in Decode, with that build named.
+                if (first && SharedMemoryEnvelope.IsOtherBuild(candidate, path, strategy, out var otherBuild))
+                {
+                    _otherBuildAuthority = otherBuild;
+                    return null;
+                }
                 if (SharedMemoryEnvelope.IsZero(candidate))
                 {
                     if (!first) throw new IOException("Live Shared envelope is incomplete.");
@@ -252,9 +262,13 @@ namespace LiteDB.Client.Shared
 
         private void Claim()
         {
+            // One deadline for the whole claim, which holds the bootstrap mutex: a slot whose
+            // liveness byte stays held costs at most what is left of it, then the next slot.
+            var claiming = System.Diagnostics.Stopwatch.StartNew();
             for (var slot = 0; slot < Header.Processes; slot++)
             {
-                if (!Locks.TryClaim(slot)) continue;
+                var left = SharedRangeLocks.ClaimWait - claiming.Elapsed;
+                if (!Locks.TryClaim(slot, left > TimeSpan.Zero ? left : TimeSpan.Zero)) continue;
                 Slot = slot;
                 Map.Zero(Block, Header.Stride);
                 Map.Write(Block + 16, Incarnation.ToByteArray());
