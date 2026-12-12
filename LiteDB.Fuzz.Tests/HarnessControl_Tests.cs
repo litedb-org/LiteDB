@@ -15,8 +15,12 @@ public sealed class HarnessControl_Tests
             using var db = new LiteDatabase(new MemoryStream());
             while (context.Next()) ApiBoundaryFuzzer.Names(context, db);
             Assert.Equal(400, context.Steps);
-            Assert.Equal(21, db.GetCollectionNames().Count());
-            Assert.Equal(40, db.GetCollection("under_score_0").Count());
+            // #3153: each step's under_score_ collection is dropped again, so 400 steps leave
+            // MiXeD and the ten long names, each holding every step that wrote it.
+            Assert.Equal(11, db.GetCollectionNames().Count());
+            Assert.DoesNotContain(db.GetCollectionNames(), name => name.StartsWith("under_score_", StringComparison.Ordinal));
+            Assert.Equal(400, db.GetCollection("MiXeD").Count());
+            Assert.Equal(40, db.GetCollection(new string('n', 60) + 0).Count());
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

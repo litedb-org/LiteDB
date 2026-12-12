@@ -867,6 +867,28 @@
       "reason": "Appending transaction pages while a header publication footer is active is forbidden."
     },
     {
+      "name": "situation:api-boundary-header-refusal",
+      "kind": "situation",
+      "paths": [
+        "LiteDB.Fuzz/Targets/ApiBoundaryFuzzer.cs"
+      ],
+      "targets": [
+        "api-boundary"
+      ],
+      "reason": "Collection names fill the header until the documented INVALID_COLLECTION_NAME refusal; the refused name stays unpublished and the database stays usable."
+    },
+    {
+      "name": "situation:api-boundary-header-space-reused",
+      "kind": "situation",
+      "paths": [
+        "LiteDB.Fuzz/Targets/ApiBoundaryFuzzer.cs"
+      ],
+      "targets": [
+        "api-boundary"
+      ],
+      "reason": "After reopening a full header, dropping one collection frees space that a new name of the same length reuses."
+    },
+    {
       "name": "situation:chaos-explicit-rollback",
       "kind": "situation",
       "paths": [

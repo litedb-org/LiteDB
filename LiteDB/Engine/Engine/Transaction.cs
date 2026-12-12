@@ -27,7 +27,7 @@ namespace LiteDB.Engine
 
             var transacion = _monitor.GetTransaction(true, false, out var isNew);
 
-            if (transacion.OpenCursors.Count > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
+            if (transacion.OpenCursorCount > 0) throw new LiteException(0, "This thread contains an open cursors/query. Close cursors before Begin()");
 
             if (isNew) transacion.ExplicitTransaction = true;
 
@@ -51,7 +51,7 @@ namespace LiteDB.Engine
             if (transaction != null)
             {
                 // do not accept explicit commit transaction when contains open cursors running
-                if (transaction.OpenCursors.Count > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
+                if (transaction.OpenCursorCount > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
 
                 if (transaction.State == TransactionState.Active)
                 {

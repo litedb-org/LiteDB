@@ -1887,6 +1887,11 @@
           "test": "LiteDB.Tests/Engine/SharedReaderCleanupDispatch_Tests.cs#False_after_queueing_and_retry_callbacks_dispose_each_owner_once",
           "model": "exception",
           "proves": "False after queueing plus retry and a delayed duplicate callback preserves exactly-once disposal and root freeing with reader/release exceptions."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedCachedAbandonedReader_Tests.cs#Collected_cached_snapshot_stream_releases_its_reader_count_lease_and_pins",
+          "model": "exception",
+          "proves": "False and OutOfMemoryException submission failures for an abandoned cached-snapshot result (plain, measured, retired) keep its lease, pins and root until the timer retry releases them; checkpoint/reopen preserves data."
         }
       ]
     },
@@ -2349,6 +2354,7 @@
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",
     "CoreStage": "Ownership observer: reports the opened/closing/closed lifecycle of each Shared core that requires writer exclusion; it never injects a fault.",
     "CoordinationStage": "Observes in-process Shared admission stages (opening, pin-sampled, cached-pin, lease-published, admitted, expiring), including forced holder detachment between pin sampling and use; pin-sampled also forces peer commit/checkpoint in SharedWriterTenureCoordinatedAdmission_Tests; lease-file persistence is listed under unhookedTransitions.",
+    "CopyingOpenCursors": "Interleaving hook inside a copy of a transaction's open-cursor list, between sizing and filling it; TransactionOpenCursors_Tests.Removal_during_the_owners_copy_waits_for_the_copy forces a concurrent removal there. In-memory only.",
     "FinalizedInUse": "Detects page buffers finalized while in use (leak diagnostics), not a fault boundary.",
     "HandshakeStage": "Observes coordinator handshake stages to force interleavings; no persistent state changes.",
     "LevelRandomFactory": "Makes vector index level selection deterministic for tests; not a fault boundary.",

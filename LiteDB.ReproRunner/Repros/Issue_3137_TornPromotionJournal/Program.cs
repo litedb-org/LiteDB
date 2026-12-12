@@ -38,6 +38,23 @@ internal static class Program
 
     private static bool Run(string directory, string? password)
     {
+        // The scenario needs a tear that erases the header's format identity. Plaintext
+        // zeroes always do. AES-ECB decrypts the zeroed ciphertext to key-dependent bytes,
+        // and for a few salts in 256 (4 while versions 10..13 are modern) the version byte
+        // then reads as a modern version (#3155 CI saw it as "Mixed plain/encrypted"): the
+        // identity survived, which is a different scenario. Such a tear is set aside and
+        // the image rebuilt under a fresh salt; the check reads the page through the same
+        // public AesStream for every build, so no outcome under test selects the image.
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var image = Tear(password);
+            if (!ModernVersionSurvived(image.Primary, password)) return Recover(directory, password, image.Primary, image.Journal);
+        }
+        throw new InvalidOperationException("Ten torn encrypted headers kept a modern file version");
+    }
+
+    private static (byte[] Primary, byte[] Journal) Tear(string? password)
+    {
         using var data = new TornData(password == null ? 0 : 8192);
         using var wal = new MemoryStream();
         LiteDatabase Open(CompactStorageMode mode) => new(new LiteEngine(new EngineSettings
@@ -65,6 +82,28 @@ internal static class Program
         var primary = data.ToArray();
         var journal = wal.ToArray();
         Require(journal.Length >= 16384, "Missing durable journal");
+        return (primary, journal);
+    }
+
+    // HeaderPage.P_FILE_VERSION, read as the engine reads it after the tear.
+    private static bool ModernVersionSurvived(byte[] primary, string? password)
+    {
+        var page = new byte[8192];
+        using (var stream = password == null ? (Stream)new MemoryStream(primary, false) : new AesStream(password, new MemoryStream(primary, false)))
+        {
+            stream.Position = 0;
+            stream.ReadExactly(page, 0, page.Length);
+        }
+        var version = page[59];
+        return version >= HeaderVersion("CHECKSUM_FILE_VERSION") && version <= HeaderVersion("CURRENT_FILE_VERSION");
+    }
+
+    private static byte HeaderVersion(string name) =>
+        (byte)(typeof(LiteDatabase).Assembly.GetType("LiteDB.Engine.HeaderPage")?.GetField(name)?.GetRawConstantValue()
+            ?? throw new InvalidOperationException("HeaderPage." + name + " is not available"));
+
+    private static bool Recover(string directory, string? password, byte[] primary, byte[] journal)
+    {
         var filename = Path.Combine(directory, password == null ? "plain.db" : "encrypted.db");
         var logname = Path.Combine(directory, password == null ? "plain-log.db" : "encrypted-log.db");
         File.WriteAllBytes(filename, primary);
