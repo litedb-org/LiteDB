@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace LiteDB.Client.Shared
@@ -37,11 +38,31 @@ namespace LiteDB.Client.Shared
         private static readonly TimeSpan CancelPoll = TimeSpan.FromMilliseconds(20);
 
         /// <summary>
+        /// macOS has no robust process-shared pthread mutexes, so .NET implements a named mutex there
+        /// with flock(2) (dotnet/runtime src/coreclr/pal/src/synchobj/mutex.cpp). A finite WaitOne
+        /// timeout cannot block on that lock: it tries, sleeps up to its timeout (at most 100 ms) and
+        /// tries again, so a 20 ms slice notices a release only when the slice ends. Worse, while it
+        /// waits it is registered as a timed waiter, and every untimed WaitOne() on the same mutex, in
+        /// every process, then polls every 100 ms too. WaitOne(0) is one non-blocking try that
+        /// registers nothing. So on macOS a cancellable wait polls with WaitOne(0) about every
+        /// millisecond. On Linux (pthread_mutex_timedlock) and Windows (kernel mutex) a timed wait
+        /// blocks and wakes on release, so there the slices only bound how late a Dispose is noticed.
+        /// </summary>
+        private static readonly bool PollNamedMutexes = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+#if DEBUG || TESTING
+        /// <summary>Test hook: this turnstile's cancellable waits poll as on macOS (or not).</summary>
+        internal bool Polls { get; set; } = PollNamedMutexes;
+#else
+        private bool Polls => PollNamedMutexes;
+#endif
+
+        /// <summary>
         /// As <see cref="Wait(Mutex)"/>, but gives up both gates and throws
         /// <see cref="ObjectDisposedException"/> once <paramref name="cancelled"/> turns true (the
         /// connection was disposed). Named mutexes cannot join a WaitAny on every platform, so the
-        /// wait blocks in short slices. Holding the turnstile meanwhile keeps every other waiter
-        /// behind it, so leaving the main mutex's queue between slices loses no turn.
+        /// wait blocks in short slices (on macOS it polls instead, see <see cref="PollNamedMutexes"/>).
+        /// Holding the turnstile meanwhile keeps every other waiter behind it, so leaving the main
+        /// mutex's queue between slices loses no turn.
         /// </summary>
         public void WaitCancellable(Mutex mutex, Func<bool> cancelled)
         {
@@ -54,7 +75,7 @@ namespace LiteDB.Client.Shared
                 try
                 {
                     if (cancelled == null) mutex.WaitOne();
-                    else while (!mutex.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
+                    else WaitOrCancel(mutex, cancelled);
                 }
                 catch (AbandonedMutexException)
                 {
@@ -146,12 +167,31 @@ namespace LiteDB.Client.Shared
             if (cancelled()) throw new ObjectDisposedException(nameof(SharedEngine));
         }
 
+        /// <summary>
+        /// Own <paramref name="mutex"/>, or throw <see cref="ObjectDisposedException"/> once
+        /// <paramref name="cancelled"/> turns true. Every attempt comes before the cancellation check,
+        /// so a free mutex is always taken. Throws <see cref="AbandonedMutexException"/> as WaitOne does.
+        /// </summary>
+        private void WaitOrCancel(Mutex mutex, Func<bool> cancelled)
+        {
+            if (!this.Polls)
+            {
+                while (!mutex.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
+                return;
+            }
+            while (!mutex.WaitOne(0))
+            {
+                ThrowIfCancelled(cancelled);
+                Thread.Sleep(1);
+            }
+        }
+
         private bool Enter(Func<bool> cancelled)
         {
             try
             {
                 if (cancelled == null) return _turn.WaitOne();
-                while (!_turn.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
+                WaitOrCancel(_turn, cancelled);
                 return true;
             }
             catch (AbandonedMutexException)
