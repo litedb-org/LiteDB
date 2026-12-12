@@ -19,10 +19,12 @@ namespace LiteDB.Engine
         private Exception _exception;
         private WriteFailure _writeFailure;
 
-        // Close ownership: the managed thread id of the close that runs teardown (0 while open), and
-        // whether that teardown finished. Disposed alone means only that a close started.
+        // Close ownership: the managed thread id of the close that runs teardown (0 while open), whether
+        // that teardown finished, and whether a close returned without waiting for it (the teardown then
+        // keeps its empty WAL). Disposed alone means only that a close started.
         private int _closeOwner;
         private bool _closeFinished;
+        private bool _closeReturnedEarly;
         private readonly object _closeGate = new object();
 
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
@@ -85,9 +87,11 @@ namespace LiteDB.Engine
         /// or with <paramref name="waitForRunning"/> only after the running teardown finished, so that
         /// returning from Dispose means the files are released: a later opener of the same file must not
         /// overlap a teardown that still deletes the WAL by its path. The thread running the teardown (a
-        /// callback inside it) never waits for itself, and neither does a caller stream's callback: LiteDB
-        /// holds that stream's lock around it, and the teardown takes the same lock (a caller stream is
-        /// never deleted by path).
+        /// callback inside it) never waits for itself, and neither does a callback of a caller data or log
+        /// stream: LiteDB holds that stream's lock around it, and the teardown may take the same lock (the
+        /// empty-WAL check, the invalid-state mark, the close checkpoint). Such a close returns at once, and
+        /// the teardown then keeps a file WAL instead of deleting it by path (<see cref="DeleteEmptyLog"/>).
+        /// A caller temp stream gets no exemption: the teardown never takes its lock.
         /// </summary>
         internal List<Exception> RunClose(Func<List<Exception>> teardown, bool waitForRunning)
         {
@@ -95,7 +99,11 @@ namespace LiteDB.Engine
             var owner = Interlocked.CompareExchange(ref _closeOwner, thread, 0);
             if (owner != 0)
             {
-                if (waitForRunning && owner != thread && !this.HoldsCallerStream()) this.WaitForClose();
+                if (waitForRunning && owner != thread)
+                {
+                    if (!this.HoldsCallerStream()) this.WaitForClose();
+                    else lock (_closeGate) _closeReturnedEarly = true;
+                }
                 return new List<Exception>();
             }
 
@@ -114,9 +122,22 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>This thread runs inside an operation on a caller-supplied stream (it holds the stream's lock).</summary>
-        private bool HoldsCallerStream() =>
-            Holds(_settings?.DataStream) || Holds(_settings?.LogStream) || Holds(_settings?.TempStream);
+        /// <summary>
+        /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
+        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// close that returns early either sees the delete done or prevents it.
+        /// </summary>
+        internal void DeleteEmptyLog(Action delete)
+        {
+            lock (_closeGate)
+            {
+                if (_closeReturnedEarly) return;
+                delete();
+            }
+        }
+
+        /// <summary>This thread runs inside an operation on a caller data or log stream (it holds the stream's lock).</summary>
+        private bool HoldsCallerStream() => Holds(_settings?.DataStream) || Holds(_settings?.LogStream);
 
         private static bool Holds(Stream stream) => stream != null && Monitor.IsEntered(stream);
 

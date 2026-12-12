@@ -19,7 +19,11 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (delete) TryAction(() => _state?.BeforeEmptyLogDelete?.Invoke(), errors);
 #endif
-            if (delete) TryAction(() => _logFactory.Delete(), errors);
+            if (delete) TryAction(() =>
+            {
+                if (_state == null) _logFactory.Delete();
+                else _state.DeleteEmptyLog(_logFactory.Delete);
+            }, errors);
             TryAction(() => _cache.Dispose(), errors);
 
             if (errors.Count > 0) throw new AggregateException(errors);
