@@ -35,7 +35,7 @@ namespace LiteDB.Engine
         /// Repeat the lease scan under the caller's fence until it is empty or the deadline has
         /// passed. Returns the last scan: empty, still leased, or null when it became unreadable.
         /// </summary>
-        private int[] DrainLeases(int[] shared)
+        private int[] DrainLeases(int[] shared, Func<int[]> scan)
         {
             var deadline = DrainMilliseconds(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold());
 #if DEBUG || TESTING
@@ -47,7 +47,7 @@ namespace LiteDB.Engine
                 _disk.CheckpointStage("drain-wait");
                 if (waited.ElapsedMilliseconds < DRAIN_SPIN_MILLISECONDS) Thread.Yield();
                 else Thread.Sleep(1);
-                shared = _sharedReaders();
+                shared = scan();
             }
             return shared;
         }

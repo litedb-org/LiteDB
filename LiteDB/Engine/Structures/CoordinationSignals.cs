@@ -20,6 +20,13 @@ namespace LiteDB.Engine
         /// </summary>
         System.IDisposable TryEnterReset();
         /// <summary>
+        /// The reader leases of every process, scanned only while this writer's structural fence is
+        /// open: the scan that may decide to empty the WAL next to attached processes. Null when the
+        /// fence is not open at the scan (a reader could then publish a lease right after it) or the
+        /// leases cannot be told.
+        /// </summary>
+        int[] FencedReaders();
+        /// <summary>
         /// A waiting checkpoint attempt left a WAL of <paramref name="walBytes"/> in place because
         /// the snapshot at <paramref name="oldestVersion"/> is still open. May raise a diagnostic event.
         /// </summary>

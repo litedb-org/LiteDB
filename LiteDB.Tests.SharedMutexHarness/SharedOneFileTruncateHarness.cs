@@ -40,6 +40,10 @@ internal static class SharedOneFileTruncateHarness
         using var engine = new SharedEngine(settings) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
         using var db = new LiteDatabase(engine, disposeOnClose: false);
         IBsonDataReader reader = null;
+        // What a held snapshot must contain: row 1 as it was read when the snapshot was taken,
+        // every other row as seeded (value 0) or as this harness's own "fill" last wrote it.
+        var filled = new Dictionary<int, int>();
+        Dictionary<int, int> held = null;
         Console.WriteLine("ready");
         string command;
         while ((command = Console.ReadLine()) != null && command != "exit")
@@ -62,7 +66,7 @@ internal static class SharedOneFileTruncateHarness
                         break;
                     case "fill":
                         // Rewrites of other rows: WAL growth that never changes row 1.
-                        for (var i = 0; i < value; i++) db.GetCollection("docs").Update(Row(2 + i % 100, i + 1));
+                        for (var i = 0; i < value; i++) { db.GetCollection("docs").Update(Row(2 + i % 100, i + 1)); filled[2 + i % 100] = i + 1; }
                         Console.WriteLine("filled");
                         break;
                     case "checkpoint":
@@ -81,14 +85,19 @@ internal static class SharedOneFileTruncateHarness
                     case "hold":
                         reader = engine.Query("docs", new Query());
                         if (!reader.Read()) throw new Exception("Held reader found no row");
-                        Console.WriteLine("holding:" + reader.Current["value"].AsInt32);
+                        held = new Dictionary<int, int>(filled) { [1] = reader.Current["value"].AsInt32 };
+                        var torn = Torn(reader.Current.AsDocument, held);
+                        Console.WriteLine(torn == null ? "holding:" + held[1] : "holding:torn " + torn);
                         break;
                     case "release":
+                        // Count and compare every row: a snapshot that read a page of a later
+                        // version (or a torn one) after the WAL went still has 160 rows.
                         var count = 1;
-                        while (reader.Read()) count++;
+                        string mismatch = null;
+                        while (reader.Read()) { count++; if (mismatch == null) mismatch = Torn(reader.Current.AsDocument, held); }
                         reader.Dispose();
                         reader = null;
-                        Console.WriteLine("released:" + count);
+                        Console.WriteLine(mismatch == null ? "released:" + count : "released:torn " + mismatch);
                         break;
                     case "log":
                         Console.WriteLine("log:" + (settings.SharedLogIsEmpty() ? "empty" : "content"));
@@ -100,6 +109,16 @@ internal static class SharedOneFileTruncateHarness
         }
         reader?.Dispose();
         return true;
+    }
+
+    /// <summary>Null when the row is the one the held snapshot must show, else what differs.</summary>
+    private static string Torn(BsonDocument row, Dictionary<int, int> held)
+    {
+        var id = row["_id"].AsInt32;
+        var expected = held.TryGetValue(id, out var value) ? value : 0;
+        if (row["value"].AsInt32 != expected) return $"_id {id} value {row["value"]} expected {expected}";
+        if (row["payload"].AsString != new string('x', 1024)) return $"_id {id} payload changed";
+        return null;
     }
 
     private static string Last(List<string> outcomes)

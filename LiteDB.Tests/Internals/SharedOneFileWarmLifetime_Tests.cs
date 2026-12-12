@@ -119,6 +119,10 @@ namespace LiteDB.Internals
             writer.Send("exit");
             await writer.Finish();
             Verify(db, 1);
+            // The emptied WAL and the data file alone hold every row: a cold, indexed reopen.
+            engine.Dispose();
+            using var cold = new LiteDatabase(new LiteDB.Engine.LiteEngine(files.Settings));
+            Verify(cold, 1);
         }
 
         [OneFileTheory]

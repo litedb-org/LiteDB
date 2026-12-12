@@ -300,6 +300,15 @@ namespace LiteDB.Client.Shared
             this.Release();
         }
 
+        public int[] FencedReaders()
+        {
+            lock (_gate)
+            {
+                if (_references == 0) return null;
+                return _writer.ScanFenced(Settings.SharedTruncateWithPeers);
+            }
+        }
+
         internal int[] LiveVersions()
         {
             lock (_gate)

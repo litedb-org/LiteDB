@@ -121,6 +121,10 @@ namespace LiteDB.Internals
                 }
             }
             SharedOneFilePublicationFixture.Verify(db, 1);
+            // The emptied WAL and the data file alone hold every row: a cold, indexed reopen.
+            engine.Dispose();
+            using var cold = new LiteDatabase(new LiteDB.Engine.LiteEngine(files.Settings));
+            SharedOneFilePublicationFixture.Verify(cold, 1);
         }
 
         [OneFileFact]

@@ -120,6 +120,19 @@ namespace LiteDB.Engine
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var wait = !rationed || _backoff.TryClaimWaitingAttempt();
+            // A non-waiting attempt next to attached processes can only truncate where no lease is
+            // visible. Look first, without the fence or a lock: a lease seen here means the attempt
+            // would change nothing, and skipping is always safe. An empty or unknown scan goes on
+            // to the fenced scan that decides.
+            if (peers && !wait && _sharedReaders != null)
+            {
+                var visible = _sharedReaders();
+                if (visible != null && visible.Length != 0)
+                {
+                    _disk.ReportCheckpoint("refused:lease");
+                    return 0;
+                }
+            }
             // A rationed waiting attempt that leaves the WAL in place pays for itself (see Completed).
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
@@ -151,7 +164,9 @@ namespace LiteDB.Engine
                 }
                 // Scanning lease files is filesystem work; keep it outside the index
                 // lock. The database mutex already orders it with lease registration.
-                var shared = _sharedReaders == null ? new int[0] : _sharedReaders();
+                // Next to attached processes the scan decides a truncation: it is refused
+                // (unknown) unless the fence is open at the scan itself.
+                var shared = peers ? mapped.FencedReaders() : _sharedReaders == null ? new int[0] : _sharedReaders();
                 // Null means the external reader registry could not be inspected.
                 // Neither backfill nor reclamation is safe without the oldest
                 // snapshot version, so leave the WAL untouched and retry later.
@@ -159,7 +174,7 @@ namespace LiteDB.Engine
                 // A waiting attempt outwaits the leases it can see: the fence admits no new one.
                 if (peers && wait && exclusive && shared.Length != 0)
                 {
-                    shared = this.DrainLeases(shared);
+                    shared = this.DrainLeases(shared, mapped.FencedReaders);
                     if (shared == null) { outcome = "unreadable"; return 0; }
                     // Still leased after the wait: a reader that stays. Writers go on; say so.
                     if (shared.Length != 0)

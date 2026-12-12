@@ -79,7 +79,7 @@ namespace LiteDB.Internals
             listener.Count.Should().Be(1);
             var first = listener.Last;
             first.Level.Should().Be(EventLevel.Warning);
-            first.EventId.Should().Be(3);
+            first.EventId.Should().Be(4, "the documented, stable id of WalHeldByReader on LiteDB.Shared (3 is DisposeCloseOverdue)");
             first.PayloadNames.Should().Equal("fileName", "walBytes", "checkpointBytes", "heldMilliseconds", "processId");
             ((string)first.Payload[0]).Should().Be(fixture.Filename);
             ((long)first.Payload[1]).Should().BeGreaterOrEqualTo(4L * pages * Constants.PAGE_SIZE);
