@@ -20,6 +20,24 @@ namespace LiteDB.Tests.Engine
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id };
 
+        // These tests measure the watchdog on a ManualClock: time passes only where a test advances
+        // it, at an event of the worker, so a loaded runner's slow I/O or scheduling cannot expire a
+        // window early or late. Only polls (and the Dispose bound) stay on real time.
+
+        /// <summary>
+        /// Advance <paramref name="clock"/> once <paramref name="reached"/> holds. The real-time bound
+        /// only ends a broken run: without it, a worker that never reaches the state would never expire.
+        /// </summary>
+        private static void AdvanceWhen(Func<bool> reached, ManualClock clock, TimeSpan by)
+        {
+            var thread = new Thread(() =>
+            {
+                SpinWait.SpinUntil(reached, TimeSpan.FromSeconds(60));
+                clock.Advance(by);
+            }) { IsBackground = true, Name = "ManualClock advance" };
+            thread.Start();
+        }
+
         [Fact]
         public void Worker_waiting_for_writer_ownership_fails_with_owner_evidence()
         {
@@ -28,14 +46,16 @@ namespace LiteDB.Tests.Engine
             // This thread keeps the writer ownership: the worker's write waits for it.
             db.BeginTrans().Should().BeTrue();
             var owner = Environment.CurrentManagedThreadId;
+            var engine = SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
+            var clock = new ManualClock();
+            // The window runs out only once the worker waits for the writer, after its readiness step.
+            AdvanceWhen(() => SharedWriterWatchdog.Field<int>(engine, "_mutexWaiters") > 0, clock, TimeSpan.FromSeconds(2));
 
-            // The readiness step renews the window right before the write, so a slowly scheduled
-            // worker is not mistaken for one waiting on the writer; the window then covers only the wait.
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
                 w.Step("entering insert");
                 db.GetCollection("docs").Insert(Row(2));
-            }, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+            }, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
 
             outcome.Completed.Should().BeFalse();
             outcome.EndedAfterDispose.Should().BeTrue("disposing the owner ends its ownership");
@@ -54,20 +74,43 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Manual_clock_run_ends_at_its_real_time_limit_when_the_worker_blocks_before_advancing()
+        {
+            using var db = Open();
+            db.GetCollection("docs").Insert(Row(1));
+            // This thread keeps the writer ownership: the worker's write waits for it, before any advance.
+            db.BeginTrans().Should().BeTrue();
+            var clock = new ManualClock(TimeSpan.FromMilliseconds(500));
+
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                db.GetCollection("docs").Insert(Row(2));
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
+
+            outcome.Completed.Should().BeFalse();
+            outcome.EndedAfterDispose.Should().BeTrue("disposing the owner ends its ownership");
+            outcome.Elapsed.Should().Be(TimeSpan.Zero, "the worker never advanced the clock");
+            outcome.Evidence.Should().Contain("real-time limit 500 ms of a manual-clock run reached; the clock stands at 0 ms")
+                .And.Contain("Last completed step at 0 ms: start").And.Contain("transactionRunning=True");
+        }
+
+        [Fact]
         public void Progressing_worker_may_exceed_one_stall_window()
         {
             using var db = Open();
+            var clock = new ManualClock();
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
                 for (var step = 0; step < 8; step++)
                 {
-                    Thread.Sleep(300);
-                    w.Step("slept " + step);
+                    clock.Advance(TimeSpan.FromMilliseconds(300));
+                    w.Step("worked " + step);
                 }
-            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
 
             outcome.Completed.Should().BeTrue(outcome.Evidence);
-            outcome.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(1));
+            outcome.Elapsed.Should().Be(TimeSpan.FromMilliseconds(2400));
             outcome.Evidence.Should().BeEmpty();
         }
 
@@ -75,39 +118,48 @@ namespace LiteDB.Tests.Engine
         public void Ownership_events_are_recorded_but_do_not_renew_the_window()
         {
             using var db = Open();
-            var engine = (SharedEngine)SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
-            // Each write opens its core, then waits here, then closes it and releases the mutex:
-            // a stream of ownership events, but no completed step for longer than the window.
-            engine.BeforeCountingUser = () => Thread.Sleep(400);
-            try
+            var clock = new ManualClock();
+            // Each write opens its core, closes it and releases the mutex, then 400 ms pass: a stream
+            // of ownership events, but no completed step. The window runs out after the third write;
+            // the second one waited for the first one's release, so all three kinds are recorded by then.
+            var outcome = SharedWriterWatchdog.Run(db, w =>
             {
-                var outcome = SharedWriterWatchdog.Run(db, w =>
+                // Ends once the watchdog disposed the connection.
+                for (var id = 1; ; id++)
                 {
-                    for (var id = 1; id <= 6; id++) db.GetCollection("docs").Insert(Row(id));
-                }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+                    db.GetCollection("docs").Insert(Row(id));
+                    clock.Advance(TimeSpan.FromMilliseconds(400));
+                }
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
 
-                outcome.Completed.Should().BeFalse("only completed steps of the worker renew the window");
-                outcome.EndedAfterDispose.Should().BeTrue();
-                outcome.Evidence.Should().Contain("no progress for").And.Contain("Last completed step at 0 ms: start")
-                    .And.Contain("owner core opened").And.Contain("owner core closed").And.Contain("owner released native mutex");
-            }
-            finally { engine.BeforeCountingUser = null; }
+            outcome.Completed.Should().BeFalse("only completed steps of the worker renew the window");
+            outcome.EndedAfterDispose.Should().BeTrue();
+            outcome.Evidence.Should().Contain("no progress for").And.Contain("Last completed step at 0 ms: start")
+                .And.Contain("owner core opened").And.Contain("owner core closed").And.Contain("owner released native mutex");
         }
 
         [Fact]
         public void Steps_from_other_threads_do_not_renew_the_window()
         {
             using var db = Open();
-            SharedWriterWatchdog watchdog = null;
-            using var peer = new Timer(_ => watchdog?.Step("foreign"), null, 0, 100);
+            var clock = new ManualClock();
+            // Only the completion checks the window: a renewal by the peer's second step, made after
+            // the window ran out, would let the worker complete.
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
-                watchdog = w;
-                Thread.Sleep(3000);
-            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+                void Peer()
+                {
+                    var peer = new Thread(() => w.Step("foreign"));
+                    peer.Start();
+                    peer.Join();
+                }
+                Peer();
+                clock.Advance(TimeSpan.FromSeconds(1));
+                Peer();
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), NoPoll, clock);
 
             outcome.Completed.Should().BeFalse();
-            outcome.Evidence.Should().Contain("no progress for").And.Contain("step foreign");
+            outcome.Evidence.Should().Contain("no progress for 1000 ms before the worker's completion").And.Contain("step foreign");
         }
 
         [Fact]
@@ -117,19 +169,21 @@ namespace LiteDB.Tests.Engine
             var engine = (SharedEngine)SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
             using var stalled = new ManualResetEventSlim(false);
             using var entered = new ManualResetEventSlim(false);
-            // The worker stalls inside the connection's _useLock, which Dispose also takes.
-            engine.BeforeCountingUser = () => { entered.Set(); stalled.Wait(); };
+            var clock = new ManualClock();
+            // The worker stalls inside the connection's _useLock, which Dispose also takes; the window
+            // runs out only once it is there.
+            engine.BeforeCountingUser = () => { entered.Set(); clock.Advance(TimeSpan.FromMilliseconds(500)); stalled.Wait(); };
             // Bounds the test even if the watchdog waited for that Dispose.
-            using var release = new Timer(_ => stalled.Set(), null, 20000, Timeout.Infinite);
+            var releasedByTimer = 0;
+            using var release = new Timer(_ => { Interlocked.Exchange(ref releasedByTimer, 1); stalled.Set(); }, null, 20000, Timeout.Infinite);
             try
             {
-                var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 var outcome = SharedWriterWatchdog.Run(db, w => db.GetCollection("docs").Insert(Row(1)),
-                    TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30));
-                elapsed.Stop();
+                    TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
+                var returnedWhileStalled = Volatile.Read(ref releasedByTimer) == 0;
 
                 entered.IsSet.Should().BeTrue("the worker reached the locked section");
-                elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15), "the watchdog must not wait on the blocked Dispose");
+                returnedWhileStalled.Should().BeTrue("the watchdog must not wait on the blocked Dispose");
                 outcome.Completed.Should().BeFalse();
                 outcome.EndedAfterDispose.Should().BeFalse();
                 outcome.Evidence.Should().Contain("no progress for").And.Contain("Owner dispose did not return")
@@ -150,6 +204,8 @@ namespace LiteDB.Tests.Engine
         // completion can see these deadlines, as when a poll falls just before the expiry.
         private static readonly TimeSpan NoPoll = TimeSpan.FromSeconds(30);
 
+        // This test and the next one stay on real time, so the real clock is covered too: load only
+        // lengthens the sleeps, and both need a gap longer than the window.
         [Fact]
         public void Completion_after_the_window_fails_although_no_poll_saw_it()
         {
@@ -182,53 +238,63 @@ namespace LiteDB.Tests.Engine
         {
             using var db = Open();
             db.GetCollection("docs").Insert(Row(1));
+            var clock = new ManualClock();
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
-                // Latched before the first poll at 2 s; the timely steps after it keep the window fresh.
-                Thread.Sleep(700);
-                w.Step("late");
+                // A poll waits on the watchdog's lock while the time passes and the late step latches,
+                // so no poll sees the expired window before that step.
+                lock (SharedWriterWatchdog.Field<object>(w, "_sync"))
+                {
+                    clock.Advance(TimeSpan.FromMilliseconds(700));
+                    w.Step("late");
+                }
+                // Ends once the watchdog disposed the connection; timely steps keep the window fresh.
+                // Were the latched expiry not applied, these steps would run on until the cap.
                 while (true)
                 {
                     Thread.Sleep(100);
                     db.GetCollection("docs").Count();
+                    clock.Advance(TimeSpan.FromMilliseconds(100));
                     w.Step("timely");
                 }
-            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(2));
+            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(2), clock);
 
             outcome.Completed.Should().BeFalse();
-            outcome.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the poll applies the latched expiry, not the cap");
-            outcome.Evidence.Should().Contain("before step 'step late'").And.NotContain("overall cap");
+            outcome.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(20), "the poll applies the latched expiry, not the cap");
+            outcome.Evidence.Should().Contain("Watchdog: no progress for 700 ms before step 'step late'").And.NotContain("overall cap");
         }
 
         [Fact]
         public void Completion_after_the_cap_fails_although_no_poll_saw_it()
         {
             using var db = Open();
+            var clock = new ManualClock();
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
                 for (var step = 0; step < 6; step++)
                 {
-                    Thread.Sleep(150);
+                    clock.Advance(TimeSpan.FromMilliseconds(150));
                     w.Step("step " + step);
                 }
-            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(700), NoPoll);
+            }, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(700), NoPoll, clock);
 
             outcome.Completed.Should().BeFalse();
-            outcome.Evidence.Should().Contain("overall cap");
+            outcome.Evidence.Should().Contain("overall cap 1 s reached by step 'step step 4'");
         }
 
         [Fact]
         public void Timely_steps_still_pass_without_polls()
         {
             using var db = Open();
+            var clock = new ManualClock();
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
                 for (var step = 0; step < 5; step++)
                 {
-                    Thread.Sleep(200);
+                    clock.Advance(TimeSpan.FromMilliseconds(200));
                     w.Step("step " + step);
                 }
-            }, TimeSpan.FromMilliseconds(1000), TimeSpan.FromSeconds(60), NoPoll);
+            }, TimeSpan.FromMilliseconds(1000), TimeSpan.FromSeconds(60), NoPoll, clock);
 
             outcome.Completed.Should().BeTrue(outcome.Evidence);
         }
@@ -238,16 +304,18 @@ namespace LiteDB.Tests.Engine
         {
             using var db = Open();
             db.GetCollection("docs").Insert(Row(1));
+            var clock = new ManualClock();
             var outcome = SharedWriterWatchdog.Run(db, w =>
             {
-                // Ends once the watchdog disposed the connection.
+                // Ends once the watchdog disposed the connection. Every 300 ms a step renews the
+                // 1 s window; the cap runs out after the fifth one.
                 while (true)
                 {
                     db.GetCollection("docs").Count();
                     w.Step("counted");
-                    Thread.Sleep(50);
+                    clock.Advance(TimeSpan.FromMilliseconds(300));
                 }
-            }, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1500));
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(50), clock);
 
             outcome.Completed.Should().BeFalse();
             outcome.EndedAfterDispose.Should().BeTrue();
@@ -259,9 +327,17 @@ namespace LiteDB.Tests.Engine
         public void Mutex_probe_keeps_the_abandoned_owner_notification()
         {
             using var mutex = new Mutex(false);
-            var owner = new Thread(() => mutex.WaitOne());
+            WaitHandle exited = null;
+            var owner = new Thread(() =>
+            {
+                mutex.WaitOne();
+                if (SharedWriterWatchdog.IsWindows) exited = OsThreadExit.OfCurrentThread();
+            });
             owner.Start();
             owner.Join();
+            // Join returns once the managed thread is done; Windows abandons the mutex only when the OS
+            // thread terminates, which signals its handle afterwards.
+            using (exited) exited?.WaitOne(TimeSpan.FromSeconds(60)).Should().BeTrue("the owner's OS thread terminated");
 
             SharedWriterDiagnostics.Probe(mutex).Should().NotContain("HELD");
             // The next waiter must still learn that the previous owner exited without releasing.
@@ -299,5 +375,21 @@ namespace LiteDB.Tests.Engine
 
 #endif
         public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
+
+        /// <summary>A Windows thread's handle, signaled once the OS thread terminated.</summary>
+        private sealed class OsThreadExit : WaitHandle
+        {
+            private const uint Synchronize = 0x00100000;
+
+            private OsThreadExit(IntPtr handle) => this.SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle, ownsHandle: true);
+
+            public static OsThreadExit OfCurrentThread() => new OsThreadExit(OpenThread(Synchronize, false, GetCurrentThreadId()));
+
+            [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+            private static extern IntPtr OpenThread(uint access, bool inherit, uint threadId);
+
+            [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+            private static extern uint GetCurrentThreadId();
+        }
     }
 }
