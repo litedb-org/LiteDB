@@ -13,7 +13,7 @@ namespace LiteDB.Client.Direct
                 a.InitialSize != b.InitialSize || a.IndexMigrationLimitSize != b.IndexMigrationLimitSize ||
                 (b.Collation != null && b.Collation.ToString() != collation) || a.Upgrade != b.Upgrade || a.AutoRebuild != b.AutoRebuild ||
                 a.RejectInvalidLocalTime != b.RejectInvalidLocalTime || !DirectReadTransform.Matches(a.ReadTransform, b.ReadTransform) ||
-                !ReferenceEquals(a.TempStream, b.TempStream) || !Equals(a.LocalTimeZone, b.LocalTimeZone))
+                !ReferenceEquals(a.LogStream, b.LogStream) || !ReferenceEquals(a.TempStream, b.TempStream) || !Equals(a.LocalTimeZone, b.LocalTimeZone))
                 throw new InvalidOperationException("Incompatible Direct engine settings for an already-open physical database. Close all existing facades before changing settings.");
         }
     }

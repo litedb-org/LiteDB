@@ -61,6 +61,77 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Filename_with_a_custom_log_stream_takes_host_admission()
+        {
+            // A2-6-01, LogStream form: the data file is still physical. Bypassing admission let
+            // this engine rebuild (replace) the file under a live host, and an insert the owner
+            // acknowledged afterwards was missing on cold reopen.
+            using (var owner = new LiteDatabase(Filename))
+            {
+                owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                owner.Checkpoint();
+                using var bypass = new MemoryStream();
+                Action attach = () => { using var engine = new LiteEngine(new EngineSettings { Filename = Filename, LogStream = bypass }); };
+                attach.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*");
+                owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
+                owner.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 3 });
+            }
+            using (var cold = new LiteDatabase(Filename))
+                cold.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 3 });
+
+            // Without a live host it opens the host itself with its LogStream; peers must
+            // present the same LogStream, and its checkpoint reaches the physical data file.
+            using var log = new MemoryStream();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = Filename, LogStream = log }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                using (var peer = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = Filename, LogStream = log }), disposeOnClose: true))
+                    peer.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3 });
+                Action plain = () => { using var other = new LiteDatabase(Filename); };
+                plain.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*");
+                db.Checkpoint();
+            }
+            for (var open = 0; open < 2; open++)
+            {
+                using var cold = new LiteDatabase(Filename);
+                cold.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3 });
+            }
+        }
+
+        [Fact]
+        public void Live_facade_keeps_its_read_transform_alive()
+        {
+            // The host holds the callback weakly, so the facade is its only strong root. A live
+            // facade whose caller kept no reference to the delegate must still transform reads.
+            using (var seed = new LiteDatabase(Filename)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            using var db = OpenWithUnheldTransform(Filename);
+            for (var i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            db.GetCollection("docs").FindById(1)["t"].AsInt32.Should().Be(7);
+            db.GetCollection("docs").FindAll().Single()["t"].AsInt32.Should().Be(7);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static LiteDatabase OpenWithUnheldTransform(string filename)
+        {
+            var captured = new object();
+            return new LiteDatabase(new LiteEngine(new EngineSettings
+            {
+                Filename = filename,
+                ReadTransform = (collection, value) =>
+                {
+                    GC.KeepAlive(captured);
+                    if (value is BsonDocument document) document["t"] = 7;
+                    return value;
+                }
+            }), disposeOnClose: true);
+        }
+
+        [Fact]
         public void Abandoned_facade_captured_by_its_read_transform_is_released()
         {
             // w1-01-1: the static host registry must not root a ReadTransform that captures its

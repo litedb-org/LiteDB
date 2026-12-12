@@ -31,10 +31,10 @@ namespace LiteDB.Client.Shared
         internal static Action<string, string> ReplacementStage;
 #endif
 
-        // Data and WAL decide: a custom TempStream holds only sort spills, so an engine
-        // with it still opens, rebuilds and replaces the physical files and needs admission.
+        // The data file decides: with a custom LogStream or TempStream the engine still
+        // writes, checkpoints, rebuilds and replaces the physical data file, so it needs
+        // admission. Only a custom DataStream makes the engine independent of the file.
         internal static bool IsFile(EngineSettings settings) => settings.DataStream == null &&
-            settings.LogStream == null &&
             !string.IsNullOrEmpty(settings.Filename) && settings.Filename != ":memory:" && settings.Filename != ":temp:";
 
         internal static void Normalize(EngineSettings settings)
