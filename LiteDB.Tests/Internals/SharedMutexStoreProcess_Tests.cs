@@ -48,9 +48,10 @@ namespace LiteDB.Internals
 
             using var holder = new MvccProcess("followup-split-hold", this.Filename, null, mutexStore: first);
             await holder.Expect("ready");
+            string store;
             using (var probe = new MvccProcess("followup-split-probe", this.Filename, null, mutexStore: second))
             {
-                var store = await probe.ReadLine(TimeSpan.FromSeconds(20));
+                store = await probe.ReadLine(TimeSpan.FromSeconds(20));
                 _output.WriteLine("named mutex stores: " + store + " (runtime " + Environment.Version + ")");
                 store.Should().BeOneOf("split", "shared");
                 await probe.Expect("done");
@@ -58,6 +59,10 @@ namespace LiteDB.Internals
             }
 
             using var writer = new MvccProcess("followup-split-write", this.Filename, null, mutexStore: second);
+            // Contention first: the writer reached the database mutex, and with split stores it
+            // acquired its own named mutex and found the holder's lock file held.
+            await writer.Expect("waiting");
+            if (store == "split") await writer.Expect("contended");
             var written = writer.ReadLine(TimeSpan.FromSeconds(30));
             var early = await Task.WhenAny(written, Task.Delay(TimeSpan.FromSeconds(1)));
             early.Should().NotBeSameAs(written, "the holder's transaction owns the database in every mutex store");

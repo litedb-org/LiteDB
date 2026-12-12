@@ -76,6 +76,21 @@ internal static class SharedFollowupHarness
         }
         else if (mode == "followup-split-write")
         {
+            // Report reaching the contested acquisition, and (split mutex stores) finding the
+            // holder's lock file held, so the parent never mistakes a slow start for exclusion.
+            var turn = typeof(SharedEngine).GetField("_turnstile", Private)!.GetValue(engine)!;
+            var waiting = 0;
+            turn.GetType().GetProperty("BeforeMainWait", Private)!.SetValue(turn, (Action)(() =>
+            {
+                if (Interlocked.Exchange(ref waiting, 1) == 0) Console.WriteLine("waiting");
+            }));
+            var contended = 0;
+            typeof(SharedEngine).Assembly.GetType("LiteDB.Client.Shared.SharedLockFile")!
+                .GetField("Contended", BindingFlags.Static | BindingFlags.NonPublic)!
+                .SetValue(null, (Action<string>)(_ =>
+                {
+                    if (Interlocked.Exchange(ref contended, 1) == 0) Console.WriteLine("contended");
+                }));
             engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 3 } }, BsonAutoId.Int32);
         }
         else if (mode == "followup-pin")

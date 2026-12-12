@@ -144,6 +144,88 @@ namespace LiteDB.Tests.Engine
             lockFile.IsHeld.Should().BeFalse();
         }
 
+        [Fact]
+        public void A_concurrent_creator_that_wins_is_accepted_even_when_our_create_is_denied()
+        {
+            if (Windows) return;
+            var path = this.Filename + "-lock";
+            // fs.protected_regular refuses O_CREAT on another account's file in a sticky
+            // world-writable directory; the existing file is then opened without O_CREAT.
+            var lockFile = new SharedLockFile(path, p =>
+            {
+                File.WriteAllBytes(p, new byte[0]);
+                throw new UnauthorizedAccessException("modeled protected_regular refusal");
+            });
+
+            lockFile.Enter(block: false).Should().BeTrue();
+            new SharedLockFile(path).Enter(block: false).Should().BeFalse();
+            lockFile.Exit();
+        }
+
+        [Fact]
+        public void A_denied_create_without_any_file_is_refused_with_its_requirement()
+        {
+            if (Windows) return;
+            var path = this.Filename + "-lock";
+            var lockFile = new SharedLockFile(path, _ => throw new UnauthorizedAccessException("denied"));
+
+            Action enter = () => lockFile.Enter(block: true);
+
+            enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create");
+            lockFile.IsHeld.Should().BeFalse();
+        }
+
+        [Fact]
+        public void Dispose_skips_its_checkpoint_but_completes_when_the_lock_file_is_unusable()
+        {
+            if (Windows) return;
+            var lockPath = this.Filename + "-lock";
+            var log = FileHelper.GetLogFile(this.Filename);
+            var engine = this.Open();
+            engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            new FileInfo(log).Length.Should().BeGreaterThan(0, "operations close below the checkpoint threshold");
+            WaitUntilIdle(lockPath);
+#if NET8_0_OR_GREATER
+            File.SetUnixFileMode(lockPath, UnixFileMode.None);
+            try
+            {
+                if (CanOpen(lockPath)) return; // root ignores the mode; nothing to model
+                Action dispose = engine.Dispose;
+
+                dispose.Should().NotThrow("disposal's checkpoint is best effort");
+                new FileInfo(log).Length.Should().BeGreaterThan(0, "no checkpoint ran without exclusion");
+                Action again = engine.Dispose;
+                again.Should().NotThrow();
+            }
+            finally
+            {
+                File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+#else
+            engine.Dispose();
+#endif
+            using var reopened = this.Open();
+            reopened.Query("docs", new Query()).ToEnumerable().Count().Should().Be(1);
+        }
+
+        private static void WaitUntilIdle(string lockPath)
+        {
+            var peer = new SharedLockFile(lockPath);
+            var deadline = DateTime.UtcNow + Prompt;
+            while (!peer.Enter(block: false))
+            {
+                DateTime.UtcNow.Should().BeBefore(deadline, "the connection's pin ends after its idle limit");
+                System.Threading.Thread.Sleep(10);
+            }
+            peer.Exit();
+        }
+
+        private static bool CanOpen(string path)
+        {
+            try { using (File.OpenRead(path)) return true; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
         public void Dispose()
         {
             try { Directory.Delete(_directory, true); }
