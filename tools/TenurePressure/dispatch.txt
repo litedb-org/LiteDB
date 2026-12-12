@@ -1,2 +1,2 @@
-leasefix
-perf-macos-lease: fix vs head vs wal-truncate, macOS
+leasefix2
+perf-macos-lease round 2: head vs fix1 vs fix2, macOS

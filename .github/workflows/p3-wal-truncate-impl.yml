@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15]
-        plan: [leasefix]
+        plan: [leasefix2]
     env:
       DOTNET_TieredCompilation: '0'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}

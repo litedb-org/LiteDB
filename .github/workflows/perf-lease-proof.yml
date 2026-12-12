@@ -1,6 +1,7 @@
 name: perf-macos-lease handoff proof
 # Scratch-branch proof (step perf-macos-lease). Never merge.
-# Tree under test = v6/wip-perf-lease-fix 3ff5f12ff (polling wherever named mutexes are file locks).
+# Tree under test = v6/wip-perf-lease-fix 0d52b876f (helper with back-off; open/close-path timed waits poll).
+# Round 2: the handoff class (latency per wait kind + CPU per waiting second), detailed output, idle runners.
 # before = polling switched off (Polls = false: a20cbd555's 20 ms timed slices), idle runner;
 # after-stress = as is, the handoff class 5 times while every core runs a busy loop (Full CI-like load).
 on:
@@ -17,15 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, variant: before, repeats: 1, stress: false }
-          - { os: ubuntu-24.04-arm, variant: before, repeats: 1, stress: false }
-          - { os: macos-15, variant: after-stress, repeats: 5, stress: true }
-          - { os: ubuntu-24.04-arm, variant: after-stress, repeats: 5, stress: true }
-          - { os: ubuntu-24.04, variant: after-stress, repeats: 5, stress: true }
+          - { os: macos-15, variant: after, repeats: 1, stress: false }
+          - { os: ubuntu-24.04-arm, variant: after, repeats: 1, stress: false }
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3ff5f12ffeaf2aa649d2914ee8df4a1486b421a4
+          ref: 0d52b876f393ca5da43fbf644ea1ef93e77c5321
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -52,7 +50,7 @@ jobs:
           for r in $(seq ${{ matrix.repeats }}); do
             dotnet test LiteDB.Tests -c Release -f net8.0 -p:TestingEnabled=true --no-build \
               --settings tests.runsettings --filter "FullyQualifiedName~SharedMutexHandoff_Tests" \
-              --logger "trx;LogFileName=proof-${{ matrix.variant }}-$r.trx" --logger "console;verbosity=normal" || failed=$((failed+1))
+              --logger "trx;LogFileName=proof-${{ matrix.variant }}-$r.trx" --logger "console;verbosity=detailed" || failed=$((failed+1))
           done
           kill $(jobs -p) 2>/dev/null || true
           echo "failed repeats: $failed"
