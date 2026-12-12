@@ -154,15 +154,20 @@ namespace LiteDB
 
         /// <summary>
         /// A Dispose after the first, on another thread, waits (within DisposeCallWait) until the
-        /// first has closed the connection. Not on the first disposer's own thread (a nested
-        /// Dispose), not inside one of the connection's calls (the close is deferred to the
-        /// outermost call, which that wait would block), and not on a pin's holder thread (the
-        /// first may be waiting for that holder).
+        /// first has closed the connection. Not where the first may be waiting for this very
+        /// thread: on the first disposer's own thread (a nested Dispose), inside one of the
+        /// connection's calls (the close is deferred to the outermost call, which that wait would
+        /// block), on a pin's holder thread, on a thread still acquiring the writer for this
+        /// connection (the first waits for it to give its references back, e.g. from a caller
+        /// stream while the pin's core opens), and inside one of the connection's core teardowns
+        /// (it holds the lock the first needs, e.g. a result's close checkpoint).
         /// </summary>
         private void AwaitDisposeCompletion()
         {
             if (_disposeDone.IsSet || ReferenceEquals(_disposingThread, Thread.CurrentThread) ||
-                SharedMutexPin.OnHolderThread || this.AdmittedDepth() != 0) return;
+                SharedMutexPin.OnHolderThread || SharedCallFrames.IsTearingDown(this) ||
+                this.AdmittedDepth() != 0) return;
+            lock (_useLock) if (_acquiring.ContainsKey(Thread.CurrentThread)) return;
             _disposeDone.Wait(DisposeCallWait);
         }
     }

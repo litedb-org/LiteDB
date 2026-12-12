@@ -122,7 +122,11 @@ completed by the outermost call: that call returns only after the close. A secon
 `Dispose` on another thread returns only after the first has finished. Not
 waited for: a pin holder's own thread (code running there cannot wait for
 itself); a `Dispose` inside the holder's teardown frames is refused
-(`InvalidOperationException`, as any reentry there). Both Shared families
+(`InvalidOperationException`, as any reentry there). A second `Dispose` does not
+wait for the first where the first may be waiting for it: from a thread still
+acquiring the writer for this connection (a caller stream callback while a pin's
+core opens) or from inside one of the connection's core teardowns (a result's
+close checkpoint); it returns at once. Both Shared families
 behave the same; the lease-file family's pins hold no participant reference, so
 only the deferred and waiting-operation cases apply there.
 
