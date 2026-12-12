@@ -10,6 +10,10 @@ using Xunit;
 
 namespace LiteDB.Tests.Engine
 {
+    // Phase 2's mapped cleanup classes share this collection and Collect().
+    [CollectionDefinition("SharedReaderCleanup", DisableParallelization = true)]
+    public sealed class SharedReaderCleanupCollection { }
+
     [Collection(nameof(SharedAbandonedReaderCollection))]
     public class SharedReaderCleanup_Tests
     {
@@ -119,6 +123,11 @@ namespace LiteDB.Tests.Engine
             collector.Start();
             done.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("blocked disposal must not run on the finalizer thread");
             collector.Join();
+        }
+
+        internal static void Collect()
+        {
+            for (var i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
         }
 
         private sealed class BlockingReader : IBsonDataReader
