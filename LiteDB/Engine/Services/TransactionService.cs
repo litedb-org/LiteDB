@@ -34,6 +34,7 @@ namespace LiteDB.Engine
 
         // expose (as read only)
         public int ThreadID => _ownerThread.ManagedThreadId;
+        internal object FacadeOwner => _monitor.Owner;
         internal Thread OwnerThread => _ownerThread;
         public uint TransactionID => _transPages.TransactionID;
         public TransactionState State => _state;
@@ -345,7 +346,8 @@ namespace LiteDB.Engine
 
             LOG($"commit transaction ({_transPages.TransactionSize} pages)", "TRANSACTION");
 
-            if (_mode == LockMode.Write || _transPages.HeaderChanged)
+            if ((_mode == LockMode.Write || _transPages.HeaderChanged) &&
+                !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
                 lock (_header)
                 {
@@ -360,19 +362,22 @@ namespace LiteDB.Engine
                 }
             }
 
-            // Only a committed transaction counts and reports vectors its deletes could not re-link.
+            this.ReleaseCommitSnapshots();
+            _disk.CompleteCommitTicket(_transPages.CommitTicket);
+
+            // Only a durably committed transaction counts and reports vectors its deletes could not
+            // re-link. On the group-commit path the ticket wait above is the durable log flush.
             if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
-
-            // dispose all snapshots
-            foreach (var snapshot in this.Snapshots)
-            {
-                snapshot.Dispose();
-            }
-
             _state = TransactionState.Committed;
         }
 
-        private void PersistAndConfirm()
+        internal void ReleaseCommitSnapshots()
+        {
+            foreach (var snapshot in this.Snapshots) snapshot.Dispose();
+            _snapshots.Clear();
+            _cursorSnapshots.Clear();
+        }
+        internal void PersistAndConfirm()
         {
             // persist all dirty page as commit mode (mark last page as IsConfirm)
             var count = this.PersistDirtyPages(true);
