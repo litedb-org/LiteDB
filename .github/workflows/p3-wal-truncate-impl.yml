@@ -3,7 +3,7 @@ name: P3 WAL truncation implementation measurement
 # dispatch.txt: first line is the plan name (tools/TenurePressure/plan-<name>.json).
 on:
   push:
-    branches: ['v6/wip-p3-wal-truncate-impl-meas', 'v6/wip-p3-integrate-measure', 'v6/wip-perf-lease-bisect']
+    branches: ['v6/wip-p3-wal-truncate-impl-meas', 'v6/wip-p3-integrate-measure', 'v6/wip-perf-lease-bisect', 'v6/wip-perf-lease-fix-meas']
     paths: ['tools/TenurePressure/dispatch.txt']
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15]
-        plan: [leasebisa, leasebisb]
+        plan: [leasefix]
     env:
       DOTNET_TieredCompilation: '0'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}

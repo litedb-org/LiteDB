@@ -1,2 +1,2 @@
-leasebisa leasebisb
-perf-macos-lease: lease-cell bisect, trial merges (A) and first-parent merges (B), macOS
+leasefix
+perf-macos-lease: fix vs head vs wal-truncate, macOS

@@ -1,0 +1,47 @@
+name: perf-macos-lease handoff proof
+# Scratch-branch proof (step perf-macos-lease). Never merge.
+# Tree under test = v6/wip-perf-lease-fix 165e2a9d8. before = that tree with the macOS polling switched off
+# (PollNamedMutexes = false: the 20 ms timed slices of a20cbd555); after = as is.
+# Expected on macOS: before fails the cross-process handoff test, after passes the class.
+on:
+  push:
+    branches: ['v6/wip-perf-lease-fix-meas']
+    paths: ['.github/workflows/perf-lease-proof.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 165e2a9d80731b1c395712c62f507405e8c080e4
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - name: Switch the macOS polling off
+        if: matrix.variant == 'before'
+        run: |
+          sed -i '' 's/private static readonly bool PollNamedMutexes = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);/private static readonly bool PollNamedMutexes = false;/' LiteDB/Client/Shared/SharedMutexTurnstile.cs
+          git diff --stat
+          grep -n "PollNamedMutexes =" LiteDB/Client/Shared/SharedMutexTurnstile.cs
+      - name: Build tests
+        run: dotnet build LiteDB.Tests -c Release -f net8.0 -p:TestingEnabled=true
+      - name: Run the handoff class
+        run: >-
+          dotnet test LiteDB.Tests -c Release -f net8.0 -p:TestingEnabled=true --no-build
+          --settings tests.runsettings --filter "FullyQualifiedName~SharedMutexHandoff_Tests"
+          --logger "trx;LogFileName=proof-${{ matrix.variant }}.trx" --logger "console;verbosity=normal"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.variant }}
+          path: LiteDB.Tests/TestResults/
