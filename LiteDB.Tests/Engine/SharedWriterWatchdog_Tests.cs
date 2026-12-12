@@ -15,7 +15,7 @@ namespace LiteDB.Tests.Engine
 
         private LiteDatabase Open() => new LiteDatabase(new ConnectionString
         {
-            Filename = Path.Combine(_directory, "test.db"), Connection = ConnectionType.Shared
+            SharedOneFile = false, Filename = Path.Combine(_directory, "test.db"), Connection = ConnectionType.Shared
         });
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id };
