@@ -131,6 +131,13 @@ namespace LiteDB.Client.Shared
         /// that is not live keeps the value of its last drain until the next claim zeroes it.
         /// A build without linger never writes the marker, so its process always counts as in use.
         /// </summary>
+        /// <remarks>
+        /// A peer in use that has only read-only access and never asked for the writer
+        /// (<see cref="SharedMemoryLayout.ReadOnlyAccess"/>) does not count either: it never writes,
+        /// so it can never complete the data file, and a writable process that leaves next to it is
+        /// the last writable leaver whose Dispose must (orchestrator decision after the phase 3
+        /// integration review). Its reader leases still bound what the checkpoint may backfill.
+        /// </remarks>
         internal bool HasPeerInUse() => this.AttachedPeer(inUseOnly: true);
 
         private bool AttachedPeer(bool inUseOnly)
@@ -141,9 +148,39 @@ namespace LiteDB.Client.Shared
                 if (slot == authority.Slot) continue;
                 var block = SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride;
                 if (authority.Map.Load(block) != 1 || !authority.Locks.IsLive(slot)) continue;
-                if (!inUseOnly || authority.Map.Load(block + SharedMemoryLayout.IdleUntil) == 0) return true;
+                if (!inUseOnly) return true;
+                if (authority.Map.Load(block + SharedMemoryLayout.IdleUntil) == 0 &&
+                    authority.Map.Load(block + SharedMemoryLayout.ReadOnlyAccess) != 1) return true;
             }
             return false;
+        }
+
+        // This process's participant has only read-only access so far (SharedMemoryLayout.ReadOnlyAccess).
+        private volatile bool _readOnlyAccess;
+
+        /// <summary>After open: a participant opened read-only says so in its own process block.</summary>
+        internal void PublishReadOnlyAccess()
+        {
+            if (!Settings.ReadOnly && !Settings.ReadOnlyStorage) return;
+            try
+            {
+                if (Authority.Slot < 0) return;
+                _readOnlyAccess = true;
+                Authority.Map.Store(Authority.Block + SharedMemoryLayout.ReadOnlyAccess, 1);
+            }
+            catch (Exception) { /* A hint only: without it the process counts as a possible writer. */ }
+        }
+
+        /// <summary>
+        /// Before a writable connection takes the writer tenure (a writable facade joined a participant
+        /// opened read-only; read-only connections also queue for main and do not count): from now on
+        /// this process may write, so a writable leaver elsewhere is no longer the last one.
+        /// </summary>
+        internal void WithdrawReadOnlyAccess()
+        {
+            if (!_readOnlyAccess) return;
+            _readOnlyAccess = false;
+            Authority.Map.Store(Authority.Block + SharedMemoryLayout.ReadOnlyAccess, 0);
         }
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING

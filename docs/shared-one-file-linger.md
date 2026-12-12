@@ -53,16 +53,26 @@ another process or thread because of the checkpoint.
 **The contract belongs to the last writable leaver.** A read-only participant
 never writes the database files: no checkpoint, no truncation, no sweep. It may be
 read-only because the file or the volume is, or because the application must not
-modify the database; phase 3 behaves the same way. So when a read-only process is
-the last one to leave while the WAL has content, for example a reporting tool next
-to a service that has just written and exited, the data file alone is **not**
-complete when its `Dispose` returns, and it stays that way until the next writable
-open and close. This includes a read-only participant that is idle and lingering
-when the writer commits: its drain retires the authority and writes nothing. The
-lapse is observable in three ways: `-log` is not empty, the writer's own `Dispose`
-raised `IdleCheckpointSkipped` with reason `peer-attached`, and the read-only
-process, when it has `SharedLinger > 0`, raises it with reason
-`read-only-last-leaver` as it leaves.
+modify the database; phase 3 behaves the same way. Since slice S3b (orchestrator
+decision after the phase 3 integration review) the writer completes the data file
+itself when it leaves next to processes that are only read-only or idle: its
+idle checkpoint runs next to them (conditions below), so a copy of the data file
+alone taken after the writer's `Dispose` returned holds all its commits, for
+example for a reporting tool next to a service that has just written and exited.
+Two cases still leave the data file incomplete until the next writable open and
+close, because the read-only process that leaves last writes nothing:
+
+- a reader of another process holds a lease (an open result or snapshot) on a
+  version older than the writer's last commit: the checkpoint backfills only up
+  to that version;
+- the writer has no writer tenure left at its `Dispose` (see "Limits" below).
+
+The lapse is observable: `-log` is not empty, the writer's own `Dispose` raised
+`IdleCheckpointSkipped` with its reason when it did not run the step, and the
+read-only process, when it has `SharedLinger > 0`, raises it with reason
+`read-only-last-leaver` as it leaves while `-log` still has content. Content that
+is already applied but could not be truncated next to the read-only process is
+reported the same way, although the data file is complete.
 
 **Idle checkpoint.** `SharedEngine.Dispose` runs it on the disposing thread, before
 the connection is marked disposed, and only when all of these hold:
@@ -72,11 +82,15 @@ the connection is marked disposed, and only when all of these hold:
 - it is the participant's last connection, no streaming result is open, and this
   process committed since the participant last became active;
 - `-log` has content;
-- no other process is attached and in use: no other slot is marked ready with its lock held
-  and an idle marker of zero. This is attachment, not writer pressure, so it does not change
-  with tenure policy. Peers that are all idle, or draining from idle, do not prevent the step
-  (slice S3b); the marker is trusted only for a slot that is ready and live, and a build
-  without linger never sets it, so such a process always counts as in use;
+- no other process that may write is attached and in use: no other slot is marked ready
+  with its lock held, an idle marker of zero and no read-only access word (process block
+  +104). This is attachment, not writer pressure, so it does not change with tenure policy.
+  Peers that are all idle, draining from idle, or in use with read-only access only do not
+  prevent the step (slice S3b): a read-only process never writes, so this writer is the last
+  writable leaver and the contract is its own. Both words are trusted only for a slot that is
+  ready and live; a build without them never sets them, so such a process always counts as a
+  possible writer in use. A read-only participant sets its word after it opened and clears it
+  before its first writer request (a writable facade joined it), with any `SharedLinger`;
 - the connection holds a writer tenure that is idle and can be entered without
   waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting);
 - the `CHECKPOINT` pragma is above zero.
@@ -84,9 +98,12 @@ the connection is marked disposed, and only when all of these hold:
 It then validates the mapped authority and calls the engine's explicit checkpoint
 inside that tenure. Alone, this truncates the WAL and rotates its salt; the
 tenure's ordinary close removes the empty `-log`, and the participant goes idle
-with a stamp taken after the truncation. Next to peers that are only idle it
-backfills every page and syncs the data file, so `.db` alone is complete when
-`Dispose` returns; the WAL stays (it cannot be truncated while they are attached),
+with a stamp taken after the truncation. Next to peers that are only idle or
+read-only it backfills every page no reader lease of any process still needs and
+syncs the data file, so `.db` alone is complete when `Dispose` returns unless a
+reader holds a lease on an older version (then the later commits stay only in the
+WAL until the next writable open and close; the read-only process reports
+`read-only-last-leaver` as it leaves); the WAL stays (it cannot be truncated while they are attached),
 this participant does not linger, and its sweep or the idle peers' drains empty it:
 the commit moved the content words, so each idle peer leaves at its next tick and
 whoever detaches last truncates. If any condition fails, nothing is
@@ -304,7 +321,10 @@ runtime field is ever missing, the participant still leaves at its deadline.
 ends while it is idle, and the start of its drain from then until the slot is
 cleared. Only the owning process writes it. The idle checkpoint reads it (slice
 S3b) to tell idle peers from peers in use, only for slots that are ready and
-whose lock is held; S4's requester will read it too. The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
+whose lock is held; S4's requester will read it too. The word at offset 104
+(`ReadOnlyAccess`, slice S3b) is 1 while the process's participant has only
+read-only access and never asked for the writer; same reserved bytes, same
+compatibility argument, and a build without it reads as a possible writer. The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
 block) and no earlier build reads them, so the layout keeps its envelope, version
 and capability bits: a non-zero optional capability would make every existing
 ABI-2 peer refuse the map.

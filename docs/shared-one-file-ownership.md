@@ -279,8 +279,33 @@ recover/sync a healthy core, and checkpoint according to the persisted CHECKPOIN
 rules (zero still disables automatic close checkpoints). A stopped/uncertain
 fence is left for the next ordinary opener rather than published by disposal.
 A live remote reader retains DMS and its exact WAL floor; writer disposal cannot
-retire that mapping or truncate away its view. The remote last participant later
-performs the final checkpoint.
+retire that mapping or truncate away its view. Which process completes the data
+file then depends on access, not on who leaves last:
+
+- A read-only participant never writes the database files. When it leaves last
+  it opens no core and does not checkpoint, so it cannot complete the data file.
+- The contract "the `.db` file alone holds every acknowledged commit when
+  `Dispose` returns" therefore belongs to the **last writable leaver**. With
+  Shared linger on (`SharedLinger > 0`, design slice S3b), a writable process
+  whose last `Dispose` finds other processes attached that are only idle or have
+  read-only access (`ReadOnlyAccess`, process block +104, set by a read-only
+  participant until it asks for the writer) checkpoints through the writer
+  tenure it still holds. That backfills and syncs every commit up to the oldest
+  version a reader lease of any process still holds, and empties the WAL only
+  where truncation is allowed (alone, or under the truncation rules for WAL next
+  to attached processes where the build has them).
+- While a remote reader holds a lease on a version older than the writer's last
+  commit, the commits after that version stay only in the WAL when the writer's
+  `Dispose` returns. When the lease ends, a read-only process still writes
+  nothing; the next writable open and close completes the data file. With linger
+  on, the read-only process reports that lapse as it leaves
+  (`IdleCheckpointSkipped`, reason `read-only-last-leaver`).
+- The step needs the writer tenure at `Dispose`. Where any attached process
+  counts as tenure pressure, a writer whose `Dispose` comes later than the
+  pressure budget after its last commit has no tenure left and leaves the WAL to
+  the next writable leaver or opener (docs/shared-one-file-linger.md).
+- With `SharedLinger = 0` nothing of this runs: the writer's close completes the
+  data file only when it is the last process attached.
 
 Healthy final close disables admission and clears Ready while preserving valid
 envelopes and dimensions for P2-G reuse. It releases WRITE after storage close,

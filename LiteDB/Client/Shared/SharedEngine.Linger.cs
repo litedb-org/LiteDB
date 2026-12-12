@@ -58,12 +58,13 @@ namespace LiteDB
                     IdleStage("skip:reentrant");
                     return;
                 }
-                // Another attached process in use holds shared DMS and may still write: nothing could
-                // truncate and the work would be repeated, so it is that process's duty when it
-                // leaves. Peers that are all idle (or draining) do not prevent the step (S3b): the
-                // checkpoint backfills and syncs the data file next to them, and they leave at their
-                // next tick because this commit moved the content words; whoever detaches last
-                // empties the WAL (design 3.5).
+                // Another attached process in use that may write is the later writable leaver: the
+                // duty is its own, and work done here would be repeated. Peers that are all idle (or
+                // draining), or in use with read-only access only, do not prevent the step (S3b):
+                // this is the last writable leaver. The checkpoint backfills and syncs everything no
+                // reader lease of any process still needs, and empties the WAL where truncation is
+                // allowed. Idle peers leave at their next tick because this commit moved the content
+                // words; whoever detaches last empties the WAL (design 3.5).
                 if (table.HasPeerInUse())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-peer");

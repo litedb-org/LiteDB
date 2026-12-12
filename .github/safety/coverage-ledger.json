@@ -1012,6 +1012,23 @@
         "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs",
         "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
       ]
+    },
+    {
+      "id": "p5-linger-s3b-last-writable-leaver-next-to-read-only",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCloseReport_Tests.Writer_next_to_a_read_only_process_reports_peer_attached"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "The removed test required a writer that disposes next to an attached read-only process to skip its idle checkpoint (peer-attached) and leave the data file without its commits.",
+      "reason": "Orchestrator decision after the phase 3 integration review: the '.db alone is complete' contract belongs to the last writable leaver, and a read-only participant never writes, so the writer completes the data file next to read-only and idle processes, up to the oldest version a reader lease still holds. The replacement asserts the opposite outcome for the same schedule, with and without a reader lease of the read-only process; peer-attached stays asserted next to a peer that may write (K4 and the highest-slot test).",
+      "decision": "docs/shared-one-file-ownership.md",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Writer_next_to_a_read_only_process_completes_the_data_file",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_process_that_leaves_last_writes_nothing_and_reports_the_lapse",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_participant_joined_by_a_writer_counts_as_a_writer",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Live_peer_process_means_no_checkpoint_is_attempted_and_nothing_lingers"
+      ]
     }
   ]
 }

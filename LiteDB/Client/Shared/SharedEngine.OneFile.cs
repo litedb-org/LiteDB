@@ -83,6 +83,8 @@ namespace LiteDB
             {
                 var table = (_readers as SharedMemoryReaders)?.Table;
                 if (table == null) throw new ObjectDisposedException(nameof(SharedEngine));
+                // A writable connection of a participant opened read-only is about to take the writer.
+                table.WithdrawReadOnlyAccess();
                 using (table.RequestWriter(this.IsDisposed))
                 {
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)

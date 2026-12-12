@@ -18,6 +18,7 @@ internal static class SharedOneFileLingerHarness
             SharedLinger = int.Parse(args[4]), Password = args[3] == "-" ? null : args[3]
         };
         LiteDatabase? db = null;
+        IBsonDataReader? lease = null;
         var seen = new List<string>();
         var holds = new HashSet<string>();
         // A held stage answers once, "at:<stage>" on the thread that reached it and waits for one line.
@@ -85,6 +86,20 @@ internal static class SharedOneFileLingerHarness
             {
                 LiteDatabase.ReleaseAllIdle();
                 Console.WriteLine("released");
+            }
+            else if (command == "lease")
+            {
+                // S3b: an open streaming result (more rows than a buffered one; the test seeds them in
+                // "bulk") holds a reader lease at the current version until "unlease".
+                lease = db!.Execute("SELECT $ FROM bulk");
+                if (!lease.Read()) throw new Exception("No row to lease");
+                Console.WriteLine(command);
+            }
+            else if (command == "unlease")
+            {
+                lease!.Dispose();
+                lease = null;
+                Console.WriteLine(command);
             }
             else if (command == "keep-tenure")
             {

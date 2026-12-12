@@ -223,6 +223,7 @@ namespace LiteDB.Internals
             SharedMemoryFinalClose.FinalCloseStage = null;
             SharedMutexPin.TenureReleaseStage = null;
             SharedEngine.EndedTenureWaitOverride = null;
+            SharedWriterTenure.BudgetOverride = null;
             EngineState.SimulateProcessCrash = null;
             foreach (var owned in _owned)
             {

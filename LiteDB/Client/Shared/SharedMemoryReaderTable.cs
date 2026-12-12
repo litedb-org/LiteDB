@@ -157,6 +157,7 @@ namespace LiteDB.Client.Shared
                     }
                     finally { if (held) main.ReleaseMutex(); }
                 });
+                table.PublishReadOnlyAccess();
                 return table;
             }
             catch { admission.Dispose(); throw; }

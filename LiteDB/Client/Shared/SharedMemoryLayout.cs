@@ -31,6 +31,11 @@ namespace LiteDB.Client.Shared
         // reads them, so the word needs no envelope, capability or version change: a non-zero
         // optional capability (envelope byte 56) would make every existing ABI-2 peer refuse.
         internal const int IdleUntil = 96;
+        // 1 while this process's participant has only read-only access and never asked for the
+        // writer; 0 otherwise, and in every build before it (same reserved, zeroed bytes as
+        // IdleUntil). Written only by the owning process. A writable leaver may complete the data
+        // file next to such a process: it never writes, so it can never finish the WAL itself.
+        internal const int ReadOnlyAccess = 104;
         internal const int CoordinatorOffset = Control + 512;
         internal const int CoordinatorBytes = 512;
         internal const int DefaultProcesses = 256;
