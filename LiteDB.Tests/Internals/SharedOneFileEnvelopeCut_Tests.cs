@@ -1,0 +1,194 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Engine;
+using Xunit;
+using LiteDB.Tests;
+
+namespace LiteDB.Internals
+{
+    // w1-04-01: a first initializer killed inside an envelope copy. Publication zeroes the map,
+    // writes envelope A, then copies it to B; a cut inside either copy leaves one complete copy
+    // (or none) and one partial copy of it. Exclusive DMS + bootstrap must reset that state.
+    public class SharedOneFileEnvelopeCut_Tests : IDisposable
+    {
+        private readonly string _directory = Path.Combine(SharedMappedDirectory.Root, "litedb-shm-envelope-cut-" + Guid.NewGuid().ToString("N"));
+        private string Filename => Path.Combine(_directory, "test.db");
+        private string Authority => SharedMemoryAuthority.PathFor(Filename);
+
+        public SharedOneFileEnvelopeCut_Tests()
+        {
+            Directory.CreateDirectory(_directory);
+            using var db = new LiteDatabase(Filename);
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
+            db.GetCollection("docs").EnsureIndex("value");
+            db.GetCollection("unrelated").Insert(new BsonDocument { ["_id"] = 7, ["payload"] = new string('z', 20000) });
+        }
+
+        private static readonly int[] Prefixes = { 1, 7, 8, 48, 64, 80, 112, 143, 144, 223, 224, 225, 240, 255 };
+        public static IEnumerable<object[]> Cuts =>
+            new[] { "a", "b" }.SelectMany(copy => Prefixes.Select(prefix => new object[] { copy, prefix }));
+
+        private EngineSettings Settings() => new EngineSettings { Filename = Filename, SharedMode = true };
+
+        private SharedMemoryAuthority Open(EngineSettings settings, NativeAdmission admission, Action validate = null) =>
+            SharedMemoryAuthority.Open(settings, admission.Identity,
+                validate ?? (() => SharedOneFileBootstrap_Tests.Validate(settings, admission)));
+
+        private (byte[] A, byte[] B) Envelopes()
+        {
+            var bytes = MappedPlatformTestNative.ReadAllBytes(Authority);
+            return (bytes.Take(SharedMemoryLayout.EnvelopeBytes).ToArray(),
+                bytes.Skip(SharedMemoryLayout.Page).Take(SharedMemoryLayout.EnvelopeBytes).ToArray());
+        }
+
+        // Dies inside the copy: "a" keeps only A's first bytes with B still zero, "b" keeps a
+        // complete A and only B's first bytes. The rest of each copy is the zeroed map.
+        private static void CutInsideEnvelope(Action opening, string copy, int prefix)
+        {
+            SharedMemoryMap map = null;
+            SharedMemoryAuthority.MapFile = (file, size) => map = new SharedMemoryMap(file, size);
+            SharedMemoryAuthority.BootstrapStage = stage =>
+            {
+                if (stage != "envelope-a") return;
+                var a = map.Read(0, SharedMemoryLayout.EnvelopeBytes);
+                if (copy == "a") map.Zero(prefix, SharedMemoryLayout.EnvelopeBytes - prefix);
+                else map.Write(SharedMemoryLayout.Page, a.Take(prefix).ToArray());
+                throw new IOException("injected envelope cut");
+            };
+            try { opening.Should().Throw<IOException>().WithMessage("injected envelope cut"); }
+            finally
+            {
+                SharedMemoryAuthority.MapFile = null;
+                SharedMemoryAuthority.BootstrapStage = null;
+            }
+        }
+
+        [OneFileTheory]
+        [MemberData(nameof(Cuts))]
+        public void Byte_prefix_cut_inside_an_envelope_copy_resets_under_exclusive_dms_then_reuses(string copy, int prefix)
+        {
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                // The second death interrupts the recovery of the first.
+                CutInsideEnvelope(() => { using var authority = Open(settings, admission); }, copy, prefix);
+                var (a, b) = Envelopes();
+                if (copy == "b")
+                {
+                    SharedMemoryEnvelope.Decode(a, Filename, admission.Identity).HasValidChecksum().Should().BeTrue();
+                    b.Should().NotEqual(a);
+                    b.Take(prefix).Should().Equal(a.Take(prefix));
+                }
+                else
+                {
+                    SharedMemoryEnvelope.IsZero(b).Should().BeTrue();
+                    SharedMemoryEnvelope.IsZero(a.Skip(prefix).ToArray()).Should().BeTrue();
+                }
+            }
+            var validations = 0;
+            Guid recovered;
+            using (var authority = Open(settings, admission, () => { validations++; SharedOneFileBootstrap_Tests.Validate(settings, admission); }))
+            {
+                authority.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+                recovered = authority.Header.Authority;
+                var (a, b) = Envelopes();
+                b.Should().Equal(a);
+                SharedMemoryEnvelope.Decode(a, Filename, admission.Identity).Authority.Should().Be(recovered);
+            }
+            validations.Should().Be(1);
+            using (var reused = Open(settings, admission)) reused.Header.Authority.Should().Be(recovered);
+            SharedOneFileBootstrap_Tests.Validate(settings, admission);
+        }
+
+        [OneFileTheory]
+        [InlineData(1)] [InlineData(224)] [InlineData(255)]
+        public async Task Process_death_inside_envelope_b_recovers_after_repeated_death(int prefix)
+        {
+            for (var repeat = 0; repeat < 2; repeat++)
+            {
+                using var child = new MvccProcess("one-file-bootstrap-cut", Filename, null, "envelope-b@" + prefix);
+                await child.Expect("ready");
+                await child.Kill();
+            }
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            using var recovered = Open(settings, admission);
+            recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+            var (a, b) = Envelopes();
+            b.Should().Equal(a);
+        }
+
+        [OneFileFact]
+        public void Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation()
+        {
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            byte[] valid;
+            using (var authority = Open(settings, admission)) valid = authority.Map.Read(0, SharedMemoryLayout.EnvelopeBytes);
+            var other = SharedMemoryEnvelope.Create(settings, admission.Identity).Bytes;
+            var unexplained = valid.Take(100).ToArray();
+            unexplained[99] ^= 1;
+            var unknown = (byte[])valid.Clone();
+            unknown[8] ^= 4; // ABI major, re-hashed: a complete copy this build cannot read
+            Buffer.BlockCopy(SharedMemoryEnvelope.Hash(unknown.Take(SharedMemoryEnvelope.HashOffset).ToArray()), 0,
+                unknown, SharedMemoryEnvelope.HashOffset, 32);
+            var cases = new (byte[] A, byte[] B, string Message)[]
+            {
+                (valid, other, "*disagree*"),                                // two valid authorities
+                (valid, unexplained, "*"),                                   // a byte A does not explain
+                (unknown, unknown.Take(100).ToArray(), "*ABI*"),             // unknown required semantics
+                (unknown.Take(100).ToArray(), new byte[SharedMemoryLayout.EnvelopeBytes], "*ABI*"), // partial unknown copy
+            };
+            foreach (var (a, b, message) in cases)
+            {
+                Write(a, b);
+                var before = MappedPlatformTestNative.ReadAllBytes(Authority);
+                var executed = false;
+                Action open = () => { using var authority = Open(settings, admission, () => executed = true); };
+                open.Should().Throw<IOException>().WithMessage(message);
+                executed.Should().BeFalse();
+                MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
+            }
+            // A partial copy beside a surviving participant is never reset.
+            Write(valid, valid);
+            using (var live = Open(settings, admission))
+            {
+                live.Map.Write(SharedMemoryLayout.Page, new byte[SharedMemoryLayout.EnvelopeBytes]);
+                live.Map.Write(SharedMemoryLayout.Page, valid.Take(224).ToArray());
+                var before = MappedPlatformTestNative.ReadAllBytes(Authority);
+                var executed = false;
+                Action attach = () => { using var authority = Open(settings, admission, () => executed = true); };
+                attach.Should().Throw<IOException>();
+                executed.Should().BeFalse();
+                MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
+                live.Map.Write(SharedMemoryLayout.Page, valid);
+            }
+            using var recovered = Open(settings, admission);
+            recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+        }
+
+        private void Write(byte[] a, byte[] b)
+        {
+            using var file = new FileStream(Authority, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            using var map = new SharedMemoryMap(file, file.Length);
+            map.Zero(0, 2 * SharedMemoryLayout.Page);
+            map.Write(0, a);
+            map.Write(SharedMemoryLayout.Page, b);
+        }
+
+        public void Dispose()
+        {
+            SharedMemoryAuthority.BootstrapStage = null;
+            SharedMemoryAuthority.MapFile = null;
+            Directory.Delete(_directory, true);
+        }
+    }
+}
+#endif

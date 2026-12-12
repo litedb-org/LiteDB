@@ -170,9 +170,21 @@ internal static class SharedOneFileHarness
         {
             var settings = new LiteDB.Engine.EngineSettings { Filename = filename, SharedMode = true };
             using var admission = NativeAdmission.Open(settings, true);
+            // "envelope-b@N": die inside the second envelope copy, after its first N bytes.
+            var cut = args[4];
+            var prefix = -1;
+            if (cut.StartsWith("envelope-b@", StringComparison.Ordinal))
+            {
+                prefix = int.Parse(cut.Substring("envelope-b@".Length), System.Globalization.CultureInfo.InvariantCulture);
+                cut = "envelope-a";
+            }
+            SharedMemoryMap map = null;
+            if (prefix >= 0) SharedMemoryAuthority.MapFile = (file, size) => map = new SharedMemoryMap(file, size);
             SharedMemoryAuthority.BootstrapStage = stage =>
             {
-                if (stage != args[4]) return;
+                if (stage != cut) return;
+                if (prefix >= 0)
+                    map.Write(SharedMemoryLayout.Page, map.Read(0, SharedMemoryLayout.EnvelopeBytes).Take(prefix).ToArray());
                 Console.WriteLine("ready");
                 Console.ReadLine();
             };

@@ -78,6 +78,59 @@ namespace LiteDB.Client.Shared
             return true;
         }
 
+        /// <summary>
+        /// Two envelope copies left by a publication killed inside one copy. Publication zeroes
+        /// the map and writes A, then B, one after the other (bootstrap and rekey), so a cut leaves
+        /// either a partial first copy beside a zero second one, or a complete, checksum-valid
+        /// copy beside a partial copy of it. A partial copy is not zero, and each of its bytes is
+        /// still zero or already equal to what that copy was being written with: the complete
+        /// copy's byte, or, beside a zero copy, this build's fixed fields for this namespace.
+        /// Only a first opener (bootstrap held, exclusive DMS) may reset it. Two different valid
+        /// copies, or a byte this build would not have written, are no interrupted publication
+        /// and still refuse. <paramref name="authority"/> is the complete copy's, if there is one.
+        /// </summary>
+        internal static bool IsInterruptedPublication(byte[] a, byte[] b, string path, SharedMutexNameStrategy strategy, out Guid authority)
+        {
+            authority = Guid.Empty;
+            if (a.Length != SharedMemoryLayout.EnvelopeBytes || b.Length != a.Length || IsZero(a) && IsZero(b)) return false;
+            if (IsZero(b)) return IsPartialOfThisBuild(a, path, strategy);
+            if (IsZero(a)) return IsPartialOfThisBuild(b, path, strategy);
+            return IsPartialCopyOf(a, b, path, strategy, out authority) || IsPartialCopyOf(b, a, path, strategy, out authority);
+        }
+
+        private static bool IsPartialCopyOf(byte[] complete, byte[] partial, string path, SharedMutexNameStrategy strategy, out Guid authority)
+        {
+            authority = Guid.Empty;
+            if (complete.SequenceEqual(partial)) return false;
+            for (var i = 0; i < partial.Length; i++)
+                if (partial[i] != 0 && partial[i] != complete[i]) return false;
+            try { authority = Decode(complete, path, identity: null, quiescent: false, strategy, allowIdentityMismatch: true).Authority; }
+            catch (IOException) { return false; }
+            return true;
+        }
+
+        // Fixed bytes this build writes for this namespace: magic, ABI, layout, capabilities, the
+        // reserved zeros and the namespace hash. Sizes, capacities, authority, identity and the
+        // checksum vary per publication, so any value there is consistent with a partial copy.
+        private static bool IsPartialOfThisBuild(byte[] partial, string path, SharedMutexNameStrategy strategy)
+        {
+            var expected = new byte[SharedMemoryLayout.EnvelopeBytes];
+            Buffer.BlockCopy(Magic, 0, expected, 0, Magic.Length);
+            Put(expected, 8, SharedMemoryLayout.Major);
+            Put(expected, 12, SharedMemoryLayout.EnvelopeBytes);
+            Put(expected, 36, SharedMemoryLayout.Blocks);
+            Put(expected, 40, SharedMemoryLayout.Control);
+            Put(expected, 44, 8);
+            Put(expected, 48, SharedMemoryLayout.Capabilities);
+            Buffer.BlockCopy(NamespaceHash(path, strategy), 0, expected, 112, 32);
+            for (var i = 0; i < HashOffset; i++)
+            {
+                if (i >= 16 && i < 36 || i >= 64 && i < 112) continue;
+                if (partial[i] != 0 && partial[i] != expected[i]) return false;
+            }
+            return true;
+        }
+
         internal static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, bool quiescent = false, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
             => Decode(bytes, path, identity, quiescent, strategy, allowIdentityMismatch: false);
 
