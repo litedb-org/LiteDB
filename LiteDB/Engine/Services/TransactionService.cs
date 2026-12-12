@@ -362,11 +362,12 @@ namespace LiteDB.Engine
                 }
             }
 
-            // Only a committed transaction counts and reports vectors its deletes could not re-link.
-            if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
-
             this.ReleaseCommitSnapshots();
             _disk.CompleteCommitTicket(_transPages.CommitTicket);
+
+            // Only a durably committed transaction counts and reports vectors its deletes could not
+            // re-link. On the group-commit path the ticket wait above is the durable log flush.
+            if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
             _state = TransactionState.Committed;
         }
 
