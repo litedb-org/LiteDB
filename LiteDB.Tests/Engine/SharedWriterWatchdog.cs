@@ -52,6 +52,11 @@ namespace LiteDB.Tests.Engine
             public TimeSpan LongestGap;
             /// <summary>Empty when the worker completed; otherwise the stall evidence.</summary>
             public string Evidence = "";
+            /// <summary>
+            /// The worker and, after a stall, the owner's dispose thread. Either can still run after
+            /// Run returns; a test joins them before removing the database's directory.
+            /// </summary>
+            public Thread Worker, Disposer;
         }
 
         private SharedWriterWatchdog(LiteDatabase owner) => this.Watch(owner, "owner");
@@ -90,6 +95,7 @@ namespace LiteDB.Tests.Engine
                     catch (Exception ex) { outcome.Error = ex; }
                     finally { watchdog.CheckDeadlines("the worker's completion"); }
                 }) { IsBackground = true, Name = "SharedWriterWatchdog worker" };
+                outcome.Worker = thread;
                 thread.Start();
                 string verdict = null;
                 while (!thread.Join(poll))
@@ -126,6 +132,7 @@ namespace LiteDB.Tests.Engine
                     try { owner.Dispose(); }
                     catch (Exception ex) { disposeError = ex; }
                 }) { IsBackground = true, Name = "SharedWriterWatchdog owner dispose" };
+                outcome.Disposer = disposer;
                 disposer.Start();
                 var disposed = disposer.Join(DisposeJoin);
                 outcome.EndedAfterDispose = disposed && thread.Join(DisposeJoin);

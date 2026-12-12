@@ -121,10 +121,12 @@ namespace LiteDB.Tests.Engine
             engine.BeforeCountingUser = () => { entered.Set(); stalled.Wait(); };
             // Bounds the test even if the watchdog waited for that Dispose.
             using var release = new Timer(_ => stalled.Set(), null, 20000, Timeout.Infinite);
+            SharedWriterWatchdog.Outcome outcome = null;
+            var ended = false;
             try
             {
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
-                var outcome = SharedWriterWatchdog.Run(db, w => db.GetCollection("docs").Insert(Row(1)),
+                outcome = SharedWriterWatchdog.Run(db, w => db.GetCollection("docs").Insert(Row(1)),
                     TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(30));
                 elapsed.Stop();
 
@@ -143,7 +145,12 @@ namespace LiteDB.Tests.Engine
                 SpinWait.SpinUntil(() => SharedWriterWatchdog.Field<int>(engine, "_disposed") != 0 &&
                     SharedWriterWatchdog.Field<object>(engine, "_engine") == null && !engine.MutexOwner.IsHeld,
                     TimeSpan.FromSeconds(30));
+                // That state is reached before Dispose returns: it still checkpoints the WAL and
+                // retires reader and coordination files. Wait for both threads to return.
+                ended = (outcome?.Worker?.Join(TimeSpan.FromSeconds(30)) ?? true) &&
+                    (outcome?.Disposer?.Join(TimeSpan.FromSeconds(30)) ?? true);
             }
+            ended.Should().BeTrue("the released worker and the owner's Dispose return before the directory is removed");
         }
 
         // A poll interval longer than the action: only the checks at a step and at the worker's
