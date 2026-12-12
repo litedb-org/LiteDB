@@ -106,10 +106,11 @@ namespace LiteDB
                     this.AdmitLocked();
                 }
                 RejectAbandonedTransaction();
+                if (!_transactionRunning || _engine == null) return false;
                 // Read the core once: a retained result released on another thread can
                 // reconcile after the inner completion and close it (_engine = null).
                 var engine = _engine;
-                if (!_transactionRunning || engine == null) return false;
+                if (engine == null) return false;
                 try
                 {
                     this.AtOwnershipStage(commit ? "before-commit" : "before-rollback");
