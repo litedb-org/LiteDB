@@ -82,6 +82,11 @@ false value in the other: runtime precedence differs between .NET versions. Set 
 the runtime has initialized I/O is unsupported. This check cannot protect against
 an older or external participant that bypasses locks.
 
+On Unix the database mutex is backed by an exclusive flock on `<database>-lock`,
+because .NET named mutexes can differ between accounts, runtime patch levels and
+containers; see [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+Share that file with every participant and do not delete it while any is alive.
+
 Use the same absolute filename and mutex naming strategy in every participant.
 The binding folds case on Windows and macOS, matching the existing mutex identity
 on their normally case-insensitive filesystems. Linux bindings retain case to

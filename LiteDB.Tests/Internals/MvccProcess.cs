@@ -13,7 +13,8 @@ namespace LiteDB.Internals
         private readonly Process _process;
         private readonly Task<string> _errors;
 
-        internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false)
+        internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false,
+            string mutexStore = null)
         {
             // Use the host beside the runtime executing this test, including
             // isolated CI installations and Windows x86. PATH may select x64
@@ -31,6 +32,13 @@ namespace LiteDB.Internals
             start.Environment["DOTNET_ROLL_FORWARD"] = "Disable";
             if (disableFileLocking) start.Environment["DOTNET_SYSTEM_IO_DISABLEFILELOCKING"] = "1";
             if (disableMappedReads) start.Environment["LITEDB_DISABLE_SHARED_MAPPED_READS"] = "1";
+            if (mutexStore != null)
+            {
+                // Serviced runtimes (8.0.32, 9.0.21, 10.0.13, 11) keep user-scoped named
+                // mutexes under $TMPDIR (macOS) or $XDG_RUNTIME_DIR: separate stores split them.
+                start.Environment["XDG_RUNTIME_DIR"] = mutexStore;
+                start.Environment["TMPDIR"] = mutexStore + "/";
+            }
             start.Environment["LITEDB_MVCC_RUNTIME"] = Environment.Version.ToString();
             start.Environment["LITEDB_MVCC_ARCHITECTURE"] = RuntimeInformation.ProcessArchitecture.ToString();
             start.ArgumentList.Add("--fx-version");

@@ -1,5 +1,14 @@
 # Release notes
 
+## Shared mode excludes processes with different named mutexes on Unix
+
+.NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
+containers with a private `/tmp` never shared them, so two Shared processes could
+hold "the" database mutex at once. Shared connections on Unix now also take an
+exclusive flock on a new `<database>-lock` file with every mutex acquisition.
+Keep the file (it is never deleted) and give every participating account read
+access to it. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+
 ## Shared mapped reads
 
 Repeated Shared queries on qualified .NET 8+ local filesystems can retain a read-only

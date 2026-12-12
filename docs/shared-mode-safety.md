@@ -2,9 +2,12 @@
 
 Shared connections use the same durable commit, data-page checksum, WAL
 verification, index ordering, compact storage and MVCC implementations as direct
-connections. They add a named mutex for writer/recovery admission and file-handle
-leases for streaming snapshots. This protocol is intended for processes on one
-Windows, Linux or macOS host with working named mutexes and file-sharing locks.
+connections. They add a named mutex for writer/recovery admission (on Unix
+together with a flock on `<database>-lock`, see
+[cross-process exclusion on Unix](#cross-process-exclusion-on-unix)) and
+file-handle leases for streaming snapshots. This protocol is intended for
+processes on one Windows, Linux or macOS host with working named mutexes and
+file-sharing locks.
 
 ```csharp
 using var db = new LiteDatabase(new ConnectionString
@@ -116,6 +119,51 @@ After an abandoned explicit transaction, the connection discards that engine
 without its close checkpoint: another process may have committed or checkpointed
 meanwhile, so the engine's WAL index and cache can be stale. The next open
 recovers the WAL as usual.
+
+## Cross-process exclusion on Unix
+
+A .NET named mutex on Unix is one object only among processes that share the
+runtime's mutex backing directory. .NET 8.0.32, 9.0.21, 10.0.13 and .NET 11 make
+`Mutex(bool, string)` user-scoped by default and keep it under `$TMPDIR`,
+`$XDG_RUNTIME_DIR` or the user's home
+([breaking change](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/named-mutexes-unix-default-scope)).
+Two accounts, two runtime patch levels (one before, one after that change) or two
+containers with private `/tmp` therefore get different mutexes with the same name.
+The `Global\` prefix only selects the session namespace. Opting out needs the
+.NET 10 `NamedWaitHandleOptions` overloads or the application's
+`System.Threading.Mutex.UnsafeDefaultMutexScopeGlobal` runtime option, neither of
+which a `netstandard2.0`/`net8.0` library can rely on.
+
+Shared mode therefore does not depend on the mutex scope for exclusion between
+processes. On Unix every acquisition of the database mutex also takes an exclusive
+`flock` on `<database>-lock` next to the database, and every release drops it
+before the mutex. A flock belongs to the file's inode, so it excludes every process
+that opens the same file, whatever its account, runtime version or mount
+namespace. Within one mutex domain the lock is always free when the mutex is
+acquired, so it adds two system calls and no waiting. Windows keeps its
+machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
+
+Deployment requirements on Unix:
+
+- The first connection creates `<database>-lock` (it is never deleted). Every
+  participating account needs read access to it; flock needs no write access, so
+  the default `0644` file of another account is enough. If the file is missing and
+  cannot be created, or cannot be opened, the connection refuses with an
+  `IOException` naming the file. Do not delete or replace it while any participant
+  is alive: a new inode would split the participants again.
+- The database directory must be on a file system that supports `flock` (local
+  ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses
+  the operation instead of continuing without exclusion. If no C library with
+  `flock` can be loaded, Shared mode is refused.
+- Containers must share the database directory itself (a bind mount of the same
+  inodes). The lock then works even with private `/tmp` or separate accounts.
+- On the serviced runtimes above, a process whose UID has no user-database entry
+  (`docker run -u <uid>`, Kubernetes `runAsUser`) cannot create named mutexes at
+  all unless `XDG_RUNTIME_DIR` points to a writable directory it owns.
+- Older builds, including 5.0.21, do not take the flock. Mixed versions remain
+  unsupported: they do not exclude each other.
+- Process-isolated Windows containers have private object namespaces as well;
+  sharing one database between them is not supported.
 
 ## Durability reporting
 

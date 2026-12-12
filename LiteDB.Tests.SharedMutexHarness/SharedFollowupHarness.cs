@@ -58,6 +58,26 @@ internal static class SharedFollowupHarness
             Console.ReadLine();
             owner.GetType().GetMethod("Exit")!.Invoke(owner, new object[] { -1 });
         }
+        else if (mode == "followup-split-hold")
+        {
+            engine.BeginTrans();
+            engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+            Console.WriteLine("ready");
+            Console.ReadLine();
+            engine.Commit();
+        }
+        else if (mode == "followup-split-probe")
+        {
+            // While another process holds the database mutex: is this process's named mutex the same object?
+            var mutex = (Mutex)typeof(SharedEngine).GetField("_mutex", Private)!.GetValue(engine)!;
+            var split = mutex.WaitOne(0);
+            if (split) mutex.ReleaseMutex();
+            Console.WriteLine(split ? "split" : "shared");
+        }
+        else if (mode == "followup-split-write")
+        {
+            engine.Insert("docs", new[] { new BsonDocument { ["_id"] = 3 } }, BsonAutoId.Int32);
+        }
         else if (mode == "followup-pin")
         {
             typeof(SharedEngine).GetProperty("PinHoldLimit", Private)!.SetValue(engine, TimeSpan.FromMinutes(1));
