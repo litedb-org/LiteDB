@@ -369,7 +369,16 @@ namespace LiteDB.Engine
             // re-link. On the group-commit path the ticket wait above is the durable log flush.
             if (_transPages.VectorRelinkFailures != null) _header.VectorRelinkFailures.Publish(_transPages.VectorRelinkFailures);
             _state = TransactionState.Committed;
+#if TESTING
+            AfterCommitStateSet?.Invoke(this);
+#endif
         }
+
+#if TESTING
+        // Runs after the state changes to Committed and before the caller releases the
+        // registration and its lease (DirectHostSafety_Tests' Dispose/Commit interleaving).
+        internal static Action<TransactionService> AfterCommitStateSet { get; set; }
+#endif
 
         internal void ReleaseCommitSnapshots()
         {
