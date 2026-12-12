@@ -1,2 +1,2 @@
-int2rep
-step p3-integrate-2: 3-round macOS repeat of int2-lease-100k vs wal-lease-100k
+leasebisa leasebisb
+perf-macos-lease: lease-cell bisect, trial merges (A) and first-parent merges (B), macOS

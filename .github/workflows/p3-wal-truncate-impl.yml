@@ -3,7 +3,7 @@ name: P3 WAL truncation implementation measurement
 # dispatch.txt: first line is the plan name (tools/TenurePressure/plan-<name>.json).
 on:
   push:
-    branches: ['v6/wip-p3-wal-truncate-impl-meas', 'v6/wip-p3-integrate-measure']
+    branches: ['v6/wip-p3-wal-truncate-impl-meas', 'v6/wip-p3-integrate-measure', 'v6/wip-perf-lease-bisect']
     paths: ['tools/TenurePressure/dispatch.txt']
 permissions:
   contents: read
@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15]
+        plan: [leasebisa, leasebisb]
     env:
       DOTNET_TieredCompilation: '0'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}
@@ -33,7 +34,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tool = Join-Path $PWD 'harness/tools/TenurePressure'
-          $name = (Get-Content (Join-Path $tool 'dispatch.txt') -TotalCount 1).Trim()
+          $name = '${{ matrix.plan }}'
           $plan = Get-Content (Join-Path $tool "plan-$name.json") -Raw | ConvertFrom-Json
           $libs = @()
           foreach ($entry in $plan.libs.PSObject.Properties) {
@@ -71,6 +72,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tenure-${{ env.PLAN }}-${{ matrix.os }}
+          name: tenure-${{ matrix.plan }}-${{ matrix.os }}
           path: artifacts/tenure/
           if-no-files-found: error
