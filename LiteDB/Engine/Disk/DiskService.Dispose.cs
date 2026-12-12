@@ -16,7 +16,14 @@ namespace LiteDB.Engine
             TryAction(() => delete = !_readOnly && _checksums.JournalBytes == 0 && _logFactory.Exists() && _logPool.Writer.Value.Length == 0, errors);
             TryAction(() => _dataPool.Dispose(), errors);
             TryAction(() => _logPool.Dispose(), errors);
-            if (delete) TryAction(() => _logFactory.Delete(), errors);
+#if DEBUG || TESTING
+            if (delete) TryAction(() => _state?.BeforeEmptyLogDelete?.Invoke(), errors);
+#endif
+            if (delete) TryAction(() =>
+            {
+                if (_state == null) _logFactory.Delete();
+                else _state.DeleteEmptyLog(_logFactory.Delete);
+            }, errors);
             TryAction(() => _cache.Dispose(), errors);
 
             if (errors.Count > 0) throw new AggregateException(errors);

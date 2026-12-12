@@ -232,10 +232,13 @@ namespace LiteDB.Engine
 
         internal List<Exception> Close(bool checkpoint = true, bool final = false)
         {
-            if (_state.Disposed) return new List<Exception>();
+            // A close already running on another thread (the close after a failure) may still delete
+            // the WAL by its path: return only once it finished, so a later opener cannot lose a commit.
+            return _state.RunClose(() => this.CloseOwned(checkpoint, final), waitForRunning: true);
+        }
 
-            _state.Disposed = true;
-
+        private List<Exception> CloseOwned(bool checkpoint, bool final)
+        {
             var tc = new TryCatch();
 
             // stop running all transactions
@@ -291,10 +294,14 @@ namespace LiteDB.Engine
         internal List<Exception> Close(Exception ex, EngineState origin = null)
         {
             if (origin != null && !ReferenceEquals(origin, _state)) return new List<Exception>();
-            if (_state.Disposed) return new List<Exception>();
 
-            _state.Disposed = true;
+            // Never waits for a close in progress: that close's checkpoint may wait for locks the
+            // failing caller still holds. The disposing caller waits for this one instead.
+            return _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
+        }
 
+        private List<Exception> CloseOwned(Exception ex)
+        {
             var tc = new TryCatch(ex);
 
             tc.Catch(() => _monitor?.Dispose());
@@ -337,6 +344,8 @@ namespace LiteDB.Engine
         internal Action SimulateBeforeTransactionAdmission { set => _locker.BeforeTransactionAdmission = value; }
         internal Action SimulateBeforeExclusiveAdmission { set => _locker.BeforeExclusiveAdmission = value; }
         internal Action SimulateAfterExclusiveAdmission { set => _locker.AfterExclusiveAdmission = value; }
+        internal Action SimulateBeforeEmptyLogDelete { set => _state.BeforeEmptyLogDelete = value; }
+        internal Action SimulateWaitingForClose { set => _state.WaitingForClose = value; }
 #endif
 
         /// <summary>

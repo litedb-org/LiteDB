@@ -19,6 +19,14 @@ namespace LiteDB.Engine
         private Exception _exception;
         private WriteFailure _writeFailure;
 
+        // Close ownership: the managed thread id of the close that runs teardown (0 while open), whether
+        // that teardown finished, and whether a close returned without waiting for it (the teardown then
+        // keeps its empty WAL). Disposed alone means only that a close started.
+        private int _closeOwner;
+        private bool _closeFinished;
+        private bool _closeReturnedEarly;
+        private readonly object _closeGate = new object();
+
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
@@ -52,6 +60,12 @@ namespace LiteDB.Engine
 
         // Test hook: this engine's crash points (SimulateProcessCrash sees every engine's).
         public Action<string> AtCrashPoint;
+
+        // Test hook: runs after the disk closed its streams, just before it deletes an empty WAL.
+        public Action BeforeEmptyLogDelete;
+
+        // Test hook: a close found another thread's close in progress and is about to wait for it.
+        public Action WaitingForClose;
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
@@ -65,6 +79,77 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
 #endif
+        }
+
+        /// <summary>
+        /// Run this engine's teardown once: only the first close (a normal close, or the close after a
+        /// failure) runs it, and claiming it marks the engine disposed. A later close returns at once,
+        /// or with <paramref name="waitForRunning"/> only after the running teardown finished, so that
+        /// returning from Dispose means the files are released: a later opener of the same file must not
+        /// overlap a teardown that still deletes the WAL by its path. The thread running the teardown (a
+        /// callback inside it) never waits for itself, and neither does a callback of a caller data or log
+        /// stream: LiteDB holds that stream's lock around it, and the teardown may take the same lock (the
+        /// empty-WAL check, the invalid-state mark, the close checkpoint). Such a close returns at once, and
+        /// the teardown then keeps a file WAL instead of deleting it by path (<see cref="DeleteEmptyLog"/>).
+        /// A caller temp stream gets no exemption: the teardown never takes its lock.
+        /// </summary>
+        internal List<Exception> RunClose(Func<List<Exception>> teardown, bool waitForRunning)
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            var owner = Interlocked.CompareExchange(ref _closeOwner, thread, 0);
+            if (owner != 0)
+            {
+                if (waitForRunning && owner != thread)
+                {
+                    if (!this.HoldsCallerStream()) this.WaitForClose();
+                    else lock (_closeGate) _closeReturnedEarly = true;
+                }
+                return new List<Exception>();
+            }
+
+            this.Disposed = true;
+            try
+            {
+                return teardown();
+            }
+            finally
+            {
+                lock (_closeGate)
+                {
+                    _closeFinished = true;
+                    Monitor.PulseAll(_closeGate);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Delete the teardown's empty WAL by its path, unless a close already returned without waiting:
+        /// its caller may have reopened the file and committed into that WAL. Under the close gate, so a
+        /// close that returns early either sees the delete done or prevents it.
+        /// </summary>
+        internal void DeleteEmptyLog(Action delete)
+        {
+            lock (_closeGate)
+            {
+                if (_closeReturnedEarly) return;
+                delete();
+            }
+        }
+
+        /// <summary>This thread runs inside an operation on a caller data or log stream (it holds the stream's lock).</summary>
+        private bool HoldsCallerStream() => Holds(_settings?.DataStream) || Holds(_settings?.LogStream);
+
+        private static bool Holds(Stream stream) => stream != null && Monitor.IsEntered(stream);
+
+        private void WaitForClose()
+        {
+#if DEBUG || TESTING
+            if (!Volatile.Read(ref _closeFinished)) WaitingForClose?.Invoke();
+#endif
+            lock (_closeGate)
+            {
+                while (!_closeFinished) Monitor.Wait(_closeGate);
+            }
         }
 
         public void Validate()
