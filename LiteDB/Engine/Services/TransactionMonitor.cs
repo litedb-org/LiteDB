@@ -50,12 +50,15 @@ namespace LiteDB.Engine
             // makes idle stay idle; release those owners before draining calls.
             foreach (var transaction in handles.Where(t => !t.Lease.Calls.Running))
             {
+                // As in DisposeOwner: the lease belongs to whoever removes the registration
+                // (a concurrent completion may have released this snapshot's transaction).
+                var removed = false;
                 try
                 {
                     if (transaction.State == TransactionState.Active) transaction.Rollback();
-                    this.RemoveTransaction(transaction, out _);
+                    this.RemoveTransaction(transaction, out removed);
                 }
-                finally { _locker.ExitTransaction(transaction.Lease.Admission); }
+                finally { if (removed) _locker.ExitTransaction(transaction.Lease.Admission); }
             }
             _handleOperations.Drain();
         }
