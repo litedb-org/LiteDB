@@ -157,6 +157,13 @@ namespace LiteDB.Tests.Engine
             // must not let the reaper release the result before this test's baseline.
             var held = Hold(engine, out var weak);
             var idle = Users() - 1;
+            // A one-file reader runs under the connection's mapped pin and is not counted in
+            // _databaseUsers (Users() stays idle + 1 throughout), so the user count alone does not
+            // show its release. Its cleanup frees the resource root only after the reader's
+            // disposal (the cursor removal) and the release have both run.
+            var cleanup = typeof(SharedDataReader).GetField("_cleanup", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(held[0]);
+            var root = cleanup.GetType().GetField("_root", BindingFlags.Instance | BindingFlags.NonPublic);
+            bool Released() => !((System.Runtime.InteropServices.GCHandle)root.GetValue(cleanup)).IsAllocated;
             // The owner thread is inside an enumeration of its transaction's open cursors
             // (the abandoned one and this one) when the reaper disposes the abandoned cursor.
             var cursors = new List<string>();
@@ -166,7 +173,7 @@ namespace LiteDB.Tests.Engine
                 held[0] = null;
                 Collect();
                 weak.IsAlive.Should().BeFalse();
-                SpinWait.SpinUntil(() => Users() == idle + 1, TimeSpan.FromSeconds(5))
+                SpinWait.SpinUntil(() => Released() && Users() == idle + 1, TimeSpan.FromSeconds(5))
                     .Should().BeTrue("the reaper must have released the abandoned result while the owner enumerates");
                 Action read = () => { while (open.Read()) cursors.Add(open.Current["collection"].AsString); };
                 read.Should().NotThrow("off-thread cleanup must not modify a list its transaction's thread is reading");
