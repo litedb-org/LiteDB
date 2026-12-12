@@ -86,7 +86,17 @@ namespace LiteDB
             try
             {
                 if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
-                _readers = _readers ?? CreateReaderRegistry(_settings);
+                try { _readers = _readers ?? CreateReaderRegistry(_settings); }
+                catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
+                {
+                    // Legacy admission still refuses a live ABI-2 participant (family claim).
+                    _admission.Dispose();
+                    _settings.SharedAdmission = _admission = null;
+                    _settings.SharedOneFile = false;
+                    _readOnlyLegacyFallback = true;
+                    _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                    _readers = CreateReaderRegistry(_settings);
+                }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
 #if NET8_0_OR_GREATER

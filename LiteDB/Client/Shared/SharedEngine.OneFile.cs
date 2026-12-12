@@ -36,6 +36,20 @@ namespace LiteDB
             return false;
         }
 
+        // A default read-only open whose mapped authority cannot be created or opened for lack
+        // of permission (a directory without create rights, an unwritable -shm) keeps the
+        // read-only legacy protocol it had before ABI-2 became the default (w1-08-01). The
+        // caller then re-admits the legacy family, which still refuses a live ABI-2 participant.
+        private bool CanFallBackToLegacyReadOnly(Exception error)
+        {
+#if NET8_0_OR_GREATER
+            return !_settings.SharedOneFileOverride.HasValue && _settings.SharedOneFile && _admission != null &&
+                (_settings.ReadOnly || _settings.ReadOnlyStorage) && DatabaseLockFile.IsPermissionFailure(error);
+#else
+            return false;
+#endif
+        }
+
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
         internal SharedMemoryReaderTable MappedReaderTable => (_readers as SharedMemoryReaders)?.Table;
 #endif

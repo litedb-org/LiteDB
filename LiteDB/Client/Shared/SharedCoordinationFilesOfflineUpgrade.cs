@@ -16,9 +16,7 @@ namespace LiteDB.Client.Shared
         // Admission still claims that family before any storage/query access.
         internal static bool HasLegacyRemnants(string filename)
         {
-            if (Directory.Exists(filename + "-readers") ||
-                new[] { "-shared-state", "-shared-disabled", "-shared-live" }
-                    .Any(s => FileHelper.ExistsOrThrow(filename + s))) return true;
+            if (Directory.Exists(filename + "-readers") || ControlPaths(filename).Any(FileHelper.ExistsOrThrow)) return true;
             var shm = filename + "-shm";
             if (!FileHelper.ExistsOrThrow(shm)) return false;
             RequireRegular(shm);
@@ -26,11 +24,19 @@ namespace LiteDB.Client.Shared
             return SharedCoordinationProtocol.Inspect(file, true, filename) != null;
         }
 
+        // Legacy control files exist only where every participant can name them
+        // (SharedCoordinationFallback.SupportsNames); longer database names kept the mutex
+        // protocol. Their names can exceed a path component, where probing throws
+        // PathTooLongException (w1-08-02), so they are impossible remnants, not probed.
+        private static IEnumerable<string> ControlPaths(string filename) =>
+            SharedCoordinationFallback.SupportsNames(filename)
+                ? new[] { "-shared-state", "-shared-disabled", "-shared-live" }.Select(s => filename + s)
+                : Enumerable.Empty<string>();
+
         internal static void Run(EngineSettings settings, NativeAdmission admission)
         {
             var filename = settings.Filename;
-            var paths = new[] { "-shared-state", "-shared-disabled", "-shared-live" }
-                .Select(s => filename + s).Where(FileHelper.ExistsOrThrow).ToList();
+            var paths = ControlPaths(filename).Where(FileHelper.ExistsOrThrow).ToList();
             var readers = filename + "-readers";
             var hasReaders = Directory.Exists(readers);
             var shm = filename + "-shm";
