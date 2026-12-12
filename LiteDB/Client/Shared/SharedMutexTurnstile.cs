@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace LiteDB.Client.Shared
@@ -34,31 +33,18 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void Wait(Mutex mutex) => this.WaitCancellable(mutex, null);
 
-        // How often a cancellable wait looks at its cancellation; it blocks in between.
+        // How often a cancellable wait looks at its cancellation where it blocks in between.
         private static readonly TimeSpan CancelPoll = TimeSpan.FromMilliseconds(20);
 
-        /// <summary>
-        /// Without robust process-shared pthread mutexes .NET implements a named mutex with flock(2)
-        /// (dotnet/runtime src/coreclr/pal/src/synchobj/mutex.cpp). That is macOS and FreeBSD, and also
-        /// Linux builds whose cross-compile configuration does not mark robust mutexes functional
-        /// (eng/native/tryrun.cmake lists x86, x64, s390x, armv6, loongarch64, ppc64le, riscv64, not
-        /// arm64; measured on hosted Linux ARM64). There a finite WaitOne timeout cannot block on the
-        /// lock: it tries, sleeps up to its timeout (at most 100 ms) and tries again, so a 20 ms slice
-        /// notices a release only when the slice ends. Worse, while it waits it is registered as a timed
-        /// waiter, and every untimed WaitOne() on the same mutex, in every process, then polls every
-        /// 100 ms too. WaitOne(0) is one non-blocking try that registers nothing. So there a cancellable
-        /// wait polls with WaitOne(0) about every millisecond. Windows (kernel mutex) and Linux x64/x86
-        /// (pthread_mutex_timedlock) wake a timed waiter on release; there the slices only bound how
-        /// late a Dispose is noticed. Other architectures poll: correct everywhere, at most ~1 ms late.
-        /// </summary>
-        private static readonly bool PollNamedMutexes = !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-            !(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
-              (RuntimeInformation.ProcessArchitecture == Architecture.X64 || RuntimeInformation.ProcessArchitecture == Architecture.X86));
+        // Where a named mutex is a file lock, waits poll instead of blocking (SharedNamedMutexWait).
 #if DEBUG || TESTING
-        /// <summary>Test hook: this turnstile's cancellable waits poll (or not), whatever the platform.</summary>
-        internal bool Polls { get; set; } = PollNamedMutexes;
+        /// <summary>Test hook: this turnstile's waits poll (or not), whatever the platform.</summary>
+        internal bool Polls { get; set; } = SharedNamedMutexWait.PollsByDefault;
+        /// <summary>Test hook: the slice of this turnstile's blocking cancellable waits.</summary>
+        internal TimeSpan Slice { get; set; } = CancelPoll;
 #else
-        private bool Polls => PollNamedMutexes;
+        private bool Polls => SharedNamedMutexWait.PollsByDefault;
+        private TimeSpan Slice => CancelPoll;
 #endif
 
         /// <summary>
@@ -66,7 +52,7 @@ namespace LiteDB.Client.Shared
         /// <see cref="ObjectDisposedException"/> once <paramref name="cancelled"/> turns true (the
         /// connection was disposed). Named mutexes cannot join a WaitAny on every platform, so the
         /// wait blocks in short slices (where named mutexes are file locks it polls instead, see
-        /// <see cref="PollNamedMutexes"/>).
+        /// <see cref="SharedNamedMutexWait"/>).
         /// Holding the turnstile meanwhile keeps every other waiter behind it, so leaving the main
         /// mutex's queue between slices loses no turn.
         /// </summary>
@@ -81,7 +67,7 @@ namespace LiteDB.Client.Shared
                 try
                 {
                     if (cancelled == null) mutex.WaitOne();
-                    else WaitOrCancel(mutex, cancelled);
+                    else SharedNamedMutexWait.WaitOrCancel(mutex, cancelled, this.Polls, this.Slice);
                 }
                 catch (AbandonedMutexException)
                 {
@@ -109,7 +95,7 @@ namespace LiteDB.Client.Shared
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             bool queued;
-            try { queued = _turn.WaitOne(timeout); }
+            try { queued = SharedNamedMutexWait.WaitOne(_turn, timeout, this.Polls); }
             catch (AbandonedMutexException) { queued = true; }
             if (!queued) return false;
             try
@@ -119,7 +105,7 @@ namespace LiteDB.Client.Shared
 #endif
                 var remaining = timeout - clock.Elapsed;
                 var acquired = false;
-                try { acquired = mutex.WaitOne(remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero); }
+                try { acquired = SharedNamedMutexWait.WaitOne(mutex, remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero, this.Polls); }
                 catch (AbandonedMutexException) { acquired = true; throw; }
                 finally
                 {
@@ -168,36 +154,12 @@ namespace LiteDB.Client.Shared
             return false;
         }
 
-        private static void ThrowIfCancelled(Func<bool> cancelled)
-        {
-            if (cancelled()) throw new ObjectDisposedException(nameof(SharedEngine));
-        }
-
-        /// <summary>
-        /// Own <paramref name="mutex"/>, or throw <see cref="ObjectDisposedException"/> once
-        /// <paramref name="cancelled"/> turns true. Every attempt comes before the cancellation check,
-        /// so a free mutex is always taken. Throws <see cref="AbandonedMutexException"/> as WaitOne does.
-        /// </summary>
-        private void WaitOrCancel(Mutex mutex, Func<bool> cancelled)
-        {
-            if (!this.Polls)
-            {
-                while (!mutex.WaitOne(CancelPoll)) ThrowIfCancelled(cancelled);
-                return;
-            }
-            while (!mutex.WaitOne(0))
-            {
-                ThrowIfCancelled(cancelled);
-                Thread.Sleep(1);
-            }
-        }
-
         private bool Enter(Func<bool> cancelled)
         {
             try
             {
                 if (cancelled == null) return _turn.WaitOne();
-                WaitOrCancel(_turn, cancelled);
+                SharedNamedMutexWait.WaitOrCancel(_turn, cancelled, this.Polls, this.Slice);
                 return true;
             }
             catch (AbandonedMutexException)

@@ -1,7 +1,10 @@
 #if !NETFRAMEWORK
 using System;
 using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -20,47 +23,90 @@ namespace LiteDB.Internals
     /// </summary>
     public class SharedMutexHandoff_Tests
     {
-        // Pairs of rounds: one cancellable wait and one untimed WaitOne() reference each, in random order.
-        private const int Pairs = 20;
+        private readonly Xunit.Abstractions.ITestOutputHelper _output;
+        public SharedMutexHandoff_Tests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
 
-        // The handoff time to a cancellable waiter is compared with the untimed reference measured in the
-        // same rounds: a loaded runner delays the child's wake-up for both alike (hosted Full CI legs, Linux
-        // ARM64 too, showed medians near 10 ms for an exact wake-up), the slices did not. Before the fix,
-        // hosted macOS measured cancellable handoffs of 0-90 ms (median about 40) on an idle runner.
+        // Groups of rounds: each way of waiting once per group, in random order.
+        private const int Groups = 16;
+        private static readonly string[] Modes = { "wait", "poll", "timed", "slice", "block" };
+
+        // Handoff times are compared with the untimed reference measured in the same rounds: a loaded
+        // runner delays the child's wake-up for every way alike (hosted Full CI legs showed medians near
+        // 10 ms for an exact wake-up), the slices did not. Before the fix hosted macOS measured
+        // cancellable handoffs of 0-90 ms (median about 40) on an idle runner.
         private const double AllowedExtraMs = 10.0;
 
+        private static bool FileLockMutexes =>
+            RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ||
+            (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+
         [Fact]
-        public void Cancellable_wait_takes_a_mutex_another_process_released_as_promptly_as_an_untimed_wait()
+        public void Every_wait_takes_a_mutex_another_process_released_as_promptly_as_an_untimed_wait()
         {
             var name = "litedb-handoff-" + Guid.NewGuid().ToString("N");
             using var main = SharedMutexFactory.Create(name);
             // A path, as MvccProcess's cleanup expects; the child names the mutex after its file name.
-            using var child = new MvccProcess("mutex-handoff", System.IO.Path.Combine(System.IO.Path.GetTempPath(), name), null, (2 * Pairs).ToString());
+            using var child = new MvccProcess("mutex-handoff", Path.Combine(Path.GetTempPath(), name), null, (Groups * Modes.Length).ToString());
             Line(child).Should().Be("ready");
             var random = new Random(3155);
-            var cancellable = new double[Pairs];
-            var untimed = new double[Pairs];
-            for (var pair = 0; pair < Pairs; pair++)
-            {
-                var cancellableFirst = random.Next(2) == 0;
-                for (var step = 0; step < 2; step++)
-                {
-                    var isCancellable = (step == 0) == cancellableFirst;
-                    var latency = Handoff(main, child, isCancellable ? "wait" : "block", random);
-                    if (isCancellable) cancellable[pair] = latency; else untimed[pair] = latency;
-                }
-            }
+            var latencies = Modes.ToDictionary(mode => mode, _ => new double[Groups]);
+            for (var group = 0; group < Groups; group++)
+                foreach (var mode in Modes.OrderBy(_ => random.Next()).ToArray())
+                    latencies[mode][group] = Handoff(main, child, mode, random);
             Line(child).Should().Be("done");
             child.Finish().GetAwaiter().GetResult();
             static double Median(double[] values) => values.OrderBy(x => x).ElementAt(values.Length / 2);
-            static string List(double[] values) => string.Join(", ", values.OrderBy(x => x).Select(x => x.ToString("0.00")));
-            Median(cancellable).Should().BeLessThan(Median(untimed) + AllowedExtraMs,
-                "a cancellable waiter in another process takes a released mutex about as soon as an untimed one, not at the end " +
-                "of a polling slice (cancellable ms: " + List(cancellable) + "; untimed ms: " + List(untimed) + ")");
+            var report = string.Join("; ", Modes.Select(mode => mode + " ms: " +
+                string.Join(", ", latencies[mode].OrderBy(x => x).Select(x => x.ToString("0.00")))));
+            _output.WriteLine(report);
+            var reference = Median(latencies["block"]);
+            foreach (var mode in new[] { "wait", "poll", "timed" })
+                Median(latencies[mode]).Should().BeLessThan(reference + AllowedExtraMs,
+                    $"a {mode} waiter in another process takes a released mutex about as soon as an untimed one ({report})");
+            // The control keeps this test honest on every platform. Where waits do not poll (Windows,
+            // Linux x64/x86) that is only right because a timed WaitOne wakes on release: a 200 ms slice
+            // must then be as fast as the reference. Where named mutexes are file locks the same slice
+            // must be visibly late, or this test could not see the delay the polling removes.
+            if (!SharedNamedMutexWait.PollsByDefault)
+                Median(latencies["slice"]).Should().BeLessThan(reference + AllowedExtraMs,
+                    $"this platform's timed waits wake on release, which is why its waits do not poll ({report})");
+            else if (FileLockMutexes)
+                Median(latencies["slice"]).Should().BeGreaterThan(reference + AllowedExtraMs,
+                    $"a blocking timed wait on a file-lock named mutex notices a release late ({report})");
+        }
+
+        // A long wait for a held mutex (a long transaction elsewhere) costs little CPU: the polls back
+        // off to one try every 4 ms; elsewhere the wait blocks. cpu-poll forces the polling on every
+        // platform. Measured as the child's process CPU time (runtime background threads included).
+        [Theory]
+        [InlineData("cpu-wait")]
+        [InlineData("cpu-poll")]
+        [InlineData("cpu-timed")]
+        public void A_long_wait_for_a_held_mutex_costs_little_cpu(string mode)
+        {
+            var name = "litedb-handoff-cpu-" + Guid.NewGuid().ToString("N");
+            using var main = SharedMutexFactory.Create(name);
+            using var child = new MvccProcess("mutex-handoff", Path.Combine(Path.GetTempPath(), name), null, "1");
+            Line(child).Should().Be("ready");
+            main.WaitOne(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            child.Send(mode);
+            Line(child).Should().Be("waiting");
+            Thread.Sleep(3000);
+            main.ReleaseMutex();
+            var parts = Line(child).Split(' ');
+            parts[0].Should().Be("acquired");
+            var cpu = double.Parse(parts[3], CultureInfo.InvariantCulture);
+            var wall = double.Parse(parts[5], CultureInfo.InvariantCulture);
+            Line(child).Should().Be("done");
+            child.Finish().GetAwaiter().GetResult();
+            var perSecond = cpu / (wall / 1000.0);
+            _output.WriteLine($"{mode}: polls={SharedNamedMutexWait.PollsByDefault} cpu {cpu:0.0} ms over {wall:0} ms waiting = {perSecond:0.0} ms CPU per waiting second");
+            wall.Should().BeGreaterThan(2500, "the child waited while this process held the mutex");
+            perSecond.Should().BeLessThan(100, "a waiting process must not spin (a busy loop costs 1000 ms per second)");
         }
 
         /// <summary>One round: the child waits in <paramref name="mode"/>; milliseconds from release to its acquisition.</summary>
-        private static double Handoff(System.Threading.Mutex main, MvccProcess child, string mode, Random random)
+        private static double Handoff(Mutex main, MvccProcess child, string mode, Random random)
         {
             // This thread owns main for the whole round; the child released it before its last line.
             main.WaitOne(TimeSpan.FromSeconds(20)).Should().BeTrue();
