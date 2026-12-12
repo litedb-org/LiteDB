@@ -365,8 +365,11 @@ namespace LiteDB
         {
             if (!disposing)
             {
-                // Never block the finalizer on a holder or storage close.
-                if (_handleLease != null)
+                // Never block the finalizer on a holder or storage close. The pin's
+                // close callbacks are weak: a pin (even idle, after the last handle
+                // completed or a plain write) still owns the core and mapped WRITE.
+                // Only this facade's cleanup releases them before main.
+                if (_handleLease != null || _pin != null)
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
