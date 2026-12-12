@@ -23,6 +23,11 @@ namespace LiteDB.Tests.Engine
     {
         private const int Count = 200;
 
+        // Unix Shared mode excludes other processes with a flock on <database>-lock (#3163). A read-only
+        // open in a directory it cannot write cannot create that file. Reading without it is refused:
+        // native admission does not fence a legacy-family writer of another mutex domain (the probe in
+        // stack-refresh3's log), so the reader could read beside it. A pre-created lock file needs read
+        // access only. Windows keeps its machine-wide mutex and creates no lock file.
         [MappedFact]
         public void Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights()
         {
@@ -33,6 +38,7 @@ namespace LiteDB.Tests.Engine
                 var copies = Path.Combine(directory, "copy");
                 Directory.CreateDirectory(copies);
                 var filename = Path.Combine(copies, "test.db");
+                var lockFile = filename + "-lock";
                 File.Copy(source, filename);
                 var bytes = File.ReadAllBytes(filename);
                 // Darwin's admission lock file lives in the directory; its read-only fallback to the
@@ -43,11 +49,35 @@ namespace LiteDB.Tests.Engine
                     if (!denied.Enforced) { restoreData?.Invoke(); return; } // root: the OS grants creation anyway
                     for (var repeat = 0; repeat < 2; repeat++)
                     {
-                        using var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true");
-                        ReadAll(db);
-                        db.GetCollection("docs").FindOne(Query.EQ("key", 7))["_id"].AsInt32.Should().Be(7);
+                        Action open = () =>
+                        {
+                            using var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true");
+                            ReadAll(db);
+                        };
+                        if (OperatingSystem.IsWindows()) open();
+                        else open.Should().Throw<IOException>().Which.Message.Should()
+                            .Contain("is not writable").And.Contain("pre-create '" + lockFile + "'");
+                        Directory.GetFileSystemEntries(copies).Should().Equal(filename);
                     }
-                    Directory.GetFileSystemEntries(copies).Should().Equal(filename);
+                }
+                File.ReadAllBytes(filename).Should().Equal(bytes);
+                if (!OperatingSystem.IsWindows())
+                {
+                    // The operator pre-creates an empty lock file readable by every account.
+                    using (File.Create(lockFile)) { }
+                    File.SetUnixFileMode(lockFile, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                    using (DenyCreate(copies))
+                    {
+                        for (var repeat = 0; repeat < 2; repeat++)
+                        {
+                            using var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true");
+                            ReadAll(db);
+                            db.GetCollection("docs").FindOne(Query.EQ("key", 7))["_id"].AsInt32.Should().Be(7);
+                        }
+                        Directory.GetFileSystemEntries(copies).OrderBy(x => x, StringComparer.Ordinal)
+                            .Should().Equal(new[] { filename, lockFile }.OrderBy(x => x, StringComparer.Ordinal));
+                    }
+                    new FileInfo(lockFile).Length.Should().Be(0);
                 }
                 restoreData?.Invoke();
                 File.ReadAllBytes(filename).Should().Equal(bytes);

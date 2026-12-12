@@ -41,7 +41,8 @@ namespace LiteDB.Internals
         public async Task Processes_with_separate_mutex_stores_serialize_writers()
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-            using (var seed = new SharedEngine(new EngineSettings { Filename = this.Filename }))
+            // The lease-file path, as the followup-split children (SharedOneFileMutexStoreProcess_Tests: one-file).
+            using (var seed = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = false }))
                 seed.Insert("docs", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var first = this.Store("store-a");
             var second = this.Store("store-b");
@@ -73,7 +74,7 @@ namespace LiteDB.Internals
             (await written).Should().Be("done");
             await writer.Finish();
 
-            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename });
+            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = false });
             engine.Query("docs", new Query()).ToEnumerable().Select(d => d["_id"].AsInt32)
                 .Should().BeEquivalentTo(new[] { 1, 2, 3 });
         }

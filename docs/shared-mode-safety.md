@@ -161,7 +161,12 @@ Deployment requirements on Unix:
   created, or cannot be opened for reading, operations refuse with an
   `IOException` naming the file; best-effort cleanup (the checkpoint on reader or
   connection disposal) skips its checkpoint instead, leaving the WAL for the next
-  open. Do not delete or replace the file while any participant is alive: a new
+  open. This includes a **read-only** open in a directory that account cannot
+  write (the default read-only fallback of a data-only copy too): native admission
+  does not fence a legacy-family writer of another mutex domain, so reading without
+  the lock could overlap that writer. The refusal names the remedy: pre-create an
+  empty `<database>-lock` readable by every participating account (an existing file
+  is always used and needs read access only), or grant create rights. Do not delete or replace the file while any participant is alive: a new
   inode would split the participants again.
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
