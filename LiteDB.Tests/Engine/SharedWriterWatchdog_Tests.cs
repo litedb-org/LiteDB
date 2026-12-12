@@ -74,6 +74,28 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Manual_clock_run_ends_at_its_real_time_limit_when_the_worker_blocks_before_advancing()
+        {
+            using var db = Open();
+            db.GetCollection("docs").Insert(Row(1));
+            // This thread keeps the writer ownership: the worker's write waits for it, before any advance.
+            db.BeginTrans().Should().BeTrue();
+            var clock = new ManualClock(TimeSpan.FromMilliseconds(500));
+
+            var outcome = SharedWriterWatchdog.Run(db, w =>
+            {
+                db.GetCollection("docs").Insert(Row(2));
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(50), clock);
+
+            outcome.Completed.Should().BeFalse();
+            outcome.EndedAfterDispose.Should().BeTrue("disposing the owner ends its ownership");
+            outcome.Elapsed.Should().Be(TimeSpan.Zero, "the worker never advanced the clock");
+            outcome.Evidence.Should().Contain("real-time limit 500 ms of a manual-clock run reached; the clock stands at 0 ms")
+                .And.Contain("Last completed step at 0 ms: start").And.Contain("transactionRunning=True");
+        }
+
+        [Fact]
         public void Progressing_worker_may_exceed_one_stall_window()
         {
             using var db = Open();

@@ -82,7 +82,9 @@ namespace LiteDB.Tests.Engine
             Run(owner, action, stallWindow, safetyCap, Poll);
 
         /// <param name="clock">For the watchdog's own tests: measure the window and the cap on this clock
-        /// instead of real time. Polls still run every <paramref name="poll"/> of real time.</param>
+        /// instead of real time. Polls still run every <paramref name="poll"/> of real time, and the run
+        /// also ends at the clock's <see cref="ManualClock.RealTimeLimit"/>, so a worker that blocks
+        /// before it advances the clock still yields evidence and the bounded dispose.</param>
         internal static Outcome Run(LiteDatabase owner, Action<SharedWriterWatchdog> action, TimeSpan stallWindow, TimeSpan safetyCap, TimeSpan poll,
             ManualClock clock = null)
         {
@@ -119,6 +121,8 @@ namespace LiteDB.Tests.Engine
                     if (expired != null) verdict = expired;
                     else if (gap >= stallWindow) verdict = $"no progress for {gap.TotalMilliseconds:F0} ms (stall window {stallWindow.TotalMilliseconds:F0} ms)";
                     else if (now >= safetyCap) verdict = $"overall cap {safetyCap.TotalSeconds:F0} s reached while progressing";
+                    else if (clock != null && watchdog._stopwatch.Elapsed >= clock.RealTimeLimit)
+                        verdict = $"real-time limit {clock.RealTimeLimit.TotalMilliseconds:F0} ms of a manual-clock run reached; the clock stands at {now.TotalMilliseconds:F0} ms";
                     if (verdict != null) break;
                 }
                 lock (watchdog._sync) verdict = verdict ?? watchdog._expired;
@@ -251,6 +255,13 @@ namespace LiteDB.Tests.Engine
     internal sealed class ManualClock
     {
         private long _ticks;
+
+        /// <param name="realTimeLimit">Real time after which the run ends anyway; 60 s by default.</param>
+        public ManualClock(TimeSpan? realTimeLimit = null) => this.RealTimeLimit = realTimeLimit ?? TimeSpan.FromSeconds(60);
+
+        /// <summary>Emergency bound on real time, independent of this clock: ends a run whose worker
+        /// blocked before it advanced the clock to a deadline.</summary>
+        public TimeSpan RealTimeLimit { get; }
 
         public TimeSpan Now => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
 
