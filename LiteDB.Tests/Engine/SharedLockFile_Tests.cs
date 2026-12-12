@@ -30,8 +30,11 @@ namespace LiteDB.Tests.Engine
 
         private string Filename => Path.Combine(_directory, "test.db");
 
+        // The lease-file path: its pins end after their idle limit. A one-file core keeps its tenure
+        // (main and the lock file) while idle; SharedOneFileLockFileSites_Tests and
+        // SharedOneFileMutexStoreProcess_Tests cover that path.
         private SharedEngine Open(SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default) =>
-            new SharedEngine(new EngineSettings { Filename = this.Filename, SharedMutexNameStrategy = strategy });
+            new SharedEngine(new EngineSettings { Filename = this.Filename, SharedMutexNameStrategy = strategy, SharedOneFile = false });
 
         [Fact]
         public void Unix_file_databases_use_a_lock_file_and_windows_keeps_the_machine_wide_mutex()
