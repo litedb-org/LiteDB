@@ -142,7 +142,7 @@ void WalCrashSharedLease()
         });
         Require(error is LiteException { ErrorCode: LiteException.LOCK_TIMEOUT },
             $"expected LOCK_TIMEOUT ({LiteException.LOCK_TIMEOUT}) while the lease is held; got {Describe(error, seen)} ({Sizes(Snapshot(directory))})");
-        RequireUnchanged(directory, before, "the refused conversion");
+        RequireUnchanged(directory, before, "the refused conversion", sharedLock: Path.GetFileName(data) + "-lock");
     }
     using var reopened = new LiteDatabase($"Filename={data};Connection=shared");
     CheckWalCrash(reopened, "shared open after the reader closed", indexed: true);
@@ -236,10 +236,18 @@ static string Describe(Exception error, string seen) => error == null ? $"the op
 static Dictionary<string, byte[]> Snapshot(string directory) => Directory.GetFileSystemEntries(directory)
     .ToDictionary(Path.GetFileName, x => File.Exists(x) ? File.ReadAllBytes(x) : Array.Empty<byte>());
 static string Sizes(Dictionary<string, byte[]> files) => string.Join(", ", files.OrderBy(x => x.Key).Select(x => $"{x.Key} {x.Value.Length} B"));
-static void RequireUnchanged(string directory, Dictionary<string, byte[]> before, string stage)
+// Data, WAL and every file present before must be byte-identical and nothing else may appear,
+// except an empty Unix Shared lock file (<database>-lock): like the -readers directory it is a
+// persistent coordination artifact that the first mutex acquisition creates, not database state.
+// Only a Shared scenario passes its database's exact lock name; other scenarios stay fully strict,
+// and any other new file, empty or not, still fails.
+static bool NewCoordinationArtifact(KeyValuePair<string, byte[]> file, string sharedLock, Dictionary<string, byte[]> before) =>
+    sharedLock != null && !before.ContainsKey(file.Key) && file.Key == sharedLock && file.Value.Length == 0;
+static void RequireUnchanged(string directory, Dictionary<string, byte[]> before, string stage, string sharedLock = null)
 {
     var after = Snapshot(directory);
-    Require(after.Count == before.Count && before.All(x => after.TryGetValue(x.Key, out var bytes) && bytes.SequenceEqual(x.Value)),
+    var compared = after.Where(x => !NewCoordinationArtifact(x, sharedLock, before)).ToDictionary(x => x.Key, x => x.Value);
+    Require(compared.Count == before.Count && before.All(x => compared.TryGetValue(x.Key, out var bytes) && bytes.SequenceEqual(x.Value)),
         $"{stage} changed the files: before {Sizes(before)}; after {Sizes(after)}");
 }
 static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }

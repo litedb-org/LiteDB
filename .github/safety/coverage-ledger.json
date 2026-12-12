@@ -343,6 +343,17 @@
         "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents"
       ],
       "followUp": "https://github.com/litedb-org/LiteDB/issues/3141"
+    },
+    {
+      "id": "3163-unix-lock-file-coordination-artifact",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/Regression5021Compatibility/Program.cs"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A refused 5.0.21 WAL conversion leaves the data file, the WAL and every pre-existing file byte-for-byte unchanged and creates no other file.",
+      "reason": "Shared mode on Unix now creates a persistent empty <database>-lock with its first mutex acquisition, before the refusal. The check ignores only a new, empty file named exactly <database under test>-lock (a coordination artifact like -readers); a non-empty lock file, any other new file (including an empty unexpected.db-lock) and any change to existing bytes still fail.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3163#issuecomment-7647026906"
     }
   ]
 }

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace LiteDB
 {
     /// <summary>
-    /// fsync, fcntl, open and close from the platform C library, bound by soname. CoreCLR maps the
+    /// fsync, fcntl, flock, open and close from the platform C library, bound by soname. CoreCLR maps the
     /// name "libc" itself, but other hosts (Mono, custom runtimes) probe "libc.so",
     /// which glibc images without libc6-dev only have as a linker script. Candidates are
     /// tried in platform order and the first that resolves is kept; netstandard2.0 has
@@ -16,16 +16,18 @@ namespace LiteDB
         internal delegate int FcntlCall(int descriptor, int command);
         internal delegate int OpenCall(string path, int flags);
         internal delegate int CloseCall(int descriptor);
+        internal delegate int FlockCall(int descriptor, int operation);
 
         private sealed class Binding
         {
-            internal Binding(string name, FsyncCall fsync, FcntlCall fcntl, OpenCall open, CloseCall close)
+            internal Binding(string name, FsyncCall fsync, FcntlCall fcntl, OpenCall open, CloseCall close, FlockCall flock)
             {
                 Name = name;
                 Fsync = fsync;
                 Fcntl = fcntl;
                 Open = open;
                 Close = close;
+                Flock = flock;
             }
 
             internal string Name { get; }
@@ -33,6 +35,7 @@ namespace LiteDB
             internal FcntlCall Fcntl { get; }
             internal OpenCall Open { get; }
             internal CloseCall Close { get; }
+            internal FlockCall Flock { get; }
         }
 
         private static readonly object _gate = new object();
@@ -40,7 +43,7 @@ namespace LiteDB
         // complete one. Two separate fields could be observed reordered on ARM64, and a
         // stale "resolved, no binding" would turn native sync off for the process.
         private static volatile Binding _binding;
-        private static readonly Binding _none = new Binding(null, null, null, null, null);
+        private static readonly Binding _none = new Binding(null, null, null, null, null, null);
 
         /// <summary>The library that resolved, or null when none did (callers then use the runtime's sync).</summary>
         internal static string LibraryName
@@ -65,6 +68,16 @@ namespace LiteDB
             var binding = Resolve();
             open = binding?.Open;
             fsync = binding?.Fsync;
+            close = binding?.Close;
+            return binding != null;
+        }
+
+        /// <summary>The calls a whole-file advisory lock needs (open, flock, close), from the same library.</summary>
+        internal static bool TryGetFileLock(out OpenCall open, out FlockCall flock, out CloseCall close)
+        {
+            var binding = Resolve();
+            open = binding?.Open;
+            flock = binding?.Flock;
             close = binding?.Close;
             return binding != null;
         }
@@ -99,25 +112,25 @@ namespace LiteDB
 
         private static Binding[] Candidates()
         {
-            var glibc = new Binding("libc.so.6", LibcSo6.Fsync, LibcSo6.Fcntl, LibcSo6.Open, LibcSo6.Close);
-            var generic = new Binding("libc", Libc.Fsync, Libc.Fcntl, Libc.Open, Libc.Close);
+            var glibc = new Binding("libc.so.6", LibcSo6.Fsync, LibcSo6.Fcntl, LibcSo6.Open, LibcSo6.Close, LibcSo6.Flock);
+            var generic = new Binding("libc", Libc.Fsync, Libc.Fcntl, Libc.Open, Libc.Close, Libc.Flock);
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
-                return new[] { generic, new Binding("/usr/lib/libSystem.B.dylib", LibSystem.Fsync, LibSystem.Fcntl, LibSystem.Open, LibSystem.Close) };
+                return new[] { generic, new Binding("/usr/lib/libSystem.B.dylib", LibSystem.Fsync, LibSystem.Fcntl, LibSystem.Open, LibSystem.Close, LibSystem.Flock) };
             }
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Create("FREEBSD")))
             {
-                return new[] { new Binding("libc.so.7", LibcSo7.Fsync, LibcSo7.Fcntl, LibcSo7.Open, LibcSo7.Close), generic };
+                return new[] { new Binding("libc.so.7", LibcSo7.Fsync, LibcSo7.Fcntl, LibcSo7.Open, LibcSo7.Close, LibcSo7.Flock), generic };
             }
             return new[]
             {
                 glibc,
                 generic,
-                new Binding("libc.musl-x86_64.so.1", MuslX64.Fsync, MuslX64.Fcntl, MuslX64.Open, MuslX64.Close),
-                new Binding("libc.musl-aarch64.so.1", MuslArm64.Fsync, MuslArm64.Fcntl, MuslArm64.Open, MuslArm64.Close),
-                new Binding("libc.musl-armv7.so.1", MuslArmv7.Fsync, MuslArmv7.Fcntl, MuslArmv7.Open, MuslArmv7.Close),
-                new Binding("libc.musl-armhf.so.1", MuslArmhf.Fsync, MuslArmhf.Fcntl, MuslArmhf.Open, MuslArmhf.Close),
-                new Binding("libc.musl-x86.so.1", MuslX86.Fsync, MuslX86.Fcntl, MuslX86.Open, MuslX86.Close),
+                new Binding("libc.musl-x86_64.so.1", MuslX64.Fsync, MuslX64.Fcntl, MuslX64.Open, MuslX64.Close, MuslX64.Flock),
+                new Binding("libc.musl-aarch64.so.1", MuslArm64.Fsync, MuslArm64.Fcntl, MuslArm64.Open, MuslArm64.Close, MuslArm64.Flock),
+                new Binding("libc.musl-armv7.so.1", MuslArmv7.Fsync, MuslArmv7.Fcntl, MuslArmv7.Open, MuslArmv7.Close, MuslArmv7.Flock),
+                new Binding("libc.musl-armhf.so.1", MuslArmhf.Fsync, MuslArmhf.Fcntl, MuslArmhf.Open, MuslArmhf.Close, MuslArmhf.Flock),
+                new Binding("libc.musl-x86.so.1", MuslX86.Fsync, MuslX86.Fcntl, MuslX86.Open, MuslX86.Close, MuslX86.Flock),
             };
         }
 
@@ -129,6 +142,7 @@ namespace LiteDB
             [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class LibcSo6
@@ -137,6 +151,7 @@ namespace LiteDB
             [DllImport("libc.so.6", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.so.6", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.so.6", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.so.6", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class LibcSo7
@@ -145,6 +160,7 @@ namespace LiteDB
             [DllImport("libc.so.7", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.so.7", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.so.7", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.so.7", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class LibSystem
@@ -153,6 +169,7 @@ namespace LiteDB
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class MuslX64
@@ -161,6 +178,7 @@ namespace LiteDB
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.musl-x86_64.so.1", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.musl-x86_64.so.1", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class MuslArm64
@@ -169,6 +187,7 @@ namespace LiteDB
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.musl-aarch64.so.1", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.musl-aarch64.so.1", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class MuslArmv7
@@ -177,6 +196,7 @@ namespace LiteDB
             [DllImport("libc.musl-armv7.so.1", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.musl-armv7.so.1", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.musl-armv7.so.1", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.musl-armv7.so.1", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class MuslArmhf
@@ -185,6 +205,7 @@ namespace LiteDB
             [DllImport("libc.musl-armhf.so.1", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.musl-armhf.so.1", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.musl-armhf.so.1", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.musl-armhf.so.1", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
 
         private static class MuslX86
@@ -193,6 +214,7 @@ namespace LiteDB
             [DllImport("libc.musl-x86.so.1", EntryPoint = "fcntl", SetLastError = true)] internal static extern int Fcntl(int descriptor, int command);
             [DllImport("libc.musl-x86.so.1", EntryPoint = "open", SetLastError = true)] internal static extern int Open(string path, int flags);
             [DllImport("libc.musl-x86.so.1", EntryPoint = "close", SetLastError = true)] internal static extern int Close(int descriptor);
+            [DllImport("libc.musl-x86.so.1", EntryPoint = "flock", SetLastError = true)] internal static extern int Flock(int descriptor, int operation);
         }
     }
 }

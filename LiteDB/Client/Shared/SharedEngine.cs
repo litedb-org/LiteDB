@@ -62,7 +62,7 @@ namespace LiteDB
             try
             {
                 _mutex = SharedMutexFactory.Create(name);
-                _turnstile = new SharedMutexTurnstile(SharedMutexFactory.Create(name + ".Turn"));
+                _turnstile = new SharedMutexTurnstile(SharedMutexFactory.Create(name + ".Turn"), SharedLockFile.For(_settings.Filename, _settings.DataStream != null || _settings.LogStream != null));
             }
             catch (NotSupportedException ex)
             {

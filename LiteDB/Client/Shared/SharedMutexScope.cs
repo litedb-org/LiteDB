@@ -40,7 +40,7 @@ namespace LiteDB.Client.Shared
         internal void Release()
         {
             SharedOwnershipEvents.Release(_mutex);
-            try { _mutex.ReleaseMutex(); }
+            try { _turnstile.Release(_mutex); }
             finally { _onThread--; }
         }
     }
