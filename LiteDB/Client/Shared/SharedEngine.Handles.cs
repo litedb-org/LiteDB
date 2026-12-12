@@ -119,6 +119,14 @@ namespace LiteDB
             return (pin, abandoned) => (weak.Target as SharedEngine)?.ClosePin(pin, abandoned);
         }
 
+        // The pin's wait for main ends once this facade is disposed (phase 3). Weak as the
+        // other pin callbacks: a collected facade counts as disposed (its finalizer queued Dispose).
+        private Func<bool> WeakPinCancelled()
+        {
+            var weak = new WeakReference(this, true);
+            return () => (weak.Target as SharedEngine)?.IsDisposed() ?? true;
+        }
+
         // One logical lease over the existing facade core/participant. The OS
         // mutex stays on its holder; creator-thread death cannot abandon this lease.
         internal sealed class SharedHandleLease : IDisposable
@@ -129,7 +137,7 @@ namespace LiteDB
             private SharedLocalTransactionOwner.Lease _local;
             private IDisposable _frame;
             private int _depth;
-            private bool _released;
+            private int _released;
 #if NET8_0_OR_GREATER
             private readonly long _tenure;
 #endif
@@ -195,8 +203,7 @@ namespace LiteDB
 
             public void Dispose()
             {
-                if (_released) return;
-                _released = true;
+                if (Interlocked.Exchange(ref _released, 1) != 0) return;
                 if (ReferenceEquals(_shared._handleLease, this)) _shared._handleLease = null;
                 // Detach logical identity before the final hold release, while
                 // the completing operation still excludes a successor.

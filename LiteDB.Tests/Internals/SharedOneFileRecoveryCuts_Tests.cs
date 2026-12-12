@@ -50,6 +50,7 @@ namespace LiteDB.Internals
                 using var successor = new MvccProcess("one-file-publication-hold", files.Filename, null, stage);
                 await successor.Expect("ready");
                 await successor.Kill(sharedFilesRemainOpen: true);
+                files.WaitForDeadWriteRelease();
                 // Process exit can precede native WRITE handle cleanup. Use the
                 // existing abandoned-owner acquisition bound and require the lock.
                 files.WriteIsFree(abandonedOwner: true);

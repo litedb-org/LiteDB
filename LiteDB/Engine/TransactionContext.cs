@@ -40,6 +40,14 @@ namespace LiteDB.Engine
             return false;
         }
 
+        // Also sees a frame whose binding an ordinary nested call has masked.
+        internal static bool IsExecutingFacade(object facade)
+        {
+            for (var frame = _frames; frame != null; frame = frame.PreviousFrame)
+                if (ReferenceEquals(frame.Context.Facade, facade)) return true;
+            return false;
+        }
+
         internal static bool IsThreadClear => _current == null && _ticket == null && _frames == null;
 
         internal T Execute<T>(Func<T> action)

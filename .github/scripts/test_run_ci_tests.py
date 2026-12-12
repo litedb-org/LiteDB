@@ -60,7 +60,7 @@ def attempt(code=0, guards=GUARDS):
 
 
 class RunCiTestsTests(unittest.TestCase):
-    def run_runner(self, attempts, partition=False, stale=False):
+    def run_runner(self, attempts, partition=False, stale=False, shard=None, evidence=None):
         with tempfile.TemporaryDirectory(prefix="litedb-ci-runner-") as temporary:
             root = Path(temporary)
             scripts = root / "scripts"
@@ -81,7 +81,7 @@ class RunCiTestsTests(unittest.TestCase):
                 "    $global:LASTEXITCODE = $LASTEXITCODE\n}\n"
                 f"& {ps_quote(scripts / SCRIPT.name)} -RuntimeMajor 10 -Framework net10.0 "
                 f"-RuntimeDirectory {ps_quote(Path(dotnet).parent)} "
-                + ("-PartitionSuite\n" if partition else
+                + (("-PartitionSuite" + (f" -PartitionShard {shard}" if shard else "") + "\n") if partition else
                    "-Filter 'FullyQualifiedName~Probe' -ResultFile probe.trx\n")
                 + "exit $LASTEXITCODE\n")
             env = dict(os.environ, CI_RUNNER_PROBE=str(root), LITEDB_CI_TMPDIR=str(root))
@@ -89,7 +89,12 @@ class RunCiTestsTests(unittest.TestCase):
                                  env=env, capture_output=True, text=True, timeout=45)
             output = run.stdout + run.stderr
             self.assertNotIn("Traceback (most recent call last)", output)
-            calls = json.loads((root / "calls.json").read_text())
+            calls_file = root / "calls.json"
+            calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
+            if evidence is not None:
+                leg = root / "LiteDB.Tests/TestResults/evidence-leg.json"
+                if leg.exists():
+                    evidence.extend(json.loads(leg.read_text(encoding="utf-8-sig"))["partitions"])
             return run.returncode, output, calls
 
     def test_missing_trx_crash_stays_failed_after_green_retry(self):
@@ -143,6 +148,34 @@ class RunCiTestsTests(unittest.TestCase):
         self.assertEqual(2, results.count('/Logger:trx;LogFileName=TestResults-issues.trx'))
         self.assertIn('/Logger:trx;LogFileName=TestResults-remaining.trx', results)
         self.assertEqual(len(set(results)) + 1, len(results))
+
+    def test_partition_shards_are_disjoint_and_cover_every_declared_partition(self):
+        ran = {}
+        declared = None
+        for shard in ("1/2", "2/2"):
+            evidence = []
+            code, output, calls = self.run_runner([attempt()], partition=True, shard=shard, evidence=evidence)
+            self.assertEqual(0, code, output)
+            self.assertIn(f"Partition shard {shard} runs:", output)
+            ran[shard] = [next(arg for arg in call if arg.startswith('/Logger:trx;'))
+                          .split('LogFileName=TestResults-', 1)[1][:-len('.trx')] for call in calls]
+            # Every shard verifies and declares the complete partition set.
+            if declared is None: declared = evidence
+            self.assertEqual(declared, evidence)
+        self.assertTrue(ran["1/2"] and ran["2/2"])
+        self.assertFalse(set(ran["1/2"]) & set(ran["2/2"]))
+        self.assertEqual(sorted(declared), sorted(ran["1/2"] + ran["2/2"]))
+        self.assertEqual("issues", ran["1/2"][0])
+        self.assertEqual("shared-maintenance-crash-death", ran["2/2"][0])
+        self.assertEqual("remaining", ran["2/2"][-1])
+
+    def test_partition_shard_must_match_the_configured_count(self):
+        for shard in ("1/3", "3/2"):
+            with self.subTest(shard=shard):
+                code, output, calls = self.run_runner([attempt()], partition=True, shard=shard)
+                self.assertNotEqual(0, code, output)
+                self.assertIn("does not match", output)
+                self.assertEqual([], calls)
 
 
 if __name__ == "__main__":

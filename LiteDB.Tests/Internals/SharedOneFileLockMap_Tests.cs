@@ -23,12 +23,13 @@ namespace LiteDB.Internals
             // coordination file; it does not allocate an additional native byte.
             var native = new[] { SharedMemoryLayout.Dms, SharedMemoryLayout.Write }
                 .Concat(Enumerable.Range(0, 65536).Select(slot => SharedMemoryLayout.SlotLocks + slot))
+                .Concat(Enumerable.Range(0, 65536).Select(slot => SharedMemoryLayout.LivenessLocks + slot))
                 .Concat(admission).ToArray();
             native.Should().OnlyHaveUniqueItems();
             native.Min().Should().BeGreaterOrEqualTo(SharedMemoryEnvelope.MaximumSize,
                 "every request byte in every supported process block is inside the mapped payload");
-            (SharedMemoryLayout.SlotLocks + 65535).Should().BeLessThan(DatabasePathLock.DomainLength,
-                "the entire slot domain ends before the path-identity domains");
+            (SharedMemoryLayout.LivenessLocks + 65535).Should().BeLessThan(DatabasePathLock.DomainLength,
+                "the entire slot and liveness domains end before the path-identity domains");
             admission.Min().Should().BeGreaterOrEqualTo(5 * DatabasePathLock.DomainLength,
                 "all four path-identity lock domains must end before admission");
 
@@ -47,7 +48,8 @@ namespace LiteDB.Internals
             var offsets = new[] { DatabaseFileLock.Admission, DatabaseFileLock.Family,
                 DatabaseFileLock.ReadOnlyDirect, DatabaseFileLock.MappedFamily,
                 SharedMemoryLayout.Dms, SharedMemoryLayout.Write, SharedMemoryLayout.SlotLocks,
-                SharedMemoryLayout.SlotLocks + 65535 };
+                SharedMemoryLayout.SlotLocks + 65535, SharedMemoryLayout.LivenessLocks,
+                SharedMemoryLayout.LivenessLocks + 65535 };
             var owners = offsets.Select(_ => new DatabaseFileLock(file.Filename, false, true)).ToArray();
             try
             {

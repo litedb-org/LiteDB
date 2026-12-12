@@ -1409,6 +1409,21 @@
       "reason": "F-3137n adds exact-commit local-feed artifacts and changes missing artifact handling from ignore to error. This fails closed when required proof inputs or results are absent; it removes no job, case, assertion, platform or proof."
     },
     {
+      "id": "p3-integrate-2-windows-shared-split-and-shards",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1",
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method runs in exactly one partition on every leg, each VSTest session keeps its 300-second limit, and each Windows test step keeps its 40-minute limit.",
+      "reason": "Windows x64 aborted the shared session at 300 s with 0 failures and later ran out of the 40-minute step in remaining. The shared session is split into three prefix slices plus its complement, and remaining into regressions plus its complement; each slice is the old filter AND a prefix list, and the complement is the old filter AND NOT those prefixes. Windows runs the partitions in two steps of disjoint shards. Every shard verifies and declares all partitions, so Safety evidence still requires each result. The verifier reports 3176 methods with 0 not in exactly one partition; old shared 266 == 14+45+55+152 and old remaining 524 == 116+410. No timeout, test or case changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "3140-rebuilt-vector-ann-replacement",
       "kind": "assertions-reduced",
       "subjects": [
@@ -1421,6 +1436,17 @@
         "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents"
       ],
       "followUp": "https://github.com/litedb-org/LiteDB/issues/3141"
+    },
+    {
+      "id": "3163-unix-lock-file-coordination-artifact",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/Regression5021Compatibility/Program.cs"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "A refused 5.0.21 WAL conversion leaves the data file, the WAL and every pre-existing file byte-for-byte unchanged and creates no other file.",
+      "reason": "Shared mode on Unix now creates a persistent empty <database>-lock with its first mutex acquisition, before the refusal. The check ignores only a new, empty file named exactly <database under test>-lock (a coordination artifact like -readers); a non-empty lock file, any other new file (including an empty unexpected.db-lock) and any change to existing bytes still fail.",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3163#issuecomment-7647026906"
     }
   ]
 }

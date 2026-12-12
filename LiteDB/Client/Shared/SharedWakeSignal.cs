@@ -61,8 +61,16 @@ namespace LiteDB.Client.Shared
         internal static string DarwinName(Guid authority) => "/ldb-w-" +
             Convert.ToBase64String(authority.ToByteArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+#if DEBUG || TESTING
+        /// <summary>Observer: the authority whose wake name is retired (on every platform).</summary>
+        internal static Action<Guid> Retired;
+#endif
+
         internal static void Retire(Guid authority)
         {
+#if DEBUG || TESTING
+            Retired?.Invoke(authority);
+#endif
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                 sem_unlink(DarwinName(authority));
         }

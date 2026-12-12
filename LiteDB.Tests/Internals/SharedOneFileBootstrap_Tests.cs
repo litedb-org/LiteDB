@@ -44,7 +44,7 @@ namespace LiteDB.Internals
             peer.Load(16).Should().Be(789);
         }
 
-        internal static readonly string[] Cuts = { "created", "invalidated", "allocated", "mapped", "odd", "envelope-a", "envelope-b",
+        internal static readonly string[] Cuts = { "bootstrap-wait", "created", "invalidated", "allocated", "mapped", "odd", "envelope-a", "envelope-b",
             "before-storage", "after-storage", "before-ready", "ready", "before-dms-downgrade", "downgraded", "write-released", "claimed", "before-close", "closed" };
         public static IEnumerable<object[]> Boundaries => Cuts.Select(s => new object[] { s });
         private EngineSettings Settings(int processes = 256, int generations = 256) => new EngineSettings

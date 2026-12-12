@@ -26,3 +26,21 @@ In shared mode, if the owner thread exits and abandons its named mutex, the next
 operation on that instance rejects the abandoned transaction and discards its uncommitted state.
 The database can then be disposed normally. Foreign completion while the owner
 is still alive preserves that owner's transaction: `Commit` throws, `Rollback` returns false.
+
+## A storage failure that discards the transaction (Shared)
+
+An I/O failure that stops the engine discards every uncommitted write of the
+transaction, also when it happens in a read of the transaction's streamed result
+on another thread, or in its `ReadTransform`. On a Shared connection:
+
+- `Commit` on the owner thread throws that failure (`IOException("Engine closed
+  after an I/O failure ...")`), whether the result was disposed before or after,
+  and whichever thread ran the failing read. It never returns `false` for lost
+  work. The loss is reported once; the next `Commit` without a new `BeginTrans`
+  returns false.
+- `Rollback` returns false: nothing is left to roll back, and it does not replace
+  the error a `catch` block is handling. LiteDB 5.x, and Direct connections, throw
+  the engine's stop failure from `Rollback` instead.
+- The transaction's writer ownership ends with it, on the owner thread: at the
+  owner's `Commit`, `Rollback` or next call, when it disposes the failed result,
+  or when the owner thread exits. Another thread's read never ends it.

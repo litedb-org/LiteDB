@@ -63,5 +63,14 @@ namespace LiteDB.Engine
             if (TransactionContext.For(this) != null)
                 throw new NotSupportedException("This operation is unavailable through a transaction handle.");
         }
+
+        // Dispose drains this facade's executing handle calls. From inside one of them,
+        // including a nested ordinary call (which masks the binding but keeps the frame),
+        // that drain would wait for its own caller forever.
+        private void RefuseDisposeInsideHandleCall()
+        {
+            if (_monitor != null && TransactionContext.IsExecutingFacade(_monitor.Owner))
+                throw new InvalidOperationException("A Direct engine cannot be disposed from inside one of its own transaction handle operations.");
+        }
     }
 }

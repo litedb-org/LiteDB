@@ -37,11 +37,15 @@ namespace LiteDB.Engine
                 ? mapped.TryEnterTruncate() : null;
             if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
                 throw ConversionBlocked();
+            // The lease proves this is the only participant: no other process is attached or can
+            // attach until it ends, and this (bootstrap) core has no published registry, so none
+            // that could be inspected. Its reader set is empty, not unknown.
+            var sole = conversion != null;
 
             // A drain that cannot run refuses the conversion below, after every document and unique
             // key was validated; in shared mode each operation retries while a lease lasts. Refuse
             // before validating when it is already known that the drain cannot run.
-            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked()) throw ConversionBlocked();
+            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole)) throw ConversionBlocked();
 
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
@@ -107,7 +111,7 @@ namespace LiteDB.Engine
             // A lease-aware checkpoint skips or limits its work while other connections may
             // read the WAL; discarding what it left would lose committed transactions. A
             // refused conversion changes neither file; a drain trims partial pages first.
-            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain()) throw ConversionBlocked();
+            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ConversionBlocked();
             _disk.TrimTrailingPages();
             if (!_disk.ChecksumsEnabled)
             {

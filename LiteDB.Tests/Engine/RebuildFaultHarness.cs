@@ -230,7 +230,10 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        // An empty Unix Shared lock file (<live>-lock) is a persistent coordination artifact like the
+        // -readers directory (which GetFiles never lists), not database state; any content still shows.
         public string[] ListFiles() => Directory.GetFiles(_directory)
+            .Where(path => !(Path.GetFileName(path) == Path.GetFileName(this.Live) + "-lock" && new FileInfo(path).Length == 0))
             .Select(Path.GetFileName)
             .Where(name => !name.StartsWith("copy-"))
             .OrderBy(name => name, StringComparer.Ordinal)

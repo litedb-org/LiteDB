@@ -24,16 +24,24 @@ is published; there is no separate host identity rekey. Native admission keeps
 the physical identity and canonical path checks, rejects hard links and binds
 symlink aliases to the same entry. Other threads serialize through the native
 gate across its identity swap; all attaches refuse until host maintenance ends.
-Custom data/log/temp streams, memory/temp databases and the experimental
-coordinator's internally owned engines retain their previous path.
+A filename with a custom `LogStream` or `TempStream` still writes, checkpoints and
+rebuilds the physical data file, so it attaches through the host like any other
+file engine. Only a custom `DataStream`, memory/temp databases and the experimental
+coordinator's internally owned engines retain their previous path. The same rule
+decides Shared native admission: a Shared engine with a filename and a custom
+`TempStream` or `LogStream` takes shared native admission and is refused next to a
+live Direct host.
 
 ## Transactions
 
 Transactions remain synchronous and thread-bound. A transaction also has the
-identity of its facade's monitor. An operation through another facade on that
+identity of its facade's monitor. A write through another facade on that
 same thread throws `LiteException` with error code
 `LiteException.SAME_THREAD_TRANSACTION` before joining or changing the
-transaction. That facade's Commit/Rollback return false. Complete the owning
+transaction. A query through another facade on that thread (user or system
+collection) throws `InvalidOperationException` naming the other facade's
+transaction; it neither joins that transaction nor reads around it. That
+facade's Commit/Rollback return false. Complete the owning
 transaction before using the other facade on the same thread. Separate threads can run independent transactions
 through different facades using the existing collection locks. This deliberately
 rejects same-thread reentrant foreign work by default instead of allowing
@@ -50,7 +58,11 @@ There are no operation or cursor host leases and no per-call context binding.
 
 Attach validates password, read-only mode, durability, compact storage, legacy
 scan mode, effective cache/page limits, initial size, migration limit, requested
-collation, upgrade/rebuild flags, invalid-time policy/timezone and read transform.
+collation, upgrade/rebuild flags, invalid-time policy/timezone, read transform and
+custom `LogStream`/`TempStream` (both by reference). The host holds a read transform
+only weakly, so a callback that captures its facade cannot keep that facade alive;
+each facade roots its own delegate. A host whose callback was collected while its
+final release is pending still counts as having one and refuses every attach.
 A null collation makes no new request; an explicit collation must match the live
 header. Mapper state remains facade-local. Engine settings are captured on open;
 pragmas are host-wide, as they were storage-wide in dev.

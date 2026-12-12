@@ -18,8 +18,8 @@ namespace LiteDB.Client.Shared
                 SharedMemoryAuthority.PathFor(table.Settings.Filename)) + ".Bootstrap");
             var held = false;
             var mainHeld = false;
-            using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(
-                table.Settings.Filename, table.Settings.SharedMutexNameStrategy));
+            // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
+            using var main = new SharedMainMutex(table.Settings);
             try
             {
                 try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
@@ -28,14 +28,17 @@ namespace LiteDB.Client.Shared
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null) return;
-                var abandoned = false;
-                try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(2)); }
-                catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
+                mainHeld = main.TryEnter(TimeSpan.FromSeconds(2), out var abandoned);
                 if (!mainHeld || abandoned) return;
                 Stage("main");
-                if (!table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
+                // A writable facade that joined a read-only first table leaves its commits
+                // to this close as well: completeness follows the writable access, not the
+                // captured settings of whichever facade opened the table first.
+                if (table.WritableFinalClose)
                 {
                     var settings = table.Settings.Clone();
+                    settings.ReadOnly = false;
+                    settings.ReadOnlyStorage = false;
                     settings.Upgrade = settings.AutoRebuild = false;
                     settings.SharedMaintenance = null;
                     settings.SharedAdmission = table.Admission;
@@ -79,9 +82,14 @@ namespace LiteDB.Client.Shared
             }
             finally
             {
-                try { if (mainHeld) { main.ReleaseMutex(); Stage("main-released"); } }
-                finally { if (held) bootstrap.ReleaseMutex(); }
-                // Authority.Dispose returns the slot and DMS after WRITE and main.
+                try { if (mainHeld) { main.Exit(); Stage("main-released"); } }
+                finally
+                {
+                    // Return the slot and DMS after WRITE and main but before
+                    // bootstrap: no opener can find a retired map behind our DMS.
+                    try { if (held) authority.Dispose(); }
+                    finally { if (held) bootstrap.ReleaseMutex(); }
+                }
             }
         }
 #if DEBUG || TESTING
