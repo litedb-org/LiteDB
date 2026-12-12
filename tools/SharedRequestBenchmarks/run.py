@@ -40,6 +40,11 @@ def groups():
         out.append([cell("pair", scenario, c, 2, 50 if scenario == "insert" else 100) for c in PAIR])
     out.append([cell("writer", "insert", f"writer-{p}", 1 if p == "none" else 2, 2000, slots=1) for p in PEERS])
     out.append([cell("probe", "probe", c, 1, 2000) for c in PROBES])
+    # A later slice can re-run some kinds only (BENCHMARK_KINDS="pair,writer"); the plan is otherwise unchanged.
+    kinds = os.environ.get("BENCHMARK_KINDS")
+    if kinds:
+        wanted = set(kinds.split(","))
+        out = [g for g in out if g[0]["kind"] in wanted]
     return out
 
 

@@ -1,8 +1,8 @@
-name: P5 linger S0 request measurement
-# Design p5-linger v2.1 section 11. One dispatch: every configuration runs in interleaved rounds inside each job.
+name: P5 linger S3b writer and pair measurement
+# Design p5-linger v2.3 S3b row: re-run the S0 `writer` and `pair` cells (section 11.2) on the S3b head. One dispatch.
 on:
   push:
-    branches: ['v6/wip-p5-linger-s0']
+    branches: ['v6/wip-p5-linger-s3b-measure']
     paths: ['tools/SharedRequestBenchmarks/**', '.github/workflows/p5-shared-request.yml']
   workflow_dispatch:
 permissions:
@@ -18,8 +18,9 @@ jobs:
         framework: [net8.0]
     env:
       DOTNET_TieredCompilation: '0'
-      # Tip of v6/wip-p5-linger-s1 when S0 was prepared (SharedLinger default 0, clean-only idle entry).
-      BENCHMARK_CANDIDATE_SHA: '14fa667b323516f9cfa7cbaf6c063d64f2f02f29'
+      # Head of v6/wip-p5-linger-s3b (SharedLinger default 0; content-word tick, checkpoint next to idle peers).
+      BENCHMARK_CANDIDATE_SHA: 'a084dd77c08ec832515d998b170b3c36f0252889'
+      BENCHMARK_KINDS: 'pair,writer'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
-          ref: '14fa667b323516f9cfa7cbaf6c063d64f2f02f29'
+          ref: 'a084dd77c08ec832515d998b170b3c36f0252889'
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -45,7 +46,7 @@ jobs:
           $candidate = Join-Path $PWD 'candidate/LiteDB/LiteDB.csproj'
           dotnet build harness/tools/SharedRequestBenchmarks/V6/V6.csproj -c Release -f ${{ matrix.framework }} -p:TargetFrameworks=${{ matrix.framework }} -p:TestingEnabled=false -p:GitVersionEnabled=false "-p:CandidateProject=$candidate"
           if ($LASTEXITCODE) { throw 'v6 build failed' }
-      - name: Two repetitions, six interleaved rounds each, all S0 cells
+      - name: Two repetitions, six interleaved rounds each, writer and pair cells
         shell: pwsh
         run: |
           python harness/tools/SharedRequestBenchmarks/run.py harness/tools/SharedRequestBenchmarks/V5/bin/Release/${{ matrix.framework }}/V5.dll harness/tools/SharedRequestBenchmarks/V6/bin/Release/${{ matrix.framework }}/V6.dll artifacts/request
@@ -53,6 +54,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linger-s0-${{ matrix.os }}-${{ matrix.framework }}
+          name: linger-s3b-${{ matrix.os }}-${{ matrix.framework }}
           path: artifacts/request/
           if-no-files-found: error
