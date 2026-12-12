@@ -12,18 +12,25 @@ namespace LiteDB.Client.Shared
     /// Releases never touch it, so no holder of the shared mutex ever waits for it while
     /// a waiter waits for the holder. Versions without a turnstile still interoperate:
     /// they only compete for the shared mutex as before.
+    /// On Unix every acquisition of the shared mutex also takes its <see cref="SharedLockFile"/>,
+    /// and every release drops it first: the named mutex alone may be a different object
+    /// in another process (another account, runtime patch or container).
     /// </summary>
     internal sealed class SharedMutexTurnstile
     {
         private readonly Mutex _turn;
+        private readonly SharedLockFile _file;
 #if DEBUG || TESTING
         internal System.Action BeforeMainWait { get; set; }
 #endif
 
-        public SharedMutexTurnstile(Mutex turn)
+        public SharedMutexTurnstile(Mutex turn, SharedLockFile file = null)
         {
             _turn = turn;
+            _file = file;
         }
+
+        internal SharedLockFile File => _file;
 
         /// <summary>
         /// Block until <paramref name="mutex"/> is owned, queued at the turnstile.
@@ -37,7 +44,11 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                 this.BeforeMainWait?.Invoke();
 #endif
-                mutex.WaitOne();
+                var abandoned = false;
+                try { mutex.WaitOne(); }
+                catch (AbandonedMutexException) { abandoned = true; }
+                this.EnterFile(mutex, block: true);
+                if (abandoned) throw new AbandonedMutexException();
             }
             finally
             {
@@ -50,8 +61,39 @@ namespace LiteDB.Client.Shared
         {
             try { if (!_turn.WaitOne(0)) return false; }
             catch (AbandonedMutexException) { }
-            try { return mutex.WaitOne(0); }
+            try
+            {
+                var abandoned = false;
+                try { if (!mutex.WaitOne(0)) return false; }
+                catch (AbandonedMutexException) { abandoned = true; }
+                // Held in another mutex domain: the mutex is not available after all.
+                if (!this.EnterFile(mutex, block: false)) return false;
+                if (abandoned) throw new AbandonedMutexException();
+                return true;
+            }
             finally { _turn.ReleaseMutex(); }
+        }
+
+        /// <summary>Release an ownership taken by <see cref="Wait"/> or <see cref="TryWait"/>.</summary>
+        public void Release(Mutex mutex)
+        {
+            try { _file?.Exit(); }
+            finally { mutex.ReleaseMutex(); }
+        }
+
+        /// <summary>With the named mutex owned: take the file lock, or give the mutex back.</summary>
+        private bool EnterFile(Mutex mutex, bool block)
+        {
+            if (_file == null) return true;
+            bool entered;
+            try { entered = _file.Enter(block); }
+            catch
+            {
+                mutex.ReleaseMutex();
+                throw;
+            }
+            if (!entered) mutex.ReleaseMutex();
+            return entered;
         }
 
         /// <summary>True when another participant is queued for the shared mutex.</summary>

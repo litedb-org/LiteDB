@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -124,6 +126,107 @@ namespace LiteDB.Tests.Engine
             using var good = new LiteDatabase(Filename);
             good.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
         }
+
+        [Fact]
+        public void Disposing_a_peer_after_its_commit_released_does_not_release_the_threads_newer_lease()
+        {
+            // A1-3-01: DisposeOwner snapshots a committed-but-unreleased transaction, the owner's
+            // release wins, and the same thread then takes a lease on a surviving facade. The
+            // stale Dispose must not release that newer lease (leases are keyed by thread).
+            using (var seed = new LiteDatabase(Filename))
+            {
+                seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                seed.Checkpoint();
+            }
+
+            var peer = new LiteDatabase(Filename);
+            var survivor = new LiteDatabase(Filename);
+            var peerEngine = GetEngine(peer);
+            var survivorEngine = GetEngine(survivor);
+            using var commitStateSet = new ManualResetEventSlim();
+            using var releaseCommit = new ManualResetEventSlim();
+            using var cleanupEntered = new ManualResetEventSlim();
+            using var allowCleanup = new ManualResetEventSlim();
+            using var survivorReady = new ManualResetEventSlim();
+            using var releaseSurvivorCommit = new ManualResetEventSlim();
+            var commitResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Thread worker = null;
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                if (Thread.CurrentThread != worker || commitStateSet.IsSet) return;
+                commitStateSet.Set();
+                releaseCommit.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            };
+            peerEngine.GetMonitor().BeforeOwnerTransactionCleanup = _ =>
+            {
+                cleanupEntered.Set();
+                allowCleanup.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+            };
+            Task rebuild = null;
+            try
+            {
+                worker = new Thread(() =>
+                {
+                    try
+                    {
+                        peer.BeginTrans().Should().BeTrue();
+                        peer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 99 });
+                        // Pauses after the state became Committed, before the registration is released.
+                        peer.Commit().Should().BeTrue();
+                        survivor.BeginTrans().Should().BeTrue();
+                        survivor.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                        survivorReady.Set();
+                        releaseSurvivorCommit.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                        commitResult.SetResult(survivor.Commit());
+                    }
+                    catch (Exception error) { commitResult.TrySetException(error); }
+                });
+                worker.Start();
+                commitStateSet.Wait(TimeSpan.FromSeconds(15)).Should().BeTrue();
+
+                // Dispose captures the committed transaction while it is still registered.
+                var dispose = Task.Run(peer.Dispose);
+                cleanupEntered.Wait(TimeSpan.FromSeconds(15)).Should().BeTrue();
+                releaseCommit.Set();
+                survivorReady.Wait(TimeSpan.FromSeconds(15)).Should().BeTrue();
+                allowCleanup.Set();
+                dispose.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+
+                // The survivor's transaction is still active and still holds its one lease.
+                survivorEngine.GetMonitor().Transactions.Should().ContainSingle(t => t.State == TransactionState.Active);
+                GetLocker(survivorEngine).TransactionsCount.Should().Be(1,
+                    "the peer's Dispose did not remove the committed transaction, so it owns no lease to release");
+
+                // Rebuild therefore waits for the survivor's transaction instead of discarding it.
+                rebuild = Task.Run(() => survivor.Rebuild());
+                rebuild.Wait(TimeSpan.FromMilliseconds(500)).Should().BeFalse(
+                    "rebuild must remain excluded by the survivor's active transaction");
+            }
+            finally
+            {
+                TransactionService.AfterCommitStateSet = null;
+                peerEngine.GetMonitor().BeforeOwnerTransactionCleanup = null;
+                releaseCommit.Set();
+                allowCleanup.Set();
+                releaseSurvivorCommit.Set();
+                worker?.Join(TimeSpan.FromSeconds(30));
+            }
+
+            commitResult.Task.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            commitResult.Task.Result.Should().BeTrue();
+            rebuild.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            survivor.Dispose();
+
+            using var cold = new LiteDatabase(Filename);
+            cold.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x)
+                .Should().Equal(1, 2, 99);
+        }
+
+        private static LiteEngine GetEngine(LiteDatabase database) =>
+            (LiteEngine)typeof(LiteDatabase).GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(database);
+
+        private static LockService GetLocker(LiteEngine engine) =>
+            (LockService)typeof(LiteEngine).GetField("_locker", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
 
 #if !NETFRAMEWORK
         [Fact]
