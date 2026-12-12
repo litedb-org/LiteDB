@@ -1,2 +1,2 @@
-final2
-step p3-wal-truncate-impl: the lease cells again after a fix of the counter patch
+final3
+step p3-wal-truncate fix round: alone/lease/lease-control on product 96a3d3afb (fenced decision + unfenced pre-check)

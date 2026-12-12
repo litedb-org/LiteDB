@@ -126,9 +126,12 @@ namespace LiteDB.Engine
             // to the fenced scan that decides.
             if (peers && !wait && _sharedReaders != null)
             {
+                var preStart = LiteDB.Utils.TenureProbe.Now();
                 var visible = _sharedReaders();
                 if (visible != null && visible.Length != 0)
                 {
+                    LiteDB.Utils.TenureProbe.Time("ckpt.refused:lease", preStart);
+                    LiteDB.Utils.TenureProbe.Hit("ckpt.precheck.skip");
                     _disk.ReportCheckpoint("refused:lease");
                     return 0;
                 }

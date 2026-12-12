@@ -1,0 +1,42 @@
+{
+ "name": "final3",
+ "question": "Review fix round of p3-wal-truncate-impl (product 96a3d3afb: decision by a fenced scan, and an unfenced pre-check that skips a non-waiting attempt while a lease is visible): the same three cells as plan-final2 (alone anchor, a leasing reader of another process with every read compared against acknowledged commits, and the control in which that comparison must fire), to compare the writer cost next to a leasing reader with run 48876397050.",
+ "requests": 100000,
+ "rounds": 1,
+ "libs": {
+  "impl": "HEAD"
+ },
+ "cells": [
+  {
+   "id": "impl-alone-100k",
+   "lib": "impl",
+   "peer": "none",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240"
+   }
+  },
+  {
+   "id": "impl-lease-100k",
+   "lib": "impl",
+   "peer": "lease",
+   "requests": 100000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "TENURE_PEER_PERIOD_MS": "0",
+    "TENURE_LEASE_HOLD_MS": "20"
+   }
+  },
+  {
+   "id": "impl-lease-control-10k",
+   "lib": "impl",
+   "peer": "lease-control",
+   "requests": 10000,
+   "env": {
+    "TENURE_CAP_SECONDS": "240",
+    "TENURE_PEER_PERIOD_MS": "0",
+    "TENURE_LEASE_HOLD_MS": "20"
+   }
+  }
+ ]
+}
