@@ -747,6 +747,95 @@
           "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_that_stops_the_core_reports_its_failure_once",
           "model": "exception",
           "proves": "One-file row: a Commit that stops the core reports it once; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Attached_idle_peer_does_not_end_a_busy_writer_tenure",
+          "proves": "A real attached process that never read, read once, or holds an open cursor does not end the tenure: 64 commits keep one pin, one core and one WRITE acquisition; the cursor drains its exact old snapshot, and the peer's next read ends the tenure and returns the last commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit",
+          "proves": "A cross-process read after each acknowledged commit takes the core away and returns that commit, in strict alternation and under a writer that never pauses (value bounded by the last acknowledged and the last started commit, monotonic)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Published_request_ends_a_busy_tenure_within_the_operation_budget",
+          "proves": "With a real requester's record visible, a busy writer completes at most eight more operations in the current tenure, the requester attaches while the writer keeps asking, and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requesters_are_served_in_the_order_of_their_tickets",
+          "proves": "Two real requesters released in reverse order (the younger first, given time to reach the turnstile) are served by ticket: the older record retires while the younger is still published; the order is claimed only while neither record lapsed or was republished."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure",
+          "proves": "Pressure observed during an open longer than the time budget spends none of it; operation and time budgets both count from Ready and reset without pressure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Pressured_tenure_completes_its_operation_budget_after_a_slow_open",
+          "proves": "A real pin and holder thread under a request published before the tenure complete exactly the operation budget after Ready, then refuse entry and release once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer",
+          "proves": "A holder sleeping for a minute on the native wait primitive is released at once by the operation that ends its own tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_for_a_remote_requester",
+          "proves": "With only another slot's renewed record as pressure (no local queued caller, no wake), a holder sleeping for a minute is released at once by the operation that ends its own tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Request_published_without_a_wake_is_seen_within_one_idle_wait",
+          "proves": "With every wake dropped, the bounded un-pressured wait alone finds the request: at most one such wait after publication, WRITE and main released, later waiters proceed."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Waiter_without_a_request_record_is_seen_at_the_turnstile",
+          "proves": "A waiter that queues at the turnstile without a live request record (its renewal did not run) ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits",
+          "proves": "A claimed slot whose attach waits for main at the turnstile with no request record ends an idle tenure through the holder's probe; once served and still Ready it is no longer pressure and the next tenure is kept."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Owner_idle_for_the_whole_time_budget_hands_off_at_once",
+          "proves": "Under pressure, an owner without operations or holds for the whole time budget hands off at its next look instead of spending the budget; idleness alone is not pressure and no budget runs before Ready; through a real pin the owner's next operation is refused and the holder releases once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim",
+          "proves": "A real child process claims its slot, publishes its attach request and stops renewing it while the parent's tenure (begun after the claim) holds a transaction; with the record expired, the attach is served after the commit instead of failing at its five-second limit, and the attached idle child then costs the next tenure nothing (64 commits, one pin, one core, one WRITE acquisition).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_waiting_for_its_request_turn_fails_at_its_limit_and_leaves_no_request",
+          "proves": "A real child attaching behind an older live request and an open transaction fails with the attach's IOException at its one five-second limit instead of waiting for its turn without limit, and its request record (ticket and expiry) is retired.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_gives_the_turnstile_and_main_only_what_its_request_wait_left",
+          "proves": "After 2 s waiting for its request's turn and 2.5 s behind another turnstile waiter, a real attach gives main only the time left and fails at five seconds, not after separate limits per wait (7 s or more).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_takes_an_abandoned_turnstile_as_its_own",
+          "model": "process-death",
+          "proves": "A process killed while queued at the turnstile leaves it abandoned; a real attach takes it as its own and attaches.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Request_record_that_nobody_renews_stops_counting_at_its_expiry",
+          "proves": "A Ready slot with a ticket and no renewal is pressure strictly before its expiry and not at it, an expiry further ahead than one renewal is not trusted, and after expiry the ghost record (still in place) leaves 64 commits in one tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Requester_killed_while_waiting_does_not_keep_the_holder_yielding",
+          "model": "process-death",
+          "proves": "A real attacher killed while queued at the turnstile behind a transaction leaves its slot and an expiry no later than kill + 100 ms; after it, no pressure remains, the turnstile is abandoned rather than held, and after at most one more handoff 64 commits keep one tenure.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
         }
       ],
       "gaps": [

@@ -6,6 +6,76 @@ internal static class SharedWriterTenureHarness
 {
     internal static bool TryRun(string mode, string filename, string[] args)
     {
+        if (mode == "hold-turnstile")
+        {
+            // A waiter queued at the turnstile, to be killed there by the parent.
+            var name = SharedMutexNameFactory.Create(filename, SharedMutexNameStrategy.Default);
+            var turn = SharedMutexFactory.Create(name + ".Turn");
+            if (!turn.WaitOne(TimeSpan.FromSeconds(20))) throw new InvalidOperationException("turnstile busy");
+            Console.WriteLine("held");
+            Console.ReadLine();
+            GC.KeepAlive(turn);
+            return true;
+        }
+        if (mode == "one-file-attach-plain")
+        {
+            // An ordinary attach, timed from its start; it stays attached and idle until told to close.
+            Console.WriteLine("starting");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SharedEngine attached = null;
+            try
+            {
+                attached = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+                Console.WriteLine("attached " + clock.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("failed " + clock.ElapsedMilliseconds + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+            }
+            Console.ReadLine();
+            attached?.Dispose();
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-attach-lapsed")
+        {
+            // An attach whose request record lapses while it waits for main: its renewal stops
+            // once the request is admitted, as with a starved thread pool.
+            SharedMemoryAuthority.BootstrapStage = stage =>
+            {
+                if (stage != "claimed") return;
+                Console.WriteLine("claimed");
+                if (Console.ReadLine() != "go") throw new InvalidOperationException("Expected go.");
+            };
+            SharedWriterRequests.RequestStage = stage =>
+            {
+                if (stage != "request-admitted") return;
+                SharedWriterRequests.StallRenewal = () => true;
+                Console.WriteLine("stalled");
+            };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SharedEngine attached = null;
+            try
+            {
+                attached = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+                Console.WriteLine("attached " + clock.ElapsedMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("failed " + clock.ElapsedMilliseconds + " " + ex.GetType().Name + ": " + ex.Message.Replace('\n', ' '));
+            }
+            finally
+            {
+                SharedWriterRequests.RequestStage = null;
+                SharedMemoryAuthority.BootstrapStage = null;
+                SharedWriterRequests.StallRenewal = null;
+            }
+            // Attached and idle until told to close: it asks for nothing more.
+            Console.ReadLine();
+            attached?.Dispose();
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "one-file-tenure-deferred-request")
         {
             // Finish runtime/process startup before the parent enters its bounded
@@ -30,6 +100,7 @@ internal static class SharedWriterTenureHarness
         SharedWriterRequests.RequestStage = null;
         using var db = new LiteDatabase(engine, disposeOnClose: false);
         Console.WriteLine("ready");
+        System.Collections.Generic.IEnumerator<BsonDocument> cursor = null;
         string command;
         while ((command = Console.ReadLine()) != null)
         {
@@ -56,7 +127,22 @@ internal static class SharedWriterTenureHarness
                     }
                     Console.WriteLine("loop-done");
                     break;
-                case "close": Console.WriteLine("done"); return true;
+                case "read":
+                    // A read after a peer's commit is cold: it must ask for main and see that commit.
+                    Console.WriteLine("value " + db.GetCollection("docs").FindById(id)["value"].AsInt32);
+                    break;
+                case "cursor":
+                    cursor = db.GetCollection("docs").FindAll().GetEnumerator();
+                    cursor.MoveNext();
+                    Console.WriteLine("cursor " + cursor.Current["value"].AsInt32);
+                    break;
+                case "drain":
+                    var rows = 0; var sum = 0;
+                    while (cursor.MoveNext()) { rows++; sum += cursor.Current["value"].AsInt32; }
+                    cursor.Dispose(); cursor = null;
+                    Console.WriteLine("drained " + rows + " " + sum);
+                    break;
+                case "close": cursor?.Dispose(); Console.WriteLine("done"); return true;
                 default: throw new InvalidOperationException(command);
             }
         }

@@ -80,6 +80,16 @@ namespace LiteDB.Client.Shared
         // The mapping remains pinned until every holder/request lease drains.
         internal void Wake()
         {
+#if DEBUG || TESTING
+            // A requester can stop between publishing its record and this call. Dropping the
+            // sequence increment and the native signal together models that lost wake.
+            var lose = SimulateLostWake;
+            if (lose != null)
+            {
+                LiteDB.Utils.Reachability.FaultPoint("SimulateLostWake");
+                if (lose()) return;
+            }
+#endif
             Increment(SharedMemoryLayout.WriterWake);
             if (_wakeLifetime != null)
             {
@@ -110,7 +120,7 @@ namespace LiteDB.Client.Shared
                 finally { _wakeLifetime.ExitReadLock(); }
                 return;
             }
-            var timeout = new Timespec { Seconds = 0, Nanoseconds = milliseconds * 1000000L };
+            var timeout = new Timespec { Seconds = milliseconds / 1000, Nanoseconds = milliseconds % 1000 * 1000000L };
             ObserveWait("syscall", milliseconds);
             var result = syscall(FutexSyscall, (IntPtr)(_pointer + SharedMemoryLayout.WriterWake), 0,
                 unchecked((int)observed), (IntPtr)(&timeout));
@@ -131,6 +141,7 @@ namespace LiteDB.Client.Shared
         internal IntPtr WakeAddress => (IntPtr)(_pointer + SharedMemoryLayout.WriterWake);
         internal Action<string, int> WaitObserved;
         internal Func<int, int> SimulateWaitError;
+        internal Func<bool> SimulateLostWake;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
         internal void ObserveWait(string stage, int value)

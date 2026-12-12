@@ -95,6 +95,9 @@ namespace LiteDB.Client.Shared
                 var hold = TimeSpan.FromTicks(cycleCost.Ticks * HoldPerOpen);
                 _hold = hold > _holdLimit ? hold : _holdLimit;
                 _yield = cycleCost > YieldAfter ? cycleCost : YieldAfter;
+#if NET8_0_OR_GREATER
+                _tenure?.Ready();
+#endif
             }
         }
 
@@ -158,6 +161,13 @@ namespace LiteDB.Client.Shared
                 if (!_accepting) return false;
                 if (_operations == 0 && _holds == 0 && this.ShouldEnd())
                 {
+#if NET8_0_OR_GREATER
+                    // As in Exit: a tenure holder sleeps on the mapped wake word, not on _signal.
+                    // Wake it while still accepting; close may detach the participant afterwards.
+                    // The holder is in its pressured wait here, so this saves at most one timer tick
+                    // (about 15.6 ms on Windows); no test tells the two apart.
+                    _tenure?.Wake();
+#endif
                     _accepting = false;
                     _signal.Set();
                     return false;
@@ -177,7 +187,14 @@ namespace LiteDB.Client.Shared
                 _lastUse = _clock.Elapsed;
 #if NET8_0_OR_GREATER
                 if (_tenure != null && _operations == 0 && _holds == 0 && _tenure.ShouldEnd(boundary: true))
+                {
                     _requested = true;
+                    // The holder sleeps on the mapped wake word, not on _signal. Without
+                    // this wake an owner that goes idle after ending its own tenure keeps
+                    // main until the holder's next timed wake, while a requester waits.
+                    // As in RequestRelease: never wake once close may detach the participant.
+                    if (_accepting) _tenure.Wake();
+                }
 #endif
             }
             _signal.Set();
@@ -311,16 +328,25 @@ namespace LiteDB.Client.Shared
                         return ownerExited || _forced;
                     }
                     var now = _clock.Elapsed;
+                    // A tenure holder probes too. Its pressure normally arrives as a published
+                    // request with a wake, but a record lapses when its renewal timer does not
+                    // run (a starved thread pool, a stopped process), and is invisible until it
+                    // is renewed. Every waiter for main, an attaching participant included,
+                    // queues here and stays here until it owns main or dies.
                     probe = _accepting && !_waiterSeen && now - _lastProbe >= Poll;
-#if NET8_0_OR_GREATER
-                    if (_tenure != null) probe = false;
-#endif
                     if (probe) _lastProbe = now;
                 }
                 // Outside the lock: the owner's operations never wait for a probe.
-                if (probe && _turnstile.HasWaiter())
+                var waiter = probe && _turnstile.HasWaiter();
+                if (waiter)
                 {
-                    lock (_sync) _waiterSeen = true;
+                    lock (_sync)
+                    {
+                        _waiterSeen = true;
+#if NET8_0_OR_GREATER
+                        _tenure?.WaiterQueued();
+#endif
+                    }
                     continue;
                 }
 #if NET8_0_OR_GREATER
@@ -338,7 +364,7 @@ namespace LiteDB.Client.Shared
             if (_holds > 0) return false;
             if (_requested || !this.Counted || _localWaiters()) return true;
 #if NET8_0_OR_GREATER
-            if (_tenure != null) return _tenure.ShouldEnd();
+            if (_tenure != null) return _tenure.ShouldEnd(idle: _clock.Elapsed - _lastUse);
 #endif
             var now = _clock.Elapsed;
             if (_waiterSeen && now - _readyAt >= _yield) return true;

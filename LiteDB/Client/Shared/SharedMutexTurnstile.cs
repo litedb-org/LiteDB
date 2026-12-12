@@ -56,6 +56,38 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        /// <summary>
+        /// Wait for <paramref name="mutex"/> queued at the turnstile, as <see cref="Wait"/> does,
+        /// for at most <paramref name="timeout"/> in all. False when it is not owned by then.
+        /// Throws <see cref="AbandonedMutexException"/> for an abandoned <paramref name="mutex"/>.
+        /// </summary>
+        public bool TryWait(Mutex mutex, System.TimeSpan timeout)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool queued;
+            try { queued = _turn.WaitOne(timeout); }
+            catch (AbandonedMutexException) { queued = true; }
+            if (!queued) return false;
+            try
+            {
+#if DEBUG || TESTING
+                this.BeforeMainWait?.Invoke();
+#endif
+                var remaining = timeout - clock.Elapsed;
+                var acquired = false;
+                try { acquired = mutex.WaitOne(remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero); }
+                catch (AbandonedMutexException) { acquired = true; throw; }
+                finally
+                {
+#if DEBUG || TESTING
+                    if (acquired) MainAcquisitions++;
+#endif
+                }
+                return acquired;
+            }
+            finally { _turn.ReleaseMutex(); }
+        }
+
         /// <summary>Try both gates without barging ahead of an already queued waiter.</summary>
         public bool TryWait(Mutex mutex)
         {

@@ -82,7 +82,14 @@ namespace LiteDB.Client.Shared
         private void Refresh()
         {
             if (_authority.Map.Load(_authority.Block + SharedMemoryLayout.RequestExpiry) <= Environment.TickCount64)
+            {
+                // A lapsed record rejoins at the back. Wake the holder as the first publication
+                // did, so the republished record does not wait for the holder's timed wait.
+                // Without this wake it is still found within one un-pressured wait (20 ms), or on
+                // macOS when the holder's thread-pool timer runs; no test tells the two apart.
                 Publish();
+                _authority.Map.Wake();
+            }
             else
                 _authority.Map.Store(_authority.Block + SharedMemoryLayout.RequestExpiry,
                     Environment.TickCount64 + ExpiryMilliseconds);
@@ -90,6 +97,14 @@ namespace LiteDB.Client.Shared
 
         private void Renew(object unused)
         {
+#if DEBUG || TESTING
+            var stall = StallRenewal;
+            if (stall != null)
+            {
+                Reachability.FaultPoint("StallRenewal");
+                if (stall()) return;
+            }
+#endif
             lock (_gate)
             {
                 if (_ticket == 0) return;
@@ -135,11 +150,11 @@ namespace LiteDB.Client.Shared
                 if (slot == _authority.Slot) continue;
                 var block = SharedMemoryLayout.Blocks + (long)slot * _authority.Header.Stride;
                 if (_authority.Map.Load(block) != 1) continue;
-                // Expired/dead requests never reserve a turn. An attached live peer
-                // still enables bounded tenure, even if it currently only reads.
+                // Expired/dead requests never reserve a turn. Attachment alone is
+                // not pressure: every blocking wait for main publishes a request
+                // first, so a participant that asked for nothing is owed no handoff.
                 if (_authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0 &&
                     Unexpired(block, now)) return true;
-                if (_authority.Locks.IsLive(slot)) return true;
             }
             return false;
         }
@@ -175,6 +190,9 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         internal int WaitingCount { get { lock (_gate) return _queue.Count; } }
         [ThreadStatic] internal static Action<string> RequestStage;
+        // Process-wide (renewal runs on a timer thread): models a requester whose renewal does
+        // not run, as in a starved thread pool, so its record lapses while it keeps waiting.
+        internal static Func<bool> StallRenewal;
 #endif
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
         private static void Stage(string stage)

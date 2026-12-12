@@ -95,13 +95,22 @@ namespace LiteDB.Client.Shared
                 SharedMemoryReaderTable table = null;
                 SharedMemoryAuthority.Open(captured, admission.Identity, current =>
                 {
-                    using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy));
+                    var name = SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy);
+                    using var main = SharedMutexFactory.Create(name);
+                    // A participant that claimed its slot (bootstrap released) waits at the turnstile,
+                    // as every operation does: the holder sees it there for as long as it waits,
+                    // whether or not its request record is still renewed, and a dead one releases it.
+                    // The first opener holds bootstrap and sole DMS: nobody else is attached.
+                    using var turn = current.Slot >= 0 ? SharedMutexFactory.Create(name + ".Turn") : null;
                     var held = false;
                     var abandoned = false;
                     try
                     {
-                        try { held = main.WaitOne(TimeSpan.FromSeconds(5)); } catch (AbandonedMutexException) { held = true; abandoned = true; }
-                        if (!held) throw new IOException("Protected Shared storage validation timed out.");
+                        // An attach has already spent part of the limit waiting for its request's turn.
+                        var limit = current.ValidationRemaining;
+                        try { held = turn == null ? main.WaitOne(limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
+                        catch (AbandonedMutexException) { held = true; abandoned = true; }
+                        if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
                         table = new SharedMemoryReaderTable(current, admission, captured)

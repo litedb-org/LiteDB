@@ -22,6 +22,28 @@ namespace LiteDB.Client.Shared
         internal long Block => SharedMemoryLayout.Blocks + (long)Slot * Header.Stride;
         private FileStream _file;
         private bool _disposed;
+        // One limit for storage validation at open. An attach spends it on its request's turn,
+        // the turnstile and main together, each wait getting only what the earlier ones left.
+        internal static readonly TimeSpan ValidationLimit = TimeSpan.FromSeconds(5);
+        internal const string ValidationTimedOut = "Protected Shared storage validation timed out.";
+        private long _validationDeadline;
+        /// <summary>What is left of this open's validation limit (all of it before the attach starts).</summary>
+        internal TimeSpan ValidationRemaining
+        {
+            get
+            {
+                if (_validationDeadline == 0) return ValidationLimit;
+                var left = System.Diagnostics.Stopwatch.GetElapsedTime(System.Diagnostics.Stopwatch.GetTimestamp(), _validationDeadline);
+                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+            }
+        }
+        // Passed to the request as its cancellation: it is asked at every turn of the request's
+        // waits, and refuses the attach as validation would, so the request retires its ticket.
+        private bool RefuseExpiredValidation()
+        {
+            if (ValidationRemaining <= TimeSpan.Zero) throw new IOException(ValidationTimedOut);
+            return false;
+        }
         internal static string PathFor(string path) => path + "-shm";
         // Opening precedes reading persisted pragmas: one default TIMEOUT covers
         // both DMS waits made under bootstrap.
@@ -184,7 +206,9 @@ namespace LiteDB.Client.Shared
                 held = false;
                 if (!first)
                 {
-                    using (result.Requests.Enter())
+                    result._validationDeadline = System.Diagnostics.Stopwatch.GetTimestamp() +
+                        (long)(ValidationLimit.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+                    using (result.Requests.Enter(result.RefuseExpiredValidation))
                     { Stage("before-storage"); validateStorage(result); Stage("after-storage"); }
                 }
                 return result;
