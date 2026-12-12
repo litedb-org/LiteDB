@@ -129,7 +129,7 @@ namespace LiteDB
             private SharedLocalTransactionOwner.Lease _local;
             private IDisposable _frame;
             private int _depth;
-            private bool _released;
+            private int _released;
 #if NET8_0_OR_GREATER
             private readonly long _tenure;
 #endif
@@ -195,8 +195,7 @@ namespace LiteDB
 
             public void Dispose()
             {
-                if (_released) return;
-                _released = true;
+                if (Interlocked.Exchange(ref _released, 1) != 0) return;
                 if (ReferenceEquals(_shared._handleLease, this)) _shared._handleLease = null;
                 // Detach logical identity before the final hold release, while
                 // the completing operation still excludes a successor.
