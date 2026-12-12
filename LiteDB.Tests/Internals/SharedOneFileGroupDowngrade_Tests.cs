@@ -113,7 +113,9 @@ namespace LiteDB.Internals
                             else dependent.Should().Throw<IOException>();
                         }
                         finally { SharedMemoryReaderTable.PublicationStage = null; }
-                        disk.GetFileLength(FileOrigin.Log).Should().Be(length);
+                        var grown = disk.GetFileLength(FileOrigin.Log);
+                        if (completion == "error") PageReturns(disk, length, grown).Should().BeInRange(1, 2);
+                        else grown.Should().Be(length);
                     }
                     resumeFollower.Set();
                     var error = Finish(follower);
@@ -171,8 +173,14 @@ namespace LiteDB.Internals
             if (operation == "noop") db.GetCollection("docs").Delete(999).Should().BeFalse();
             else if (operation == "error")
             {
-                Action insert = () => db.GetCollection("docs").Insert(Row(2, 2));
-                insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                // AddNode reserves index space before its unique-key check, and the
+                // node's skip-list level is random: this insert may reserve a page.
+                Duplicate(db, Row(2, 2));
+                // A data block larger than any free slot always reserves a new page,
+                // so a rollback page return runs behind the paused ticket every time.
+                var large = Row(2, 2);
+                large["payload"] = new string('x', 3 * Constants.PAGE_SIZE);
+                Duplicate(db, large);
             }
             else
             {
@@ -181,6 +189,53 @@ namespace LiteDB.Internals
                 while (reader.Read()) count++;
                 count.Should().Be(160);
             }
+        }
+
+        private static void Duplicate(LiteDatabase db, BsonDocument row)
+        {
+            Action insert = () => db.GetCollection("docs").Insert(row);
+            insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+        }
+
+        // The only WAL growth a failed dependent insert may cause is its rollback's
+        // page return (TransactionService.ReturnNewPages): per rollback, one new,
+        // self-confirmed transaction of Empty pages ending in the header. After the
+        // downgrade it must not publish a mapped version (observe, Fenced).
+        private static int PageReturns(DiskService disk, long start, long end)
+        {
+            ((end - start) % Constants.PAGE_SIZE).Should().Be(0);
+            var log = disk.ReadFull(FileOrigin.Log).Select(page => new
+            {
+                page.Position,
+                PageID = page.ReadUInt32(BasePage.P_PAGE_ID),
+                Type = (PageType)page[BasePage.P_PAGE_TYPE],
+                Transaction = page.ReadUInt32(BasePage.P_TRANSACTION_ID),
+                Confirmed = page.ReadBool(BasePage.P_IS_CONFIRMED)
+            }).ToList();
+            var frames = log.Where(frame => frame.Position >= start && frame.Position < end).OrderBy(frame => frame.Position).ToList();
+            frames.Select(frame => frame.Position).Should().Equal(Enumerable.Range(0, (int)((end - start) / Constants.PAGE_SIZE))
+                .Select(index => start + (long)index * Constants.PAGE_SIZE));
+            var seen = new System.Collections.Generic.HashSet<uint>(log.Where(frame => frame.Position < start).Select(frame => frame.Transaction));
+            var returns = 0;
+            for (var index = 0; index < frames.Count; returns++)
+            {
+                var transaction = frames[index].Transaction;
+                seen.Add(transaction).Should().BeTrue("each page return is a new WAL transaction");
+                var empty = index;
+                for (; index < frames.Count && frames[index].Type == PageType.Empty; index++)
+                {
+                    frames[index].Transaction.Should().Be(transaction);
+                    frames[index].Confirmed.Should().BeFalse();
+                }
+                index.Should().BeGreaterThan(empty, "a page return writes the reserved pages as Empty");
+                index.Should().BeLessThan(frames.Count, "a page return ends in its confirming header");
+                frames[index].PageID.Should().Be(0);
+                frames[index].Type.Should().Be(PageType.Header);
+                frames[index].Transaction.Should().Be(transaction);
+                frames[index].Confirmed.Should().BeTrue();
+                index++;
+            }
+            return returns;
         }
 
         private static void VerifyRows(LiteDatabase db, bool followerAcknowledged)
