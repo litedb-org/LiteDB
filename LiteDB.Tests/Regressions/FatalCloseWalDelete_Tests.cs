@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -105,6 +106,74 @@ namespace LiteDB.Tests.Regressions
             finally
             {
                 if (File.Exists(log)) File.Delete(log);
+            }
+        }
+
+        /// <summary>
+        /// A caller-supplied log stream's write runs under the lock LiteDB takes on that stream, and the
+        /// fatal teardown's empty-WAL check takes the same lock. A Dispose called from inside that write
+        /// must not wait for the teardown (deadlock); a caller log is never deleted by path anyway.
+        /// </summary>
+        [Fact]
+        public void Dispose_from_inside_a_caller_log_write_does_not_wait_for_a_teardown_needing_that_stream()
+        {
+            var log = new CallbackStream();
+            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = log });
+            engine.Insert("a", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            engine.Insert("b", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+
+            using var inWrite = new ManualResetEventSlim();
+            using var disposeReturned = new ManualResetEventSlim();
+            Exception sawDisposed = null;
+            var armed = 1;
+            log.OnWrite = () =>
+            {
+                if (Interlocked.Exchange(ref armed, 0) == 0) return;
+                inWrite.Set();
+                // Wait until the other thread's fatal teardown claimed the close, then dispose from here.
+                var started = SpinWait.SpinUntil(() => IsDisposed(engine), Timeout);
+                if (!started) sawDisposed = new TimeoutException("the fatal teardown never started");
+                engine.Dispose();
+                disposeReturned.Set();
+            };
+
+            var writer = new Thread(() =>
+            {
+                try { engine.Insert("a", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32); }
+                catch (Exception) { /* the engine was closed under this commit */ }
+            }) { IsBackground = true };
+            var failing = new Thread(() =>
+            {
+                inWrite.Wait(Timeout);
+                try { engine.Insert("b", FailingDocuments(), BsonAutoId.Int32); }
+                catch (IOException) { /* expected: the injected failure stops the engine */ }
+            }) { IsBackground = true };
+            writer.Start();
+            failing.Start();
+
+            inWrite.Wait(Timeout).Should().BeTrue("the commit reaches the caller log write");
+            disposeReturned.Wait(TimeSpan.FromSeconds(10)).Should()
+                .BeTrue("Dispose inside the caller log write must not wait for a teardown that needs that stream's lock");
+            sawDisposed.Should().BeNull();
+            writer.Join(Timeout).Should().BeTrue();
+            failing.Join(Timeout).Should().BeTrue();
+            engine.Dispose();
+        }
+
+        private static bool IsDisposed(LiteEngine engine)
+        {
+            var field = typeof(LiteEngine).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance);
+            return ((EngineState)field.GetValue(engine)).Disposed;
+        }
+
+        private sealed class CallbackStream : MemoryStream
+        {
+            public Action OnWrite;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                OnWrite?.Invoke();
+                base.Write(buffer, offset, count);
             }
         }
 

@@ -85,7 +85,9 @@ namespace LiteDB.Engine
         /// or with <paramref name="waitForRunning"/> only after the running teardown finished, so that
         /// returning from Dispose means the files are released: a later opener of the same file must not
         /// overlap a teardown that still deletes the WAL by its path. The thread running the teardown (a
-        /// callback inside it) never waits for itself.
+        /// callback inside it) never waits for itself, and neither does a caller stream's callback: LiteDB
+        /// holds that stream's lock around it, and the teardown takes the same lock (a caller stream is
+        /// never deleted by path).
         /// </summary>
         internal List<Exception> RunClose(Func<List<Exception>> teardown, bool waitForRunning)
         {
@@ -93,7 +95,7 @@ namespace LiteDB.Engine
             var owner = Interlocked.CompareExchange(ref _closeOwner, thread, 0);
             if (owner != 0)
             {
-                if (waitForRunning && owner != thread) this.WaitForClose();
+                if (waitForRunning && owner != thread && !this.HoldsCallerStream()) this.WaitForClose();
                 return new List<Exception>();
             }
 
@@ -111,6 +113,12 @@ namespace LiteDB.Engine
                 }
             }
         }
+
+        /// <summary>This thread runs inside an operation on a caller-supplied stream (it holds the stream's lock).</summary>
+        private bool HoldsCallerStream() =>
+            Holds(_settings?.DataStream) || Holds(_settings?.LogStream) || Holds(_settings?.TempStream);
+
+        private static bool Holds(Stream stream) => stream != null && Monitor.IsEntered(stream);
 
         private void WaitForClose()
         {
