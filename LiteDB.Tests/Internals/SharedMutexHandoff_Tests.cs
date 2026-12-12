@@ -30,10 +30,10 @@ namespace LiteDB.Internals
         private const int Groups = 16;
         private static readonly string[] Modes = { "wait", "poll", "timed", "slice", "block" };
 
-        // Handoff times are compared with the untimed reference measured in the same rounds: a loaded
-        // runner delays the child's wake-up for every way alike (hosted Full CI legs showed medians near
-        // 10 ms for an exact wake-up), the slices did not. Before the fix hosted macOS measured
-        // cancellable handoffs of 0-90 ms (median about 40) on an idle runner.
+        // Handoff times are compared with references measured in the same rounds, so a loaded runner
+        // delays every way alike: an untimed WaitOne() (wakes on release) and a blocking 200 ms slice
+        // (the control). Before the fix hosted macOS measured cancellable handoffs of 0-90 ms (median
+        // about 40) on an idle runner.
         private const double AllowedExtraMs = 10.0;
 
         private static bool FileLockMutexes =>
@@ -41,7 +41,7 @@ namespace LiteDB.Internals
             (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
 
         [Fact]
-        public void Every_wait_takes_a_mutex_another_process_released_as_promptly_as_an_untimed_wait()
+        public void Every_wait_takes_a_mutex_another_process_released_without_waiting_out_a_slice()
         {
             var name = "litedb-handoff-" + Guid.NewGuid().ToString("N");
             using var main = SharedMutexFactory.Create(name);
@@ -60,19 +60,32 @@ namespace LiteDB.Internals
                 string.Join(", ", latencies[mode].OrderBy(x => x).Select(x => x.ToString("0.00")))));
             _output.WriteLine(report);
             var reference = Median(latencies["block"]);
-            foreach (var mode in new[] { "wait", "poll", "timed" })
-                Median(latencies[mode]).Should().BeLessThan(reference + AllowedExtraMs,
-                    $"a {mode} waiter in another process takes a released mutex about as soon as an untimed one ({report})");
-            // The control keeps this test honest on every platform. Where waits do not poll (Windows,
-            // Linux x64/x86) that is only right because a timed WaitOne wakes on release: a 200 ms slice
-            // must then be as fast as the reference. Where named mutexes are file locks the same slice
-            // must be visibly late, or this test could not see the delay the polling removes.
+            var control = Median(latencies["slice"]);
             if (!SharedNamedMutexWait.PollsByDefault)
-                Median(latencies["slice"]).Should().BeLessThan(reference + AllowedExtraMs,
-                    $"this platform's timed waits wake on release, which is why its waits do not poll ({report})");
-            else if (FileLockMutexes)
-                Median(latencies["slice"]).Should().BeGreaterThan(reference + AllowedExtraMs,
-                    $"a blocking timed wait on a file-lock named mutex notices a release late ({report})");
+            {
+                // Windows, Linux x64/x86: waits block in timed slices, which is only right because a timed
+                // WaitOne wakes on release here. The production waits and even a 200 ms slice must be as
+                // fast as the untimed reference. (Forced polling is not asserted here: it is not used on
+                // these platforms, and Windows sleeps in 15.6 ms timer ticks.)
+                foreach (var mode in new[] { "wait", "timed", "slice" })
+                    Median(latencies[mode]).Should().BeLessThan(reference + AllowedExtraMs,
+                        $"this platform's timed waits wake on release, so a {mode} waiter is as fast as an untimed one ({report})");
+            }
+            else
+            {
+                // Where waits poll they wake within the sleep resolution: about 1 ms on Linux ARM64, about
+                // 10 ms on hosted macOS VMs (Full CI medians 8-13 ms). The blocking 200 ms slice is the
+                // control: on file-lock mutexes it must be visibly late (else this test could not see the
+                // delay), and every production wait must be at least three times faster than it. Before the
+                // fix the production 20 ms slices measured a median near 40 ms on idle hosted macOS (run
+                // 49025806461); the control measured 60-100 ms medians there and on Linux ARM64.
+                if (FileLockMutexes)
+                    control.Should().BeGreaterThan(reference + AllowedExtraMs,
+                        $"a blocking timed wait on a file-lock named mutex notices a release late ({report})");
+                foreach (var mode in new[] { "wait", "poll", "timed" })
+                    Median(latencies[mode]).Should().BeLessThan(Math.Max(control / 3, reference + AllowedExtraMs),
+                        $"a {mode} waiter polls and notices a release far sooner than a blocking timed wait ({report})");
+            }
         }
 
         // A long wait for a held mutex (a long transaction elsewhere) costs little CPU: the polls back
