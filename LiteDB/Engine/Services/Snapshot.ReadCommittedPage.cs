@@ -10,8 +10,12 @@ namespace LiteDB.Engine
             // Pin before lookup and resolve at that version, never int.MaxValue.
             // A fresh per-page pin sees foreign commits without holding the index
             // lock across I/O or retaining every version for the whole census.
-            // The free-page allocator uses this same latest-version path.
-            var version = latest ? _walIndex.PinSnapshot() : _readVersion;
+            // The free-page allocator and the vector ownership census use this
+            // path from write snapshots. A writer builds on every confirmed
+            // version, including grouped commits still waiting for their device
+            // barrier: pin that version and depend on its ticket, as the
+            // snapshot's own pin does. The durable cap is only for readers.
+            var version = latest ? _walIndex.PinSnapshot(_mode == LockMode.Write ? _transPages : null) : _readVersion;
             try
             {
                 position = _walIndex.GetPageIndex(pageID, version, out walVersion);
