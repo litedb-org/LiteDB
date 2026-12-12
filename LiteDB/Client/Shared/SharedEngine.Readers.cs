@@ -200,7 +200,7 @@ namespace LiteDB
         private void CheckpointAfterLastReader()
         {
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!_owner.TryEnter(out var abandoned, scoped: this.CanScope)) return;
+            if (!this.TryEnterForCleanup(out var abandoned)) return;
             if (abandoned)
             {
                 // Leave abandoned-owner recovery to the next ordinary open.
@@ -270,9 +270,25 @@ namespace LiteDB
             var waited = Stopwatch.StartNew();
             while (true)
             {
-                if (_owner.TryEnter(out abandoned, scoped: this.CanScope)) return true;
+                if (this.TryEnterForCleanup(out abandoned)) return true;
                 if (waited.Elapsed >= DisposeCheckpointWait || !LogHasContent(_settings.Filename)) return false;
                 Thread.Sleep(10);
+            }
+        }
+
+        /// <summary>
+        /// Best-effort cleanup takes the mutex like an operation, but when exclusion cannot be
+        /// established (an unusable Unix lock file) it skips the checkpoint instead of failing
+        /// reader or connection disposal. A failed acquisition holds neither the named mutex
+        /// nor the lock file: the turnstile gives the mutex back before the error propagates.
+        /// </summary>
+        private bool TryEnterForCleanup(out bool abandoned)
+        {
+            try { return _owner.TryEnter(out abandoned, scoped: this.CanScope); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
+            {
+                abandoned = false;
+                return false;
             }
         }
 
