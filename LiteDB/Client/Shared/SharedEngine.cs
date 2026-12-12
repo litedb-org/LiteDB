@@ -85,7 +85,17 @@ namespace LiteDB
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
             try
             {
-                if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                if (NativeAdmission.IsFile(_settings))
+                {
+                    try { _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true); }
+                    catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
+                    {
+                        // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
+                        _settings.SharedOneFile = false;
+                        _readOnlyLegacyFallback = true;
+                        _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true, readOnlyFallback: true);
+                    }
+                }
                 try { _readers = _readers ?? CreateReaderRegistry(_settings); }
                 catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
                 {

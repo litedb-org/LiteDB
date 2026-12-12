@@ -35,9 +35,12 @@ namespace LiteDB.Tests.Engine
                 var filename = Path.Combine(copies, "test.db");
                 File.Copy(source, filename);
                 var bytes = File.ReadAllBytes(filename);
+                // Darwin's admission lock file lives in the directory; its read-only fallback to the
+                // data inode needs a data file without write bits (stable permissions fence writers).
+                var restoreData = OperatingSystem.IsMacOS() ? DropWriteBits(filename) : null;
                 using (var denied = DenyCreate(copies))
                 {
-                    if (!denied.Enforced) return; // root: the OS grants creation anyway
+                    if (!denied.Enforced) { restoreData?.Invoke(); return; } // root: the OS grants creation anyway
                     for (var repeat = 0; repeat < 2; repeat++)
                     {
                         using var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true");
@@ -46,10 +49,54 @@ namespace LiteDB.Tests.Engine
                     }
                     Directory.GetFileSystemEntries(copies).Should().Equal(filename);
                 }
+                restoreData?.Invoke();
                 File.ReadAllBytes(filename).Should().Equal(bytes);
                 // With create rights back, the same default connection selects one-file again.
                 using (var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true")) ReadAll(db);
                 if (SharedMemoryAuthority.IsPlatformQualified) File.Exists(filename + "-shm").Should().BeTrue();
+            });
+        }
+
+        // Darwin only: without create rights the admission lock file cannot be made. The read-only
+        // fallback to the data inode still refuses a writable data file (writers are not fenced)
+        // and any existing ABI-2 authority (a participant may be live; its family claim is in the
+        // lock file that cannot be read), and never creates or changes a file.
+        [MappedTheory]
+        [InlineData("writable-data")]
+        [InlineData("authority-present")]
+        public void Darwin_default_read_only_without_create_rights_refuses_unfenced_writers_and_an_existing_authority(string variant)
+        {
+            if (!OperatingSystem.IsMacOS()) return; // admission needs no directory entry elsewhere
+            WithDirectory(directory =>
+            {
+                var source = Path.Combine(directory, "source.db");
+                Seed(source);
+                var copies = Path.Combine(directory, "copy");
+                Directory.CreateDirectory(copies);
+                var filename = Path.Combine(copies, "test.db");
+                File.Copy(source, filename);
+                var shm = SharedMemoryAuthority.PathFor(filename);
+                if (variant == "authority-present") File.WriteAllBytes(shm, new byte[4096]);
+                var restoreData = variant == "authority-present" ? DropWriteBits(filename) : null;
+                var before = Directory.GetFileSystemEntries(copies).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                var bytes = File.ReadAllBytes(filename);
+                using (var denied = DenyCreate(copies))
+                {
+                    if (!denied.Enforced) { restoreData?.Invoke(); return; }
+                    for (var repeat = 0; repeat < 2; repeat++)
+                    {
+                        Action open = () =>
+                        {
+                            using var db = new LiteDatabase($"Filename={filename};Connection=shared;ReadOnly=true");
+                            ReadAll(db);
+                        };
+                        open.Should().Throw<Exception>().Which.Should().Match<Exception>(e => DatabaseLockFile.IsPermissionFailure(e));
+                        Directory.GetFileSystemEntries(copies).OrderBy(x => x, StringComparer.Ordinal).Should().Equal(before);
+                    }
+                }
+                restoreData?.Invoke();
+                File.ReadAllBytes(filename).Should().Equal(bytes);
+                if (variant == "authority-present") File.ReadAllBytes(shm).Should().Equal(new byte[4096]);
             });
         }
 
