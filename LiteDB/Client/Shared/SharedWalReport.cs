@@ -19,6 +19,7 @@ namespace LiteDB.Client.Shared
         internal const long RepeatMilliseconds = 60_000;
 
         private int _oldest = -1;
+        private long _resets = -1;
         private long _since;
         private long _reportedBytes;
         private long _reportedAt;
@@ -42,6 +43,17 @@ namespace LiteDB.Client.Shared
         internal void Held(SharedMemoryAuthority authority, string filename, long walBytes, long checkpointBytes, int oldestVersion)
         {
             var now = Stopwatch.GetTimestamp();
+            // Versions start again at 0 when any process empties the WAL, and every such reset
+            // moves the mapped reset epoch. A snapshot is the same one only within one WAL
+            // incarnation; a new incarnation is a new episode: new age, nothing reported yet.
+            var resets = ResetEpoch(authority);
+            if (resets != _resets)
+            {
+                _resets = resets;
+                _oldest = -1;
+                _reportedBytes = 0;
+                _reportedAt = 0;
+            }
             if (oldestVersion != _oldest)
             {
                 _oldest = oldestVersion;
@@ -60,6 +72,12 @@ namespace LiteDB.Client.Shared
         }
 
         private static long Milliseconds(long ticks) => ticks * 1000 / Stopwatch.Frequency;
+
+        private static long ResetEpoch(SharedMemoryAuthority authority)
+        {
+            try { return authority.Map.Load(SharedMemoryLayout.ResetEpoch); }
+            catch (Exception) { return -1; /* A failing mapping: treat as unknown, a new episode. */ }
+        }
 
         // The first ready slot that publishes this version; its block stores the process id.
         private static int Holder(SharedMemoryAuthority authority, int version)

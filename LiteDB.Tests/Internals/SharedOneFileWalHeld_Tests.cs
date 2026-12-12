@@ -16,7 +16,7 @@ namespace LiteDB.Internals
 {
     /// <summary>
     /// A reader that never releases its snapshot lets the WAL grow; writers continue. The one
-    /// thing the application gets is event 3 of the LiteDB.Shared event source.
+    /// thing the application gets is event 4 of the LiteDB.Shared event source.
     /// </summary>
     [Collection("SharedOneFilePublication")]
     public class SharedOneFileWalHeld_Tests
@@ -115,6 +115,52 @@ namespace LiteDB.Internals
                 listener.Count.Should().Be(3);
                 ((long)listener.Last.Payload[1]).Should().BeLessThan(reported * 2);
             }
+        }
+
+        [OneFileFact]
+        public void Reader_after_the_WAL_was_emptied_is_a_new_episode_with_its_own_age()
+        {
+            // Versions start again at 0 after a truncation, so the first reader of each WAL
+            // incarnation holds the same version number. The report must not take the second
+            // reader for the first: neither its age nor the size reported for the first one.
+            using var fixture = new SharedOneFileTruncateFixture();
+            using var listener = new Listener(fixture.Filename);
+            var engine = fixture.Open();
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var readers = fixture.Open();
+            const int pages = 4;
+            var value = 0;
+            void Commit(int count) { for (var i = 0; i < count; i++) db.GetCollection("docs").Update(SharedOneFileTruncateFixture.Row(1, ++value)); }
+            long Wal() => fixture.LogLength;
+            db.CheckpointSize = pages;
+
+            fixture.Checkpoint(db).Should().Be("truncated");
+            var first = readers.Query("docs", new Query());
+            first.Read().Should().BeTrue();
+            Commit(12);
+            fixture.Checkpoint(db).Should().Be("partial:lease");
+            listener.Count.Should().Be(1);
+            var reported = (long)listener.Last.Payload[1];
+            // The first episode ages before it ends.
+            System.Threading.Thread.Sleep(400);
+            while (first.Read()) { }
+            first.Dispose();
+            fixture.Checkpoint(db).Should().Be("truncated");
+
+            var opened = Stopwatch.StartNew();
+            var second = readers.Query("docs", new Query());
+            second.Read().Should().BeTrue();
+            while (Wal() < reported) Commit(2);
+            Wal().Should().BeLessThan(2 * reported, "not doubled: only a new episode makes this report due");
+            fixture.Checkpoint(db).Should().Be("partial:lease");
+            listener.Count.Should().Be(2, "the first waiting attempt of a new WAL incarnation over four checkpoint sizes reports");
+            ((long)listener.Last.Payload[3]).Should().BeLessOrEqualTo(opened.ElapsedMilliseconds,
+                "the age is the second reader's, not the first one's");
+            ((int)listener.Last.Payload[4]).Should().Be(Environment.ProcessId);
+            while (second.Read()) { }
+            second.Dispose();
+            fixture.Checkpoint(db).Should().Be("truncated");
+            SharedOneFileTruncateFixture.Verify(db, value);
         }
 
         [OneFileFact]
