@@ -119,7 +119,7 @@ void WalCrashReadOnly()
     var before = Snapshot(directory);
     using (var db = new LiteDatabase($"Filename={data};ReadOnly=true;Legacy Index Scan=true"))
         CheckWalCrash(db, "read-only legacy scan", indexed: false);
-    RequireUnchanged(directory, before, "the read-only legacy scan");
+    RequireUnchanged(directory, data, before, "the read-only legacy scan");
 }
 
 // Another process's shared reader holds a snapshot (its lease file is open and locked). The drain
@@ -142,7 +142,7 @@ void WalCrashSharedLease()
         });
         Require(error is LiteException { ErrorCode: LiteException.LOCK_TIMEOUT },
             $"expected LOCK_TIMEOUT ({LiteException.LOCK_TIMEOUT}) while the lease is held; got {Describe(error, seen)} ({Sizes(Snapshot(directory))})");
-        RequireUnchanged(directory, before, "the refused conversion");
+        RequireUnchanged(directory, data, before, "the refused conversion");
     }
     using var reopened = new LiteDatabase($"Filename={data};Connection=shared");
     CheckWalCrash(reopened, "shared open after the reader closed", indexed: true);
@@ -181,7 +181,7 @@ void ForeignWal()
         if (!(error is LiteException { ErrorCode: LiteException.INVALID_DATABASE } && error.Message.Contains("commits the header of another database")))
             failed.Add($"{label}: expected INVALID_DATABASE ({LiteException.INVALID_DATABASE}), \"commits the header of another database\"; " +
                 $"got {Describe(error, seen)} ({Sizes(Snapshot(directory))})");
-        else if (Failure(() => RequireUnchanged(directory, before, label)) is { } changed) failed.Add(changed.Message);
+        else if (Failure(() => RequireUnchanged(directory, data, before, label)) is { } changed) failed.Add(changed.Message);
     }
     Require(failed.Count == 0, string.Join("\n     ", failed));
 }
@@ -201,7 +201,7 @@ void ConcurrentWalCrash()
             Require((a, b, wal) == (10, 13, 3),
                 $"{(options == "" ? "writable open " + open : "read-only legacy scan")}: a={a}, b={b}, b with _id >= 100: {wal} (expected 10, 13, 3)");
         }
-        if (options != "") RequireUnchanged(directory, before, "the read-only legacy scan");
+        if (options != "") RequireUnchanged(directory, data, before, "the read-only legacy scan");
     }
 }
 
@@ -239,12 +239,13 @@ static string Sizes(Dictionary<string, byte[]> files) => string.Join(", ", files
 // Data, WAL and every file present before must be byte-identical and nothing else may appear,
 // except an empty Unix Shared lock file (<database>-lock): like the -readers directory it is a
 // persistent coordination artifact that the first mutex acquisition creates, not database state.
-static bool NewCoordinationArtifact(KeyValuePair<string, byte[]> file, Dictionary<string, byte[]> before) =>
-    !before.ContainsKey(file.Key) && file.Key.EndsWith(".db-lock", StringComparison.Ordinal) && file.Value.Length == 0;
-static void RequireUnchanged(string directory, Dictionary<string, byte[]> before, string stage)
+// Only the database's own lock file name is exempt; any other new file, empty or not, still fails.
+static bool NewCoordinationArtifact(KeyValuePair<string, byte[]> file, string data, Dictionary<string, byte[]> before) =>
+    !before.ContainsKey(file.Key) && file.Key == Path.GetFileName(data) + "-lock" && file.Value.Length == 0;
+static void RequireUnchanged(string directory, string data, Dictionary<string, byte[]> before, string stage)
 {
     var after = Snapshot(directory);
-    var compared = after.Where(x => !NewCoordinationArtifact(x, before)).ToDictionary(x => x.Key, x => x.Value);
+    var compared = after.Where(x => !NewCoordinationArtifact(x, data, before)).ToDictionary(x => x.Key, x => x.Value);
     Require(compared.Count == before.Count && before.All(x => compared.TryGetValue(x.Key, out var bytes) && bytes.SequenceEqual(x.Value)),
         $"{stage} changed the files: before {Sizes(before)}; after {Sizes(after)}");
 }
