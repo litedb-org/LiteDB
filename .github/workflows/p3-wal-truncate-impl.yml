@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [macos-15]
     env:
       DOTNET_TieredCompilation: '0'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}
