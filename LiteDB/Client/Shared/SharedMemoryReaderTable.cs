@@ -124,7 +124,7 @@ namespace LiteDB.Client.Shared
                     {
                         // An attach has already spent part of the limit waiting for its request's turn.
                         var limit = current.ValidationRemaining;
-                        try { held = turn == null ? main.WaitOne(limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
+                        try { held = turn == null ? SharedNamedMutexWait.WaitOne(main, limit) : new SharedMutexTurnstile(turn).TryWait(main, limit); }
                         catch (AbandonedMutexException) { held = true; abandoned = true; }
                         if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
                         var coreSettings = captured.Clone();

@@ -85,7 +85,7 @@ namespace LiteDB.Client.Shared
             try
             {
                 Stage("bootstrap-wait");
-                try { held = bootstrap.WaitOne(TimeSpan.FromSeconds(5)); }
+                try { held = SharedNamedMutexWait.WaitOne(bootstrap, TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { held = true; }
                 if (!held) throw new IOException("Shared bootstrap is busy.");
                 RebuildRecovery.EnsureAvailable(settings);

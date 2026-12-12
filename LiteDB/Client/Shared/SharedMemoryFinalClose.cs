@@ -29,7 +29,7 @@ namespace LiteDB.Client.Shared
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null) return;
                 var abandoned = false;
-                try { mainHeld = main.WaitOne(TimeSpan.FromSeconds(2)); }
+                try { mainHeld = SharedNamedMutexWait.WaitOne(main, TimeSpan.FromSeconds(2)); }
                 catch (AbandonedMutexException) { mainHeld = true; abandoned = true; }
                 if (!mainHeld || abandoned) return;
                 Stage("main");
