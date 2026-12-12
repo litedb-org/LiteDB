@@ -182,6 +182,15 @@ namespace LiteDB.Engine
                         this.CrashPoint("wal-before-durable-flush");
                         this.FlushConfirmedLog(stream);
                         this.CrashPoint("wal-after-durable-flush");
+                        // After unsupported device sync stopped new grouped appends, an earlier
+                        // ticket can still be pending and keep readers capped below this commit's
+                        // version. Join that prefix: the caller's ticket completion then retires it
+                        // and lifts the cap before this commit is acknowledged.
+                        if (transactionState != null)
+                        {
+                            var pending = Volatile.Read(ref _commitGroup)?.PendingTicket ?? 0;
+                            if (pending > transactionState.CommitTicket) transactionState.CommitTicket = pending;
+                        }
                     }
                     catch (Exception ex)
                     {

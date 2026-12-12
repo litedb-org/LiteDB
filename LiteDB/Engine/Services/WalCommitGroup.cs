@@ -32,6 +32,10 @@ namespace LiteDB.Engine
         // a prefix, so retaining only the current reader limit would be insufficient.
         internal IEnumerable<int> PendingVersions => _pendingVersions;
 
+        // Caller holds the WAL writer monitor. The newest issued ticket that no barrier
+        // has retired yet, or 0. A non-grouped commit appended behind it joins this ticket.
+        internal long PendingTicket => _appended > _durable ? _appended : 0;
+
         // Caller holds the WAL writer monitor, before WAL-index publication.
         internal long Append(int previousVersion, int version)
         {

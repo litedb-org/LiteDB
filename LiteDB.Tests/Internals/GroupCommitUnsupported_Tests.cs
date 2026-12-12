@@ -112,6 +112,74 @@ namespace LiteDB.Tests.Internals
             VerifyRecovery(scenario.Filename, new[] { 0, 1 });
         }
 
+        [Fact]
+        public async Task Retained_write_snapshot_exposes_its_acknowledged_commit_after_downgrade()
+        {
+            // A3-5-01: B takes its write snapshot before the follower's ticket exists, so it
+            // carries no dependency on it. After the downgrade B commits without grouping; its
+            // acknowledged update must not stay hidden behind the follower's reader cap.
+            using var scenario = new DowngradeScenario("wal-before-ticket-completion", 22, seed: filename =>
+            {
+                using var db = new LiteDatabase(filename);
+                db.CheckpointSize = 0;
+                db.GetCollection("other").EnsureIndex("value");
+                db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1, ["value"] = 0 });
+                db.Checkpoint();
+            });
+            using var opened = new ManualResetEventSlim();
+            using var commit = new ManualResetEventSlim();
+            var early = Start(() =>
+            {
+                var db = scenario.Facades[2];
+                db.BeginTrans().Should().BeTrue();
+                db.GetCollection("other").Update(new BsonDocument { ["_id"] = 1, ["value"] = 1 }).Should().BeTrue();
+                opened.Set();
+                Wait(commit);
+                db.Commit().Should().BeTrue();
+            });
+            try
+            {
+                Wait(opened);
+                await scenario.Downgrade();
+                scenario.Visible(0, 1);
+                commit.Set();
+                await Completes(early);
+                early.Result.Should().BeNull();
+
+                // Fresh readers on this thread, on every facade and on a new facade.
+                foreach (var db in scenario.Facades) VerifyOther(db, 1);
+                using (var fresh = new LiteDatabase(new LiteEngine(new EngineSettings
+                    { Filename = scenario.Filename, CompactStorage = CompactStorageMode.Legacy }), disposeOnClose: true))
+                    VerifyOther(fresh, 1);
+                scenario.Disk.CommitReadVersionLimit.Should().Be(int.MaxValue);
+                scenario.Group.PendingVersions.Should().BeEmpty();
+                // The follower's ticket was retired with B's acknowledgement, so its row is visible too.
+                scenario.Visible(0, 1, 2);
+                scenario.ReleaseFollower.Set();
+                await Completes(scenario.Follower);
+                scenario.Follower.Result.Should().BeNull();
+                scenario.Visible(0, 1, 2);
+                scenario.VerifySavedFiles(0, 1, 2);
+            }
+            finally
+            {
+                commit.Set();
+                await scenario.Finish();
+            }
+            scenario.CloseAndVerify(0, 1, 2);
+            using var reopened = new LiteDatabase(scenario.Filename);
+            VerifyOther(reopened, 1);
+        }
+
+        private static void VerifyOther(LiteDatabase db, int value)
+        {
+            var other = db.GetCollection("other");
+            other.FindById(1)["value"].AsInt32.Should().Be(value, "a successful commit must be visible to a fresh reader");
+            other.FindAll().Select(row => row["value"].AsInt32).Should().Equal(value);
+            other.Find(Query.EQ("value", value)).Select(row => row["_id"].AsInt32).Should().Equal(1);
+            other.Find(Query.EQ("value", 0)).Should().BeEmpty();
+        }
+
         private static void RunDependent(DowngradeScenario scenario, string operation)
         {
             var db = scenario.Facades[2];
@@ -167,10 +235,11 @@ namespace LiteDB.Tests.Internals
             internal string LogPath => NativeFileSyncCollection.LogPath(Filename);
             internal int Syncs => Volatile.Read(ref _syncs);
 
-            internal DowngradeScenario(string pause, int errno, string failure = null)
+            internal DowngradeScenario(string pause, int errno, string failure = null, Action<string> seed = null)
             {
                 _errno = errno;
                 Seed(Filename);
+                seed?.Invoke(Filename);
                 Engines = Enumerable.Range(0, 3).Select(_ => new LiteEngine(new EngineSettings
                     { Filename = Filename, CompactStorage = CompactStorageMode.Legacy })).ToArray();
                 Facades = Engines.Select(engine => new LiteDatabase(engine, disposeOnClose: false)).ToArray();
