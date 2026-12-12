@@ -87,9 +87,9 @@ namespace LiteDB.Tests.Engine
                 var tx = db.BeginTransaction();
                 tx.GetCollection("rows").Insert(Row(2));
                 // A cursor the handle does not track: the engine refuses the commit, unchanged.
-                HandleTransaction(engine).OpenCursors.Add(null);
+                HandleTransaction(engine).AddCursor(null);
                 Assert.IsType<LiteException>(Record.Exception(tx.Commit));
-                HandleTransaction(engine, allowNone: true)?.OpenCursors.Clear();
+                HandleTransaction(engine, allowNone: true)?.RemoveCursor(null);
                 Assert.Equal(LiteTransactionState.Failed, tx.State);
                 Assert.Equal(0, db.TransactionHandles.ActiveCount);
                 // Rolled back: its lock and lease are gone, so an ordinary write proceeds.

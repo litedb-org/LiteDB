@@ -53,8 +53,12 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
                           "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
+                          "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
+                          "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
-                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear"},
+                          "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
+                          "SharedSymlinkedTmpfsCoordination",
+                          "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval"},
                          {repro["name"] for repro in active})
         for tier in ("pr", "full"):
             with self.subTest(tier=tier):

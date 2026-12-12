@@ -106,9 +106,10 @@ namespace LiteDB.Tests.Engine
                 {
                     page.Opened(0);
                     for (var i = 0; i < 100; i++) Publish(page);
-                    var allocated = GC.GetAllocatedBytesForCurrentThread();
-                    for (var i = 0; i < 1000; i++) Publish(page);
-                    allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                    var allocated = ThreadAllocation.Measure(() =>
+                    {
+                        for (var i = 0; i < 1000; i++) Publish(page);
+                    });
                     allocated.Should().Be(0, "publication must not allocate per-event closures or delegates");
                     page.TryRead(out var status).Should().BeTrue();
                     status.Version.Should().Be(0);

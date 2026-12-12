@@ -350,7 +350,7 @@ namespace LiteDB.Internals
         private static int OpenCursors(ILiteTransaction tx)
         {
             var context = (TransactionContext)Field(typeof(LiteTransaction), "_transaction").GetValue(tx);
-            return context?.Transaction?.OpenCursors.Count() ?? -1;
+            return context?.Transaction?.OpenCursorCount ?? -1;
         }
 
         // Streaming results of the connection that still hold their registration.
