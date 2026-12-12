@@ -337,6 +337,8 @@ namespace LiteDB.Engine
         internal Action SimulateBeforeTransactionAdmission { set => _locker.BeforeTransactionAdmission = value; }
         internal Action SimulateBeforeExclusiveAdmission { set => _locker.BeforeExclusiveAdmission = value; }
         internal Action SimulateAfterExclusiveAdmission { set => _locker.AfterExclusiveAdmission = value; }
+        internal Action SimulateBeforeEmptyLogDelete { set => _state.BeforeEmptyLogDelete = value; }
+        internal Action SimulateWaitingForClose { set => _state.WaitingForClose = value; }
 #endif
 
         /// <summary>

@@ -52,6 +52,12 @@ namespace LiteDB.Engine
 
         // Test hook: this engine's crash points (SimulateProcessCrash sees every engine's).
         public Action<string> AtCrashPoint;
+
+        // Test hook: runs after the disk closed its streams, just before it deletes an empty WAL.
+        public Action BeforeEmptyLogDelete;
+
+        // Test hook: a close found another thread's close in progress and is about to wait for it.
+        public Action WaitingForClose;
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;

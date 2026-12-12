@@ -16,6 +16,9 @@ namespace LiteDB.Engine
             TryAction(() => delete = !_readOnly && _checksums.JournalBytes == 0 && _logFactory.Exists() && _logPool.Writer.Value.Length == 0, errors);
             TryAction(() => _dataPool.Dispose(), errors);
             TryAction(() => _logPool.Dispose(), errors);
+#if DEBUG || TESTING
+            if (delete) TryAction(() => _state?.BeforeEmptyLogDelete?.Invoke(), errors);
+#endif
             if (delete) TryAction(() => _logFactory.Delete(), errors);
             TryAction(() => _cache.Dispose(), errors);
 
