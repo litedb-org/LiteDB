@@ -235,7 +235,7 @@ namespace LiteDB
             }
             finally
             {
-                if (!_transactionRunning) _transactionThread = null;
+                this.ForgetEndedTransactionThread();
                 // Every OpenDatabase call acquires a recursion, even when it borrows.
                 // Any thread may end it, for example when disposing a reader.
                 _owner.Exit(generation);

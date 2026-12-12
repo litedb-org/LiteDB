@@ -362,6 +362,32 @@
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_are_isolated_in_both_directions"
       ]
+    },
+    {
+      "repro": "Issue_3146_SharedForeignResultReconcile",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "5a4786c65ac599928fdce9220e4a30725f6618d1",
+        "reason": "Introduced and fixed inside the phase-3 stack PR #3146 before reaching dev",
+        "pr": 3146
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Lease_file_result_released_off_thread_during_completion_returns_ownership_once",
+        "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner"
+      ]
+    },
+    {
+      "repro": "Issue_3146_DefaultSharedConverts5xLog",
+      "knownBad": {
+        "kind": "pr-commit",
+        "commit": "5a4786c65ac599928fdce9220e4a30725f6618d1",
+        "reason": "Introduced and fixed inside the phase-3 stack PR #3146 before reaching dev",
+        "pr": 3146
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Genuine_5_0_21_pair_with_a_leftover_log_is_converted_by_the_default_writable_Shared_open",
+        "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Killed_conversion_is_recovered_by_the_next_opener_of_any_mode"
+      ]
     }
   ],
   "inheritedParentEntries": [

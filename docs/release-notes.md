@@ -10,6 +10,20 @@ thread-independent transaction handles for coordinated cross-thread completion.
 Reads keep their existing behavior, and legacy transactions remain thread-bound
 across `await` continuations.
 
+## Shared explicit transactions after a storage failure (v6 migration note)
+
+An I/O failure that stops a Shared connection's engine discards the owner's
+explicit transaction, also when another thread's read of the transaction's
+result (or its `ReadTransform`) caused it. The owner's `Commit` then always
+throws that failure, whichever thread failed and whether the result was disposed
+first; it never returns false for lost writes. `Rollback` returns false instead of
+throwing, as LiteDB 5.x and Direct connections do: it must not replace the error a
+`catch` block is handling, and nothing is left to roll back. Writer ownership of
+that transaction ends only on its owner thread (its completion, its next call,
+disposal of the result on that thread, or the thread's exit); a read or result
+disposal on another thread no longer ends it. See
+[explicit transactions](explicit-transactions.md#a-storage-failure-that-discards-the-transaction-shared).
+
 ## Shared coordination default (v6 migration note)
 
 In v6, physical-file Shared connections default to one-file ABI-2 coordination
