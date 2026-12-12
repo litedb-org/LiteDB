@@ -40,29 +40,39 @@ namespace LiteDB.Client.Shared
                     var table = entry.Table;
                     if (table != null)
                     {
-                        if (table.Idle)
+                        if (table.TryBeginInspection())
                         {
+                            // A drain can begin while this runs (the tick, the cap); the inspection
+                            // keeps the map, admission and stamp valid until it ends. Release only
+                            // after it ended: a close waits for every inspection.
+                            var release = false;
+                            var mismatch = SharedIdleMismatch.None;
                             try
                             {
-                                RequireCompatible(table, settings);
-                                // A remote writer can die while we linger. A writable
-                                // opener must independently recover an uncertain image;
-                                // retaining the old bootstrap cannot certify that repair.
-                                if (!settings.ReadOnly && !table.Settings.ReadOnly &&
-                                    (!table.Reads.TryRead(out _) || table.Authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0) && table.ReleaseIdle())
-                                    continue;
+                                Stage("inspecting");
+                                try
+                                {
+                                    RequireCompatible(table, settings);
+                                    // A remote writer can die while we linger. A writable
+                                    // opener must independently recover an uncertain image;
+                                    // retaining the old bootstrap cannot certify that repair.
+                                    release = !settings.ReadOnly && !table.Settings.ReadOnly &&
+                                        (!table.Reads.TryRead(out _) || table.Authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0);
+                                }
+                                catch (InvalidOperationException) { release = true; }
+                                // Never reuse anything retained across the interval unless the
+                                // files at the path are still the stamped ones (design v2 4.2).
+                                if (!release)
+                                    mismatch = admission.Identity != table.Admission.Identity
+                                        ? SharedIdleMismatch.Foreign : table.ValidateIdle();
                             }
-                            catch (InvalidOperationException)
-                            {
-                                if (table.ReleaseIdle()) continue;
-                            }
-                            // Never reuse anything retained across the interval unless the
-                            // files at the path are still the stamped ones (design v2 4.2).
-                            var mismatch = admission.Identity != table.Admission.Identity
-                                ? SharedIdleMismatch.Foreign : table.ValidateIdle();
+                            finally { table.EndInspection(); }
+                            if (release && table.ReleaseIdle()) continue;
                             if (mismatch != SharedIdleMismatch.None && table.ReleaseIdle(known: mismatch)) continue;
+                            Stage("validated");
                         }
                         if (!table.TryRetain()) { Retire(identity, entry); continue; }
+                        Stage("retained");
                         try
                         {
                             RequireCompatible(table, settings);
@@ -85,24 +95,75 @@ namespace LiteDB.Client.Shared
             }
         }
 
+#if DEBUG || TESTING
+        /// <summary>Tests: "validated" (an idle participant passed validation, not yet retained), "retained", "exit-visited" (exit or unload released one entry).</summary>
+        internal static Action<string> AttachStage;
+#endif
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void Stage(string stage)
+        {
+#if DEBUG || TESTING
+            LiteDB.Utils.Reachability.FaultPoint("AttachStage");
+            AttachStage?.Invoke(stage);
+#endif
+        }
+
         static SharedParticipantRegistry()
         {
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-            System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(typeof(SharedParticipantRegistry).Assembly).Unloading += _ =>
-            {
-                AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-                ReleaseOnExit();
-            };
+            Context.Unloading += OnUnloading;
+        }
+
+        private static readonly System.Runtime.Loader.AssemblyLoadContext Context =
+            System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(typeof(SharedParticipantRegistry).Assembly);
+
+        private static void OnUnloading(System.Runtime.Loader.AssemblyLoadContext _)
+        {
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            ReleaseOnExit();
         }
 
         private static void OnProcessExit(object sender, EventArgs args) => ReleaseOnExit();
 
+        // At exit and unload, drains that already run on the worker are waited for this long in all.
+        internal static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// The ticker found this load context unloading although the Unloading handler below never
+        /// ran (it was subscribed while the event was being raised): do what that handler does.
+        /// </summary>
+        internal static void ReleaseAfterUnload()
+        {
+            // The subscription made while the event was being raised stays in the context's own
+            // handler list, and an unloading context is held until its code can be collected: a
+            // handler into that code would keep it alive for good.
+            Context.Unloading -= OnUnloading;
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            ReleaseOnExit();
+        }
+
         private static void ReleaseOnExit()
         {
-            foreach (var entry in Entries.Values)
+            var deadline = Environment.TickCount64 + (long)ExitWait.TotalMilliseconds;
+            TimeSpan Remaining() => TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64));
+            try
             {
-                try { entry.Table?.ReleaseIdle(); }
-                catch (Exception) { /* Exit is best effort; OS locks die with the process. */ }
+                // First refuse new idle entries: a last release behind the scan then closes at once
+                // instead of registering a participant nobody will release.
+                SharedIdleTicker.BeginShutdown();
+                foreach (var entry in Entries.Values)
+                {
+                    try { entry.Table?.ReleaseIdle(idleCloseBound: Remaining()); }
+                    catch (Exception) { /* Exit is best effort; OS locks die with the process. */ }
+                    try { Stage("exit-visited"); }
+                    catch (Exception) { /* A test hook never fails exit. */ }
+                }
+            }
+            finally
+            {
+                // Unconditionally, also after a failed release: a timer or worker left behind would
+                // keep a collectible load context alive.
+                SharedIdleTicker.Shutdown(Remaining());
             }
         }
 

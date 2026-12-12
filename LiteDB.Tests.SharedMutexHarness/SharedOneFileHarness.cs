@@ -167,6 +167,23 @@ internal static class SharedOneFileHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "one-file-linger-exit-stuck")
+        {
+            // Linger slice S3a, P10: the idle participant's drain is running on the drain worker
+            // and never finishes; exit must not wait for it longer than its bound.
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "begin") return;
+                Console.WriteLine("draining:" + System.Threading.Thread.CurrentThread.Name);
+                new System.Threading.ManualResetEventSlim().Wait();
+            };
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 100 }))
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
+            Console.ReadLine();
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode.StartsWith("one-file-facade-", StringComparison.Ordinal))
         {
             try

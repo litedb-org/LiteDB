@@ -84,6 +84,9 @@ namespace LiteDB.Client.Shared
                 }
                 if (storage && !table.Settings.ReadOnly && !table.Settings.ReadOnlyStorage)
                 {
+                    // An idle drain queued as unchanged found moved words: its checkpoint must not
+                    // hold up the unchanged drains queued behind it.
+                    if (idle != null) SharedIdleTicker.LeavingQuickLane();
                     var settings = table.Settings.Clone();
                     settings.Upgrade = settings.AutoRebuild = false;
                     settings.SharedMaintenance = null;

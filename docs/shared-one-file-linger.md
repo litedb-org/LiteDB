@@ -214,6 +214,79 @@ writable open, however long that takes. A process killed between its detach and
 its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
 crash does.
 
+## Ticker, drain worker, cap and idle marker (slice S3a)
+
+**One ticker per process.** Idle participants are watched by one process-wide
+ticker, not by a timer each. One lock guards the set of idle participants and
+the armed flag: whenever that lock is free, the set is non-empty only if a timer
+is armed. The timer is one-shot, due every 20 ms, re-armed at the end of each
+tick while the set is non-empty, so callbacks never overlap and a participant
+that becomes idle during a tick is seen by the next one. Each participant is
+evaluated in its own `try`; one whose evaluation throws is treated as due. In
+this slice a tick checks only the deadline (another process's commit and an
+exclusive request are slices S3b and S4). Each idle interval has its own number,
+so a tick that copied the set before a participant was reused cannot close it or
+its next interval.
+
+**Drains run on a worker.** A due participant leaves the idle state under its
+own gate on the timer thread; its drain (validation, final close, and the sweep
+of S2) runs on a background thread, never on the timer. There are two lanes,
+each served by one thread started on demand that exits when its lane is empty:
+drains whose content words still match the stamp (they open no storage), and the
+others (they may wait up to 2 s for the main mutex and then sweep). A drain that
+waits therefore never delays an unchanged participant's drain. If no thread can
+be started, the drain runs on the thread that started it. `ReleaseIdle`,
+`ReleaseAllIdle`, a local exclusive open and process exit still drain on the
+calling thread.
+
+**At most 8 idle participants per process.** When a ninth becomes idle, the one
+idle longest leaves the idle state at once and its drain is queued (on the
+unchanged lane when its content words still match), so a `Dispose` never waits
+for, or runs, another database's final close. The design asked for an unchanged
+oldest to drain on the disposing thread; that thread can be inside another
+participant's read-cache gate (an expiring snapshot releases its registration
+there), and idle work must not run under a read-cache gate. A drain that has
+not finished still holds its mapping, admission and descriptors, so it counts
+too: with 8 idle participants and a drain from idle still running, a participant
+whose last reference is released does not linger and closes at once, as with
+`shared linger=0`. At most 9 participants hold resources for linger at any time.
+The lane is chosen from the content words when the drain is queued; a drain
+queued as unchanged that finds them moved when it closes, or whose sweep has to
+wait for the bootstrap mutex, first hands the unchanged lane to a new thread. On Linux one idle participant holds 6
+descriptors on its own files, one mapping (`-shm`) and two descriptors of the
+runtime's named-mutex backing files (measured by
+`SharedLingerTickerLifetime_Tests.Idle_participants_hold_a_bounded_number_of_descriptors`,
+which prints the numbers on every hosted Linux and macOS run).
+
+**Openers and drains.** An opener that finds the participant idle inspects it
+(settings, mapped writer state, admission identity, the stamp) before it takes a
+reference. A drain may begin meanwhile; its close then waits until the inspection
+has ended before it releases the map, admission or files, and the opener goes
+cold. The cap's eviction leaves the idle set and counts its drain in one step, so
+a concurrent idle entry always sees it.
+
+**Exit and unload.** New idle entries are refused first, so a connection
+disposed while the release scan runs closes at once instead of lingering behind
+it. Idle participants are then released as before; a drain already running on
+the worker is waited for at most 2 s in all. Then the timer is disposed,
+unconditionally, also when a release failed, so a collectible load context is
+not kept alive by linger. When linger is first used inside another `Unloading`
+handler, the registry's own handler is subscribed while the event is raised and
+never runs; the ticker then notices at its next tick that the context is
+unloading (the runtime's private state, read by reflection in collectible
+contexts only, since no public API says so), refuses new idle entries, removes
+that late subscription and does the same release on a background thread. If the
+runtime field is ever missing, the participant still leaves at its deadline.
+
+**Idle marker.** Each process block of the mapped file has a word at offset 96
+(`IdleUntil`): 0 while the process is active, the tick at which its idle interval
+ends while it is idle, and the start of its drain from then until the slot is
+cleared. Only the owning process writes it; nothing reads it yet (slices S3b and
+S4 will). The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
+block) and no earlier build reads them, so the layout keeps its envelope, version
+and capability bits: a non-zero optional capability would make every existing
+ABI-2 peer refuse the map.
+
 The stamp is taken when the last reference is released, so a change to the files
 made while a `LiteDatabase` was still open (before `Dispose`) is part of the stamp
 and is not detected; changing files under an open database is unsupported.
@@ -223,11 +296,11 @@ began from idle, before it takes any process-wide or admission lock; a close tha
 began from an ordinary last release is still refused at once, as before linger.
 
 The process participant moves from active to idle after its last facade and
-escaping result release, then to closing when the timer expires, then closed.
+escaping result release, then to closing when its interval ends (the process-wide ticker), then closed.
 An eligible open atomically cancels idle expiry and reuses the participant.
 Closing cannot be cancelled: same-file openers must wait for storage and native
-admission teardown before constructing another participant. Timer callbacks,
-explicit release, process exit and reopen race through one lifetime gate.
+admission teardown before constructing another participant. Ticker evaluations,
+cap evictions, explicit release, process exit and reopen race through one lifetime gate.
 
 Idle retention keeps the participant, authority mapping and native admission.
 Retaining an engine is a separate lifetime edge: an idle read cache may survive

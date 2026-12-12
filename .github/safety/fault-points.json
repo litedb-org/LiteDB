@@ -2297,6 +2297,11 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileMaintenanceHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerWorker_Tests.cs#Worker_survives_a_drain_that_throws_and_serves_the_next_one",
+          "model": "exception",
+          "proves": "A non-I/O exception escaping an idle drain's final close on the worker does not end the thread or the process: the participant is released, the cap stops counting it, and the next drain on the same lane runs."
         }
       ],
       "gap": "Linux x64 modern runtimes; no device reset or whole-path modeled power-loss claim."
@@ -2436,6 +2441,70 @@
         }
       ],
       "gap": "Interleaving only. The hook runs inside a try on the holder thread: a throwing hook becomes the pin's close error, never an unhandled exception."
+    },
+    {
+      "name": "TickerStage",
+      "protocol": "Shared linger process-wide idle ticker and drain worker: each participant's evaluation, after the last evaluation before the re-arm decision, the hand-over to the drain worker, the drain on the worker, and the cap's choice of the oldest",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Registration_between_the_last_evaluation_and_the_rearm_decision_expires_on_time",
+          "model": "interleaving",
+          "proves": "A participant that becomes idle after the callback's last evaluation and before its re-arm decision is covered by the re-armed timer and expires on time; an empty set disarms."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Participant_whose_evaluation_throws_drains_and_the_others_are_unaffected",
+          "model": "exception",
+          "proves": "An exception in one participant's evaluation drains that participant; the process survives, another participant stays idle until its own deadline and the ticker keeps running."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Held_coordinated_drain_does_not_delay_another_participants_drain",
+          "model": "interleaving",
+          "proves": "With a coordinated drain held on the worker, an unchanged participant whose deadline passed drains on its own lane within the overdue bound."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_no_worker_can_take_runs_where_it_was_started",
+          "model": "exception",
+          "proves": "When the hand-over to the worker fails, the drain runs on the thread that started it, the participant closes and no worker is left with a queued participant."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Cap_counts_drains_that_have_not_finished",
+          "model": "interleaving",
+          "proves": "With the evicted oldest's drain held on the worker, a tenth participant does not linger: 8 idle and one drain hold resources (I9); once the drain finishes idle entries are accepted again."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_finds_moved_words_on_the_unchanged_lane_hands_the_lane_over",
+          "model": "interleaving",
+          "proves": "A drain queued as unchanged whose content words moved while it was held opens storage only after handing the unchanged lane to a new thread; a clean participant queued behind it drains and a Direct open of it succeeds while that checkpoint is held."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerWorker_Tests.cs#Lane_handed_over_while_empty_serves_a_drain_queued_later",
+          "model": "interleaving",
+          "proves": "A drain that hands the unchanged lane over while nothing is queued behind it leaves the lane free: a participant that expires while that drain's checkpoint is held drains on a new thread."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Idle_entry_racing_an_eviction_never_makes_ten_hold_resources",
+          "model": "interleaving",
+          "proves": "A participant that becomes idle while the cap's eviction of the oldest is between leaving the idle set and counting its drain is refused: at most 8 idle and one drain hold resources."
+        }
+      ],
+      "gap": "In-process interleavings and exceptions only. A drain is the existing final close and sweep (FinalCloseStage, SweepStage); the ticker writes only the idle marker of its own process block."
+    },
+    {
+      "name": "AttachStage",
+      "protocol": "Shared participant registry attach: after an idle participant passed validation and before it is retained, and after it was retained",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Tick_at_the_deadline_between_validation_and_lease_leaves_the_opener_leased_or_cold",
+          "model": "interleaving",
+          "proves": "A tick at the deadline between an opener's validation and its lease either finds the participant leased (nothing closes) or closes it first, and the opener then waits for that close and attaches cold."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Reopen_while_the_idle_participant_drains_goes_cold_without_an_error",
+          "model": "interleaving",
+          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends; the writable and the read-only opener go cold without an error."
+        }
+      ],
+      "gap": "In-process interleavings only; the attach itself is unchanged by linger slice S3a."
     }
   ],
   "observers": {
@@ -2460,7 +2529,8 @@
     "WaitObserved": "Observes the mapped holder sample, pressure recheck, native wait and return to force wake interleavings and inspect the actual timeout/error; no persistent mutation.",
     "NativeWakeStage": "Observes a Darwin timeout post and native wait return so SharedPlatformWake_Tests.Native_backend_opens_peer_handles_and_recreates_a_retired_authority can force a queued callback to retain the semaphore until it drains; no persistent mutation.",
     "BeforeMaintenanceRelease": "Observes successful Direct maintenance after facade services refresh and before releasing its per-host lease, outside the registry/native gates. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release forces a second-thread attach refusal and exception cleanup; no persistent transition is added.",
-    "ReplacementStage": "Observes each in-memory native identity rekey step under NativeAdmission.Gate; no persistent transition is added. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release attempts reentrant attachment before rekey, after old identity removal, after replacement assignment and after publication. Other-thread admission cannot interleave within this gate."
+    "ReplacementStage": "Observes each in-memory native identity rekey step under NativeAdmission.Gate; no persistent transition is added. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release attempts reentrant attachment before rekey, after old identity removal, after replacement assignment and after publication. Other-thread admission cannot interleave within this gate.",
+    "Clock": "Injectable clock of the Shared linger idle ticker (design 9.3: the tick and the clock must be injectable). It moves deadlines, not state: a due participant still leaves the idle state only through the ticker's evaluation (TickerStage)."
   },
   "unhookedTransitions": [
     {

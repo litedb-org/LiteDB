@@ -1,7 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.IO;
-using System.Reflection;
 using System.Threading.Tasks;
 using System.Threading;
 using FluentAssertions;
@@ -191,17 +190,21 @@ namespace LiteDB.Internals
             var table = first.MappedReaderTable;
             first.Dispose();
             table.Closed.Should().BeFalse();
-            var oldTimer = typeof(SharedMemoryReaderTable).GetField("_lingerTimer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(table);
-            var expire = typeof(SharedMemoryReaderTable).GetMethod("ExpireIdle", BindingFlags.Instance | BindingFlags.NonPublic);
+            // A tick that copied the idle set before the reuse, evaluated past any deadline (S3a:
+            // the process-wide ticker replaced the per-participant timer and its identity fence).
+            var oldInterval = table.IdleInterval;
+            oldInterval.Should().NotBe(0);
             using (var second = new SharedEngine(Settings(1000)))
             {
                 second.MappedReaderTable.Should().BeSameAs(table);
-                expire.Invoke(table, new[] { oldTimer });
+                table.TickIdle(oldInterval, long.MaxValue);
                 table.Closed.Should().BeFalse();
             }
-            // Force the already-queued old callback after a second idle timer exists.
-            expire.Invoke(table, new[] { oldTimer });
+            // Force the already-copied old entry after a second idle interval exists.
+            table.IdleInterval.Should().NotBe(0).And.NotBe(oldInterval);
+            table.TickIdle(oldInterval, long.MaxValue);
             table.Closed.Should().BeFalse();
+            table.Idle.Should().BeTrue();
             SharedParticipantRegistry.ReleaseIdle(Filename).Should().BeTrue();
             table.Closed.Should().BeTrue();
         }

@@ -9,8 +9,10 @@ namespace LiteDB.Client.Shared
     // retained across the interval is reused unless the files still match its stamp.
     internal sealed partial class SharedMemoryReaderTable
     {
-        private Timer _lingerTimer;
         private bool _idle;
+        // Each idle interval has its own number, so a tick that copied the set before the
+        // interval ended can never close a reused participant or its next interval.
+        private long _idleInterval, _idleIntervals, _idleDeadline;
         // Set only while idle: the clean state the interval started from.
         private SharedIdleStamp _stamp;
         // The running close began from the idle state (expiry or explicit release).
@@ -148,12 +150,16 @@ namespace LiteDB.Client.Shared
         /// which case it recovers the WAL itself, or is refused because another process is
         /// attached, which then has the duty.
         /// </summary>
-        internal bool ReleaseIdle(bool waitForClose = true, SharedIdleMismatch? known = null, bool waitForIdleClose = true)
+        /// <paramref name="idleCloseBound"/> (process exit): a close that began from idle is waited
+        /// for at most this long, whatever <paramref name="waitForClose"/> says; any other close
+        /// keeps the wait it had before linger.
+        internal bool ReleaseIdle(bool waitForClose = true, SharedIdleMismatch? known = null, bool waitForIdleClose = true,
+            TimeSpan? idleCloseBound = null)
         {
             SharedIdleStamp stamp;
             lock (_gate)
             {
-                var deadline = Environment.TickCount64 + (long)IdleCloseWait.TotalMilliseconds;
+                var deadline = Environment.TickCount64 + (long)(idleCloseBound ?? IdleCloseWait).TotalMilliseconds;
                 while (_closing)
                 {
                     if (_closeThread == Thread.CurrentThread)
@@ -161,7 +167,7 @@ namespace LiteDB.Client.Shared
                         if (!waitForClose) return false;
                         throw new InvalidOperationException("Recursive Shared participant release is unsupported.");
                     }
-                    if (!waitForClose)
+                    if (!waitForClose || (idleCloseBound.HasValue && _closeFromIdle))
                     {
                         var remaining = deadline - Environment.TickCount64;
                         if (!waitForIdleClose || !_closeFromIdle || remaining <= 0) return false;
@@ -178,21 +184,91 @@ namespace LiteDB.Client.Shared
             return true;
         }
 
-        private void ExpireIdle(object timer)
+        /// <summary>
+        /// The ticker, with no gate held (design 5.3). Slice S3a: the deadline only; S3b adds the
+        /// content words and S4 the exclusive sequence. A due participant leaves the idle state
+        /// here (T3) and its drain goes to the worker, never onto the timer thread.
+        /// </summary>
+        internal void TickIdle(long interval, long now)
+        {
+            SharedIdleStamp stamp;
+            lock (_gate)
+            {
+                if (!_idle || _idleInterval != interval || now < _idleDeadline) return;
+                stamp = this.BeginIdleClose();
+            }
+            SharedIdleTicker.Queue(this, stamp, this.Unchanged(stamp));
+        }
+
+        /// <summary>
+        /// The cap (design 5.4): this participant has been idle longest. Its drain always goes to
+        /// the worker, on the unchanged lane when its stamp words still match. The caller is in
+        /// another participant's last release, which can run under that participant's read-cache
+        /// gate (a snapshot that expires releases its registration there), so draining here
+        /// would run idle work under a read-cache gate (I11) and take a second participant's
+        /// cache gate inside the first one's.
+        /// </summary>
+        internal void EvictForCap(long interval)
+        {
+            SharedIdleStamp stamp;
+            lock (_gate)
+            {
+                if (!_idle || _idleInterval != interval) return;
+                stamp = this.BeginIdleClose();
+            }
+            Reachability.Sometimes("situation:linger-cap-evicted");
+            SharedIdleTicker.Queue(this, stamp, this.Unchanged(stamp));
+        }
+
+        /// <summary>A drain that began from idle (T3 already happened): validate, then close.</summary>
+        internal void DrainQueued(SharedIdleStamp stamp) => this.CloseResources(this.Drain(stamp, null), stamp);
+
+        // The content words still match the stamp: the drain will open no storage (4.3).
+        private bool Unchanged(SharedIdleStamp stamp)
+        {
+            try { return stamp != null && stamp.SameContent(Authority.Map); }
+            catch (Exception) { return false; }
+        }
+
+        // The idle marker of this process's block (design 7.1). Only this process writes it.
+        private void PublishIdleUntil(long value)
         {
             try
             {
-                SharedIdleStamp stamp;
-                lock (_gate)
-                {
-                    // Identity fences a queued callback from a cancelled interval.
-                    if (!_idle || !ReferenceEquals(_lingerTimer, timer)) return;
-                    stamp = this.BeginIdleClose();
-                }
-                this.CloseResources(this.Drain(stamp, null), stamp);
+                if (Authority.Slot < 0) return;
+                Authority.Map.Store(Authority.Block + SharedMemoryLayout.IdleUntil, value == 0 ? 0 : Math.Max(1, value));
             }
-            catch (Exception) { /* Preserve existing final-close fences; never escape a timer. */ }
+            catch (Exception) { /* A marker only: a damaged map fails the close that follows. */ }
         }
+
+        // Openers inspecting this idle participant (registry attach): its map, admission and stamp
+        // stay valid until they finish, even when a drain began meanwhile.
+        private int _inspecting;
+
+        /// <summary>
+        /// An opener begins to inspect this participant: only while it is idle. Until
+        /// <see cref="EndInspection"/>, a close that begins (T3) waits before it releases anything.
+        /// The inspector must not close the participant itself before it ends the inspection.
+        /// </summary>
+        internal bool TryBeginInspection()
+        {
+            lock (_gate)
+            {
+                if (!_idle) return false;
+                _inspecting++;
+                return true;
+            }
+        }
+
+        internal void EndInspection()
+        {
+            lock (_gate) if (--_inspecting == 0) Monitor.PulseAll(_gate);
+        }
+
+#if DEBUG || TESTING
+        internal long IdleInterval { get { lock (_gate) return _idle ? _idleInterval : 0; } }
+        internal long IdleUntilWord => Authority.Map.Load(Authority.Block + SharedMemoryLayout.IdleUntil);
+#endif
 
         // Caller holds the gate and found the participant idle.
         private SharedIdleStamp BeginIdleClose()
@@ -200,8 +276,9 @@ namespace LiteDB.Client.Shared
             var stamp = _stamp;
             _idle = false;
             _stamp = null;
-            _lingerTimer?.Dispose();
-            _lingerTimer = null;
+            SharedIdleTicker.LeaveForDrain(this);
+            // T3: from now on the marker is the start of the drain, until the slot is cleared.
+            this.PublishIdleUntil(SharedIdleTicker.Now);
             _references = 0;
             _closing = true;
             _closeFromIdle = true;
@@ -240,26 +317,19 @@ namespace LiteDB.Client.Shared
         private bool TryEnterIdle(SharedIdleStamp stamp)
         {
             if (stamp == null || !stamp.StillQuiet(Authority.Map)) return false;
-            Timer timer = null;
-            try
-            {
-                timer = SharedBackground.CreateTimer(_ => ExpireIdle(timer), null,
-                    Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                _lingerTimer = timer;
-                timer.Change(Settings.SharedLingerMilliseconds, Timeout.Infinite);
-                _references = 1;
-                Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
-                _stamp = stamp;
-                _idle = true;
-                _committed = false;
-                return true;
-            }
-            catch
-            {
-                timer?.Dispose();
-                _lingerTimer = null;
-                return false;
-            }
+            var interval = ++_idleIntervals;
+            var deadline = SharedIdleTicker.Now + Settings.SharedLingerMilliseconds;
+            try { if (!SharedIdleTicker.Register(this, interval)) return false; }
+            catch (Exception) { return false; }
+            _references = 1;
+            Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
+            _stamp = stamp;
+            _idle = true;
+            _committed = false;
+            _idleInterval = interval;
+            _idleDeadline = deadline;
+            this.PublishIdleUntil(deadline);
+            return true;
         }
     }
 }

@@ -62,6 +62,8 @@ namespace LiteDB.Client.Shared
                 Stage("detached");
                 var log = new FileInfo(FileHelper.GetLogFile(settings.Filename));
                 if (!log.Exists || log.Length == 0) return Result.Empty;
+                // The wait below can last 2 s; never on the unchanged drain lane.
+                SharedIdleTicker.LeavingQuickLane();
                 var path = SharedMemoryAuthority.PathFor(settings.Filename);
                 using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
                 var held = false;

@@ -24,6 +24,13 @@ namespace LiteDB.Client.Shared
         internal const int ReaderOffset = 256;
         internal const int RequestOffset = 64;
         internal const int WakeOffset = 128;
+        // Shared linger (design 7.1): 0 while the process is active (or runs a build without
+        // linger); otherwise the tick at which its idle interval ends, then the start of its
+        // drain until the slot is cleared. Written only by the owning process. These bytes are
+        // reserved and zero in ABI 2 (a claim zeroes the whole block) and no earlier build
+        // reads them, so the word needs no envelope, capability or version change: a non-zero
+        // optional capability (envelope byte 56) would make every existing ABI-2 peer refuse.
+        internal const int IdleUntil = 96;
         internal const int CoordinatorOffset = Control + 512;
         internal const int CoordinatorBytes = 512;
         internal const int DefaultProcesses = 256;

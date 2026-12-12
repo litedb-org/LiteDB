@@ -175,10 +175,11 @@ namespace LiteDB.Client.Shared
                 if (_references == 0) return false;
                 if (_idle)
                 {
+                    // T2: the opener leaves the gate with the marker cleared and no tick watching.
                     _idle = false;
                     _stamp = null;
-                    _lingerTimer?.Dispose();
-                    _lingerTimer = null;
+                    SharedIdleTicker.Unregister(this);
+                    this.PublishIdleUntil(0);
                     Interlocked.Exchange(ref ReadCache.LingerDeadline, 0);
                     // Transfer the idle reference to the new facade.
                     return true;
@@ -197,18 +198,29 @@ namespace LiteDB.Client.Shared
             lock (_gate)
             {
                 if (--_references != 0) return;
-                if (this.TryEnterIdle(stamp)) return;
-                _closing = true;
-                _closeFromIdle = false;
+                if (!this.TryEnterIdle(stamp))
+                {
+                    _closing = true;
+                    _closeFromIdle = false;
+                    stamp = null;
+                }
             }
-            CloseResources(drain: null, stamp: null);
+            // Idle now: at most SharedIdleTicker.Cap idle participants per process (design 5.4).
+            if (stamp != null) SharedIdleTicker.EnforceCap();
+            else CloseResources(drain: null, stamp: null);
         }
 
         // An ordinary last release passes null: the full final close, as before linger.
         private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
             Action<SharedFinalCloseResult, Exception> observe = null)
         {
-            lock (_gate) _closeThread = Thread.CurrentThread;
+            lock (_gate)
+            {
+                _closeThread = Thread.CurrentThread;
+                // An opener that began to inspect this participant while it was idle still reads
+                // its map, admission and files: release nothing before it has finished.
+                while (_inspecting != 0) Monitor.Wait(_gate);
+            }
             // No table gate while taking the cache gate: admission takes them in
             // the reverse order. Zero references means no facade or result remains.
             try
@@ -252,6 +264,8 @@ namespace LiteDB.Client.Shared
             {
                 lock (_gate)
                 {
+                    // A close from idle counted against the cap until its resources were released.
+                    if (_closeFromIdle) SharedIdleTicker.DrainEnded();
                     _closeThread = null;
                     _closing = false;
                     _closeFromIdle = false;

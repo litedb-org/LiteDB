@@ -132,6 +132,14 @@
     "TenureReleaseStage": {
       "gate": "advisory",
       "reason": "TESTING-only interleaving hook on the writer tenure's holder thread: the linger tests hold it to order Dispose against the tenure's reference release. PR fuzz smoke installs no hook."
+    },
+    "TickerStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only stage injector of the Shared linger idle ticker and drain worker: SharedLingerTicker_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
+    "AttachStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only interleaving hook in the Shared participant registry's attach: SharedLingerTicker_Tests ticks between validation and lease. PR fuzz smoke installs no hook."
     }
   },
   "markers": [
@@ -1249,6 +1257,91 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "Dispose reached the bound of its wait for a writer tenure that was still releasing: it reports tenure-release-timeout, does not throw, and returns with the participant still attached through the holder thread."
+    },
+    {
+      "name": "situation:linger-cap-evicted",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Ninth_idle_participant_makes_the_oldest_leave_and_drain_on_the_worker",
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Ninth_participant_queues_an_oldest_whose_content_words_moved"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A ninth idle participant makes the one idle longest leave the idle state; its drain is queued (unchanged lane when its content words still match)."
+    },
+    {
+      "name": "refusal:linger-tick-evaluation-failed",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleTicker.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Participant_whose_evaluation_throws_drains_and_the_others_are_unaffected"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A participant whose tick evaluation threw is treated as due and drains; the others are unaffected."
+    },
+    {
+      "name": "refusal:linger-drain-worker-unavailable",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleTicker.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_no_worker_can_take_runs_where_it_was_started"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "No drain worker could take the participant: its drain runs on the thread that started it."
+    },
+    {
+      "name": "refusal:linger-cap-full",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleTicker.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Cap_counts_drains_that_have_not_finished"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "With 8 idle participants and a drain from idle still running, a participant whose last reference is released does not linger and closes at once (I9)."
+    },
+    {
+      "name": "situation:linger-drain-left-unchanged-lane",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleTicker.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_finds_moved_words_on_the_unchanged_lane_hands_the_lane_over"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A drain queued as unchanged is about to open storage or wait for the sweep's bootstrap mutex: it hands the unchanged lane to a new thread first."
+    },
+    {
+      "name": "situation:linger-unload-detected-by-tick",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedIdleTicker.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Linger_first_used_inside_an_unloading_handler_leaves_nothing_armed"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The ticker finds its collectible load context unloading although the registry's Unloading handler never ran (subscribed during the event); it refuses new idle entries and releases on a background thread."
     }
   ]
 }
