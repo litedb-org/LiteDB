@@ -12,11 +12,11 @@ namespace LiteDB.Internals
 {
     /// <summary>
     /// A cancellable wait for the shared mutex (every blocking acquisition since Dispose can end
-    /// waits) must notice a release by another process promptly. On macOS .NET implements a named
-    /// mutex with flock(2), and a finite WaitOne timeout there polls: a 20 ms slice saw a release only
-    /// when it ended, and registered a timed waiter that makes every untimed waiter poll every 100 ms.
-    /// That made writer/reader handoffs next to a leasing reader cost tens of milliseconds on macOS
-    /// only (perf-macos-lease). Linux and Windows wake a timed waiter on release.
+    /// waits) must notice a release by another process promptly. Where .NET implements a named mutex
+    /// with flock(2) (macOS; Linux ARM64 too, as hosted runs showed) a finite WaitOne timeout polls: a
+    /// 20 ms slice saw a release only when it ended, and registered a timed waiter that makes every
+    /// untimed waiter poll every 100 ms. That made writer/reader handoffs next to a leasing reader cost
+    /// tens of milliseconds there (perf-macos-lease). Windows and Linux x64 wake a timed waiter on release.
     /// </summary>
     public class SharedMutexHandoff_Tests
     {
@@ -76,7 +76,7 @@ namespace LiteDB.Internals
             return (acquired - released) * 1000.0 / Stopwatch.Frequency;
         }
 
-        // The macOS polling path, run on every platform through the per-turnstile test switch.
+        // The polling path, run on every platform through the per-turnstile test switch.
         [Fact]
         public void Polling_wait_takes_a_free_mutex_even_when_cancelled_and_gives_the_turnstile_back()
         {
