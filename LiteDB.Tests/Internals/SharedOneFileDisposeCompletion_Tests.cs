@@ -28,7 +28,7 @@ namespace LiteDB.Internals
         private static readonly TimeSpan Long = TimeSpan.FromSeconds(30);
 
         // Stops the first tenure that reaches "tenure-releasing" until resumed; the action runs there first.
-        private sealed class ReleasingHold : IDisposable
+        internal sealed class ReleasingHold : IDisposable
         {
             internal readonly ManualResetEventSlim Reached = new ManualResetEventSlim();
             internal readonly ManualResetEventSlim Resume = new ManualResetEventSlim();
@@ -56,7 +56,7 @@ namespace LiteDB.Internals
         }
 
         // The writer takes a tenure; a sibling's read ends it for the sibling, and its holder stops in the hook.
-        private static void EndWriterTenure(SharedEngine writer, SharedEngine sibling, ReleasingHold hold)
+        internal static void EndWriterTenure(SharedEngine writer, SharedEngine sibling, ReleasingHold hold)
         {
             writer.Update("docs", new[] { Row(1, 1) }).Should().Be(1);
             writer.Pin.Should().NotBeNull("the write leaves the writer tenure in place");
