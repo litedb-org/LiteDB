@@ -89,6 +89,9 @@ namespace LiteDB.Client.Shared
                 // not this first table's captured ReadOnly.
                 if (!captured.SharedOneFileOverride.HasValue && !requested.SharedOneFileOverride.HasValue)
                     opening.ReadOnly = captured.ReadOnly;
+                // A sort-spill TempStream belongs to each facade's own core (CreateEngine uses the facade's
+                // settings), as on the lease-file path. Direct's same-stream rule guards one shared engine.
+                opening.TempStream = captured.TempStream;
                 DirectHostSettings.RequireCompatible(captured, opening, captured.Collation.ToString());
                 if (captured.SharedMutexNameStrategy != requested.SharedMutexNameStrategy ||
                     !ReferenceEquals(captured.SharedReaderFiles, requested.SharedReaderFiles))
