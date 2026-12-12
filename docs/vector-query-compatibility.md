@@ -71,6 +71,202 @@ require O(N log N) work and temporary disk space. Simple bounded top-k queries
 retain the existing ANN performance characteristics. Equal-distance neighbors
 have no specified relative order unless the query supplies a tie-breaker.
 
+## HNSW graph connectivity
+
+**Limitation: files above 8,192 pages.** Deleting or updating a vector first
+certifies that no other node still links to it, with a census of the data file's
+pages that gives up above 8,192 pages (64 MiB at 8 KiB per page, counting every
+collection and free page in the file, not only the vector index). In a larger
+file the first delete or update of an indexed vector therefore cannot be
+certified: the document mutation succeeds, the index is flagged, and from then on
+every vector query on it, including bounded `TopKNear`, is answered by an exact
+scan of the documents. Results are correct; the index gives no speed-up.
+Inserts do not flag it. To detect the state, read `vectorRepairDeferred` in
+`$indexes` or look for `VECTOR EXACT SCAN (REPAIR DEFERRED)` in the query plan; a
+trace warning is queued when it is entered. `Rebuild()` clears the flag and
+restores approximate search, and the next delete or update in a file that is
+still above the limit sets it again. Decision: this is accepted for this change
+because it replaces silent graph corruption with correct, visible, slower
+queries; it is not the intended end state. Removing the dependency of deletes on
+a file-size-bounded census is a requirement in
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156).
+
+New construction preserves a connected, reciprocal level-zero graph.
+Construction applies the [HNSW diversity heuristic (algorithm 4)](https://arxiv.org/abs/1603.09320)
+to the construction candidates. At level zero, an existing link is pruned only
+when a two-hop path already replaces it; if all links may be bridges, an isolated
+new node subdivides an existing link. Local deletion repair preserves all existing
+survivor edges and bridges split components using spare neighbour slots.
+This addresses [issue #3141](https://github.com/litedb-org/LiteDB/issues/3141).
+
+The node layout, eight neighbours per level, metadata lengths, and file versions
+are unchanged. Existing indexes remain readable, including disconnected graphs
+made by older releases and connected graphs that already hide vectors from search.
+Opening a file does not repair its graph, and neither opening nor querying detects
+or flags a hidden vector: finding one costs a query per stored vector. An explicit
+`Rebuild()` regenerates vector indexes from preserved documents and repairs those
+graphs; it uses the existing rebuild recovery protocol and is not forced on open.
+Until rebuilt, such a graph can still omit neighbours from bounded `TopKNear`;
+complete evaluation (no finite limit, an offset or a residual filter) reads every
+valid vector and is not affected. **Stop all
+old-version writers before running Rebuild**: they can reintroduce disconnected
+graphs even after a new-version rebuild. Old binaries parse the same bytes but do
+not enforce the deferred-repair signal described below; do not use them on an
+index awaiting repair.
+
+Deletion repair uses a branching-proportional budget B, each node with M=8 links.
+The base allowance is 1,024 expanded nodes. B is the base multiplied by the
+integer average of (former neighbour degree - 1), with a minimum multiplier of
+one: 1,024..7,168 nodes for M=8. Sparse paths keep the original base limit; wider
+neighbourhoods get more connectivity-proof work, independently of collection size.
+It verifies reciprocal paths (at most M additional reverse-link reads per
+expanded node). Degree zero needs no search; degree one checks its backlink.
+Multi-source BFS stops when former neighbours meet, or bridges fully exhausted
+components to the one remaining frontier. It need not exhaust a large surviving
+component. Before mutation it verifies enough spare endpoints exist. Asymmetric
+links or insufficient spare endpoints defer repair instead of throwing. Existing
+component edges are preserved; at most 2*(M-1) bridge endpoints are written.
+Connectivity planning uses O(B*M) address memory and O(B*M) link work, with
+bounded owner bookkeeping for M seeds. Finding a document's vector node and
+selecting a new root retain their pre-existing O(V+E) worst-case reads.
+
+Connectivity is not enough for search. A best-first search abandons a path once its
+result list (32 candidates by default) holds only closer vectors. Former neighbours
+that stay connected only through a long detour are therefore never returned again,
+not even for their own value, although every link is valid and reciprocal. Deletion
+checks for that. A former neighbour is *exposed* when the search could not step
+from it towards another former neighbour, or back, because no remaining neighbour
+is closer. Each exposed neighbour is queried for its own vector before and after
+the removal: root descent, then the default 32-candidate level-zero search. The
+query finds it when its results contain the node, or eight candidates at least as
+close (equal vectors, or larger dot products): a bounded top-k of up to eight can
+then legitimately return those instead. A neighbour found before and hidden
+afterwards is linked the way insertion links a new node: to the closest candidate
+its own query reaches, with the insertion rules for full neighbour lists. Each such
+link is checked by the query, because making room in a full candidate can drop the
+link the query reached it through; an attempt that does not make the neighbour
+findable is undone, including the links dropped for it, before the next candidate
+is tried. The pair analysis reads at most M nodes and M*M vectors; each exposed
+neighbour costs two queries, and a re-link at most 32 candidates with two link
+attempts and one query each. This work is outside the connectivity budget. All of
+it shares one vector cache.
+Measured on hosted runners against the same code without this check (64
+dimensions, median per operation over five rounds of 100): deletes and updates
+are 5% to 34% slower at 10,000 vectors and 7% to 71% slower at 1,000; at 2,000
+vectors of 2,048 dimensions, 17% to 42%. Decision: this cost is accepted; it is to
+be re-measured when deletion is reworked under #3156.
+
+This maintains one property: **a delete or update does not hide a neighbour of the
+removed vector that a bounded query found before.** It is not a promise that every
+stored vector is returned for its own value. Neighbours that were already hidden,
+and vectors hidden by an insert or by construction, are left as they are; see
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156). If no candidate
+can take a link to a hidden neighbour, the mutation still succeeds and the index
+keeps answering from its graph, which is valid, reciprocal and connected. Repair is
+**not** deferred for this: lower recall for one vector does not justify exact scans
+for the index. Such a vector stays stored. Complete evaluation returns it, and so
+does every query after `Rebuild()`; a bounded `TopKNear` can miss it until then.
+
+The transaction collects these vectors and publishes them only when it commits; a
+rollback discards them. `$indexes` then reports `vectorRelinkFailures` for each
+index: the vectors that committed deletes and updates left hidden since this
+engine opened. One trace warning per index is queued for the transaction, with
+its count (`... could not re-link N vector(s) hidden by deletes in one
+transaction; bounded queries can omit them until Rebuild()`). The count is kept in
+memory only: it is not persisted, restarts at zero on every open (so it stays at
+zero for connections that open the engine per operation) and is lost with the
+process, as is a warning not yet delivered. Hosted measurements on uniform random
+64- and 2048-dimension data saw 0 to 3 such vectors per 1,000 deletes and updates.
+
+Before freeing any node, a separate reverse census checks every allocated vector
+node in the collection at all four levels. An incoming-only edge, or a census
+that cannot finish within 8,192 physical database pages, retains the deleted
+node as a tombstone and defers repair. This includes references from disconnected
+components and prevents slot reuse while any uncertified reference survives.
+The census scans physical page ownership, including full pages missing from free
+lists; it adds up to 8,192 page reads plus bounded node/link inspection per page.
+The cap applies to the whole file, so unrelated collections and free pages can
+also cause conservative deferral. Connectivity-proof and dirty-page bounds above
+do not bound total delete reads.
+
+If repair cannot be certified within the budget, the document mutation still
+succeeds. Its transaction sets bit 7 of the existing `CollectionIndex.Reserved`
+byte before any graph mutation, retaining the old tree. While deferred, **all
+public vector queries, including bounded `TopKNear`, scan current documents
+exactly** using the index metric, thresholds, filters, scores and normal sort /
+limit pipeline. They never dereference stale graph document pointers. This
+costs O(N*D) scoring plus the query pipeline's sorting work (potentially spilling
+to temporary storage), rather than ANN traversal. Applications can inspect
+`vectorRepairDeferred` in `$indexes`, or `VECTOR EXACT SCAN (REPAIR DEFERRED)` in
+the query plan. A best-effort trace warning is queued once when a transaction first enters
+deferred state, not for each query or retry; an aborted transaction can therefore
+have emitted a warning too. Applications must configure a Trace listener to
+capture it. Listener delivery runs on another thread without the writer's execution
+context, so listeners cannot reenter an incomplete document mutation. Direct internal ANN searches still refuse with error 142 and a
+message derived from `ConnectivityRepairBudget`; the public planner uses scans.
+
+Each later vector write retries a bounded reconciliation from every physically
+allocated vector page in the collection and current primary-key documents. It
+never reads retained stale DataBlocks. The physical census must fit within
+1,024 database pages. The retry input allowance is separately 1,024 units: one
+per allocated vector node (including disconnected nodes) and M per current
+document per vector index. It reconstructs at most 128 current vectors across
+all vector indexes with normal HNSW construction. The legacy format records
+collection ownership without per-index node ownership, so reconciliation also
+reconstructs sibling vector indexes instead of guessing which index owns an
+orphan full page.
+Successful reconstruction, old-node reclamation and signal clearing share the
+write transaction. The input is bounded independently of N; normal reconstruction
+has additional bounded construction work, worst-case quadratic in that small
+input, and vector storage cost proportional to its dimensions. It is not a
+1,024-total-read bound for reconstruction. Attempts that do not fit make no graph
+changes and retain exact-query mode. There is no durable progress cursor or
+background worker: each retry restarts its bounded scan. **Large retained graphs
+do not have guaranteed incremental convergence**; `Rebuild()` guarantees complete
+reconstruction and signal clearing. This is an open owner design question for
+PR #3142, not a promise of background convergence. Until repair / rebuild / drop,
+retained stale vectors consume space. Commit, rollback, WAL recovery, checkpoint
+and reopen preserve the graph / document / signal transaction atomically.
+
+Dropping a vector index performs an unbounded physical census and releases every
+collection vector node and external payload, then reconstructs surviving sibling
+vector indexes from current documents in the same transaction. This can require
+additional temporary space, materializes surviving sibling vectors in memory
+(O(total sibling vectors * dimensions)), and evaluates the sibling expressions;
+failures roll back the drop. Dropping the collection releases all vector pages once without
+reconstructing siblings. Empty roots and disconnected full pages are included.
+
+No node or metadata length, reserved-byte position or file-version changes, and
+no forced legacy rebuild. Older engines preserve but ignore the bit; stop old
+writers before repair or Rebuild and do not use them on a deferred index.
+
+Approximate recall with an exploration budget below the graph size remains
+approximate. Equal-distance neighbours retain unspecified relative order.
+Search quality beyond the property above (construction, recall on high-dimensional
+data, vectors hidden by inserts) is tracked in
+[issue #3156](https://github.com/litedb-org/LiteDB/issues/3156) and is not changed here.
+
+Level sampling uses one process-wide generator. Each engine call creates its own
+index service, and a generator per service repeats its first draw whenever two are
+seeded alike; .NET Framework seeds from the tick count, so single inserts within
+one tick all got the same level.
+
+`LiteDB.Fuzz` separates structure from quality. The raw integrity verifier checks
+structure exactly, including that every node is reachable from the root at level
+zero and that the root is on the highest level. It also replays the search for
+every stored vector's own value (an evenly spaced sample of 2,048 beyond that
+size) and reports the vectors it does not return as `vectorHidden` in the run
+metrics; that count never fails the integrity verdict. A flagged index is not
+replayed: its retained graph is no longer maintained. The `vector` target runs the
+verifier every 25 steps and asserts what the index can hold: results are live,
+unique, correctly scored and ordered; a query whose exploration factor
+`max(4k, 32)` covers every live vector returns the exact top-k; a delete or update
+hides a neighbour of the old vector that a bounded query found before only when it
+counted that vector in `vectorRelinkFailures`; and the index is never flagged at
+these sizes. Each of these checks has a self-test that fails on the injected
+violation. It no longer asserts a recall floor for queries that explore fewer
+candidates than there are vectors (#3156).
+
 ## Legacy v8/v9 migration and vector format 11
 
 BSON-only databases use **format v11** and Auto compact databases **v12**. Both protect vector pages and the
