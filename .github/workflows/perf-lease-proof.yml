@@ -1,6 +1,6 @@
 name: perf-macos-lease handoff proof
 # Scratch-branch proof (step perf-macos-lease). Never merge.
-# Tree under test = v6/wip-perf-lease-fix 0d52b876f (helper with back-off; open/close-path timed waits poll).
+# Tree under test = v6/wip-perf-lease-fix 2ce5c68a1 (handoff test judged against the slice control).
 # Round 2: the handoff class (latency per wait kind + CPU per waiting second), detailed output, idle runners.
 # before = polling switched off (Polls = false: a20cbd555's 20 ms timed slices), idle runner;
 # after-stress = as is, the handoff class 5 times while every core runs a busy loop (Full CI-like load).
@@ -18,12 +18,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, variant: after, repeats: 1, stress: false }
-          - { os: ubuntu-24.04-arm, variant: after, repeats: 1, stress: false }
+          - { os: macos-15, variant: before, repeats: 1, stress: false }
+          - { os: macos-15, variant: after-stress, repeats: 5, stress: true }
+          - { os: ubuntu-24.04-arm, variant: after-stress, repeats: 3, stress: true }
+          - { os: ubuntu-24.04, variant: after-stress, repeats: 3, stress: true }
+          - { os: windows-2022, variant: after-stress, repeats: 3, stress: true }
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0d52b876f393ca5da43fbf644ea1ef93e77c5321
+          ref: 2ce5c68a189e0489e95c725709afbe73be22b406
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -42,7 +45,7 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.stress }}" = true ]; then
-            n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)
+            n=${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}
             for i in $(seq "$n"); do (while :; do :; done) & done
             echo "busy loops: $n"
           fi
