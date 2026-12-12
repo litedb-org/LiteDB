@@ -321,7 +321,10 @@ namespace LiteDB.Client.Shared
         {
             lock (_gate)
             {
-                if (_references == 0) return null;
+                // The final close checkpoints after the last reference was released (_closing):
+                // it still holds bootstrap, exclusive DMS, main, WRITE and the structural fence,
+                // so its fenced scan decides as any other. A closed table refuses.
+                if (_references == 0 && !_closing) return null;
                 return _writer.ScanFenced(Settings.SharedTruncateWithPeers);
             }
         }
