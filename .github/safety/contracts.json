@@ -31,6 +31,7 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildPowerLoss_Tests.cs#Every_durable_directory_image_and_repeated_recovery_preserves_committed_indexes", "model": "modeled-power-loss", "proves": "Real guard/forward/rollback/recovery directory barriers generate every lost namespace operation image; fixed-point repeated recovery preserves committed payloads, indexed results and an unrelated indexed collection. Atomic same-directory rename and successful sync are assumptions; independent cleanup deletions also reorder."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileGroupDowngrade_Tests.cs#Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions", "model": "exception", "proves": "Forced mapped leader/follower tickets and zero-frame/error/FOR UPDATE dependencies complete after unsupported sync without publishing a durable version; managed-flush/device failures stop the core, while exact payloads, indexes and sentinel survive saved OS-cache recovery and two cold reopens."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Closed_waits_for_native_teardown_after_the_final_reference_is_removed", "proves": "A forced final-release/cache-gate interleaving keeps Closed false while native admission still excludes Direct, then permits complete payload/index/sentinel verification after actual teardown."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Callback_request_cycle_releases_pages_generation_facade_and_native_participant", "proves": "Mapped cold/warm request-transform cycles, including reader-only disposal, release exact generation and facade/native participation with zero pinned-page finalizations; paused reaper proves registration survives until cursor disposal; peer write/checkpoint/cold reopen preserves complete payloads, index answers and sentinel."},
@@ -114,10 +115,14 @@
         "LiteDB/Client/Shared/SharedCoordination*.cs"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Valid_checksum_does_not_authorize_malformed_or_foreign_recovery", "model": "corrupt-input", "proves": "Checksummed foreign/malformed paths, identities, encodings and bounded oversized records refuse twice without changing the bundle; restoring the valid record recovers complete indexed data."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Read_only_storage_and_explicit_upgrade_do_not_authorize_guard_recovery", "model": "process-death", "proves": "Plain/encrypted interrupted installs refuse read-only storage before changing bundle bytes or coordination bytes, even with explicit upgrade; writable recovery verifies documents and indexes."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceUpgradeReview_Tests.cs#Explicit_upgrade_must_still_run_before_read_only_mapped_open", "model": "exception", "proves": "Real plaintext/encrypted v7 files match an independent Direct explicit-read-only-upgrade control, retain all documents and forbid writes after upgrade on repeated mapped opens."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildPowerLoss_Tests.cs#Every_durable_directory_image_and_repeated_recovery_preserves_committed_indexes", "model": "modeled-power-loss", "proves": "Real guard/forward/rollback/recovery directory barriers generate every lost namespace operation image; fixed-point repeated recovery preserves committed payloads, indexed results and an unrelated indexed collection. Atomic same-directory rename and successful sync are assumptions; independent cleanup deletions also reorder."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileGroupDowngrade_Tests.cs#Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions", "model": "exception", "proves": "Forced mapped leader/follower tickets and zero-frame/error/FOR UPDATE dependencies complete after unsupported sync without publishing a durable version; managed-flush/device failures stop the core, while exact payloads, indexes and sentinel survive saved OS-cache recovery and two cold reopens."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_rebuild_callback_refuses_peer_read_before_waiting_for_snapshot_cache", "model": "exception", "proves": "Plain/encrypted rebuild callbacks refuse peer queries while another worker holds the snapshot-cache gate; a bounded five-second rendezvous fails the old cache-before-refusal path. Peer writes, full payloads, secondary indexes and sentinel survive rebuild and cold reopen."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_Shared_replacement_retains_native_entry_and_idle_peers_reopen_the_new_core", "model": "exception", "proves": "All four native replacement stages retain admission across two plain/encrypted legacy Shared rebuilds; callback peer operations refuse, idle peers reopen current storage, and mutual writes preserve full indexed payloads and sentinel through two cold reopens."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen.", "scope": "Inherited Phase 2 expectation. In Phase 3 the same guard refuses rebuild with a sibling and incompatible live settings; supported cold modern options are no-op identity/data controls. Sole-participant actual replacement is covered by SharedOneFileMaintenance_Tests and SharedOneFileMaintenanceOpening_Tests."},
         {"test": "LiteDB.Tests/Internals/GroupCommitUnsupported_Tests.cs#Downgrade_completes_issued_tickets_and_exposes_every_acknowledged_commit", "model": "exception", "proves": "Unsupported grouped sync reports OS-cache-only durability, completes already-issued tickets, clears visibility/checkpoint pins and exposes every acknowledged payload through scans and primary/secondary indexes on three facades, after later writes, checkpoint and repeated saved-image/reopen recovery."},
         {"test": "LiteDB.Tests/Internals/DirectHostAdmission_Tests.cs#New_database_open_write_rollback_and_read_only_reopen_preserve_payloads_and_indexes", "proves": "New plain/encrypted Direct/Shared databases preserve committed complete payloads and secondary-index results, exclude the rolled-back row, preserve an unrelated row, and leave data bytes unchanged through read-only reopen."},
         {"test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_fails_pending_writer_and_zero_frame_follower", "model": "exception", "proves": "Final host close leaves recoverable complete outcome-unknown follower rows while preserving the acknowledged prefix and secondary indexes over two reopen/checkpoint cycles."},
@@ -159,7 +164,8 @@
       ],
       "gaps": [
         {"text": "A substituted primary whose header checksum/identity is also damaged is not authenticated: ordinary data/index pages carry no independent database identity. Plausible creation/salt bytes in a checksum-invalid header cannot establish substitution without refusing valid torn-header recovery; verified journal authority retains the dev fault-model limit."},
-        {"text": "Directory-entry persistence of the rebuild marker and renames is not modeled (#3011); the install matrix is not power-loss evidence."}
+        {"text": "Directory-entry persistence of the rebuild marker and renames is not modeled (#3011); the install matrix is not power-loss evidence.", "scope": "Inherited Phase 2 gap retained verbatim; Phase 3 narrows it to Direct/legacy Shared. Mapped directory-image evidence is listed separately."},
+        {"text": "Direct/legacy Shared marker directory persistence remains unmodeled (#3011). Mapped guard persistence has a finite atomic-rename/successful-sync directory model; this does not qualify device resets or the entire storage stack."}
       ]
     },
     {
@@ -187,7 +193,7 @@
         {"test": "LiteDB.Tests/Internals/SharedOneFileGroupDowngrade_Tests.cs#Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions", "model": "exception", "proves": "Forced mapped leader/follower tickets and zero-frame/error/FOR UPDATE dependencies complete after unsupported sync without publishing a durable version; managed-flush/device failures stop the core, while exact payloads, indexes and sentinel survive saved OS-cache recovery and two cold reopens."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_rebuild_callback_refuses_peer_read_before_waiting_for_snapshot_cache", "model": "exception", "proves": "Plain/encrypted rebuild callbacks refuse peer queries while another worker holds the snapshot-cache gate; a bounded five-second rendezvous fails the old cache-before-refusal path. Peer writes, full payloads, secondary indexes and sentinel survive rebuild and cold reopen."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_Shared_replacement_retains_native_entry_and_idle_peers_reopen_the_new_core", "model": "exception", "proves": "All four native replacement stages retain admission across two plain/encrypted legacy Shared rebuilds; callback peer operations refuse, idle peers reopen current storage, and mutual writes preserve full indexed payloads and sentinel through two cold reopens."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen.", "scope": "Inherited Phase 2 expectation. In Phase 3 the same guard refuses rebuild with a sibling and incompatible live settings; supported cold modern options are no-op identity/data controls. Sole-participant actual replacement is covered by SharedOneFileMaintenance_Tests and SharedOneFileMaintenanceOpening_Tests."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Closed_waits_for_native_teardown_after_the_final_reference_is_removed", "proves": "A forced final-release/cache-gate interleaving keeps Closed false while native admission still excludes Direct, then permits complete payload/index/sentinel verification after actual teardown."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Callback_request_cycle_releases_pages_generation_facade_and_native_participant", "proves": "Mapped cold/warm request-transform cycles, including reader-only disposal, release exact generation and facade/native participation with zero pinned-page finalizations; paused reaper proves registration survives until cursor disposal; peer write/checkpoint/cold reopen preserves complete payloads, index answers and sentinel."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileWarmAmbient_Tests.cs#Default_timeout_process_timer_does_not_retain_original_facade_during_peer_stream", "proves": "The actual 100 ms process timer, another facade and its live cached stream do not retain a departed facade through AsyncLocal; no-ambient and already-suppressed controls preserve all peer payloads and final native release."},
@@ -213,6 +219,7 @@
         {"test": "LiteDB.Tests/Internals/DirectHostAdmission_Tests.cs#Shared_processes_can_attach_while_native_admission_still_excludes_Direct", "proves": "A child reaches a real indexed Shared write, a concurrent Shared peer reads and writes successfully, Direct remains refused, and the committed child/peer rows survive cold indexed reopen."},
         {"test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Facades_share_covered_acknowledgements_and_terminal_barrier_failures", "model": "exception", "proves": "Every Direct facade reads only the durable group prefix through document scans and secondary indexes while followers from separate facades are pending."},
         {"test": "LiteDB.Tests/Engine/DirectProcessHost_Tests.cs#Foreign_facade_never_joins_or_completes_an_explicit_transaction", "proves": "Same-thread foreign facade work is refused, foreign Commit/Rollback cannot complete the owner transaction, rollback removes its row and a subsequent owner commit remains readable."},
+        {"test": "LiteDB.Tests/Engine/DirectProcessHost_Tests.cs#Foreign_facade_query_during_an_explicit_transaction_is_refused_by_name", "model": "exception", "proves": "While sibling Direct facade A holds an explicit transaction on this thread, a query through facade B (user collection and $transactions, engine and LiteDatabase wrapper) is refused with an InvalidOperationException naming the other facade's transaction, repeatably, instead of a NullReferenceException; A still reads its own write and commits or rolls back, and B then queries the committed state. Fails before the fix with NullReferenceException in QueryExecutor.ExecuteQuery."},
         {"test": "LiteDB.Tests/Internals/DirectHostProcess_Tests.cs#Shared_reader_keeps_native_exclusion_after_its_facade_disposes", "proves": "An admitted Shared reader returns all 256 rows after facade disposal and excludes child Direct admission until the reader closes."},
         {"test": "LiteDB.Tests/Internals/GroupCommit_Tests.cs#Concurrent_commits_share_barriers_and_preserve_durable_visibility", "model": "exception", "proves": "Held descriptor barriers with same/different-collection writers, partial checkpoint, exact reader prefixes and acknowledgement sets; either failed barrier stops all pending waiters before another sync."},
         {"test": "LiteDB.Tests/Query/VectorIndexCensusRace_Tests.cs#Review2_hnswe_census_latest_frame_survives_supersede_and_checkpoint", "proves": "A write census reads a foreign WAL frame committed after its original snapshot pin while another thread supersedes that exact frame and completes a partial checkpoint before the read; deletion commits, the engine remains available, and cold reopen retains both collections."},
@@ -233,6 +240,7 @@
         {"test": "LiteDB.Tests/Engine/SharedReaderCleanupProgress_Tests.cs#Blocked_lease_release_does_not_stall_another_abandoned_readers_pins", "model": "exception", "proves": "Two actual abandoned streamed readers enter one reaper batch; a barrier blocks the first slot-file release while the second releases its cursor and registration, with no pinned page finalizations. Both normal and failed first releases preserve exact reopened documents, index answers and a peer write."},
         {"test": "LiteDB.Tests/Engine/SharedCachedAbandonedReader_Tests.cs#Collected_cached_snapshot_stream_releases_its_reader_count_lease_and_pins", "model": "exception", "proves": "A streamed Shared result served from the connection's cached snapshot (plain, behind the writer-pressure wrapper, and after a write retired that snapshot) is collected with nothing in the test holding it, its cleanup owner or the snapshot: the reaper releases its reader count, its lease (independent registry inspection) and the cursor's pins in the cached snapshot with zero pinned-page finalizations; rejected and throwing dispatch keep lease, pins and root until the timer retry. Peer write/checkpoint and cold reopen preserve every payload and the retired-snapshot update. Fails on dev e80e43e6e (no cleanup owner)."},
         {"test": "LiteDB.Tests/Engine/SharedAbandonedReader_Tests.cs#Collected_transaction_reader_does_not_change_open_cursors_under_its_owner", "proves": "While an explicit Shared transaction's thread enumerates $open_cursors, the reaper disposes that transaction's abandoned cursor: the owner's enumeration completes over the cursors open when it started, the released cursor is unregistered, Commit succeeds and reopen preserves the committed row. Fails on dev e80e43e6e with 'Collection was modified'."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileAbandonedReader_Tests.cs#Collected_mapped_transaction_reader_does_not_change_open_cursors_under_its_owner", "proves": "The same off-thread release on the default one-file path (explicit transaction under the writer tenure): the owner's $open_cursors enumeration completes over the cursors open when it started, the released cursor is unregistered, Commit succeeds and reopen preserves the committed row."},
         {"test": "LiteDB.Tests/Engine/TransactionOpenCursors_Tests.cs#Cursors_disposed_on_another_thread_keep_the_transaction_count_exact", "proves": "20000 cursors opened by an explicit transaction's thread and disposed concurrently by another thread leave exactly the live cursor in $open_cursors and Commit accepts; on dev e80e43e6e the unsynchronized list tears (null entry) in 5 of 5 runs."},
         {"test": "LiteDB.Tests/Engine/TransactionOpenCursors_Tests.cs#Removal_during_the_owners_copy_waits_for_the_copy", "proves": "A TESTING hook starts another thread's cursor removal between sizing and filling the owner's copy of its open-cursor list and waits until it finished or blocked: the copy lists exactly the cursors open when it started, the removal completes afterwards, and Commit succeeds. Without the lock the copy holds a null entry (deterministic NRE)."},
         {"test": "LiteDB.Tests/Internals/MvccReclamationRace_Tests.cs#AResolvedButUnreadWalOffsetCannotBeReclaimed", "model": "exception", "proves": "A WAL offset a reader resolved but has not read yet is never reclaimed under a concurrent checkpoint."},
@@ -240,6 +248,10 @@
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedProgress_Tests.cs#Blocked_warm_generation_does_not_strand_another_participants_cleanup_or_final_unmap", "model": "exception", "proves": "Two real mapped warm streams enter one cleanup batch; a blocked cache gate retains exactly its own generation while the other participant releases its lease and completes final unmap. Live and disposed facades preserve pins, exact reopened payloads, indexes and unrelated sentinel data."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileAbandonedReader_Tests.cs#Rejected_dispatch_keeps_the_mapped_generation_and_pins_until_the_timer_retry", "model": "exception", "proves": "With no test reference to the result, its cleanup owner or its snapshot, abandoned mapped cold, warm, writer-pressure-wrapped and retired-snapshot results keep their exact reader-table generation, cursor pins and GC root through finalization and a rejected or throwing dispatch; the timer retry releases them, the participant unmaps, and peer write/checkpoint/cold reopen preserves every payload and index answer."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileAbandonedReader_Tests.cs#Rejected_dispatch_keeps_the_leased_generation_and_pins_until_the_timer_retry", "model": "exception", "proves": "The same abandonment and rejected-dispatch sequence on the lease-file path, including results streaming from the coordination page's cached snapshot, keeps the lease and pins until the timer retry and then releases them."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileTenureAbandonedReader_Tests.cs#Abandoned_write_query_keeps_the_tenure_until_its_deferred_cleanup_hands_off", "proves": "An abandoned write-query result of a one-file connection is a hold on its writer tenure: a waiting writer of the same or another facade is not admitted while the result is only collected, is admitted once the deferred cleanup returns the hold, and the tenure then ends on its own holder thread with no pinned page finalized; both writes survive a cold reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileTenureAbandonedReader_Tests.cs#Exited_owner_of_an_abandoned_write_query_does_not_strand_the_tenure_or_its_successor", "proves": "When the thread that abandoned a write-query result exits, the held tenure ends as abandoned without any collection; the later cleanup of the collected result leaves the successor tenure idle and usable, and both writes survive a cold reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileTenureAbandonedReader_Tests.cs#Collected_mapped_stream_releases_pages_and_generation_before_reopen", "proves": "The lease-file abandonment cases on the mapped reader table: with the creating thread exited and/or the facade disposed first, a collected result finalizes no pinned page, clears its generation record and unmaps the participant; a default-selected Shared peer then writes and a cold reopen returns every payload and index answer."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileTenureAbandonedReader_Tests.cs#Collecting_one_mapped_result_preserves_another_live_snapshot", "proves": "Collecting one abandoned mapped result leaves a second live result of the same connection complete: all 160 payloads are read after the collection."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileAbandonedReader_Tests.cs#Collected_mapped_mutex_reader_does_not_end_its_callers_explicit_transaction", "proves": "A collected result that streams inside a one-file explicit transaction releases only its own engine user off-thread; the opening thread still rolls back, the WRITE byte is free and the participant unmaps."},
         {"test": "LiteDB.Tests/Engine/SharedReaderModel_Tests.cs#InterleavedSharedInstances_ReadersMatchModel", "proves": "Held readers of interleaved Shared instances match an independent model."},
         {"test": "LiteDB.Tests/Engine/SharedReaderPin_Tests.cs#Pin_owner_hands_off_to_each_repeated_waiter", "proves": "Each attempt observes ready, fresh-owner update and re-pin, release and completion, so every handoff is a real one (#3033)."},
@@ -252,6 +264,56 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileFailureFences_Tests.cs#Changed_live_authority_refuses_an_already_open_writer_and_preserves_accepted_snapshots",
           "model": "corrupt-input",
           "proves": "Ready, either envelope, ABI and capability damage refuse an already-open writer before DB/WAL mutation; accepted old snapshot payloads and cardinality survive."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Remote_truncation_before_or_after_this_readers_lease_is_published",
+          "proves": "Another process checkpoints between this reader's status read and its lease (the WAL is emptied; the reader finds the fence moved, does not use its cache and returns the committed row) and after the lease is published (the scan sees it, the WAL stays).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Reader_with_a_current_cache_is_held_off_by_the_fence_until_the_truncation_is_done",
+          "proves": "With a writer process paused after its lease scan, after its backfill and before its reset, a reader whose cache is current (a warm read was just served from it) is not admitted for 400 ms, does not use the cache, and after the truncation reads all 160 rows under the main mutex. Without the structural fence it would be admitted.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Remote_truncation_at_every_admission_load_never_hands_out_a_removed_frame",
+          "proves": "A commit and a truncation by another process at each of the five admission loads of a warm read: the read returns the new row and never a frame of the emptied WAL.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateRestored_Tests.cs#Reclaimed_WAL_address_negative_control_requires_the_post_record_fence",
+          "proves": "With the reader's recheck skipped, a remote truncation between its status read and its lease makes the read fail on a removed WAL position; with the recheck it returns the committed row. The control shows the test can detect the fault."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateRestored_Tests.cs#Repeated_remote_full_WAL_reset_does_not_reuse_a_stale_cached_read_version",
+          "proves": "Four remote truncations with a cached snapshot installed before each; from the third on the published version equals the cached one and only the epochs differ; every read returns the new row (plain, encrypted, legacy-format)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Three_processes_whose_leases_overlap_without_a_gap_do_not_keep_the_WAL",
+          "proves": "Three reader processes hold leases; the first releases and at once starts a new read, which is not admitted while the checkpoint holds its fence; the others release one by one; the same attempt truncates, every released snapshot had its 160 rows and the late read sees the commit.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Lease_that_outlives_the_drain_keeps_the_WAL_and_its_snapshot",
+          "proves": "A lease of another process that outlives the drain deadline keeps the WAL (outcome partial:lease after at least 10 ms); its snapshot then reads all 160 rows; the next checkpoint truncates.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateLeases_Tests.cs#Stopped_reader_keeps_the_WAL_while_it_holds_a_lease_and_reads_on_after_it_resumes",
+          "proves": "A reader process stopped while it holds a lease keeps the WAL and reads its 160 rows after it resumes; stopped again without a lease across a truncation it reads the new row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
         }
       ],
       "gaps": [
@@ -289,6 +351,13 @@
         {"test": "LiteDB.Tests/Regressions/ForeignPrimaryJournal_Tests.cs#Released_legacy_primary_beside_modern_journal_refuses_without_changing_either_file", "model": "corrupt-input", "proves": "Existing released v4 plain/encrypted and 5.0.21 plain/encrypted primaries beside a valid modern journal refuse twice in each writable/read-only mode with explicit error codes and byte-identical primary/WAL, including v4 encryption with and without a supplied password."},
         {"test": "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Genuine_5_0_21_wal_recovers_both_rows_and_reopens", "model": "exception", "proves": "Authentic plain/encrypted 5.0.21 data and WAL recover both complete documents twice; data-only control proves the second row was WAL-only."},
         {"test": "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Short_wal_deleted_before_inspection_opens_as_a_missing_wal", "model": "exception", "proves": "A short legacy WAL deleted by a peer between the length check and the format-inspection open proceeds as a missing WAL, as on dev: plain/encrypted, writable/read-only, two attempts return the legacy rows; read-only leaves the data file byte-identical."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Refused_pair_beside_legacy_coordination_files_stays_intact_through_the_default_Shared_open", "proves": "With legacy coordination files present, the default Shared open (writable: offline coordination upgrade first; read-only: legacy fallback) refuses a converted WAL beside legacy data twice with both database files byte-identical; after the log is moved aside the same default open returns every legacy row and the writable one completes the coordination upgrade."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Genuine_5_0_21_data_and_log_are_replayed_read_only_by_default_and_converted_by_lease_file_Shared", "proves": "A data file and log written by released 5.0.21 are not refused through Shared openers: the read-only default (one-file) open replays the log-only commit twice without changing either file, a writable lease-file open drains and converts, and one-file and Direct opens of the converted database return both rows."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyFormatValidation_Tests.cs#Crash_image_of_a_retained_tenure_is_accepted_by_every_opener", "model": "process-death", "proves": "A copy of data and log taken while a one-file writer tenure holds a committed, never checkpointed update and spilled pages of an open transaction opens through read-only and writable default Shared (twice each; read-only leaves the log byte-identical) and Direct with the committed update and none of the uncommitted rows."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Genuine_5_0_21_pair_with_a_leftover_log_is_converted_by_the_default_writable_Shared_open", "proves": "Data and a non-empty log written by released 5.0.21 (plain and encrypted, through SharedEngine and through a Shared connection string, and beside retired legacy coordination files) are converted by the default writable (one-file) Shared open as the only participant: both committed rows, every collection, index, user version and collation equal what Direct produces from the same pair, the legacy log is replaced by a checksummed WAL in the same state as Direct's, and default, read-only, lease-file and Direct opens then return the same content twice each. Fails before the fix with LOCK_TIMEOUT."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversion_Tests.cs#Leftover_log_beside_5_x_data_gets_the_Direct_outcome_on_the_default_writable_Shared_open", "model": "corrupt-input", "proves": "Differential against Direct on the same pair, twice: a checksummed WAL beside legacy data (plain and encrypted) and a legacy log committing a page of an invalid type are refused by the default writable Shared open with Direct's error code and both files byte-identical (#3137 validation runs before the conversion); a torn legacy tail and a legacy log of another 5.0.21 database are accepted with Direct's exact content."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Killed_conversion_is_recovered_by_the_next_opener_of_any_mode", "model": "process-death", "proves": "A process killed inside the default writable Shared conversion of a genuine 5.0.21 pair (before the drain's first data-page write, after its data flush, and before and after the migration commit's durable WAL flush) leaves a pair that the next default, read-only (which changes neither file), lease-file or Direct open recovers to Direct's content of the untouched pair, and every mode then opens it twice."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Attached_participant_blocks_the_conversion_until_it_is_gone", "model": "process-death", "proves": "While another process is attached as a read-only one-file participant streaming the replayed 5.x log, the default writable open refuses the conversion with LOCK_TIMEOUT twice and changes neither file; after that participant dies the same open converts and returns both rows."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Converted_wal_beside_legacy_data_is_refused_by_one_file_Shared_without_mutation", "proves": "A one-file Shared process attach (plain/encrypted, writable/read-only) refuses a converted WAL beside legacy data twice with both files byte-identical and no participant left behind; after the log is moved aside the same opener returns every legacy row."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Converted_wal_beside_legacy_data_is_refused_by_leased_Shared_without_mutation", "proves": "The lease-file Shared path refuses the same pair on its first operation, twice, without changing either file, and reads the data file alone afterwards."},
         {"test": "LiteDB.Tests/Internals/SharedConvertedWalValidation_Tests.cs#Short_wal_deleted_before_inspection_opens_as_a_missing_wal_in_one_file_Shared", "model": "exception", "proves": "A short log removed between the length check and the inspection open of the one-file attach's own recovery engine is treated as absent; the inspection is reached exactly once and every legacy row is returned."},
@@ -307,7 +376,9 @@
         {"test": "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Refusal_names_the_damaged_index_page_and_failed_check", "model": "corrupt-input", "proves": "A refused write on damaged vector metadata names the collection page and the failed check (slot, dimensions, metric or a repeated entry), and attributes an entry failure only to the damaged index, never to its healthy sibling."},
         {"test": "LiteDB.Tests/Regressions/VectorMetadataLegacyRead_Tests.cs#Read_only_legacy_vector_query_refuses_damaged_metadata", "model": "corrupt-input", "proves": "A plain or encrypted legacy file with malformed, incomplete, duplicate, bad-slot, zero-dimension or unknown-metric vector metadata, opened read-only with a legacy index scan, refuses the vector query instead of a scalar cosine fallback on every retry, keeps documents readable and leaves data and WAL bytes unchanged; the healthy file serves the query from its vector index."},
         {"test": "LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs#Current_file_refuses_damaged_vector_queries_and_writes_without_mutation", "model": "corrupt-input", "proves": "A CRC-valid logical damage to current vector metadata is refused for plain and encrypted vector queries and writes, with actionable recovery guidance and byte-preserved data/WAL; the healthy Euclidean control returns the expected nearest row."},
-        {"fuzz": "compatibility", "model": "exception", "proves": "Plain/encrypted v4/v7 fixtures are upgraded with every publication phase interrupted and resumed, then extended with indexes, FileStorage, dirty WAL and read-only opens."}
+        {"fuzz": "compatibility", "model": "exception", "proves": "Plain/encrypted v4/v7 fixtures are upgraded with every publication phase interrupted and resumed, then extended with indexes, FileStorage, dirty WAL and read-only opens."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLegacyConversionProcess_Tests.cs#Attached_participant_blocks_the_conversion_of_a_pair_with_an_empty_log", "model": "process-death", "proves": "With an empty legacy log (nothing for the drain to protect) and another process attached as a read-only one-file participant, the default writable open refuses the conversion up front with LOCK_TIMEOUT twice, the data file byte-identical and the log still empty; after the participant dies the same open converts."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileConversionPowerLoss_Tests.cs#Every_power_loss_image_of_the_default_Shared_conversion_opens_in_every_mode", "model": "modeled-power-loss", "proves": "The conversion the default writable one-file open runs on a genuine 5.0.21 pair with a leftover log (plain and encrypted), driven on the modelled device under the bootstrap core's coordination (sole truncate lease, unpublished reader registry): every distinct durable image at every write, torn write, sync and truncate boundary opens through default writable, read-only (no byte changed), lease-file and Direct openers with the content Direct converts from the untouched pair, and later default and Direct opens agree. Gap: the real one-file WAL writer's handle writes and the mapped -shm are outside the device."}
       ],
       "gaps": [
         {"text": "Fixtures lack provenance manifests (producer, recipe, hashes, expected outcome)."}
@@ -435,6 +506,7 @@
         "scripts/run-ci-tests.ps1"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildPowerLoss_Tests.cs#Every_durable_directory_image_and_repeated_recovery_preserves_committed_indexes", "model": "modeled-power-loss", "proves": "Real guard/forward/rollback/recovery directory barriers generate every lost namespace operation image; fixed-point repeated recovery preserves committed payloads, indexed results and an unrelated indexed collection. Atomic same-directory rename and successful sync are assumptions; independent cleanup deletions also reorder."},
         {"test": "LiteDB.Fuzz.Tests/DeadlineOracle_Tests.cs#A_stalled_actor_fails_its_child_process_although_another_actor_keeps_progressing", "proves": "A stalled operation fails its real child process with the replayable DEADLINE identity while another actor keeps completing operations."},
         {"test": "LiteDB.Fuzz.Tests/OwnershipOracle_Tests.cs#Releasing_ownership_while_a_core_is_closing_fails_the_ownership_oracle", "proves": "Releasing the writer mutex while a protected core is still closing is latched and fails the ownership oracle."},
         {"test": "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#Durable_fails_for_a_lost_acknowledged_effect_or_a_visible_aborted_one", "proves": "A lost acknowledged write and a visible aborted write each fail the durability oracle on a cold reopen."},
@@ -456,18 +528,135 @@
       "id": "shared-one-file",
       "title": "ABI-2 bootstrap and exact mapped reader floors retain native liveness",
       "docs": [
+        "docs/shared-one-file-ownership.md",
         "docs/shared-one-file-prototype.md",
         "docs/rules/data-safety.md"
       ],
       "paths": [
+        "LiteDB/Engine/Services/MappedRebuildRecovery.cs",
+        "LiteDB/Client/Shared/SharedProtocolDefaults.cs",
+        "LiteDB/Client/Shared/SharedEngine*.cs",
+        "LiteDB/Client/Shared/SharedParticipantRegistry.cs",
+        "LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs",
         "LiteDB/Client/Shared/SharedMemory*.cs",
-        "LiteDB/Client/Shared/SharedRangeLocks.cs"
+        "LiteDB/Client/Shared/SharedRangeLocks.cs",
+        "LiteDB/Client/Shared/SharedWriter*.cs",
+        "LiteDB/Client/Shared/SharedWalReport.cs",
+        "LiteDB/Client/Shared/SharedDiagnostics*.cs",
+        "LiteDB/Engine/Services/WalIndexService.Drain.cs",
+        "LiteDB/Engine/Services/CheckpointBackoff.cs"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLock_Tests.cs#Dms_slot_write_and_cross_thread_release_use_independent_descriptions", "proves": "A failed sole-participant DMS conversion preserves shared liveness, independent peers still exclude exclusive ownership, and the surviving participant converts its own shared range after peer disposal before downgrading and writing. Windows conversions run under bootstrap in production."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_remnant_reader_blocks_upgrade_until_closed", "model": "exception", "proves": "Live read-only legacy admission excludes upgrade; mapped maintenance requires a sole participant and incompatible cache settings still refuse while preserving indexed data."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_maintenance_and_cache_mismatch_remain_refused", "model": "exception", "proves": "Live read-only legacy admission excludes upgrade; mapped maintenance requires a sole participant and incompatible cache settings still refuse while preserving indexed data."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_volume_selection_uses_canonical_path", "model": "exception", "proves": "A symlink into native tmpfs selects the same legacy family as its canonical path, preserving indexed data."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_read_only_preserves_legacy_remnants", "model": "exception", "proves": "Default selection preserves indexed data on native tmpfs, read-only legacy bytes, and read-only access with overlapping writable facades in either local opening order."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_read_only_and_writable_facades_coexist", "model": "exception", "proves": "Default selection preserves indexed data on native tmpfs, read-only legacy bytes, and read-only access with overlapping writable facades in either local opening order."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs#Default_native_tmpfs_preserves_indexed_data_and_legacy_protocol", "model": "exception", "proves": "Default selection preserves indexed data on native tmpfs, read-only legacy bytes, and read-only access with overlapping writable facades in either local opening order."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefault_Tests.cs#Default_selects_qualified_protocol_and_preserves_indexed_data", "model": "exception", "proves": "Default/fallback and explicit legacy selection preserve indexed data; live mixed families refuse before storage mutation."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefault_Tests.cs#Explicit_opt_out_round_trips_and_uses_legacy_sidecars", "model": "exception", "proves": "Default/fallback and explicit legacy selection preserve indexed data; live mixed families refuse before storage mutation."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileDefault_Tests.cs#First_writable_default_open_upgrades_legacy_sidecars_repeatably", "model": "exception", "proves": "Default/fallback and explicit legacy selection preserve indexed data; live mixed families refuse before storage mutation."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDefaultProcess_Tests.cs#Default_and_legacy_refuse_mixed_processes_in_both_orders", "model": "exception", "proves": "Default/fallback and explicit legacy selection preserve indexed data; live mixed families refuse before storage mutation."},
+        {"test": "LiteDB.Tests/Internals/SharedOfflineUpgrade_Tests.cs#Every_retirement_cut_and_interrupted_retry_preserve_database_and_wal", "model": "process-death", "proves": "Every removal boundary and repeated interrupted recovery preserve exact database/WAL bytes and indexed cold state."},
+        {"test": "LiteDB.Tests/Internals/SharedOfflineUpgrade_Tests.cs#Every_subset_of_resurrected_ephemeral_entries_retires_repeatably", "model": "modeled-power-loss", "proves": "All subsets of six removed coordination entries may resurrect independently; repeated retirement preserves database bytes."},
+        {"test": "LiteDB.Tests/Internals/SharedOfflineUpgrade_Tests.cs#Refusal_preserves_every_byte_and_directory_entry", "model": "exception", "proves": "Read-only, injected network/unknown-volume and unknown remnant opens preserve every file."},
+        {"test": "LiteDB.Tests/Internals/SharedOfflineUpgrade_Tests.cs#Live_legacy_peer_refuses_then_offline_upgrade_and_new_legacy_open_are_safe", "model": "exception", "proves": "Live legacy admission excludes migration; sequential legacy and mapped opens retain indexed state."},
+
+        {"script": ".github/scripts/p3_default_cross_process.py", "model": "exception", "proves": "Actual net8 x64 default versus net8 x86 and CLR4 x86 legacy refuse both live mixed-family open orders, verify runtime/bitness and preserve data bytes."},
+        {"script": "scripts/verify-shared-request-expiry.ps1", "proves": "Full CI qualification compares the exact same permanent test source on real known-bad b4834a819 and the candidate, with runtime/hook guards. The old revision must fail specifically at expired admission and the candidate must pass; this unpublished TESTING proof is separate from all-passed macOS candidate TRX."},
+        {"script": ".github/scripts/darwin_allocation.py", "model": "process-death", "proves": "Native macos-15 bounded APFS guard physically populates a 64 MiB file, leaves less than another full map free, repeats real allocation with physical population (including a sparse inode) and resets a same-size authority after acknowledged child death. Repeated deaths at invalidated/darwin-truncated/allocated/mapped/envelope-b retain indexed committed data and an unrelated sentinel; summary inventories direct/reset results and exact SHA. Native results are required; this registration alone claims no pass."},
+        {"script": "scripts/qualify-macos.ps1", "proves": "Manual Full CI macOS qualification executes all OneFile-attributed and SharedOneFile-named classes plus native wake, Direct rekey and the independent integration qualification seam on macos-15 ARM64 and macos-15-intel x64, net8/net10. Every class session must report passed cases and runtime/test-hook guards without skipped, failed or empty results; source inventory and TRX retain the exact head. Stress repeats tenure/wake/coherence/process classes 50 times. Qualification requires three consecutive complete full matrices and the stress matrix on the final head; this script alone is not a completed-run claim."},
+        {"test": "LiteDB.Tests/Engine/LegacySharedImplicitAbort_Tests.cs#Forced_pin_end_releases_live_transaction_and_stale_reader_cannot_end_successor", "proves": "A forced legacy pin end releases the live owner's transaction lease, discards its uncommitted row and permits a fresh transaction; disposing the old reader cannot erase that successor's foreign-facade refusal."},
+        {"test": "LiteDB.Tests/Engine/LegacySharedImplicitAbort_Tests.cs#Dead_pinned_owner_releases_refusal_lease_but_preserves_legacy_exit_diagnostic", "proves": "Actual owner-thread exit closes a proven legacy pin, clears its refusal lease, admits same/other-thread peers and retains the legacy owner-exit diagnostic; exact cold indexed data excludes the aborted row."},
+        {"test": "LiteDB.Tests/Engine/LegacySharedImplicitAbort_Tests.cs#Failed_input_returns_transaction_ownership_before_any_outer_completion", "model": "exception", "proves": "Legacy Shared returns the transaction lease and native hold after managed abort or Stop, pinned and unpinned; same-thread and other-thread peers progress without outer completion and two cold reopens retain exact indexed rows and sentinel."},
+        {"test": "LiteDB.Tests/Engine/LegacySharedImplicitAbort_Tests.cs#Stopped_query_releases_transaction_at_initial_or_streamed_read", "model": "exception", "proves": "Initial and later ReadTransform I/O failures end legacy transaction ownership before read admission drains, including a retained pin, without leaking the aborted row or blocking peer writes."},
+        {"test": "LiteDB.Tests/Engine/SameThreadMaintenance_Tests.cs#Foreign_maintenance_applies_code_141_and_preserves_the_owner", "model": "exception", "proves": "Foreign Direct and legacy Shared Checkpoint/Rebuild refuse with 141 while the same-thread owner can continue and roll back; two cold opens retain the exact committed payload. Mapped controls and no-transaction Direct multi-facade restrictions are retained in the same class."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLockMap_Tests.cs#Admission_families_maintenance_and_all_slots_are_disjoint_from_mapped_requests", "proves": "Direct marker at admission+2 and mapped family at +3 are distinct from legacy family, maintenance Admission/DMS, WRITE, all 65536 process lock bytes, four path domains and the bounded mapped request words; independent native descriptions additionally hold and release each boundary without aliasing."},
+        {"test": "LiteDB.Tests/Engine/SameThreadTransactionCrosscheck_Tests.cs#Pragma_refusal_preserves_owner_transaction_and_header", "proves": "Direct and legacy Shared foreign pragma writes, including a no-op value, throw 141; same-facade changed values still throw 126, owner rollback is intact and later header writes survive two cold opens. The mapped wrapper covers the same oracle on qualified mapped platforms."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRebuildPowerLoss_Tests.cs#Every_durable_directory_image_and_repeated_recovery_preserves_committed_indexes", "model": "modeled-power-loss", "proves": "Real guard/forward/rollback/recovery directory barriers generate every lost namespace operation image; fixed-point repeated recovery preserves committed payloads, indexed results and an unrelated indexed collection. Atomic same-directory rename and successful sync are assumptions; independent cleanup deletions also reorder."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceFailure_Tests.cs#Rebuild_refuses_a_failed_storage_close_before_creating_a_replacement", "model": "exception", "proves": "A reached close-checkpoint failure refuses Rebuild before a guard or replacement backup is created; repeated independent recovery preserves all committed indexed data."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Checkpoint_backfills_with_an_idle_process_and_truncates_only_after_detach", "proves": "With SharedTruncateWithPeers off: plain/encrypted checkpoints with an idle remote participant actually backfill while retaining the WAL, then truncate only after detach and preserve complete indexed payloads."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceOpening_Tests.cs#Legacy_WAL_conversion_requires_sole_DMS_even_with_no_active_snapshot", "proves": "An idle read-only remote participant excludes legacy WAL conversion without changing data bytes; after detach, repeated conversion/open validates full indexed state."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Failed_final_checkpoint_does_not_publish_or_retire_stopped_storage", "model": "exception", "proves": "Each final-checkpoint data-write/flush failure fences before structural unwind, never clears/publishes recovery, and repeatedly recovers full committed data."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Last_dispose_returns_after_a_tenure_that_ended_on_its_own_has_released", "proves": "A writer tenure that ended for a sibling is stopped on its holder after the main mutex release and before its participant reference release; the last Dispose returns only after that holder finished, and right after it the participant is closed, an in-process Direct open reads every committed document, every file opens exclusively and the moved data file alone is complete. Failed first on a7944ee05: Dispose returned with the participant attached and Direct admission refused."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeReopen_Tests.cs#Last_dispose_returns_with_the_map_retired_and_the_next_opener_sole_at_once", "proves": "Integration of the Dispose final-close wait with the final close returning slot and DMS before bootstrap: a writer tenure that ended for a sibling is stopped before its participant reference release; the last Dispose does not return while it is stopped, and once it returned the map is retired (Control 0), exclusive DMS on the authority's -shm file (positive control: a shared DMS holder there is reported) and the bootstrap mutex are free, and the next Shared open is the sole participant at once (no shared-DMS or not-ready wait) and reads the committed row. Fails with Dispose not waiting for releasing pins (map still Ready)."},
+        {"test": "LiteDB.Tests/Engine/SharedOneFileMixedAccessClose_Tests.cs#Last_dispose_leaves_the_writable_facades_commits_in_the_data_file", "proves": "Default protocol (no SharedOneFile override), linger 0, overlapping facades: a read-only and a writable facade share one participant in either opening order; the writable facade commits, the read-only facade takes main so the writer's tenure ends without a checkpoint (commit only in the WAL), and after the last Dispose in either order a copy of only the data file holds every acknowledged row. Final close follows the writable access that attached, not the first facade's captured ReadOnly. The read-only-first rows fail before the fix (data file holds only the seed row)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Past_its_bound_dispose_returns_and_the_holder_completes_the_close", "model": "exception", "proves": "Held past DisposeCallWait, the last Dispose returns without an error after the bound and raises one LiteDB.Shared DisposeCloseOverdue warning naming the file; the participant stays attached (Direct refused with a message naming this process, not another one) until the holder continues and runs the final close itself; the next Shared and Direct opens read every committed document."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Dispose_inside_a_call_completes_when_the_outermost_call_returns", "proves": "Dispose from an input sequence under a live tenure, with an earlier tenure still releasing: the outermost call returns only after both holders released; right after it the participant is closed and a Direct open reads the admitted row."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Dispose_inside_a_read_transform_completes_when_the_outermost_read_returns", "proves": "Dispose from a ReadTransform of a snapshot read (no live pin), with a tenure still releasing: the outermost read closes the connection after that tenure released; a Direct open succeeds right after it."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Dispose_on_the_releasing_holder_thread_does_not_wait_for_itself", "proves": "Dispose run on the releasing holder thread itself skips that holder and returns well within the bound; the sibling's later Dispose closes the participant and a Direct open reads every document."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Dispose_inside_another_connections_writing_call_waits_without_deadlock", "proves": "Dispose from inside another connection's writing call (which owns main on that thread) waits for its releasing tenure, which needs nothing that call holds; both finish and a Direct open reads both connections' commits."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#Lease_file_dispose_on_the_releasing_holder_thread_does_not_wait_for_itself", "proves": "Lease-file Shared path: Dispose run on the holder thread of a pin that ended on its idle limit (from the release observer, outside any teardown frame) skips that holder and returns well within the bound; a Direct open follows."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#Lease_file_dispose_inside_a_call_completes_when_the_outermost_call_returns", "proves": "Lease-file Shared path (the only one on .NET Framework and x86): Dispose from inside a call under a live reader pin leaves the close to the holder; the outermost call returns only after the holder closed the engine, the leases and native admission, so a Direct open right after it succeeds. Failed first on a7944ee05 with Direct admission refused."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Opener_at_full_minus_one_capacity_claims_the_free_slot_a_probe_is_testing", "proves": "Claim next to a probe holding the only free slot (Windows probes take the tested byte): the claimer owns the claim byte, waits for the probe's liveness-byte hold and is admitted instead of 'capacity exhausted'; the probe reports free, the new owner reads live, a closed owner reads dead."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Probe_testing_a_dead_owners_slot_does_not_move_the_next_claim", "proves": "A dead owner (locks gone, ready mark left) reads dead; a claim next to a probe of its slot reclaims that slot, so slot numbers stay stable."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Owned_slots_are_skipped_without_waiting_and_a_full_map_still_refuses", "model": "exception", "proves": "Slots whose claim byte is held are skipped without waiting; a full map refuses at once with the capacity error; owners stay live."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#A_liveness_byte_held_past_the_bound_is_treated_as_owned_and_its_claim_given_back", "model": "exception", "proves": "A liveness byte held while its claim byte is free costs the claimer at most the claim deadline (ClaimWait), then the claim byte is given back, the slot is treated as owned and the next free slot is claimed; never two owners."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#A_map_of_another_capability_is_reset_when_left_and_refused_while_live", "model": "exception", "proves": "A map written with another coordination capability word, older (1) or newer (3), with a valid checksum: while live, attach refuses with a message naming the older/newer build and what to do; once left, the first opener (bootstrap, exclusive DMS) resets it."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Last_dispose_ends_an_operation_waiting_for_main_and_returns_closed", "model": "exception", "proves": "An operation of the connection waiting for main on another thread (tenure and request references held) is ended by the last Dispose with ObjectDisposedException; Dispose returns with the participant closed and an in-process Direct open succeeds while main is still held elsewhere. Failed first on 4ebe9007d (participant not closed)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Dispose_ends_a_waiting_operation_and_leaves_no_request_ticket_or_turnstile", "model": "exception", "proves": "A cancelled waiter leaves no queued request, no published TenureRequest ticket and a free turnstile, within 2 s of Dispose; the process's other connection then writes and reads every row. Failed first (waited 30 s)."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#Lease_file_dispose_ends_an_operation_waiting_for_the_writer", "model": "exception", "proves": "Lease-file path: a call blocked on the writer mutex on another thread, at main or at the turnstile, scoped or on the owner thread (ReadTransform), fails with ObjectDisposedException within a poll of Dispose instead of waiting for main; the cancelled insert never ran. Failed first (waited 30 s)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#A_second_concurrent_dispose_returns_only_after_the_close", "proves": "Two threads dispose one connection while a tenure is releasing: the second Dispose also returns only after the close, so a Direct open right after either succeeds. Failed first on ff82d945b (second returned at once, Direct refused)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Stuck_liveness_bytes_cost_the_claim_one_deadline_and_block_no_other_opener", "model": "exception", "proves": "Two stuck liveness bytes cost a claim one 500 ms deadline in total; a concurrent opener with its own locks (another process) waits for bootstrap and gets the next slot instead of Shared bootstrap is busy; a full map refuses within one deadline. Failed first on 2652a8f23 (bootstrap is busy)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Same_process_openers_are_not_stuck_behind_a_slow_claim", "model": "exception", "proves": "Three concurrent in-process SharedEngine opens behind a stuck liveness byte all attach to one participant within 3 s (one bounded claim under the registry gate). Failed first on 2652a8f23 (5 s)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#The_list_of_closing_tenures_of_a_long_lived_connection_stays_small", "proves": "Two connections take the writer from each other 40 times: each connection's list of tenures that started closing holds at most 2 entries (released ones are pruned), so a long-lived connection does not accumulate pins."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#A_second_dispose_on_the_awaited_holder_thread_does_not_wait_for_the_first", "proves": "A second Dispose run on the holder thread that the first Dispose waits for returns within 2 s instead of waiting for the first; the first completes when the holder resumes and a Direct open then succeeds."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#Lease_file_dispose_with_its_own_transaction_ends_a_thread_queued_behind_it", "model": "exception", "proves": "Lease-file path: the disposer holds the ownership gate (open BeginTrans) while another thread of the connection queues at it (insert or query): Dispose takes < 3 s, the queued call fails with ObjectDisposedException, no DisposeCloseOverdue event, the transaction is discarded. Failed on 973ab0657 (10 s, false overdue event; review round 2 N1)."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#Lease_file_dispose_ends_a_thread_queued_behind_another_threads_running_call", "model": "exception", "proves": "A thread queued behind another thread's running admitted call is ended within 2 s of Dispose while that call still runs; Dispose then waits only for the admitted call, which commits; no overdue event."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#A_second_dispose_waits_for_a_dispose_deferred_to_the_outermost_call", "proves": "A Dispose deferred to the outermost call and a second Dispose on another thread: the second returns within 3 s of that call finishing the close, not after its bound."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#A_second_dispose_from_inside_a_call_does_not_wait_for_the_first", "proves": "A second Dispose from a ReadTransform on another thread, while the first waits for that call, returns within 5 s and so does the first: neither waits for the other."},
+        {"test": "LiteDB.Tests/Engine/SharedSecondDisposeCallback_Tests.cs#Second_dispose_from_the_open_of_an_unpublished_pin_returns_at_once", "proves": "Lease-file, caller streams: a write on a thread iterating a leased result starts a pin whose core opens through the caller data stream; paused there (pin not published), a first Dispose on another thread starts and waits for this acquiring thread, and a second Dispose from the stream callback returns well within 3 s; the first then returns promptly, the insert is refused with ObjectDisposedException and two cold reopens show exactly the seeded rows. Fails before the fix with the nested Dispose waiting the full 10 s DisposeCallWait."},
+        {"test": "LiteDB.Tests/Engine/SharedSecondDisposeCallback_Tests.cs#Second_dispose_from_a_result_teardown_returns_at_once", "proves": "Lease-file, caller streams: disposing a ForUpdate result streamed under the mutex closes the core outside any public call; paused in its close-checkpoint stream Write (holding the connection lock), a first Dispose on another thread starts and blocks on that lock, and a second Dispose from the callback returns well within 3 s instead of waiting for the first; both finish promptly and two cold reopens show every committed row. Fails before the fix with the nested Dispose waiting the full 10 s."},
+        {"test": "LiteDB.Tests/Internals/SharedDisposeCompletion_Tests.cs#A_granted_wait_is_never_cancelled_and_owns_main", "proves": "A cancellable turnstile wait whose cancellation is already set but whose gates are free takes both and returns (never throws while owning main); main is then free for another thread."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileCloseCompletion_Tests.cs#Closed_requires_completed_final_storage_and_native_release", "proves": "Plain/encrypted final close pauses at exclusive DMS, slot clearance and DMS release; zero references never report completed teardown, and completed close preserves full indexed documents and the unrelated sentinel on cold reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Death_inside_final_checkpoint_recovers_the_complete_committed_state", "model": "process-death", "proves": "Plain/encrypted death at all final-checkpoint page write/flush/WAL clear edges repeats and preserves complete indexed committed state."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceCrash_Tests.cs#Death_during_bounded_rollback_keeps_the_original_pair_recoverable", "model": "process-death", "proves": "Death at every bounded rollback edge, including source retraction and replacement republication, restores the original exact data/WAL and full indexed state twice."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureCoordinatedAdmission_Tests.cs#Pin_handoff_after_admission_sample_reads_fresh_commits_and_preserves_old_snapshot", "proves": "Holder clears the sampled pin before its idle probe; admission falls back and reads a peer commit after partial checkpoint, retaining exact old payloads, fresh indexed writes and sentinel data through two cold reopens for plain/encrypted Auto/Legacy files."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Repeated_remote_partial_checkpoint_preserves_the_WAL_and_invalidates_stale_cache", "proves": "Four remote partial checkpoints retain WAL incarnation and reject stale caches while a peer holds DMS, with exact payload/index and repeated cold oracles."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Tenure_release_between_cached_pin_check_and_use_observes_remote_partial_checkpoint", "proves": "Four forced real-holder detachments between cached-admission pin check and use cannot throw or return stale data after remote partial checkpoint; exact payload/index/sentinel results and two cold reopens cover plain/encrypted Auto/Legacy storage."},
+        {"test": "LiteDB.Tests/Internals/SharedPlatformWake_Tests.cs#Native_backend_opens_peer_handles_and_recreates_a_retired_authority", "proves": "Native backends open peer handles while mapped Shared is disabled; Darwin probes require name absence before Prepare, presence afterwards and absence after retirement. Repeated disposal preserves the peer and a queued Darwin timer post drains before close. Linux executes only the futex-selection control; native evidence requires the corresponding hosted OS."},
+        {"test": "LiteDB.Tests/Internals/SharedPlatformWake_Tests.cs#Mapped_rekey_drains_native_waiters_retires_the_old_name_and_accepts_new_peer_wakes", "proves": "An in-flight native wait excludes handle replacement; after it drains, old Darwin/Windows names are absent and a replacement peer wakes the live map before timeout. Runs even when mapped Shared is refused; Linux executes the futex-selection control only."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Alone_rebuild_rekeys_mapping_and_preserves_complete_indexed_state", "proves": "Plain/encrypted rebuilds rotate authority while preserving full indexed data and repeated reopen. Darwin retires the old name before envelope invalidation; the replacement native name is absent at both envelope stores and present after rekey, with the predecessor gone on Darwin/Windows."},
+        {"test": "LiteDB.Tests/Internals/SharedPlatformWake_Tests.cs#Darwin_name_fits_native_limit_without_losing_authority_bits", "proves": "Semaphore names fit Darwin's 31-byte limit and round-trip every authority bit for zero, all-one and mixed GUIDs, without separator or padding characters."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Wake_name_follows_envelope_publication_and_quiescent_replacement_retires_the_old_name", "proves": "Both independently decoded envelopes precede wake preparation; quiescent capacity replacement retires the old authority namespace and preserves exact indexed data twice. Darwin probes its real native namespace; Linux exercises the envelope/replacement/data path only."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceFailure_Tests.cs#Each_failed_directory_sync_preserves_a_recoverable_pair", "model": "exception", "proves": "Each failed directory sync either restores the original pair or retains the complete replacement/recovery guard; repeated reopen validates payloads and indexes."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileFinalClose_Tests.cs#Every_final_close_death_recovers_twice_without_changing_authority", "model": "process-death", "proves": "Repeated death and recovery at mapped maintenance/guard/final-close transitions preserve complete committed indexed data and unrelated sentinels."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_after_close_waits_for_a_descriptor_that_outlived_the_closer", "model": "exception", "proves": "A retired map whose exclusive DMS outlives its closer (inherited descriptor) is waited for and reopened as the sole participant with the same authority and complete indexed rows; before the fix the open threw Live Shared authority is not Ready."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Other_process_cannot_open_between_a_final_close_and_its_DMS_release", "model": "exception", "proves": "A real second process started while the final closer is paused after retiring (slot-cleared) reaches bootstrap-wait but gets no further until the closer has returned DMS, then opens as first; before the source fix it entered the gap and met the retired map behind the closer's DMS."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Open_waiting_on_a_closer_killed_after_retiring_recovers", "model": "process-death", "proves": "An opener waiting on bootstrap while the closer that retired the map is killed recovers whether it sees the closer's DMS still closing (takeover) or already gone, and reads every committed row."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_holder_that_stays_fails_after_its_budget_and_changes_nothing", "model": "exception", "proves": "A shared DMS holder that stays past the wait budget yields the bounded not-Ready error after repeated takeover attempts (not-ready-retry) and leaves the retired map unchanged for the next opener."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_behind_a_bootstrapper_attaches_to_its_ready_map", "model": "exception", "proves": "Bootstrap excludes a peer until the map is Ready; the peer attaches as non-first and never takes the map over."},
+        {"test": "LiteDB.Tests/Internals/SharedRequestAdmission_Tests.cs#Concurrent_processes_open_use_dispose_behind_a_retired_map_and_a_departing_dms_holder", "model": "exception", "proves": "Four processes open, write, read and dispose default Shared connections 40 times each behind a gracefully retired map and another process holding exclusive DMS; every constructor waits instead of failing not-Ready, and a cold reopen finds all 160 rows and the sentinel (failed on macOS and Windows in run 42605154488 before the fix)."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#One_deadline_covers_both_DMS_waits", "model": "exception", "proves": "With the whole open budget spent before the shared DMS wait, the takeover wait makes no retry and the open fails with the operator-facing not-Ready message: both waits under bootstrap share one deadline."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Child_forked_without_exec_keeps_no_lock_after_the_participant_closes", "model": "exception", "proves": "Linux and macOS: a real fork() of the test host, stopped and never exec'd, shares the participant's descriptions; after the participant's final close an independent probe takes exclusive DMS, a Direct open is admitted and a Shared open proceeds as first without waiting, because every OFD lock is unlocked before close. Without the unlock DMS and native admission stay held for the child's lifetime."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_takes_over_an_empty_map_once_its_holder_leaves", "model": "exception", "proves": "A zero-length, never-Ready map whose exclusive DMS outlives its owner is waited for, then reset and validated by the opener as sole participant."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_takes_over_when_a_shared_holder_leaves_during_the_wait", "model": "exception", "proves": "A shared DMS holder on a retired map leaves after the opener's first failed takeover attempt (not-ready-retry); the opener retries, takes over and reads complete indexed rows."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Takeover_waits_for_WRITE_of_a_holder_whose_DMS_died_first", "model": "process-death", "proves": "A DMS holder process is killed while the opener waits and a WRITE holder process only when the opener retries WRITE (the kernel's close order for a killed holder); the takeover waits for the real WRITE lock and reads every committed row instead of failing with WRITE ownership mismatch."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Opener_after_a_killed_bootstrapper_waits_for_its_dying_WRITE", "model": "process-death", "proves": "After a bootstrapper is killed mid-bootstrap (mutex and DMS free, not reported abandoned on Linux), a WRITE holder killed on the opener's WRITE retry is waited for; the first opener resets and validates the map."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceCrash_Tests.cs#Recovery_can_itself_die_and_be_repeated", "model": "process-death", "proves": "Repeated death and recovery at mapped maintenance/guard/final-close transitions preserve complete committed indexed data and unrelated sentinels."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceCrash_Tests.cs#Every_maintenance_death_preserves_committed_pair_and_repeats", "model": "process-death", "proves": "Repeated death and recovery at mapped maintenance/guard/final-close transitions preserve complete committed indexed data and unrelated sentinels."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureAdmissionSafety_Tests.cs#Nested_calls_join_the_current_transaction_while_a_same_or_sibling_facade_waits_at_native_main", "proves": "Nested Begin joins before a queued local reservation waiting at native main; nested writes/queries preserve exact cold rows and foreign facade callbacks refuse."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureAdmissionSafety_Tests.cs#Every_new_pinned_call_after_deferred_disposal_is_refused", "proves": "New write/Begin/query/pragma calls refuse after deferred disposal while the originally admitted operation finishes and persists alone."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureWakeSafety_Tests.cs#Final_facade_disposal_wakes_a_holder_proven_inside_the_shared_futex_syscall", "proves": "Linux procfs proves the holder sleeps at the mapped futex address during final disposal; native release precedes detach and stale release is harmless."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Remote_metadata_replacement_invalidates_retained_core_and_preserves_old_snapshot", "proves": "Remote collection create/drop/rename and secondary index replacement invalidate the retained core while accepted old payloads survive; plain/encrypted and Auto/Legacy variants."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Repeated_remote_full_WAL_reset_does_not_reuse_a_stale_cached_read_version", "proves": "Four proven full WAL resets between independent writer facades in the sole process cannot reuse stale cache contents; fresh writes and two cold exact indexed reopens qualify Auto/Legacy and encrypted representations."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureReacquisitionFault_Tests.cs#Reacquisition_IO_failure_releases_ownership_and_retry_preserves_remote_commits_and_old_snapshots", "model": "exception", "proves": "Injected failed/short page-read exceptions or a real failed WAL fsync after remote handoff release ownership; old snapshots and acknowledged commits survive repeated retry/reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureHandoffCheckpoint_Tests.cs#Peer_attach_wake_does_not_checkpoint_the_outgoing_tenure", "proves": "A real new-process mapped attach releases the outgoing core without entering checkpoint despite logical WAL above the 50-page close threshold under CHECKPOINT=1000; two cold reopens verify all documents, indexes and unrelated sentinel data."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureTerminalSafety_Tests.cs#Repeated_close_death_with_old_snapshots_and_pending_local_reservations_preserves_exact_commits", "model": "process-death", "proves": "Two child deaths at each retained close/publication/WRITE-release/main-release edge preserve accepted snapshots, pending local reservations, committed/indexed payloads and aborted-row exclusion."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_reenters_after_the_already_published_successor", "model": "process-death", "proves": "A SIGSTOP/SIGCONT requester loses expired priority and takes a fresh ticket behind an already published child; both complete real writes."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_reenters_after_the_already_published_successor", "proves": "Additionally pause the local caller after its clock sample under its real renewal gate, wait for actual expiry, publish an OS-stopped successor, and require a fresh local ticket before advisory admission. Both callers complete and cold indexed payload/sentinel checks remain intact."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Final_disposal_cancels_a_request_behind_a_continuously_renewed_older_remote_ticket", "proves": "Final facade disposal cancels local request priority wait and closes the retained mapping while an older live child keeps renewing."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Alone_keeps_main_WRITE_and_the_same_core_across_transactions_and_idle", "proves": "Automatic and explicit commits keep the same idle core with zero additional native WRITE acquisitions; main and WRITE remain held and cold payload/index/sentinel state is exact."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Transaction_budget_and_time_budget_are_independent_and_reset_when_alone", "proves": "Transaction and elapsed-time budgets independently end pressured tenure and both reset without pressure, including Windows where TickCount64 is too coarse for the one-millisecond budget."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Request_without_main_wakes_holder_and_hands_off_at_transaction_boundary", "proves": "A real requester publishes before main; commit and terminal stop during handoff close once, recover fenced state and preserve indexed committed data."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureProcess_Tests.cs#Dead_holder_with_a_waiting_requester_recovers_commits_and_discards_aborted_rows", "model": "process-death", "proves": "An accepted reader survives actual holder death while a requester waits; recovery preserves acknowledged rows and excludes the uncommitted row."},
+        {"test": "LiteDB.Tests/Internals/SharedWriterTenureProcess_Tests.cs#Three_contending_processes_each_make_progress_and_preserve_every_commit", "proves": "Each of three processes completes 24 independently observed commits under per-worker deadlines, followed by exact cold payload and sentinel checks."},
+
         {"test": "LiteDB.Tests/Internals/SharedOneFileGroupDowngrade_Tests.cs#Issued_mapped_tickets_complete_after_downgrade_without_publishing_uncovered_versions", "model": "exception", "proves": "Forced mapped leader/follower tickets and zero-frame/error/FOR UPDATE dependencies complete after unsupported sync without publishing a durable version; managed-flush/device failures stop the core, while exact payloads, indexes and sentinel survive saved OS-cache recovery and two cold reopens."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_rebuild_callback_refuses_peer_read_before_waiting_for_snapshot_cache", "model": "exception", "proves": "Plain/encrypted rebuild callbacks refuse peer queries while another worker holds the snapshot-cache gate; a bounded five-second rendezvous fails the old cache-before-refusal path. Peer writes, full payloads, secondary indexes and sentinel survive rebuild and cold reopen."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_Shared_replacement_retains_native_entry_and_idle_peers_reopen_the_new_core", "model": "exception", "proves": "All four native replacement stages retain admission across two plain/encrypted legacy Shared rebuilds; callback peer operations refuse, idle peers reopen current storage, and mutual writes preserve full indexed payloads and sentinel through two cold reopens."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Mapped_Shared_refuses_every_file_replacement_entry_before_native_rekey", "model": "exception", "proves": "Mapped explicit rebuild and live/cold upgrade/auto-rebuild refuse before replacement; data/WAL bytes, native identity and participant sharing remain intact, with complete indexed payload and sentinel verification after repeated reopen.", "scope": "Inherited Phase 2 expectation. In Phase 3 the same guard refuses rebuild with a sibling and incompatible live settings; supported cold modern options are no-op identity/data controls. Sole-participant actual replacement is covered by SharedOneFileMaintenance_Tests and SharedOneFileMaintenanceOpening_Tests."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Closed_waits_for_native_teardown_after_the_final_reference_is_removed", "proves": "A forced final-release/cache-gate interleaving keeps Closed false while native admission still excludes Direct, then permits complete payload/index/sentinel verification after actual teardown."},
         {"test": "LiteDB.Tests/Internals/SharedReaderCleanupMappedCycles_Tests.cs#Callback_request_cycle_releases_pages_generation_facade_and_native_participant", "proves": "Mapped cold/warm request-transform cycles, including reader-only disposal, release exact generation and facade/native participation with zero pinned-page finalizations; paused reaper proves registration survives until cursor disposal; peer write/checkpoint/cold reopen preserves complete payloads, index answers and sentinel."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileWarmAmbient_Tests.cs#Default_timeout_process_timer_does_not_retain_original_facade_during_peer_stream", "proves": "The actual 100 ms process timer, another facade and its live cached stream do not retain a departed facade through AsyncLocal; no-ambient and already-suppressed controls preserve all peer payloads and final native release."},
@@ -568,8 +757,340 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWarmResources_Tests.cs#Independent_four_MiB_WAL_and_page_cache_limits_prevent_idle_retention",
           "proves": "Actual large WAL and independently large read page cache both prevent idle retention; sorter spill and expiry have separate resource tests."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Lease_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "On the lease-file Shared path a streamed result of an explicit transaction that another thread disposes or reads, or that the abandoned-result reaper releases, inside the owner's Rollback, Commit, failed-operation abort or Dispose (after the core ended the transaction, before the facade did) leaves the transaction to its owner thread: no mutex recursion or engine user remains, a peer facade writes within 10 s, the owner begins and commits again, and a cold Direct open sees exactly the committed rows. Fails before the fix with the owner's leaked recursion."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#One_file_result_released_off_thread_during_completion_returns_ownership_once",
+          "model": "exception",
+          "proves": "The same off-thread release, read and reaper rows on the one-file tenure path return every pin hold and operation exactly once (holds and operations 0 afterwards), let a peer write and keep the committed rows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "Public API only: a read on another thread whose ReadTransform stops the core does not end the owner's explicit transaction there; the owner's Rollback rolls back nothing (false, repeatable) and returns its ownership, a peer writes and the owner continues, on the lease-file and one-file paths."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "Every claim of a still-running facade transaction is forced to meet a second one before either clears it (OwnershipStage transaction-claim barrier) while another thread releases the transaction's result inside the owner's Rollback and is held before returning the result's own hold; a new legacy transaction then begins on the facade. The transaction's hold is returned exactly once (no second claim meets the barrier; one-file pin holds equal the outstanding holds), the victim keeps writer ownership (a peer write stays blocked until the victim commits) and every hold is gone afterwards, on the lease-file and one-file paths. With both the owner-thread rule and the claim lock removed the one-file rows fail with the doubled release."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "A read whose ReadTransform stops the core discards the owner's explicit transaction; the owner's Commit throws that stop failure on the lease-file and one-file paths whether the read ran on the owner thread or another one and whether the owner disposed the result before or after Commit (it never returns false for lost work); Rollback then returns false, the loss is reported once, a peer writes, the owner commits a new transaction and a cold open shows only that commit."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_to_the_owner_thread_only",
+          "model": "exception",
+          "proves": "Another thread's Commit and Rollback neither see nor consume the owner's lost transaction; the owner's next Commit throws once and the one after returns false."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
+          "model": "exception",
+          "proves": "Lease-file: another thread disposing the owner's mutex-retaining result is paused between checking that no transaction runs and forgetting the ended transaction's thread while the owner begins a new transaction; the owner keeps its live transaction (no \"owner thread exited\"), commits, returns its recursion and a peer writes."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedRetainedReadReconcile_Tests.cs#Owner_read_that_stops_the_core_releases_the_tenure_before_the_result_is_disposed",
+          "model": "exception",
+          "proves": "One-file: when the owner's own read of its transaction's result stops the core, that read ends the transaction and forces the tenure to end at once: a peer writes before the owner disposes the result or calls again, and the owner's Commit then throws the stop."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "A Commit whose own write stops the core throws, and the next Commit and Rollback return false (reported once), on both Shared paths; the row is absent on reopen."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Loss_is_reported_while_another_connection_holds_the_database",
+          "model": "exception",
+          "proves": "The owner's Commit reports a stop-discarded transaction even when it cannot acquire ownership because another connection's transaction holds the database."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#New_transaction_after_an_unreported_loss_commits",
+          "model": "exception",
+          "proves": "A BeginTrans after an unreported loss supersedes it: the new transaction commits and only its row persists."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#Losses_of_two_owner_threads_are_each_reported_to_their_owner",
+          "model": "exception",
+          "proves": "Lease-file: two live owner threads use one facade one after the other and a stopped core discards each one's transaction; the second owner's loss does not replace the first's unreported one, so each owner's Commit throws its own stop once (then false), and a fourth owner's new BeginTrans supersedes only its own loss while a third owner's pending loss stays reportable; a cold open shows only the superseding commit. Fails before the fix with the first owner's Commit returning false."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_losses_of_two_owner_threads_are_each_reported_to_their_owner",
+          "model": "exception",
+          "proves": "One-file row of the two-owner loss report: each owner's Commit throws its own stop; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedForeignResultReconcile_Tests.cs#Core_stopped_by_an_off_thread_read_leaves_the_one_file_transaction_to_its_owner",
+          "model": "exception",
+          "proves": "One-file row of the public-API off-thread stop: the owner keeps its transaction until its own completion; skipped (not passed) where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedTransactionEndRace_Tests.cs#Racing_ends_of_one_one_file_transaction_return_its_hold_once",
+          "model": "exception",
+          "proves": "One-file rows of the forced double end (with and without a victim transaction): the pin hold is returned exactly once; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_of_a_transaction_a_stopped_core_discarded_throws_the_stop",
+          "model": "exception",
+          "proves": "One-file rows of the stop report (owner/off thread x result disposed before/after): Commit throws the stop; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedStoppedTransactionCommit_Tests.cs#One_file_commit_that_stops_the_core_reports_its_failure_once",
+          "model": "exception",
+          "proves": "One-file row: a Commit that stops the core reports it once; skipped where ABI-2 is not qualified."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Attached_idle_peer_does_not_end_a_busy_writer_tenure",
+          "proves": "A real attached process that never read, read once, or holds an open cursor does not end the tenure: 64 commits keep one pin, one core and one WRITE acquisition; the cursor drains its exact old snapshot, and the peer's next read ends the tenure and returns the last commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit",
+          "proves": "A cross-process read after each acknowledged commit takes the core away and returns that commit, in strict alternation and under a writer that never pauses (value bounded by the last acknowledged and the last started commit, monotonic)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Published_request_ends_a_busy_tenure_within_the_operation_budget",
+          "proves": "With a real requester's record visible, a busy writer completes at most eight more operations in the current tenure, the requester attaches while the writer keeps asking, and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requesters_are_served_in_the_order_of_their_tickets",
+          "proves": "Two real requesters released in reverse order (the younger first, given time to reach the turnstile) are served by ticket: the older record retires while the younger is still published; the order is claimed only while neither record lapsed or was republished."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure",
+          "proves": "Pressure observed during an open longer than the time budget spends none of it; operation and time budgets both count from Ready and reset without pressure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Pressured_tenure_completes_its_operation_budget_after_a_slow_open",
+          "proves": "A real pin and holder thread under a request published before the tenure complete exactly the operation budget after Ready, then refuse entry and release once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer",
+          "proves": "A holder sleeping for a minute on the native wait primitive is released at once by the operation that ends its own tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Boundary_end_wakes_the_holder_for_a_remote_requester",
+          "proves": "With only another slot's renewed record as pressure (no local queued caller, no wake), a holder sleeping for a minute is released at once by the operation that ends its own tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Request_published_without_a_wake_is_seen_within_one_idle_wait",
+          "proves": "With every wake dropped, the bounded un-pressured wait alone finds the request: at most one such wait after publication, WRITE and main released, later waiters proceed."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Waiter_without_a_request_record_is_seen_at_the_turnstile",
+          "proves": "A waiter that queues at the turnstile without a live request record (its renewal did not run) ends an idle tenure through the holder's probe; no record was involved and the writer returns afterwards."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits",
+          "proves": "A claimed slot whose attach waits for main at the turnstile with no request record ends an idle tenure through the holder's probe; once served and still Ready it is no longer pressure and the next tenure is kept."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureLiveness_Tests.cs#Owner_idle_for_the_whole_time_budget_hands_off_at_once",
+          "proves": "Under pressure, an owner without operations or holds for the whole time budget hands off at its next look instead of spending the budget; idleness alone is not pressure and no budget runs before Ready; through a real pin the owner's next operation is refused and the holder releases once."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim",
+          "proves": "A real child process claims its slot, publishes its attach request and stops renewing it while the parent's tenure (begun after the claim) holds a transaction; with the record expired, the attach is served after the commit instead of failing at its five-second limit, and the attached idle child then costs the next tenure nothing (64 commits, one pin, one core, one WRITE acquisition).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_waiting_for_its_request_turn_fails_at_its_limit_and_leaves_no_request",
+          "proves": "A real child attaching behind an older live request and an open transaction fails with the attach's IOException at its one five-second limit instead of waiting for its turn without limit, and its request record (ticket and expiry) is retired.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_gives_the_turnstile_and_main_only_what_its_request_wait_left",
+          "proves": "After 2 s waiting for its request's turn and 2.5 s behind another turnstile waiter, a real attach gives main only the time left and fails at five seconds, not after separate limits per wait (7 s or more).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttachLimit_Tests.cs#Attach_takes_an_abandoned_turnstile_as_its_own",
+          "model": "process-death",
+          "proves": "A process killed while queued at the turnstile leaves it abandoned; a real attach takes it as its own and attaches.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Request_record_that_nobody_renews_stops_counting_at_its_expiry",
+          "proves": "A Ready slot with a ticket and no renewal is pressure strictly before its expiry and not at it, an expiry further ahead than one renewal is not trusted, and after expiry the ghost record (still in place) leaves 64 commits in one tenure."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureAttach_Tests.cs#Requester_killed_while_waiting_does_not_keep_the_holder_yielding",
+          "model": "process-death",
+          "proves": "A real attacher killed while queued at the turnstile behind a transaction leaves its slot and an expiry no later than kill + 100 ms; after it, no pressure remains, the turnstile is abandoned rather than held, and after at most one more handoff 64 commits keep one tenure.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Byte_prefix_cut_inside_an_envelope_copy_resets_under_exclusive_dms_then_reuses",
+          "model": "exception",
+          "proves": "A first initializer dies twice inside envelope A (B still zero) or B (A complete) at 14 byte prefixes, including checksum-only tears; the next exclusive-DMS opener resets, validates indexed and unrelated data once, publishes two equal valid envelopes, then reuses the same authority."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Process_death_inside_envelope_b_recovers_after_repeated_death",
+          "model": "process-death",
+          "proves": "A child killed twice after writing 1, 224 or 255 bytes of envelope B leaves a strandable torn copy; the next opener resets to two equal envelopes and Ready.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+          "model": "corrupt-input",
+          "proves": "Two different valid envelopes, a byte the complete copy does not explain, an unknown-ABI complete or partial copy, and a partial copy beside a live participant all refuse before storage validation with byte-identical authority."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_or_non_prefix_images_are_preserved_and_refused",
+          "model": "corrupt-input",
+          "proves": "Sparse, magic-less, gapped and foreign-namespace images beside a zero copy, and non-prefix copies beside a valid envelope, are no interrupted publication: two first opens refuse before storage validation and keep the authority bytes (B1-15-01)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_writable_attach_keeps_the_authority_healthy_for_the_last_close",
+          "model": "exception",
+          "proves": "A child's writable attach refused for a wrong password, collation, CacheSize=-1 or TransactionPageLimit=0, twice while a writer is live, leaves the publication even with no recovery owner and fast admission enabled; the writer's last Dispose leaves its acknowledged update in the .db alone.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_attach_never_clears_a_fence_that_was_already_uncertain",
+          "model": "exception",
+          "proves": "A refused attach after FenceUncertain keeps the recovery owner and disabled fast admission; the next writable open recovers the commit from DB+WAL.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights",
+          "proves": "A default read-only connection twice reads every indexed payload of a data-only copy in a directory without create rights, creates nothing, keeps the data bytes, and selects one-file again once rights return. On macOS the admission lock file cannot be created there either; with the data file's write bits dropped the open falls back to the data-inode read lock (failed on macOS legs of Full CI 48954662628 / 48969665545 with UnauthorizedAccess from DatabaseLockFile.Open)."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Darwin_default_read_only_without_create_rights_refuses_unfenced_writers_and_an_existing_authority",
+          "model": "exception",
+          "proves": "macOS, directory without create rights: the default read-only open still refuses twice with the permission error, creating and changing no file, when the data file is writable (writers not fenced by permissions) or an ABI-2 authority (-shm) exists (a participant may be live and its family claim cannot be read)."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant",
+          "model": "process-death",
+          "proves": "With an unwritable -shm and a live one-file participant in another process, the default read-only fallback is refused twice by the legacy family claim without changing the data; after the participant exits the same open falls back and reads.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileReuseHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_protocol_opens_a_database_whose_legacy_control_names_exceed_a_component",
+          "proves": "A 243-byte database name, whose -shared-* names exceed a path component, opens writable and read-only under the default protocol twice, uses -shm, and keeps every indexed row and write."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Checkpoint_truncates_next_to_an_attached_process_in_both_directions",
+          "proves": "A checkpoint empties the WAL next to an attached idle process, that process reads the committed row, then truncates itself next to the first one's cached snapshot; cold reopen twice (plain, encrypted, legacy-format).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileMaintenance_Tests.cs#Checkpoint_next_to_an_idle_process_truncates_and_the_last_detach_removes_the_log",
+          "proves": "By default a plain or encrypted checkpoint next to an idle attached process leaves the log logically empty, this process reads the committed rows three times, and after the last close the log file is gone and a cold open agrees."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureCoherenceBreadth_Tests.cs#Tenure_release_between_cached_pin_check_and_use_observes_remote_truncation",
+          "proves": "Four forced holder detachments between the cached pin check and its use, each followed by a remote commit and a checkpoint that empties the WAL next to this process (the child fails unless it truncated): every read returns the new row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Switched_off_the_WAL_stays_while_another_process_is_attached",
+          "proves": "With SharedTruncateWithPeers off the checkpoint next to an attached process is partial (outcome partial:gate, WAL in place) and truncates after the detach.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Writer_killed_at_each_truncation_step_leaves_attached_processes_a_complete_database",
+          "model": "process-death",
+          "proves": "A writer process killed after the synced backfill, before and after the salt rotation, after SetLength(0), at the version reset and at the fence end, with an idle or a cached reading process attached: that process reads the committed rows twice, a third process attaches, writes and truncates, and two cold opens agree.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaching_during_the_reset_waits_for_it_or_takes_over_from_a_killed_writer",
+          "model": "process-death",
+          "proves": "A process that attaches while the writer holds the bootstrap mutex for the reset has not claimed a slot after 500 ms; it attaches after the truncation, or, when the writer is killed there, inherits the abandoned bootstrap and main mutexes, recovers and reads the committed row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Process_attaches_while_a_checkpoint_validates_and_backfills",
+          "proves": "With the writer paused after validation, backfill and both syncs, another process claims its slot (three ready slots); the writer then truncates and the attacher reads the committed row.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateCrash_Tests.cs#Close_never_deletes_the_emptied_log_under_a_process_that_is_attaching",
+          "proves": "With another process paused holding the bootstrap mutex, holding bootstrap, DMS and its slot, or waiting to validate storage, the close of the writable engine keeps the emptied log; the attacher then reads and commits.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEmptyLog_Tests.cs#Emptied_log_stays_next_to_a_process_that_attached_and_goes_with_the_last_one",
+          "proves": "An emptied log (0 bytes; 8 KiB preamble when encrypted) stays at a handoff close next to an attached process, both processes read, and the last close removes it.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileEmptyLog_Tests.cs#Scan_skips_a_slot_without_a_ready_block_only_when_asked_to",
+          "proves": "A live slot that is blank (block word 0, no generation word) is skipped by the writer's scan and refused by the full scan; the same live slot with a generation word and no ready block makes both scans unknown; without the liveness lock it is ignored."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Drain_itself_requires_sole_access_next_to_an_attached_process",
+          "proves": "Called directly on the writer's engine next to an attached process, a drain is refused at the exclusive gate (outcome refused:gate, WAL in place) and empties the WAL once the process has left: the drain does not take the checkpoint's rule.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Legacy_WAL_conversion_stays_sole_next_to_an_attached_process",
+          "proves": "With truncation next to attached processes on in both processes, a legacy-format WAL conversion next to an attached reader is refused with the data file unchanged, and succeeds alone."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncate_Tests.cs#Bootstrap_is_held_only_around_the_steps_that_remove_WAL_data",
+          "proves": "Another thread takes the bootstrap mutex after the checkpoint's validation, backfill and syncs, cannot take it before and after the reclaim steps, and can again after the checkpoint."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileTruncateBackoff_Tests.cs#Waiting_attempts_under_a_held_lease_follow_their_cost",
+          "proves": "Under a held lease, after a waiting attempt that took 100 ms the next one comes 900 ms later while every commit still tries without waiting; switched off the attempts follow the 50 ms doubling delay; the reader keeps its 160 rows and the commit after its release truncates."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileWalHeld_Tests.cs#Held_WAL_is_reported_once_per_doubling_with_file_sizes_age_and_process",
+          "proves": "Event 3 of LiteDB.Shared is raised once at four checkpoint sizes with file, sizes, age and process id, not again until the WAL doubled, not after a truncation, and again for a new reader; switched off it is never raised."
         }
       ],
+      "gaps": [
+        {
+          "text": "ABI-2 remains opt-in. macOS ARM64/x64 evidence is bounded by the native macOS 15/APFS net8/net10 qualification campaign and its exact-head full/stress gates; older Darwin kernels and other filesystems are not qualified by that campaign. Windows, Linux ARM64, Framework and actual device power loss remain unqualified. Writer publication has focused exception/process-death/prefix coverage; warm admission has focused fence/slot/recovery coverage; whole-path mapped power-loss fuzz and handoff remain later-slice gates."
+        }
+      ]
+    }
+  ],
+  "inheritedParentEntries": [
+    {
+      "source": "phase2@c67bb7c27595d3efd9b53ebca81c5541acbe5c47",
+      "contractId": "shared-one-file",
+      "reason": "Historical parent qualification gap; superseded by the active phase3 platform qualification statement. Preserved to retain every parent registry leaf.",
       "gaps": [
         {
           "text": "Opt-in Linux x64 prototype only; Windows/macOS/ARM and actual device power loss unqualified. Writer publication has focused exception/process-death/prefix coverage; warm admission has focused fence/slot/recovery coverage; whole-path mapped power-loss fuzz and handoff remain later-slice gates."

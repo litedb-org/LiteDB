@@ -20,6 +20,12 @@ namespace LiteDB.Engine
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
         internal Action<string> CheckpointStage { get; set; }
+        // What each checkpoint attempt of this engine did: "truncated", "partial:<why>",
+        // "backfilled:<why>", "refused:<why>", "nothing:<why>" or "unreadable".
+        internal Action<string> CheckpointOutcome { get; set; }
+        // Replaces the drain deadline of a waiting checkpoint attempt, so a test can decide
+        // inside the wait what the readers do without racing the clock.
+        internal int? CheckpointDrainMilliseconds { get; set; }
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
@@ -27,6 +33,8 @@ namespace LiteDB.Engine
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
         // the caller holds the database exclusively; null allows the rebuild.
         internal Func<bool> AutoRebuildAllowed { get; set; }
+        // Mapped replacements hold sole-participant authority through installation and rekey.
+        internal Func<IDisposable> SharedMaintenance { get; set; }
         // Shared mode: outlives each short-lived engine; rations close checkpoints too.
         internal CheckpointBackoff CheckpointBackoff { get; set; }
         internal bool SharedReadSnapshot { get; set; }
@@ -68,11 +76,28 @@ namespace LiteDB.Engine
         internal object TransactionOwner { get; set; }
         internal bool BypassDirectHost { get; set; }
         internal bool SharedMode { get; set; }
+        /// <summary>Called by LiteEngine.Open once credentials, collation and settings are validated,
+        /// before WAL restore or any later recovery step; mutations before it are structural scopes.</summary>
+        internal Action OpenValidated { get; set; }
         internal LiteDB.Client.Shared.NativeAdmission SharedAdmission { get; set; }
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 
-        /// <summary>Opt into the experimental ABI-2 one-file Shared protocol (default false).</summary>
-        public bool SharedOneFile { get; set; }
+        /// <summary>Use one-file Shared coordination on qualified platforms by default.
+        /// Automatic selection is evaluated when a Shared connection captures these settings.
+        /// Set false to use legacy sidecars (removed in v7). Explicit true requires a qualified physical file.</summary>
+        public bool SharedOneFile
+        {
+            get => SharedOneFileOverride ?? (this.SharedMode && LiteDB.Client.Shared.SharedProtocolDefaults.OneFile);
+            set => SharedOneFileOverride = value;
+        }
+        internal bool? SharedOneFileOverride { get; set; }
+        // One-file Shared: empty the WAL at a checkpoint although other processes are attached.
+        internal bool SharedTruncateWithPeers
+        {
+            get => SharedTruncateWithPeersOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.TruncateWithPeers;
+            set => SharedTruncateWithPeersOverride = value;
+        }
+        internal bool? SharedTruncateWithPeersOverride { get; set; }
         /// <summary>Coordination bytes at first initialization; zero derives size from capacities. No live resize.</summary>
         public long SharedMemorySize { get; set; }
         /// <summary>Process capacity chosen by the initializing first opener (default 256).</summary>
@@ -233,7 +258,7 @@ namespace LiteDB.Engine
             else if (!string.IsNullOrEmpty(this.Filename))
             {
                 return new FileStreamFactory(this.Filename, this.Password, this.ReadOnly, false, useAesStream,
-                    handles: this.SharedFileHandles);
+                    handles: this.SharedFileHandles, mappedShared: this.SharedOneFile && this.SharedMode);
             }
 
             throw new ArgumentException("EngineSettings must have Filename or DataStream as data source");
@@ -251,6 +276,19 @@ namespace LiteDB.Engine
         /// <summary>
         /// Create new IStreamFactory for logfile
         /// </summary>
+        /// <summary>
+        /// The one definition of an empty WAL file for one-file Shared: its logical length is 0.
+        /// The file is absent, zero bytes long, or encrypted and no longer than its preamble
+        /// (an emptied encrypted log keeps that page). Reads the directory entry only, except
+        /// for a short encrypted file.
+        /// </summary>
+        internal bool SharedLogIsEmpty()
+        {
+            try { return this.CreateLogFactory().GetLength() == 0; }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
+        }
+
         internal IStreamFactory CreateLogFactory()
         {
             if (this.LogStream != null)
@@ -270,7 +308,7 @@ namespace LiteDB.Engine
                 var logName = FileHelper.GetLogFile(this.Filename);
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
-                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode);
+                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode, mappedShared: this.SharedOneFile && this.SharedMode);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif

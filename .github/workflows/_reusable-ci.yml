@@ -406,7 +406,10 @@ jobs:
           (Get-Item $executable).VersionInfo | Format-List FileVersion, ProductVersion
           "LITEDB_SHARED_PROCDUMP=$executable" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Windows x64 needs about 41 min for all partitions. Two steps, each with the unchanged
+      # 40-min limit, run disjoint halves (docs/ci-partition-capacity.md); the second runs
+      # even after a failure of the first so every partition reports a result.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -416,7 +419,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture "${{ matrix.arch }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture "${{ matrix.arch }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Verify Windows x86 dump and storage-volume contracts
         if: matrix.os == 'windows-latest' && matrix.arch == 'x86' && matrix.item.runtimeMajor == 8

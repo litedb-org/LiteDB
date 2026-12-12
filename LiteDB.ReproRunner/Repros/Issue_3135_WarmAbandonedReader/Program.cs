@@ -66,6 +66,15 @@ internal static class Program
         return Path.Combine(Path.GetTempPath(), name);
     }
 
+    /// <summary>
+    /// The cached snapshot under test belongs to the lease-file Shared protocol. Builds whose
+    /// default is one-file coordination select it only with "shared one file=false"; the
+    /// known-bad package has no such key and ignores it, as it ignores any unknown key.
+    /// The connection-string form compiles against both.
+    /// </summary>
+    private static ConnectionString LeaseFileShared(string path) =>
+        new ConnectionString("connection=shared;shared one file=false") { Filename = path };
+
     private static string Reproduce(string path)
     {
         // 160 rows of 1 KB exceed the buffering budget, so a full scan streams.
@@ -73,7 +82,7 @@ internal static class Program
             seed.GetCollection("docs").Insert(Enumerable.Range(1, 160)
                 .Select(id => new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 1024) }));
 
-        using var db = new LiteDatabase(new ConnectionString { Filename = path, Connection = ConnectionType.Shared });
+        using var db = new LiteDatabase(LeaseFileShared(path));
         var docs = db.GetCollection("docs");
         // Control: with no abandoned result, nothing refuses a rebuild.
         db.Rebuild();
@@ -115,7 +124,7 @@ internal static class Program
     /// </summary>
     private static bool AbandonFromCachedSnapshot(string path, ILiteCollection<BsonDocument> docs)
     {
-        using var peer = new LiteDatabase(new ConnectionString { Filename = path, Connection = ConnectionType.Shared });
+        using var peer = new LiteDatabase(LeaseFileShared(path));
         using var held = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         Exception peerError = null;

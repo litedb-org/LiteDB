@@ -17,12 +17,48 @@ namespace LiteDB.Client.Shared
         internal SharedMemoryMap Map { get; private set; }
         internal SharedMemoryEnvelope Header { get; private set; }
         internal int Slot { get; private set; } = -1;
+        internal SharedWriterRequests Requests { get; private set; }
         internal readonly Guid Incarnation = Guid.NewGuid();
         internal long Block => SharedMemoryLayout.Blocks + (long)Slot * Header.Stride;
         private FileStream _file;
         private bool _disposed;
+        // One limit for storage validation at open. An attach spends it on its request's turn,
+        // the turnstile and main together, each wait getting only what the earlier ones left.
+        internal static readonly TimeSpan ValidationLimit = TimeSpan.FromSeconds(5);
+        internal const string ValidationTimedOut = "Protected Shared storage validation timed out.";
+        private long _validationDeadline;
+        /// <summary>What is left of this open's validation limit (all of it before the attach starts).</summary>
+        internal TimeSpan ValidationRemaining
+        {
+            get
+            {
+                if (_validationDeadline == 0) return ValidationLimit;
+                var left = System.Diagnostics.Stopwatch.GetElapsedTime(System.Diagnostics.Stopwatch.GetTimestamp(), _validationDeadline);
+                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+            }
+        }
+        // Passed to the request as its cancellation: it is asked at every turn of the request's
+        // waits, and refuses the attach as validation would, so the request retires its ticket.
+        private bool RefuseExpiredValidation()
+        {
+            if (ValidationRemaining <= TimeSpan.Zero) throw new IOException(ValidationTimedOut);
+            return false;
+        }
         internal static string PathFor(string path) => path + "-shm";
+        // Opening precedes reading persisted pragmas: one default TIMEOUT covers
+        // both DMS waits made under bootstrap.
+        private static TimeSpan DmsBudget
+        {
+            get
+            {
 #if DEBUG || TESTING
+                if (DmsWait.HasValue) return DmsWait.Value;
+#endif
+                return TimeSpan.FromSeconds(60);
+            }
+        }
+#if DEBUG || TESTING
+        [ThreadStatic] internal static TimeSpan? DmsWait;
         [ThreadStatic] internal static Action<string> BootstrapStage;
         [ThreadStatic] internal static Func<FileStream, long, int> AllocateFile;
         [ThreadStatic] internal static Func<FileStream, long, SharedMemoryMap> MapFile;
@@ -31,6 +67,9 @@ namespace LiteDB.Client.Shared
 #endif
 
         private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        // A map this first opener resets without a reusable envelope: one left by a build with
+        // other capabilities, or an interrupted publication of this build. Its wake name is retired.
+        private Guid _otherBuildAuthority;
 
         internal static SharedMemoryAuthority Open(EngineSettings settings, string identity, Action validateStorage) =>
             Open(settings, identity, _ => validateStorage());
@@ -45,6 +84,7 @@ namespace LiteDB.Client.Shared
             SharedMemoryAuthority result = null;
             try
             {
+                Stage("bootstrap-wait");
                 try { held = bootstrap.WaitOne(TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { held = true; }
                 if (!held) throw new IOException("Shared bootstrap is busy.");
@@ -57,14 +97,41 @@ namespace LiteDB.Client.Shared
                 using (var verify = new DatabaseFileLock(path, false, false))
                     if (verify.Identity != result.Locks.Identity) throw new IOException("Shared pathname replaced during open.");
                 var first = result.Locks.TryExclusiveDms();
-                if (first) result.Locks.EnterWrite();
-                else result.Locks.ShareDms();
+                if (!first)
+                {
+                    var budget = DmsBudget;
+                    var waited = System.Diagnostics.Stopwatch.StartNew();
+                    Stage("dms-share-wait");
+                    var remaining = budget - waited.Elapsed;
+                    result.Locks.ShareDms(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                    // Retiring needs exclusive DMS, so a retired or never-Ready map
+                    // with another DMS holder is a holder on its way out: a killed
+                    // closer whose descriptors are still closing, or a process it
+                    // forked that has not exec'd. Bootstrap is ours; once that
+                    // holder leaves, open as the sole participant.
+                    if (!result.IsReady())
+                    {
+                        Stage("not-ready-wait");
+                        if (!result.WaitSole(waited, budget))
+                            throw new IOException("Live Shared authority is not Ready: another process still holds the " +
+                                "coordination lock (DMS) on '" + path + "'. Look for a LiteDB process that is hung or " +
+                                "stopped while closing this database, or a process it forked that has not exec'd.");
+                        first = true;
+                    }
+                }
+                // Bootstrap plus sole DMS exclude every live participant. A killed
+                // holder's teardown frees the mutex (robust, not always reported as
+                // abandoned) and DMS before its WRITE descriptor closes: wait for the
+                // lock itself, as MappedRebuildRecovery does; never infer its release.
+                if (first) result.Locks.EnterWrite(abandonedOwner: true);
                 var old = result.ReadExisting(settings.Filename, identity, first, settings.SharedMutexNameStrategy);
                 var requested = SharedMemoryEnvelope.Create(settings, identity);
                 var reuse = old != null && first && result.CanReuse(old, requested, identity, settings.Filename,
                     settings.SharedMutexNameStrategy);
                 if (first && !reuse)
                 {
+                    if (old != null) SharedWakeSignal.Retire(old.Authority);
+                    else if (result._otherBuildAuthority != Guid.Empty) SharedWakeSignal.Retire(result._otherBuildAuthority);
 #if DEBUG || TESTING
                     Interlocked.Increment(ref BootstrapResetCount);
 #endif
@@ -78,7 +145,7 @@ namespace LiteDB.Client.Shared
                     result._file.SetLength(result.Header.Size);
                     Allocate(result._file, result.Header.Size);
                     Stage("allocated");
-                    result.Map = CreateMap(result._file, result.Header.Size);
+                    result.Map = CreateMap(result._file, result.Header.Size, result.Header.Authority);
                     Stage("mapped");
                     result.Map.Zero(0, result.Header.Size);
                     result.Map.Store(SharedMemoryLayout.CommittedVersion, -1);
@@ -89,6 +156,7 @@ namespace LiteDB.Client.Shared
                     Stage("envelope-a");
                     result.Map.Write(SharedMemoryLayout.Page, result.Header.Bytes);
                     Stage("envelope-b");
+                    result.Map.PrepareWake();
                     Stage("before-storage");
                     validateStorage(result); // must open/recover independently under main
                     Stage("after-storage");
@@ -105,13 +173,14 @@ namespace LiteDB.Client.Shared
                 else
                 {
                     result.Header = old ?? throw new IOException("Live Shared authority has no valid envelopes.");
-                    result.Map = CreateMap(result._file, result.Header.Size);
+                    result.Map = CreateMap(result._file, result.Header.Size, result.Header.Authority);
                     // A writer can die after making the publication sequence odd.
                     // The mapping remains attachable so a successor can take the
                     // named mutex + WRITE tenure, validate DB/WAL, and repair it.
                     if (!reuse && (result.Map.Load(SharedMemoryLayout.Control) != 1 ||
                         result.Map.Load(SharedMemoryLayout.Control + 8) == 0))
                         throw new IOException("Live Shared authority is not Ready.");
+                    result.Map.PrepareWake();
                 }
                 if (first && reuse)
                 {
@@ -136,17 +205,42 @@ namespace LiteDB.Client.Shared
                 }
                 result.Claim();
                 Stage("claimed");
-                // A future lingering writer sees the peer/request before this open
-                // can block on its main mutex. The wake word is reserved, not active.
-                result.Map.Store(result.Block + SharedMemoryLayout.RequestOffset, 1);
+                result.Requests = new SharedWriterRequests(result);
                 bootstrap.ReleaseMutex();
                 held = false;
-                if (!first) { Stage("before-storage"); validateStorage(result); Stage("after-storage"); }
-                result.Map.Store(result.Block + SharedMemoryLayout.RequestOffset, 0);
+                if (!first)
+                {
+                    result._validationDeadline = System.Diagnostics.Stopwatch.GetTimestamp() +
+                        (long)(ValidationLimit.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+                    using (result.Requests.Enter(result.RefuseExpiredValidation))
+                    { Stage("before-storage"); validateStorage(result); Stage("after-storage"); }
+                }
                 return result;
             }
             catch { result?.Dispose(); throw; }
             finally { if (held) bootstrap.ReleaseMutex(); }
+        }
+
+        // Bootstrap is ours, so nobody new attaches while the holder leaves.
+        // Returns false, keeping shared DMS, if it stays past the budget.
+        private bool WaitSole(System.Diagnostics.Stopwatch elapsed, TimeSpan budget)
+        {
+            while (!Locks.TryExclusiveDms())
+            {
+                if (elapsed.Elapsed >= budget) return false;
+                Stage("not-ready-retry");
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
+        // Control is stored Ready only after both envelopes and storage validation.
+        private bool IsReady()
+        {
+            var length = _file.Length;
+            if (length < SharedMemoryLayout.Blocks || length > SharedMemoryEnvelope.MaximumSize) return false;
+            using var map = new SharedMemoryMap(_file, length, view: SharedMemoryLayout.Blocks);
+            return map.Load(SharedMemoryLayout.Control) == 1 && map.Load(SharedMemoryLayout.Control + 8) != 0;
         }
 
         private SharedMemoryEnvelope ReadExisting(string path, string identity, bool first, SharedMutexNameStrategy strategy)
@@ -162,6 +256,17 @@ namespace LiteDB.Client.Shared
                 if (!first) throw new IOException("Live Shared authority is empty.");
                 return null;
             }
+            // Inspect the copies independently. A publication killed inside one copy leaves a
+            // partial copy beside a zero or a complete one (see IsInterruptedPublication). As the
+            // first opener nobody is attached: reset it and retire a complete copy's wake name.
+            if (first && bytes.Length >= SharedMemoryLayout.Page + SharedMemoryLayout.EnvelopeBytes &&
+                SharedMemoryEnvelope.IsInterruptedPublication(bytes.Take(SharedMemoryLayout.EnvelopeBytes).ToArray(),
+                    bytes.Skip(SharedMemoryLayout.Page).Take(SharedMemoryLayout.EnvelopeBytes).ToArray(), path, strategy,
+                    out var interrupted))
+            {
+                _otherBuildAuthority = interrupted;
+                return null;
+            }
             SharedMemoryEnvelope valid = null;
             var missing = false;
             foreach (var offset in new[] { 0, SharedMemoryLayout.Page })
@@ -169,6 +274,14 @@ namespace LiteDB.Client.Shared
                 if (bytes.Length < offset + SharedMemoryLayout.EnvelopeBytes)
                     throw new IOException("Partial Shared envelope: stop participants and remove the damaged ephemeral authority.");
                 var candidate = bytes.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
+                // A map left by a build with other coordination capabilities: as the first opener
+                // (bootstrap held, exclusive DMS) nobody of any build is attached, so reset it and
+                // retire its wake name. A live one refuses in Decode, with that build named.
+                if (first && SharedMemoryEnvelope.IsOtherBuild(candidate, path, strategy, out var otherBuild))
+                {
+                    _otherBuildAuthority = otherBuild;
+                    return null;
+                }
                 if (SharedMemoryEnvelope.IsZero(candidate))
                 {
                     if (!first) throw new IOException("Live Shared envelope is incomplete.");
@@ -196,11 +309,40 @@ namespace LiteDB.Client.Shared
             return true;
         }
 
+        internal void Rekey(EngineSettings settings, string identity)
+        {
+            // Sole DMS + bootstrap + main + WRITE remain held throughout. Preserve
+            // dimensions and counters; invalidating both envelopes makes death at
+            // either envelope store an offline reset, never a live mixed authority.
+            var dimensions = settings.Clone();
+            dimensions.SharedMemorySize = Header.Size;
+            dimensions.SharedProcessCapacity = Header.Processes;
+            dimensions.SharedGenerationCapacity = Header.Generations;
+            var next = SharedMemoryEnvelope.Create(dimensions, identity);
+            var previous = Header.Authority;
+            // Existing native handles remain usable after unlink. Retire while
+            // the old identity is still recoverable, before either envelope goes.
+            SharedWakeSignal.Retire(previous);
+            Map.Zero(0, 2 * SharedMemoryLayout.Page);
+            SharedMemoryMaintenance.Stage("rekey-invalidated");
+            Header = next;
+            Map.Write(0, Header.Bytes);
+            SharedMemoryMaintenance.Stage("rekey-envelope-a");
+            Map.Write(SharedMemoryLayout.Page, Header.Bytes);
+            SharedMemoryMaintenance.Stage("rekey-envelope-b");
+            Map.RekeyWake(previous, Header.Authority);
+            if (Slot >= 0) Map.Write(Block + 32, Header.Authority.ToByteArray());
+        }
+
         private void Claim()
         {
+            // One deadline for the whole claim, which holds the bootstrap mutex: a slot whose
+            // liveness byte stays held costs at most what is left of it, then the next slot.
+            var claiming = System.Diagnostics.Stopwatch.StartNew();
             for (var slot = 0; slot < Header.Processes; slot++)
             {
-                if (!Locks.TryClaim(slot)) continue;
+                var left = SharedRangeLocks.ClaimWait - claiming.Elapsed;
+                if (!Locks.TryClaim(slot, left > TimeSpan.Zero ? left : TimeSpan.Zero)) continue;
                 Slot = slot;
                 Map.Zero(Block, Header.Stride);
                 Map.Write(Block + 16, Incarnation.ToByteArray());
@@ -220,25 +362,32 @@ namespace LiteDB.Client.Shared
             {
                 Stage("before-close");
                 if (Map != null && Slot >= 0) Map.Store(Block, 0);
+                SharedMemoryFinalClose.Stage("slot-cleared");
             }
             finally
             {
                 try { Map?.Dispose(); }
                 finally { try { _file?.Dispose(); } finally { Locks.Dispose(); } }
             }
+            SharedMemoryFinalClose.Stage("dms-released");
             Stage("closed");
         }
 
-        internal static bool IsPlatformQualified => BitConverter.IsLittleEndian &&
-            RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
-            RuntimeInformation.ProcessArchitecture == Architecture.X64;
+        // Enable only platforms with complete hosted mapped-protocol qualification.
+        internal static bool IsPlatformQualified =>
+            (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
+                (RuntimeInformation.ProcessArchitecture == Architecture.X64 ||
+                 RuntimeInformation.ProcessArchitecture == Architecture.Arm64)) ||
+            (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) &&
+                (RuntimeInformation.ProcessArchitecture == Architecture.X64 ||
+                 RuntimeInformation.ProcessArchitecture == Architecture.Arm64)) ||
+            (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+                RuntimeInformation.ProcessArchitecture == Architecture.X64);
 
         private static void RequirePlatform(string path)
         {
-            // Initial qualification is Linux x64 only. Backends for other systems
-            // compile, but do not silently claim mapped-atomic/platform qualification.
             if (!IsPlatformQualified)
-                throw new PlatformNotSupportedException("ABI-2 Shared prototype currently requires Linux x64 qualification.");
+                throw new PlatformNotSupportedException("ABI-2 Shared requires .NET 8 or later on qualified Linux x64/ARM64, Windows x64 or macOS x64/ARM64; other targets remain disabled pending hosted qualification.");
             var failure = SharedCoordinationPolicy.VolumeFailure(path);
             if (failure != null) throw new IOException("ABI-2 requires qualified coherent local storage: " + failure);
         }
@@ -251,13 +400,13 @@ namespace LiteDB.Client.Shared
                 Reachability.FaultPoint("AllocateFile");
                 error = AllocateFile(file, length);
             }
-            else error = posix_fallocate(file.SafeFileHandle, 0, length);
+            else error = SharedPlatformAllocation.Allocate(file, length);
 #else
-            error = posix_fallocate(file.SafeFileHandle, 0, length);
+            error = SharedPlatformAllocation.Allocate(file, length);
 #endif
             if (error != 0) throw new IOException("Shared allocation failed (native error " + error + ").");
         }
-        private static SharedMemoryMap CreateMap(FileStream file, long size)
+        private static SharedMemoryMap CreateMap(FileStream file, long size, Guid authority)
         {
 #if DEBUG || TESTING
             if (MapFile != null)
@@ -266,9 +415,8 @@ namespace LiteDB.Client.Shared
                 return MapFile(file, size);
             }
 #endif
-            return new SharedMemoryMap(file, size);
+            return new SharedMemoryMap(file, size, authority);
         }
-        [DllImport("libc", SetLastError = true)] private static extern int posix_fallocate(Microsoft.Win32.SafeHandles.SafeFileHandle file, long offset, long length);
         [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
         private static void Stage(string stage)
         {

@@ -13,6 +13,10 @@ internal static class MvccHarness
         if (expectedArchitecture != null &&
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString() != expectedArchitecture)
             throw new InvalidOperationException("MVCC child architecture does not match its test host");
+        // Existing modes build their own settings: a test that needs them with truncation next
+        // to attached processes switched on or off sets this process's default instead.
+        var truncate = Environment.GetEnvironmentVariable("LITEDB_TEST_TRUNCATE_WITH_PEERS");
+        if (truncate != null) LiteDB.Client.Shared.SharedProtocolDefaults.TruncateWithPeers = truncate == "1";
         var mode = args[1];
         var filename = args[2];
         var password = args[3] == "-" ? null : args[3];
@@ -27,8 +31,10 @@ internal static class MvccHarness
         if (SharedSafetyHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedStorageHarness.TryRun(mode, filename, password, args)) return true;
         if (CoordinatorHarness.TryRun(mode, filename, password, args)) return true;
+        if (SharedLegacyConversionHarness.TryRun(mode, filename, password, args)) return true;
         var settings = new EngineSettings
         {
+            SharedOneFile = false,
             Filename = filename, Password = password, TransactionPageLimit = 1, CacheSize = 8192
         };
         if (mode == "crash-checkpoint")

@@ -121,6 +121,10 @@ namespace LiteDB.Internals
                 }
             }
             SharedOneFilePublicationFixture.Verify(db, 1);
+            // The emptied WAL and the data file alone hold every row: a cold, indexed reopen.
+            engine.Dispose();
+            using var cold = new LiteDatabase(new LiteDB.Engine.LiteEngine(files.Settings));
+            SharedOneFilePublicationFixture.Verify(cold, 1);
         }
 
         [OneFileFact]
@@ -174,7 +178,7 @@ namespace LiteDB.Internals
             table.Closed.Should().BeTrue();
         }
 
-        private static async Task AwaitCleanup(Func<bool> condition, string because)
+        internal static async Task AwaitCleanup(Func<bool> condition, string because)
         {
             var deadline = Environment.TickCount64 + 10_000;
             while (!condition() && Environment.TickCount64 < deadline)
@@ -185,7 +189,7 @@ namespace LiteDB.Internals
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference AbandonWarmStream(SharedEngine engine)
+        internal static WeakReference AbandonWarmStream(SharedEngine engine)
         {
             var hits = engine.CoordinatedReadHits;
             var reader = engine.Query("docs", new Query());

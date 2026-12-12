@@ -55,10 +55,10 @@ namespace LiteDB.Client.Shared
         private int _recursion;
         private int _generation;
 
-        public SharedMutexOwner(Mutex mutex, SharedMutexTurnstile turnstile, Action ownerExited)
+        public SharedMutexOwner(Mutex mutex, SharedMutexTurnstile turnstile, Action ownerExited, Func<bool> cancelled = null)
         {
             _mutex = mutex;
-            _scope = new SharedMutexScope(mutex, turnstile);
+            _scope = new SharedMutexScope(mutex, turnstile, cancelled);
             _turnstile = turnstile;
             _ownerExited = ownerExited;
         }
@@ -130,7 +130,9 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (this.TryRecurse()) return false;
-            while (!_gate.Wait(Poll)) this.ReleaseIfOwnerExited();
+            // Queued behind another thread of this connection; a disposed connection ends the wait
+            // (its gate holder may be the disposer itself, which releases it only after this returns).
+            while (!_gate.Wait(Poll)) { if (_scope.Cancelled?.Invoke() == true) throw new ObjectDisposedException(nameof(SharedEngine)); this.ReleaseIfOwnerExited(); }
             bool abandoned;
             if (scoped && SharedMutexScope.CanEnter) this.TakeDirect(block: true, out abandoned);
             else this.TakeGate(Command.Acquire, out abandoned);
@@ -446,11 +448,10 @@ namespace LiteDB.Client.Shared
             abandoned = false;
             try
             {
-                // Block without polling: a polling waiter would lose its place among
-                // the OS mutex's waiters, such as a pin holder of this connection.
-                // Queued at the turnstile, a party that just released cannot barge ahead.
+                // Queued at the turnstile, so a party that just released cannot barge ahead;
+                // the main wait blocks in slices only to notice a Dispose (WaitCancellable).
                 if (!block) return _turnstile.TryWait(_mutex);
-                _turnstile.Wait(_mutex);
+                _turnstile.WaitCancellable(_mutex, _scope.Cancelled);
                 return true;
             }
             catch (AbandonedMutexException)

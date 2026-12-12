@@ -9,6 +9,12 @@ the connection installs its cached snapshot, then enumerates one row of a
 disposing it. It collects garbage and retries `Rebuild()` for up to 10 seconds.
 A control `Rebuild()` before the scenario must succeed.
 
+Both connections pin the lease-file Shared protocol (`shared one file=false`), where the
+cached snapshot lives, as `SharedCachedAbandonedReader_Tests` does. Under a one-file default
+the stream would never come from that snapshot and the repro would report `INCONCLUSIVE:`.
+The known-bad package has no one-file protocol and ignores the unknown key, so there is no
+meaningful one-file variant of this repro.
+
 The scan runs while a second connection holds the database mutex in an open
 write transaction. Every uncached read path waits for that mutex, so a scan that
 completes within 5 seconds came from the cached snapshot. Otherwise the repro

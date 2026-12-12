@@ -12,9 +12,14 @@ namespace LiteDB.Client.Shared
         private readonly DatabaseFileLock _owner;
         private readonly DatabaseFileLock _probe;
         private readonly DatabaseFileLock _writer;
-        private bool _writing;
+        private bool _writing, _sharedDms;
 #if DEBUG || TESTING
         [ThreadStatic] internal static Action WriteRetry;
+        /// <summary>Test hook: a claimer that owns a slot waits for its liveness byte (argument: slot).</summary>
+        [ThreadStatic] internal static Action<int> LivenessWait;
+#endif
+#if DEBUG || TESTING
+        internal long WriteAcquisitions { get; private set; }
 #endif
         internal string Identity => _owner.Identity;
 
@@ -32,7 +37,27 @@ namespace LiteDB.Client.Shared
             catch { this.Dispose(); throw; }
         }
 
-        internal bool TryExclusiveDms() => _owner.TryLock(SharedMemoryLayout.Dms, true);
+        internal bool ExclusiveDms { get; private set; }
+        internal bool TryExclusiveDms()
+        {
+            if (ExclusiveDms) return true;
+            // Every production conversion owns bootstrap. Windows cannot upgrade
+            // a shared LockFileEx range in place: drop only our shared layer while
+            // bootstrap excludes new attach/reset/recovery, then restore it on
+            // contention or error. Existing peers keep their shared locks.
+            var restore = _sharedDms && DatabaseFileIdentity.Windows;
+            if (restore) _owner.Unlock(SharedMemoryLayout.Dms);
+            var acquired = false;
+            try
+            {
+                acquired = _owner.TryLock(SharedMemoryLayout.Dms, true);
+                if (!acquired) return false;
+                _sharedDms = false;
+                ExclusiveDms = true;
+                return true;
+            }
+            finally { if (restore && !acquired) _owner.Lock(SharedMemoryLayout.Dms, false); }
+        }
         // Opening precedes reading persisted pragmas: use the default TIMEOUT
         // (60 seconds), or the explicit caller budget. Never admit without DMS.
         internal void ShareDms(TimeSpan? timeout = null)
@@ -45,11 +70,64 @@ namespace LiteDB.Client.Shared
                     throw new TimeoutException("Shared DMS admission exceeded TIMEOUT while waiting for its OS lock.");
                 Thread.Sleep(1);
             }
+            ExclusiveDms = false;
+            _sharedDms = true;
         }
-        internal void DowngradeDms() => _owner.Downgrade(SharedMemoryLayout.Dms);
-        internal bool TryClaim(int slot) => _owner.TryLock(Slot(slot), true);
-        internal void ReleaseSlot(int slot) => _owner.Unlock(Slot(slot));
-        internal bool IsLive(int slot) => _probe.Conflicts(Slot(slot));
+        internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
+        /// <summary>
+        /// The whole claim's budget for liveness bytes still held after their claim byte was taken
+        /// (one deadline across all slots, see <see cref="SharedMemoryAuthority"/>'s Claim). A probe
+        /// holds one for microseconds; a dead owner's lock on Windows is released asynchronously,
+        /// measured at most 43 ms over ~10,000 kills on hosted runners. 500 ms is ten times that
+        /// and a tenth of the 5 s other openers wait for the bootstrap mutex this claim holds.
+        /// </summary>
+#if DEBUG || TESTING
+        internal static TimeSpan ClaimWait = TimeSpan.FromMilliseconds(500);
+#else
+        internal static readonly TimeSpan ClaimWait = TimeSpan.FromMilliseconds(500);
+#endif
+
+        internal bool TryClaim(int slot) => this.TryClaim(slot, ClaimWait);
+
+        /// <summary>
+        /// Claim a slot: its claim byte, then its liveness byte, both held for the owner's life. A
+        /// held claim byte means an owner (live or still being released after death): skip at once.
+        /// Once the claim byte is ours no live owner can hold the liveness byte, so whoever holds it
+        /// lets go soon: a probe testing it (Windows takes the byte to test it) or the lock of an
+        /// owner that died and whose release is still in progress. Wait up to
+        /// <paramref name="wait"/> for it (at least one try); then give the claim byte back and
+        /// treat the slot as owned.
+        /// </summary>
+        internal bool TryClaim(int slot, TimeSpan wait)
+        {
+            if (!_owner.TryLock(Slot(slot), true)) return false;
+            var waited = Stopwatch.StartNew();
+            var notified = false;
+            while (!_owner.TryLock(Liveness(slot), true))
+            {
+#if DEBUG || TESTING
+                if (!notified) LivenessWait?.Invoke(slot);
+#endif
+                notified = true;
+                if (waited.Elapsed >= wait)
+                {
+                    LiteDB.Utils.Reachability.Sometimes("maintenance:shared-slot-liveness-busy");
+                    _owner.Unlock(Slot(slot));
+                    return false;
+                }
+                Thread.Sleep(1);
+            }
+            return true;
+        }
+
+        internal void ReleaseSlot(int slot)
+        {
+            _owner.Unlock(Liveness(slot));
+            _owner.Unlock(Slot(slot));
+        }
+
+        /// <summary>Whether the slot has a live owner: tests only its liveness byte, never the claim byte.</summary>
+        internal bool IsLive(int slot) => _probe.Conflicts(Liveness(slot));
 
         internal void EnterWrite() => EnterWrite(false);
 
@@ -70,6 +148,9 @@ namespace LiteDB.Client.Shared
                     throw new IOException("Shared main mutex / WRITE ownership mismatch.");
             }
             _writing = true;
+#if DEBUG || TESTING
+            WriteAcquisitions++;
+#endif
         }
 
         internal void ExitWrite()
@@ -84,6 +165,8 @@ namespace LiteDB.Client.Shared
             if (slot < 0 || slot >= 65536) throw new ArgumentOutOfRangeException(nameof(slot));
             return SharedMemoryLayout.SlotLocks + slot;
         }
+
+        private static long Liveness(int slot) => Slot(slot) - SharedMemoryLayout.SlotLocks + SharedMemoryLayout.LivenessLocks;
 
         public void Dispose()
         {

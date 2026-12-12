@@ -9,6 +9,22 @@
     "situation": "the situation a fuzz target exists to reach"
   },
   "faultPointGates": {
+    "DarwinTruncated": {
+      "gate": "advisory",
+      "reason": "The permanent bootstrap exception test and CI-only bounded APFS driver reach this native Darwin truncation boundary, including repeated acknowledged process death. Generic Linux oracle smoke cannot execute Darwin syscalls; the native workflow and full macOS mapped matrix are required evidence."
+    },
+    "SimulateLostWake": {
+      "gate": "advisory",
+      "reason": "SharedWriterTenureLiveness_Tests installs this per-map seam on a real mapped authority and requires a dropped wake before asserting the bounded handoff. Default-mode fuzz and the shared-wake target do not publish writer requests; whole-path mapped fuzz remains a later-slice gate."
+    },
+    "StallRenewal": {
+      "gate": "advisory",
+      "reason": "SharedWriterTenureAttach_Tests installs this process-wide seam only in a child harness process to let an attach request lapse while it waits; default-mode fuzz does not publish writer requests and whole-path mapped fuzz remains a later-slice gate."
+    },
+    "RequestStage": {
+      "gate": "advisory",
+      "reason": "Focused writer-tenure tests hit both request cuts with exceptions and process death/suspension. Default-mode fuzz does not enable the Linux x64 mapped opt-in; mapped whole-path qualification remains a later step."
+    },
     "OwnershipStage": {
       "gate": "advisory",
       "reason": "Focused SharedOneFile terminal, teardown callback and writable fallback tests force these exception boundaries. Generic default-mode fuzz does not install this instance hook; whole-path mapped fuzz remains a later-slice qualification gate."
@@ -77,13 +93,43 @@
     "AdmissionStage": {
       "gate": "advisory",
       "reason": "Linux x64 opt-in warm admission has forced xUnit interleavings; existing default-mode fuzz smoke does not enable ABI 2. Whole-path mapped fuzz/platform qualification remains slice 10."
+    },
+    "MaintenanceStage": {
+      "gate": "advisory",
+      "reason": "Mapped opt-in maintenance/final-close boundaries are exercised by focused child-process safety tests; default-mode fuzz smoke does not enable this path."
+    },
+    "MappedRebuildStage": {
+      "gate": "advisory",
+      "reason": "Mapped opt-in maintenance/final-close boundaries are exercised by focused child-process safety tests; default-mode fuzz smoke does not enable this path."
+    },
+    "FinalCloseStage": {
+      "gate": "advisory",
+      "reason": "Mapped opt-in maintenance/final-close boundaries are exercised by focused child-process safety tests; default-mode fuzz smoke does not enable this path."
+    },
+    "offline-validated": {
+      "gate": "advisory",
+      "reason": "Process-death offline transition tests cover this coordination stage; generic fuzz does not create ABI-1 remnants."
+    },
+    "offline-retired": {
+      "gate": "advisory",
+      "reason": "Process-death offline transition tests cover this coordination stage; generic fuzz does not create ABI-1 remnants."
+    },
+    "offline-readers-retired": {
+      "gate": "advisory",
+      "reason": "Process-death offline transition tests cover this coordination stage; generic fuzz does not create ABI-1 remnants."
+    },
+    "offline-complete": {
+      "gate": "advisory",
+      "reason": "Process-death offline transition tests cover this coordination stage; generic fuzz does not create ABI-1 remnants."
     }
   },
   "markers": [
     {
       "name": "refusal:direct-attach-during-maintenance",
       "kind": "refusal",
-      "paths": ["LiteDB/Client/Direct/DirectProcessHost.cs"],
+      "paths": [
+        "LiteDB/Client/Direct/DirectProcessHost.cs"
+      ],
       "targets": [
         "LiteDB.Tests/Engine/DirectProcessHostRekey_Tests.cs#Replacement_identity_cannot_publish_a_second_core_before_maintenance_returns",
         "LiteDB.Tests/Engine/DirectProcessHostRekey_Tests.cs#Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release"
@@ -258,6 +304,34 @@
       "gate": "advisory",
       "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
       "reason": "Shared Dispose finds another thread's admitted call still running and drains it (SharedEngine.WaitForAdmittedCalls)."
+    },
+    {
+      "name": "maintenance:shared-slot-liveness-busy",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedRangeLocks.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#A_liveness_byte_held_past_the_bound_is_treated_as_owned_and_its_claim_given_back"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target holds a free slot's liveness byte past the bound; reached by the listed xUnit test, which does not record markers.",
+      "reason": "A claimer owned a slot's claim byte but its liveness byte stayed held for the rest of the claim deadline (ClaimWait) (a dying owner's lingering lock); it gives the claim byte back and treats the slot as owned (SharedRangeLocks.TryClaim)."
+    },
+    {
+      "name": "maintenance:shared-dispose-pin-release-bound",
+      "kind": "maintenance",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.PinRelease.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileDisposeCompletion_Tests.cs#Past_its_bound_dispose_returns_and_the_holder_completes_the_close"
+      ],
+      "doc": "docs/shared-one-file-ownership.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target holds a releasing holder past DisposeCallWait; reached by the listed xUnit test, which does not record markers.",
+      "reason": "Shared Dispose waited DisposeCallWait for a pin of its connection that is still releasing on its holder thread and returns without it (SharedEngine.AwaitPinsReleased)."
     },
     {
       "name": "maintenance:shared-dispose-during-pin",

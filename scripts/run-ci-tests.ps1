@@ -8,6 +8,8 @@ param(
     [switch]$PartitionSuite,
     [string]$VerifyPartitions,
     [string]$DiscoveryFile,
+    # 'i/n': run only shard i of the partitions (all are still verified and declared).
+    [ValidatePattern('^$|^[1-9][0-9]*/[1-9][0-9]*$')][string]$PartitionShard,
     [ValidateRange(1, 299)][int]$HangTimeoutSeconds = 240
 )
 
@@ -60,6 +62,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Test runtime host could not start.' }
 # Each partition is a conjunction of FullyQualifiedName contains (~) / not-contains (!~)
 # clauses. A clause can contain OR alternatives (|), so the coverage check below
 # can evaluate the filters exactly as VSTest does.
+if ($PartitionShard -and !$PartitionSuite) { throw 'PartitionShard requires PartitionSuite.' }
 if ($PartitionSuite) {
     if ($Filter) { throw 'PartitionSuite cannot be combined with Filter.' }
     $groups = [ordered]@{
@@ -86,10 +89,45 @@ if ($PartitionSuite) {
         'shared-mapped-process' = 'FullyQualifiedName~LiteDB.Internals.SharedMappedProcess'
         'shared-upgrade-process' = 'FullyQualifiedName~LiteDB.Internals.SharedCoordinationUpgradeProcess'
         'shared-process' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName~Process&FullyQualifiedName!~LiteDB.Internals.SharedMappedProcess&FullyQualifiedName!~LiteDB.Internals.SharedCoordinationUpgradeProcess'
-        shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process'
+        # The old shared session exhausted 300 s while still completing cases.
+        # Keep process-death matrices and tenure reviews independently bounded.
+        'shared-maintenance-crash-death' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~Process&FullyQualifiedName~Every_maintenance_death_preserves_committed_pair_and_repeats'
+        'shared-maintenance-crash-recovery' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~Process&FullyQualifiedName~Recovery_can_itself_die_and_be_repeated'
+        # Complement retains rollback and any future theories; no cases disappear.
+        'shared-maintenance-crash' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~Process&FullyQualifiedName!~Every_maintenance_death_preserves_committed_pair_and_repeats&FullyQualifiedName!~Recovery_can_itself_die_and_be_repeated'
+        'shared-final-close' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~Process'
+        'shared-rebuild' = 'FullyQualifiedName~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~Process'
+        'shared-writer-tenure' = 'FullyQualifiedName~LiteDB.Internals.SharedWriterTenure&FullyQualifiedName!~Process'
+        # Windows x64 completed only 615-622 of 640 shared cases before the 300 s abort
+        # (docs/ci-partition-capacity.md). Each slice is the old shared filter AND one
+        # list of class prefixes; the complement is the old filter AND NOT every prefix,
+        # so together they select exactly the old shared set, new classes included.
+        'shared-reuse-recovery' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure&(FullyQualifiedName~LiteDB.Internals.SharedOneFileProductionReuse|FullyQualifiedName~LiteDB.Internals.SharedOneFileReuse|FullyQualifiedName~LiteDB.Internals.SharedOneFileRecoveryCuts|FullyQualifiedName~LiteDB.Internals.SharedOneFileConversionPowerLoss|FullyQualifiedName~LiteDB.Internals.SharedOneFileReplacementReplay|FullyQualifiedName~LiteDB.Internals.SharedOneFileEnvelopeCut)'
+        'shared-warm-readers' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure&(FullyQualifiedName~LiteDB.Internals.SharedOneFileWarm|FullyQualifiedName~LiteDB.Internals.SharedOneFileAbandoned|FullyQualifiedName~LiteDB.Internals.SharedOneFileTenureAbandonedReader|FullyQualifiedName~LiteDB.Internals.SharedReaderCleanup)'
+        'shared-truncate-dispose' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure&(FullyQualifiedName~LiteDB.Internals.SharedOneFileTruncate|FullyQualifiedName~LiteDB.Internals.SharedOneFileWalHeld|FullyQualifiedName~LiteDB.Internals.SharedOneFileEmptyLog|FullyQualifiedName~LiteDB.Internals.SharedOneFileDisposeCompletion|FullyQualifiedName~LiteDB.Internals.SharedDisposeCompletion|FullyQualifiedName~LiteDB.Internals.SharedOneFileMaintenance)'
+        shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenanceCrash&FullyQualifiedName!~LiteDB.Internals.SharedOneFileFinalClose&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRebuild&FullyQualifiedName!~LiteDB.Internals.SharedWriterTenure&FullyQualifiedName!~LiteDB.Internals.SharedOneFileProductionReuse&FullyQualifiedName!~LiteDB.Internals.SharedOneFileReuse&FullyQualifiedName!~LiteDB.Internals.SharedOneFileRecoveryCuts&FullyQualifiedName!~LiteDB.Internals.SharedOneFileConversionPowerLoss&FullyQualifiedName!~LiteDB.Internals.SharedOneFileReplacementReplay&FullyQualifiedName!~LiteDB.Internals.SharedOneFileEnvelopeCut&FullyQualifiedName!~LiteDB.Internals.SharedOneFileWarm&FullyQualifiedName!~LiteDB.Internals.SharedOneFileAbandoned&FullyQualifiedName!~LiteDB.Internals.SharedOneFileTenureAbandonedReader&FullyQualifiedName!~LiteDB.Internals.SharedReaderCleanup&FullyQualifiedName!~LiteDB.Internals.SharedOneFileTruncate&FullyQualifiedName!~LiteDB.Internals.SharedOneFileWalHeld&FullyQualifiedName!~LiteDB.Internals.SharedOneFileEmptyLog&FullyQualifiedName!~LiteDB.Internals.SharedOneFileDisposeCompletion&FullyQualifiedName!~LiteDB.Internals.SharedDisposeCompletion&FullyQualifiedName!~LiteDB.Internals.SharedOneFileMaintenance'
         mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc'
         internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc'
-        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.'
+        # Windows x64 spent 125-190 s in remaining; regressions are about 60% of it.
+        'remaining-regressions' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.'
+        remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Regressions.'
+    }
+    # Windows legs run the partitions in two workflow steps, each under its own unchanged
+    # step limit: shard 1 is every partition before this name, shard 2 the rest.
+    # Every shard verifies and declares the complete set; the Safety evidence job
+    # then requires a result for every partition, whichever step ran it.
+    $shardStarts = @('shared-maintenance-crash-death')
+    $selected = @($groups.Keys)
+    if ($PartitionShard) {
+        $shard, $shardCount = $PartitionShard -split '/' | ForEach-Object { [int]$_ }
+        if ($shardCount -ne $shardStarts.Count + 1 -or $shard -gt $shardCount) {
+            throw "PartitionShard $PartitionShard does not match the $($shardStarts.Count + 1) configured shards."
+        }
+        $names = @($groups.Keys)
+        $bounds = @(0) + @($shardStarts | ForEach-Object { [array]::IndexOf($names, $_) }) + @($names.Count)
+        if (@($bounds | Where-Object { $_ -lt 0 }).Count) { throw 'A shard start names no partition.' }
+        $selected = @($names[$bounds[$shard - 1]..($bounds[$shard] - 1)])
+        Write-Host "Partition shard $PartitionShard runs: $($selected -join ', ')"
     }
     $results = Join-Path $repoRoot 'LiteDB.Tests/TestResults'
     New-Item -ItemType Directory -Force $results | Out-Null
@@ -119,6 +157,7 @@ if ($PartitionSuite) {
     $evidence | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $results 'evidence-leg.json') -Encoding utf8
     $failed = @()
     foreach ($group in $groups.GetEnumerator()) {
+        if ($selected -notcontains $group.Key) { continue }
         Write-Host "Running complete-suite partition: $($group.Key)"
         & $PSCommandPath -RuntimeMajor $RuntimeMajor -Framework $Framework -Architecture $Architecture `
             -RuntimeDirectory $RuntimeDirectory -Filter $group.Value -ResultFile "TestResults-$($group.Key).trx"
@@ -183,11 +222,18 @@ $arguments = @(
     'vstest', $assembly,
     "/Framework:.NETCoreApp,Version=v$RuntimeMajor.0", "/Platform:$Architecture",
     "/Settings:$(Join-Path $repoRoot 'tests.runsettings')", "/ResultsDirectory:$results",
-    # Capture the active sequence and dump before the unchanged 300s session limit.
-    "/Blame:CollectHangDump;TestTimeout=$($HangTimeoutSeconds)s;HangDumpType=mini",
     "/Logger:trx;LogFileName=$ResultFile", '/Logger:console;verbosity=minimal'
 )
 if ($Filter) { $arguments += "/TestCaseFilter:($Filter)|FullyQualifiedName~TestHost_Tests" }
+# Per-test inactivity capture distinguishes a stalled Shared operation from a
+# session that simply exhausts its unchanged 300-second cumulative budget.
+if ($Filter -match 'Shared') {
+    $arguments += '/Blame:CollectHangDump;TestTimeout=120s;HangDumpType=mini'
+}
+else {
+    # Other partitions also capture evidence before the unchanged session ceiling.
+    $arguments += "/Blame:CollectHangDump;TestTimeout=$($HangTimeoutSeconds)s;HangDumpType=mini"
+}
 $arguments += '--', "RunConfiguration.DotNetHostPath=$testHost"
 & dotnet @arguments
 $exitCode = $LASTEXITCODE

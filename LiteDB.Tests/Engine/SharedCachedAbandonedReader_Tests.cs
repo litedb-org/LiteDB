@@ -42,8 +42,8 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new MappedTestFile();
             SharedAbandonedReader_Tests.Seed(file.Filename);
-            var engine = new SharedEngine(new EngineSettings { Filename = file.Filename }) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
-            var writer = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename }) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
+            var writer = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             SharedReaderCleanup cleanup = null;
@@ -138,7 +138,7 @@ namespace LiteDB.Tests.Engine
             Volatile.Read(ref finalized).Should().Be(0, "no page of the abandoned cursor may be finalized while shared");
 
             var first = kind == Result.Retired ? 1 : 0;
-            using (var peer = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared }))
+            using (var peer = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = file.Filename, Connection = ConnectionType.Shared }))
             {
                 Verify(peer, first);
                 peer.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "peer" });
