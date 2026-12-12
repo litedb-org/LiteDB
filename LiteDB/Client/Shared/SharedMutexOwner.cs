@@ -461,7 +461,7 @@ namespace LiteDB.Client.Shared
                 if (!_held) return;
                 _held = false;
             }
-            _mutex.ReleaseMutex();
+            _turnstile.Release(_mutex);
         }
 
         /// <summary>On the holder: the owner thread exited while owning the mutex.</summary>

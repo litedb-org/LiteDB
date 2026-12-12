@@ -39,7 +39,7 @@ namespace LiteDB.Client.Shared
 
         internal void Release()
         {
-            try { _mutex.ReleaseMutex(); }
+            try { _turnstile.Release(_mutex); }
             finally { _onThread--; }
         }
     }

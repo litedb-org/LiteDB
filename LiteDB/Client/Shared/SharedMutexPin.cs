@@ -224,7 +224,7 @@ namespace LiteDB.Client.Shared
             Exception error = null;
             try { _close(this, abandoned); }
             catch (Exception ex) { error = ex; }
-            try { _mutex.ReleaseMutex(); }
+            try { _turnstile.Release(_mutex); }
             catch (Exception ex) { error = error ?? ex; }
             _error = error;
             _released.Set();

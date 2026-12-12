@@ -1,0 +1,179 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace LiteDB.Client.Shared
+{
+    /// <summary>
+    /// The cross-process half of the database mutex on Unix: an exclusive flock on
+    /// <c>&lt;database&gt;-lock</c>, taken after the named mutex and released before it.
+    /// A .NET named mutex on Unix is only one object among processes that share the
+    /// runtime's backing directory. .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope that
+    /// directory per user by default, and containers with a private /tmp never share it,
+    /// so two such processes get two mutexes with the same name and could write at
+    /// once. A flock belongs to the file itself, so it excludes every process that opens
+    /// the same inode, whatever its account, runtime patch or mount namespace. Within one
+    /// mutex domain the lock is always free when the named mutex is acquired (holders
+    /// drop it before the mutex), so it adds two system calls and no waiting.
+    /// </summary>
+    internal sealed class SharedLockFile
+    {
+        private const int LOCK_EX = 2;
+        private const int LOCK_NB = 4;
+        private const int LOCK_UN = 8;
+        private const int ENOENT = 2;
+        private const int EINTR = 4;
+        private const int O_RDONLY = 0;
+        private static readonly TimeSpan MaxPoll = TimeSpan.FromMilliseconds(20);
+
+        private readonly object _sync = new object();
+        private readonly string _path;
+        private int _descriptor = -1;
+        private int _holds;
+
+        internal SharedLockFile(string path)
+        {
+            _path = path;
+        }
+
+        internal string Path => _path;
+
+        /// <summary>True while this instance holds the lock (test observation).</summary>
+        internal bool IsHeld
+        {
+            get { lock (_sync) return _holds > 0; }
+        }
+
+        internal static string PathFor(string filename) => filename + "-lock";
+
+        /// <summary>
+        /// The lock for a file-backed Shared database on Unix; null on Windows, where the
+        /// named mutex is machine-wide, and for memory, temp or caller-provided streams.
+        /// </summary>
+        internal static SharedLockFile For(string filename, bool customStreams)
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return null;
+            if (customStreams || string.IsNullOrEmpty(filename) || filename == ":memory:" || filename == ":temp:") return null;
+            return new SharedLockFile(PathFor(filename));
+        }
+
+        /// <summary>
+        /// Take the lock while the caller owns the named mutex. Blocking waits for a holder
+        /// in another mutex domain; otherwise returns false when one holds it.
+        /// </summary>
+        internal bool Enter(bool block)
+        {
+            lock (_sync)
+            {
+                // A recursion of the named mutex by the same owner keeps the lock.
+                if (_holds > 0) { _holds++; return true; }
+            }
+
+            Bind(out var open, out var flock, out var close);
+            var descriptor = this.OpenDescriptor(open);
+            var wait = TimeSpan.FromMilliseconds(1);
+            try
+            {
+                while (true)
+                {
+                    if (flock(descriptor, LOCK_EX | LOCK_NB) == 0) break;
+                    var errno = Marshal.GetLastWin32Error();
+                    if (errno == EINTR) continue;
+                    if (errno != WouldBlock) throw this.Failure("flock", errno);
+                    if (!block)
+                    {
+                        close(descriptor);
+                        return false;
+                    }
+                    Thread.Sleep(wait);
+                    if (wait < MaxPoll) wait = TimeSpan.FromTicks(wait.Ticks * 2);
+                }
+            }
+            catch
+            {
+                close(descriptor);
+                throw;
+            }
+
+            lock (_sync)
+            {
+                _descriptor = descriptor;
+                _holds = 1;
+            }
+            return true;
+        }
+
+        /// <summary>Drop one hold; the last one unlocks and closes before the named mutex is released.</summary>
+        internal void Exit()
+        {
+            int descriptor;
+            lock (_sync)
+            {
+                if (_holds == 0) return;
+                if (--_holds > 0) return;
+                descriptor = _descriptor;
+                _descriptor = -1;
+            }
+            Bind(out _, out var flock, out var close);
+            // Closing the only descriptor of this open file releases the lock as well.
+            flock(descriptor, LOCK_UN);
+            close(descriptor);
+        }
+
+        private int OpenDescriptor(NativeLibc.OpenCall open)
+        {
+            var created = false;
+            while (true)
+            {
+                var descriptor = open(_path, O_RDONLY | CloseOnExec);
+                if (descriptor >= 0) return descriptor;
+                var errno = Marshal.GetLastWin32Error();
+                if (errno == EINTR) continue;
+                if (errno != ENOENT || created) throw this.Failure("open", errno);
+                this.Create();
+                created = true;
+            }
+        }
+
+        // Read access suffices for flock, so another account can share a 0644 file.
+        // Never deleted: a replaced inode would split the participants.
+        private void Create()
+        {
+            try
+            {
+                using (new FileStream(_path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
+            }
+            catch (IOException) when (File.Exists(_path))
+            {
+                // Another process created it and already holds the lock.
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                throw new IOException(this.Requirement() + " It could not be created: " + ex.Message, ex);
+            }
+        }
+
+        private IOException Failure(string call, int errno) =>
+            new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
+
+        private string Requirement() =>
+            "Shared mode on Unix excludes other processes with an exclusive flock on '" + _path +
+            "', which every process opening the database must be able to create or read, on a file system that supports flock.";
+
+        private static void Bind(out NativeLibc.OpenCall open, out NativeLibc.FlockCall flock, out NativeLibc.CloseCall close)
+        {
+            if (!NativeLibc.TryGetFileLock(out open, out flock, out close))
+                throw new PlatformNotSupportedException("Shared mode on Unix needs flock from the C library, which could not be loaded.");
+        }
+
+        private static readonly bool _bsd =
+            RuntimeInformation.IsOSPlatform(OSPlatform.OSX) || RuntimeInformation.IsOSPlatform(OSPlatform.Create("FREEBSD"));
+
+        // EWOULDBLOCK (= EAGAIN) and O_CLOEXEC differ between Linux and the BSDs.
+        private static int WouldBlock => _bsd ? 35 : 11;
+
+        private static int CloseOnExec =>
+            RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 0x1000000 : _bsd ? 0x100000 : 0x80000;
+    }
+}
