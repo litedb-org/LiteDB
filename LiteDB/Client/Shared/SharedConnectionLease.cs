@@ -62,20 +62,25 @@ namespace LiteDB.Client.Shared
         internal static Action<string, SharedConnectionLease> LeaseStage;
 #endif
 
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private void Stage(string stage)
+        {
+#if DEBUG || TESTING
+            Utils.Reachability.FaultPoint("LeaseStage");
+            LeaseStage?.Invoke(stage, this);
+#endif
+        }
+
         private void Enter()
         {
             Interlocked.Increment(ref _inFlight);
-#if DEBUG || TESTING
-            LeaseStage?.Invoke("call-counted", this);
-#endif
+            this.Stage("call-counted");
             if (Volatile.Read(ref _released) != 0)
             {
                 Interlocked.Decrement(ref _inFlight);
                 throw new ObjectDisposedException(nameof(SharedEngine));
             }
-#if DEBUG || TESTING
-            LeaseStage?.Invoke("call-admitted", this);
-#endif
+            this.Stage("call-admitted");
         }
 
         private void Exit() => Interlocked.Decrement(ref _inFlight);
@@ -147,9 +152,7 @@ namespace LiteDB.Client.Shared
         {
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
-#if DEBUG || TESTING
-                LeaseStage?.Invoke("dispose-released", this);
-#endif
+                this.Stage("dispose-released");
                 var release = Volatile.Read(ref _inFlight) != 0 ? SharedLeaseRelease.InFlight : SharedLeaseRelease.Idle;
                 Volatile.Write(ref _release, (int)release);
             }
