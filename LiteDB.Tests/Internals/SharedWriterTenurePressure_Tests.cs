@@ -210,57 +210,59 @@ namespace LiteDB.Internals
                 using var younger = new MvccProcess("one-file-tenure-request", files.Filename, null);
                 Wait(younger.Expect("requested"));
                 var youngerBlock = RemoteTickets(authority).Single(block => block != olderBlock);
+                // A request keeps the ticket its publication took, also when its record lapses before
+                // the younger one is published, so publication order is ticket order.
                 long olderTicket = Ticket(olderBlock), youngerTicket = Ticket(youngerBlock);
                 olderTicket.Should().BeLessThan(youngerTicket);
-                // Release the younger one first: only its ticket decides its turn. Were it admitted
-                // regardless, it would be queued at the turnstile before the older one is released.
-                var name = SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy);
-                using (var turn = SharedMutexFactory.Create(name + ".Turn"))
-                {
-                    var turnstile = new SharedMutexTurnstile(turn);
-                    younger.Send("go");
-                    SpinWait.SpinUntil(turnstile.HasWaiter, TimeSpan.FromMilliseconds(300));
-                }
-                older.Send("go");
-                holder.Commit().Should().BeTrue();
+                ServeInTicketOrder(files, holder, older, olderBlock, olderTicket, younger, youngerBlock, youngerTicket);
+            }
+            using var cold = new LiteDatabase(files.Filename);
+            Verify(cold, 1);
+            cold.GetCollection("tenure").FindAll().Select(d => d["_id"].AsInt32).OrderBy(id => id).Should().Equal(921, 922);
+        }
 
-                // A ticket is retired when its attach (its native acquisition and validation) returns.
-                // Ticket order is promised among records that stay live. A requester that misses its
-                // 100 ms expiry (hosted macOS runners do this to a paused child) reserves no turn and
-                // rejoins with a fresh ticket, and one that lapsed while already queued at the turnstile
-                // keeps its place there. So the order is checked only when neither record lapsed or was
-                // republished while both waited.
-                bool Live(long block, long ticket)
-                {
-                    var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
-                    var now = Ticket(block);
-                    return now == 0 || (now == ticket && left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds);
-                }
-                long olderNow = 0, youngerNow = 0;
-                var lapsed = false;
+        [OneFileFact]
+        public void Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            using (var holder = new SharedEngine(files.Settings))
+            {
+                holder.BeginTrans(); holder.Update("docs", new[] { Row(1, 1) });
+                var authority = holder.MappedReaderTable.Authority;
+                long Ticket(long block) => authority.Map.Load(block + SharedMemoryLayout.TenureRequest);
+                long Expiry(long block) => authority.Map.Load(block + SharedMemoryLayout.RequestExpiry);
+
+                using var older = new MvccProcess("one-file-tenure-request", files.Filename, null);
+                Wait(older.Expect("requested"));
+                var olderBlock = RemoteTickets(authority).Single();
+                var olderTicket = Ticket(olderBlock);
+                // The older requester keeps waiting while its renewal does not run, as on a starved
+                // thread pool (hosted macOS runners): its record lapses.
+                older.Send("stall"); Wait(older.Expect("stalled"));
+                SpinWait.SpinUntil(() => Environment.TickCount64 > Expiry(olderBlock) + 10, TimeSpan.FromSeconds(5))
+                    .Should().BeTrue("a record nobody renews expires");
+                authority.Requests.HasPressure(Environment.TickCount64).Should().BeFalse("a lapsed record reserves no turn");
+
+                // A younger request is published while the older record is lapsed.
+                using var younger = new MvccProcess("one-file-tenure-request", files.Filename, null);
+                Wait(younger.Expect("requested"));
+                var youngerBlock = RemoteTickets(authority).Single(block => block != olderBlock);
+                var youngerTicket = Ticket(youngerBlock);
+                youngerTicket.Should().BeGreaterThan(olderTicket);
+                Ticket(olderBlock).Should().Be(olderTicket, "a lapsed record is not withdrawn");
+
+                // The renewal runs again, late. The request is the same one, so it keeps its ticket.
+                older.Send("renew"); Wait(older.Expect("renewing"));
                 SpinWait.SpinUntil(() =>
                 {
-                    lapsed |= !Live(olderBlock, olderTicket) | !Live(youngerBlock, youngerTicket);
-                    youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
-                    return olderNow == 0 || youngerNow == 0;
-                }, TimeSpan.FromSeconds(20)).Should().BeTrue();
-                var olderFirst = olderNow == 0;
-                // Say which it was: a run in which a record lapsed checks no order and must not
-                // read as a pass of the FIFO claim.
-                _output.WriteLine(lapsed
-                    ? $"ORDER NOT CHECKED: a request record lapsed or was republished (older first: {olderFirst})"
-                    : $"order checked: tickets {olderTicket} < {youngerTicket}, older first: {olderFirst}");
-                if (!lapsed) olderFirst.Should().BeTrue("the lower live ticket is served first");
-                (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
-                var (first, second) = olderFirst ? (older, younger) : (younger, older);
-                Wait(first.Expect("waiting-main")); Wait(first.Expect("ready"));
-                Wait(second.Expect("waiting-main")); Wait(second.Expect("ready"));
-                older.Send("write 921"); Wait(older.Expect("wrote 921"));
-                younger.Send("write 922"); Wait(younger.Expect("wrote 922"));
-                foreach (var peer in new[] { older, younger })
-                {
-                    peer.Send("close"); Wait(peer.Expect("done")); Wait(peer.Finish());
-                }
+                    var left = Expiry(olderBlock) - Environment.TickCount64;
+                    return left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds;
+                }, TimeSpan.FromSeconds(5)).Should().BeTrue("the late renewal revives the record");
+                Ticket(olderBlock).Should().Be(olderTicket, "a requester whose renewal ran late keeps its ticket and its place");
+                authority.Map.Load(SharedMemoryLayout.RequestSequence).Should().Be(youngerTicket, "the revival took no new ticket");
+                authority.Requests.HasPressure(Environment.TickCount64).Should().BeTrue();
+
+                ServeInTicketOrder(files, holder, older, olderBlock, olderTicket, younger, youngerBlock, youngerTicket);
             }
             using var cold = new LiteDatabase(files.Filename);
             Verify(cold, 1);
@@ -268,6 +270,65 @@ namespace LiteDB.Internals
         }
 
         private static void Wait(Task task) => task.GetAwaiter().GetResult();
+
+        // Releases the younger requester first, then the older one, ends the holder's transaction
+        // and checks that the lower live ticket is served first; both then attach and write.
+        private void ServeInTicketOrder(SharedOneFilePublicationFixture files, SharedEngine holder,
+            MvccProcess older, long olderBlock, long olderTicket, MvccProcess younger, long youngerBlock, long youngerTicket)
+        {
+            var authority = holder.MappedReaderTable.Authority;
+            long Ticket(long block) => authority.Map.Load(block + SharedMemoryLayout.TenureRequest);
+            // Release the younger one first: only its ticket decides its turn. Were it admitted
+            // regardless, it would be queued at the turnstile before the older one is released.
+            var name = SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy);
+            using (var turn = SharedMutexFactory.Create(name + ".Turn"))
+            {
+                var turnstile = new SharedMutexTurnstile(turn);
+                younger.Send("go");
+                SpinWait.SpinUntil(turnstile.HasWaiter, TimeSpan.FromMilliseconds(300));
+            }
+            older.Send("go");
+            holder.Commit().Should().BeTrue();
+
+            // A ticket is retired when its attach (its native acquisition and validation) returns.
+            // Ticket order is promised among records that stay live. A requester that misses its
+            // 100 ms expiry (hosted macOS runners do this to a paused child) reserves no turn while
+            // its record is lapsed, so a younger one may be admitted then; it keeps its ticket when
+            // its renewal resumes, and one that lapsed while already queued at the turnstile keeps
+            // its place there. So the order is checked only when neither record lapsed or changed
+            // while both waited.
+            bool Live(long block, long ticket)
+            {
+                var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
+                var now = Ticket(block);
+                return now == 0 || (now == ticket && left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds);
+            }
+            long olderNow = 0, youngerNow = 0;
+            var lapsed = false;
+            SpinWait.SpinUntil(() =>
+            {
+                lapsed |= !Live(olderBlock, olderTicket) | !Live(youngerBlock, youngerTicket);
+                youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
+                return olderNow == 0 || youngerNow == 0;
+            }, TimeSpan.FromSeconds(20)).Should().BeTrue();
+            var olderFirst = olderNow == 0;
+            // Say which it was: a run in which a record lapsed checks no order and must not
+            // read as a pass of the FIFO claim.
+            _output.WriteLine(lapsed
+                ? $"ORDER NOT CHECKED: a request record lapsed or was republished (older first: {olderFirst})"
+                : $"order checked: tickets {olderTicket} < {youngerTicket}, older first: {olderFirst}");
+            if (!lapsed) olderFirst.Should().BeTrue("the lower live ticket is served first");
+            (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
+            var (first, second) = olderFirst ? (older, younger) : (younger, older);
+            Wait(first.Expect("waiting-main")); Wait(first.Expect("ready"));
+            Wait(second.Expect("waiting-main")); Wait(second.Expect("ready"));
+            older.Send("write 921"); Wait(older.Expect("wrote 921"));
+            younger.Send("write 922"); Wait(younger.Expect("wrote 922"));
+            foreach (var peer in new[] { older, younger })
+            {
+                peer.Send("close"); Wait(peer.Expect("done")); Wait(peer.Finish());
+            }
+        }
 
         // Blocks of other Ready participants that currently publish a writer request.
         private static long[] RemoteTickets(SharedMemoryAuthority authority) =>

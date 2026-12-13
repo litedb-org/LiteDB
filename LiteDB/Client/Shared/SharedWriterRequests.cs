@@ -45,15 +45,15 @@ namespace LiteDB.Client.Shared
                     RefuseCancelled(cancelled);
                     lock (_gate)
                     {
-                        // An expired published request rejoins at a fresh position;
-                        // neither a timer nor a resumed caller resurrects its old ticket.
+                        // An expired published request is renewed before it is admitted. It
+                        // keeps its ticket: lapsing means only that its renewal ran late.
                         if (_failure != null) throw new InvalidOperationException("Shared writer request renewal failed.", _failure);
                         Refresh();
                         var now = Environment.TickCount64;
                         Stage("request-sampled");
                         // The peer scan can be preempted past our own expiry
-                        // while this gate prevents timer renewal. Rejoin with a
-                        // fresh ticket instead of admitting expired priority.
+                        // while this gate prevents timer renewal. Renew and scan
+                        // again instead of admitting on an expired record.
                         if (IsTurn(now) && _authority.Map.Load(_authority.Block + SharedMemoryLayout.RequestExpiry) >
                             Environment.TickCount64) break;
                     }
@@ -83,11 +83,22 @@ namespace LiteDB.Client.Shared
         {
             if (_authority.Map.Load(_authority.Block + SharedMemoryLayout.RequestExpiry) <= Environment.TickCount64)
             {
-                // A lapsed record rejoins at the back. Wake the holder as the first publication
-                // did, so the republished record does not wait for the holder's timed wait.
-                // Without this wake it is still found within one un-pressured wait (20 ms), or on
-                // macOS when the holder's thread-pool timer runs; no test tells the two apart.
-                Publish();
+                // A lapsed record belongs to a requester that is still waiting: its renewal ran
+                // late (a starved thread pool, a paused process). It is the same request, so it
+                // keeps the ticket its publication took and with it its place among the requests
+                // that are still waiting. Peers admitted while it was lapsed stay admitted; younger
+                // ones that are not yet admitted wait for it again. A dead requester never gets
+                // here, so its record stays expired and stops counting. Only this request's own
+                // ticket, still in its own block, is revived; anything else takes a fresh one.
+                if (_authority.Map.Load(_authority.Block + SharedMemoryLayout.TenureRequest) == _ticket)
+                    _authority.Map.Store(_authority.Block + SharedMemoryLayout.RequestExpiry,
+                        Environment.TickCount64 + ExpiryMilliseconds);
+                else
+                    Publish();
+                // Wake the holder as the first publication did, so the revived record does not
+                // wait for the holder's timed wait. Without this wake it is still found within one
+                // un-pressured wait (20 ms), or on macOS when the holder's thread-pool timer runs;
+                // no test tells the two apart.
                 _authority.Map.Wake();
             }
             else
