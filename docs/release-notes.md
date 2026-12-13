@@ -122,9 +122,11 @@ cannot write needs the file to exist already: pre-create it (empty, readable by 
 participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
 In v6 this also applies to a default read-only Shared open of a database in a
-directory the account cannot write: it is refused unless `<database>-lock` already
-exists (before, it read through the legacy read-only fallback without creating a
-file); the remedy above applies. Windows is unchanged.
+directory the account cannot write, or on a read-only file system: it is refused
+unless `<database>-lock` already exists (before, it read through the legacy read-only
+fallback without creating a file). The remedy above applies; on a read-only mount,
+pre-create the file before mounting the file system read-only, or mount it writable.
+Windows is unchanged.
 
 ## Shared mapped reads
 
