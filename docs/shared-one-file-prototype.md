@@ -264,8 +264,8 @@ PIDs, directory contents and timestamps never establish liveness. Native volume
 qualification rejects network and unknown filesystems before retirement. Read-only
 explicit ABI-2 opens with legacy remnants refuse without changing them. Default
 read-only opens instead retain protected legacy coordination as described above. On Unix
-that still takes `<database>-lock`; in a directory without create rights the file
-must already exist ([cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix)).
+that still takes `<database>-lock`; in a directory without create rights, or on a
+read-only file system, the file must already exist ([cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix)).
 
 The transition validates the complete present set before deleting anything:
 `-shared-state`, `-shared-disabled`, recognised reader lease/content files, the
