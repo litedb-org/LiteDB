@@ -209,7 +209,11 @@ namespace LiteDB.Tests.Engine
                     .WithMessage("simulated close failure");
             }
 
-            // Original database remains intact because Rebuild aborted before replacing files.
+            // Rebuild must abort before moving either the database or its log to a backup.
+            File.Exists(FileHelper.GetSuffixFile(file.Filename, "-backup", false)).Should().BeFalse();
+            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(file.Filename), "-backup", false))
+                .Should().BeFalse();
+
             using (var reopened = new LiteEngine(new EngineSettings { Filename = file.Filename }))
             {
                 reopened.Query("items", new Query()).ToList().Should().HaveCount(1);
