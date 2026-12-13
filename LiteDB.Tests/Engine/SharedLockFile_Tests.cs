@@ -177,6 +177,21 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void The_remedy_names_a_lock_path_that_contains_an_apostrophe()
+        {
+            if (Windows) return;
+            var directory = Path.Combine(_directory, "it's here");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "test.db-lock");
+            var lockFile = new SharedLockFile(path, _ => throw new UnauthorizedAccessException("denied"));
+
+            Action enter = () => lockFile.Enter(block: true);
+
+            PreCreatePath(enter.Should().Throw<IOException>().Which.Message).Should().Be(path);
+            lockFile.IsHeld.Should().BeFalse();
+        }
+
+        [Fact]
         public void A_read_only_open_without_create_rights_needs_a_pre_created_lock_file()
         {
             if (Windows) return;
@@ -278,11 +293,13 @@ namespace LiteDB.Tests.Engine
 
         private static string PreCreatePath(string message)
         {
+            // Delimit by the surrounding text, not the first quote: a path may contain an apostrophe.
             const string prefix = "Pre-create '";
+            const string suffix = "' as an empty file";
             var start = message.IndexOf(prefix, StringComparison.Ordinal);
             start.Should().BeGreaterOrEqualTo(0, "the message names the lock file to pre-create: {0}", message);
             start += prefix.Length;
-            var end = message.IndexOf('\'', start);
+            var end = message.IndexOf(suffix, start, StringComparison.Ordinal);
             end.Should().BeGreaterThan(start, "the named path is quoted: {0}", message);
             return message.Substring(start, end - start);
         }
