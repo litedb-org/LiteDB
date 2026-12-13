@@ -2356,9 +2356,9 @@
           "proves": "An actually renewed remote record is OS-stopped before local publication; its strictly older ticket and expiry beyond the stale sample force the real admission predicate to refuse that sample. Both real request calls subsequently complete and the child write survives cold indexed-data verification. This separates the forced predicate decision from subsequent live admission, where expiry may change priority."
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_reenters_after_the_already_published_successor",
+          "test": "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor",
           "model": "interleaving",
-          "proves": "ExpiredSampleRejoinsAfterSuccessor pauses the local request at request-sampled under its renewal gate, proves real expiry and a published successor, then requires re-ticketing before admission and preserves cold indexed data.",
+          "proves": "ExpiredSampleRenewsItsTicketBeforeAdmission pauses the local request at request-sampled under its renewal gate, proves real expiry and a published successor, then requires a renewed record (same ticket, still older than the successor) before admission and preserves cold indexed data.",
           "via": [
             "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs"
           ]

@@ -238,18 +238,24 @@ never to the number of local callers. Its transitions are:
    expiry, then wakes holders. One timer renews this request every 25 ms. Younger
    local calls cannot borrow its ticket or pass its native admission.
 3. **Admitted:** after observing no older unexpired Ready process request, the
-   head rechecks its own expiry after the peer scan; an expired head refreshes
-   and retries with a fresh ticket. A still-live head enters the native
+   head rechecks its own expiry after the peer scan; an expired head renews its
+   record and scans again. A still-live head enters the native
    turnstile/main wait. The advisory record stays alive
    until that native acquisition returns; only main plus real WRITE permit storage.
 4. **Retired:** successful acquisition, refusal, exception or cancellation removes
    this node and clears its record, independently of outstanding local callers.
    The next head publishes its own fresh ticket. A releasing holder queues a new
    request; it cannot reuse a waiting caller's priority.
-5. **Expired/re-entered:** renewal or a resumed waiting call finding its expiry
-   passed allocates a fresh ticket. It cannot resurrect its former priority ahead
-   of already published successors. Renewal failures withdraw the record and
-   report through the waiting caller, rather than escaping a timer callback.
+5. **Expired/renewed:** while its record is expired a request reserves no turn,
+   so younger requests may be admitted then. Renewal or a resumed waiting call
+   finding its expiry passed renews the record with the request's own ticket: a
+   request whose renewal ran late (a starved thread pool, a paused process)
+   keeps its place ahead of younger requests that are not yet admitted. Only the
+   ticket still stored in the process's own block is renewed; a request takes a
+   ticket only at publication, and a retired request's ticket is never reused. A
+   dead requester never renews, so its record stays expired. Renewal failures
+   withdraw the record and report through the waiting caller, rather than
+   escaping a timer callback.
 
 Expiry validation loads the peer expiry before sampling the current upper bound;
 normal renewal after the caller's earlier clock sample cannot invalidate an older
@@ -340,7 +346,7 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 | An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one five-second limit counted from its claim; past it the open fails with `IOException` and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
 | A request record that nobody renews (dead, stopped or starved requester) stops counting | At its expiry, at most 100 ms after its last renewal; an expiry further ahead is not trusted; a dead turnstile waiter is not counted. A waiter the holder saw while it was alive costs at most one more handoff | `SharedWriterTenureAttach_Tests.Request_record_that_nobody_renews_stops_counting_at_its_expiry`; `Requester_killed_while_waiting_does_not_keep_the_holder_yielding` |
 | An idle owner hands off without spending its budget | An owner with no operation and no hold for the whole time budget (1 ms) ends the tenure at the holder's first look at the contention | `SharedWriterTenureLiveness_Tests.Owner_idle_for_the_whole_time_budget_hands_off_at_once` |
-| Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence among the requests already visible: two requests published at the same moment are not ordered between themselves (a sequence number is taken before its record is stored), and both then meet at the turnstile | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_reenters_after_the_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
+| Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence among the requests already visible: two requests published at the same moment are not ordered between themselves (a sequence number is taken before its record is stored), and both then meet at the turnstile. A request keeps its ticket when its record lapses and is renewed late; while lapsed it reserves no turn | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenurePressure_Tests.Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |
 | A reader that needs main after a peer's commit gets it and sees that commit | No read returns data older than the last commit acknowledged before the read began, including directly after a handoff | `SharedWriterTenurePressure_Tests.Cold_reader_gets_the_writer_to_yield_and_never_reads_older_than_the_last_commit` |
 
 Why a wake cannot be lost beyond the 20 ms wait. Pressure is level-triggered:

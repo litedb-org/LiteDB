@@ -1444,6 +1444,51 @@
       "invariant": "A refused 5.0.21 WAL conversion leaves the data file, the WAL and every pre-existing file byte-for-byte unchanged and creates no other file.",
       "reason": "Shared mode on Unix now creates a persistent empty <database>-lock with its first mutex acquisition, before the refusal. The check ignores only a new, empty file named exactly <database under test>-lock (a coordination artifact like -readers); a non-empty lock file, any other new file (including an empty unexpected.db-lock) and any change to existing bytes still fail.",
       "decision": "https://github.com/litedb-org/LiteDB/pull/3163#issuecomment-7647026906"
+    },
+    {
+      "id": "f-tenure-reticket-test-renamed",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedWriterTenureRequestSafety_Tests.Expired_live_request_reenters_after_the_already_published_successor"
+      ],
+      "disposition": "replaced",
+      "invariant": "An expired request record reserves no turn; a requester whose own record expired renews it before advisory admission; both requests complete real writes with cold indexed data intact.",
+      "reason": "Renamed with its ticket oracle inverted, orchestrator instructed (step f-tenure-reticket; owner sign-off pending): a requester whose renewal ran late keeps its ticket instead of re-ticketing behind a younger request (the hosted macOS FIFO failure 'olderTicket < 3 but 4'). Every other oracle is kept: real expiry under SIGSTOP and under the request gate, the successor's publication, no admission before the post-scan recheck (the registered known-bad oracle admittedBeforeRecheck), both writes and the cold checks; it now also asserts the recheck sees a renewed record and that no new sequence number is taken. New guards: the stalled-renewal FIFO case and the own-block/reused-ticket case.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor",
+        "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first",
+        "LiteDB.Tests/Internals/SharedWriterTenureQueueSafety_Tests.cs#Late_renewal_revives_only_its_own_ticket_and_never_a_reused_one"
+      ]
+    },
+    {
+      "id": "f-tenure-reticket-fault-evidence-renamed",
+      "kind": "fault-evidence-removed",
+      "subjects": [
+        "injector:RequestStage"
+      ],
+      "disposition": "replaced",
+      "invariant": "An expired request record reserves no turn; a requester whose own record expired renews it before advisory admission; both requests complete real writes with cold indexed data intact.",
+      "reason": "The RequestStage evidence row names the renamed test; same interleaving, same injector. Renamed with its ticket oracle inverted, orchestrator instructed (step f-tenure-reticket; owner sign-off pending): a requester whose renewal ran late keeps its ticket instead of re-ticketing behind a younger request (the hosted macOS FIFO failure 'olderTicket < 3 but 4'). Every other oracle is kept: real expiry under SIGSTOP and under the request gate, the successor's publication, no admission before the post-scan recheck (the registered known-bad oracle admittedBeforeRecheck), both writes and the cold checks; it now also asserts the recheck sees a renewed record and that no new sequence number is taken. New guards: the stalled-renewal FIFO case and the own-block/reused-ticket case.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor",
+        "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first",
+        "LiteDB.Tests/Internals/SharedWriterTenureQueueSafety_Tests.cs#Late_renewal_revives_only_its_own_ticket_and_never_a_reused_one"
+      ]
+    },
+    {
+      "id": "f-tenure-reticket-contract-evidence-renamed",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "shared-one-file"
+      ],
+      "disposition": "replaced",
+      "invariant": "An expired request record reserves no turn; a requester whose own record expired renews it before advisory admission; both requests complete real writes with cold indexed data intact.",
+      "reason": "Both shared-one-file contract rows name the renamed test with the new ticket oracle. Renamed with its ticket oracle inverted, orchestrator instructed (step f-tenure-reticket; owner sign-off pending): a requester whose renewal ran late keeps its ticket instead of re-ticketing behind a younger request (the hosted macOS FIFO failure 'olderTicket < 3 but 4'). Every other oracle is kept: real expiry under SIGSTOP and under the request gate, the successor's publication, no admission before the post-scan recheck (the registered known-bad oracle admittedBeforeRecheck), both writes and the cold checks; it now also asserts the recheck sees a renewed record and that no new sequence number is taken. New guards: the stalled-renewal FIFO case and the own-block/reused-ticket case.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs#Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor",
+        "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first",
+        "LiteDB.Tests/Internals/SharedWriterTenureQueueSafety_Tests.cs#Late_renewal_revives_only_its_own_ticket_and_never_a_reused_one"
+      ]
     }
   ]
 }
