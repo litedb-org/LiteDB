@@ -157,6 +157,39 @@ namespace LiteDB.Internals
             Ids(file.Filename).Should().Equal(1);
         }
 
+        // A release that waits for another thread's admitted call holds every later release until the
+        // connection closed, as a second Dispose of the bare connection does.
+        [Fact]
+        public void A_second_release_returns_only_after_the_first_closed_the_connection()
+        {
+            using var file = new TempFile();
+            var lease = (SharedConnectionLease)Shared(file.Filename).CreateEngine();
+            lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32);
+            using var inside = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            IEnumerable<BsonDocument> Rows()
+            {
+                inside.Set();
+                resume.Wait(Wait).Should().BeTrue();
+                yield return Row(2);
+            }
+            var call = Task.Run(() => lease.Insert("docs", Rows(), BsonAutoId.Int32));
+            inside.Wait(Wait).Should().BeTrue();
+            var first = Task.Run(() => lease.Dispose());
+            SpinWait.SpinUntil(() => lease.Released, Wait).Should().BeTrue();
+            var second = Task.Run(() => lease.Dispose());
+            Task.WaitAny(new Task[] { first, second }, TimeSpan.FromMilliseconds(300)).Should().Be(-1,
+                "both releases wait while the admitted call runs");
+            resume.Set();
+            call.Wait(Wait).Should().BeTrue();
+            call.Result.Should().Be(1, "the call was admitted before the release");
+            first.Wait(Wait).Should().BeTrue();
+            second.Wait(Wait).Should().BeTrue();
+            lease.Release.Should().Be(SharedLeaseRelease.InFlight);
+            Disposed(lease.Engine).Should().BeTrue();
+            Ids(file.Filename).Should().Equal(1, 2);
+        }
+
         // P2, order "call first": the call passed the lease check before the release. The release
         // sees it in flight and disposes the connection for real; the call then meets a disposed
         // connection. Driven through a collection captured from the database.
