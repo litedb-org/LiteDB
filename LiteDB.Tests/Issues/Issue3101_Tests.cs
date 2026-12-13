@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -18,13 +19,15 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("c").Insert(new BsonDocument { ["_id"] = 1 });
 
             IBsonDataReader reader = null;
-            var t = new Thread(() =>
+            Exception workerFailure = null;
+            var opener = new Thread(() => workerFailure = Record.Exception(() =>
             {
                 reader = db.Execute("SELECT $ FROM c FOR UPDATE");
                 reader.Read().Should().BeTrue();
-            });
-            t.Start();
-            t.Join();
+            })) { IsBackground = true };
+            opener.Start();
+            opener.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            if (workerFailure != null) ExceptionDispatchInfo.Capture(workerFailure).Throw();
 
             reader.Dispose();
 
