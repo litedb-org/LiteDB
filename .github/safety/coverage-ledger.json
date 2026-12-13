@@ -1086,6 +1086,21 @@
       ]
     },
     {
+      "id": "p3-framework-xunit-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework test case runs in exactly one xunit.console session on every Framework leg, each session job keeps the 35-minute job limit, and Safety evidence requires a clean result from every framework x session leg.",
+      "reason": "The single xunit.console session no longer fits the 35-minute Framework job: phase 3 net462 needed 28.6-29.4 min of 35 (CI 49041620946, 49004953417) and phase 4 net462 was cancelled at the limit after all 6383 cases passed in 1989 s (CI 49041626827, job 150849158357). The assembly now runs as three jobs per framework: -namespace LiteDB.Tests.Engine; -namespace LiteDB.Tests.QueryTest/Issues/Regressions; and the complement with -nonamespace for all four, so the sessions are disjoint and their union is the assembly, new namespaces included. Verifier (run-ci-tests.ps1 -VerifyPartitions, the same clauses): 3222 methods, 0 not in exactly one session; base net462 results split 1271+3449+1622 = 6342 (phase 3) and 1462+3301+1619 = 6382 (phase 4) cases with 0 in two or none. No timeout, test, case or assertion changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "3140-rebuilt-vector-ann-replacement",
       "kind": "assertions-reduced",
       "subjects": [
