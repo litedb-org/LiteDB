@@ -58,8 +58,8 @@ namespace LiteDB.Client.Shared
 
         internal const int RetryMilliseconds = 5;
 
-        /// <summary>A peer marker this recent (or in the future) on a slot that is no longer live: it just left.</summary>
-        private const long RecentlyLeftMilliseconds = 5000;
+        /// <summary>A peer marker at most this old, and not in the future, on a slot that is no longer live: it just left.</summary>
+        internal const long RecentlyLeftMilliseconds = 5000;
 
 #if DEBUG || TESTING
         /// <summary>Test injector: "refused", "dms" (a requester that is not a participant holds the bootstrap
@@ -192,7 +192,7 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        private struct ScanResult
+        internal struct ScanResult
         {
             internal bool InUse, AllOverdue, RecentlyLeft;
             internal int IdleLive;
@@ -201,7 +201,7 @@ namespace LiteDB.Client.Shared
 
         // Ready blocks whose liveness byte is held (review r-linger-s3a F7: a marker outlives its slot,
         // so it is trusted only there). A build without linger never writes the marker: in use.
-        private static ScanResult Scan(SharedExclusiveRequestView view)
+        internal static ScanResult Scan(SharedExclusiveRequestView view)
         {
             var result = new ScanResult { AllOverdue = true };
             var now = SharedIdleTicker.Now;
@@ -212,7 +212,9 @@ namespace LiteDB.Client.Shared
                 var marker = view.Map.Load(block + SharedMemoryLayout.IdleUntil);
                 if (view.Map.Load(block) != 1 || !view.IsLive(slot))
                 {
-                    if (marker != 0 && marker > now - RecentlyLeftMilliseconds) result.RecentlyLeft = true;
+                    // A leaver's marker is its drain start, never in the future. A future value is a peer
+                    // that died while idle, or another boot's clock in a reused map: not a recent leaver.
+                    if (marker != 0 && marker <= now && marker > now - RecentlyLeftMilliseconds) result.RecentlyLeft = true;
                     continue;
                 }
                 if (marker == 0)

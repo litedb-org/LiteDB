@@ -485,7 +485,11 @@ nothing else. On a refusal by another process:
    retries through a release tail: a leaving participant clears its slot and
    drops DMS before it releases native admission, and on Windows a byte-range
    lock outlives its close. The tail is 250 ms, 1000 ms on Windows (unmeasured
-   until hosted runs report it); after it, another owner got there first.
+   until hosted runs report it); after it, another owner got there first. A
+   refusal with no live idle peer also takes the tail when a slot that is no
+   longer live carries a marker from the last 5 s and not in the future (a
+   leaver's drain start); a future marker (a peer that died while idle, another
+   boot's clock in a reused map) does not.
 5. It keeps its map and shared DMS until the request ends, unmapping before it
    drops DMS. Success is only ever the native operation succeeding.
 

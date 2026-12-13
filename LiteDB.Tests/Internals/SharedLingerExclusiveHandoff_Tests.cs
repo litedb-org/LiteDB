@@ -198,6 +198,8 @@ namespace LiteDB.Internals
             result.Ok.Should().BeTrue(result.Line);
             result.Outcome.Should().Be("acquired");
             table.Closed.Should().BeTrue();
+            // The requester process is still alive: every bootstrap try of its wait was given back.
+            BootstrapFree().Should().BeTrue("a maintenance that waited holds no bootstrap mutex afterwards");
             using var db = new LiteDatabase(Connection(0));
             var docs = db.GetCollection("docs");
             db.GetCollection("$indexes").Find(Query.EQ("collection", "docs")).Select(index => index["name"].AsString)
@@ -253,6 +255,8 @@ namespace LiteDB.Internals
             var requester = Requester();
             requester.Do("direct").Ok.Should().BeTrue();
             table.Closed.Should().BeTrue();
+            // The idle process could not retire the authority while the requester held DMS.
+            AuthorityState().Should().Be((true, 0), "a handoff leaves a Ready map with no live slot");
             requester.Send("write:200").GetAwaiter().GetResult().Should().Be("write:200");
             requester.Send("close").GetAwaiter().GetResult().Should().Be("closed");
             using (var reader = new LiteDatabase(Connection(0, readOnly: true)))

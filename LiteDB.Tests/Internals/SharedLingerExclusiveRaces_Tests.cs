@@ -71,6 +71,7 @@ namespace LiteDB.Internals
             requester.Send("direct").GetAwaiter().GetResult().Should().Be("at:refused");
             peer.Do("release"); // the drain is alone: it retires the authority and leaves
             requester.Send("go").GetAwaiter().GetResult().Should().Be("at:dms");
+            BootstrapFree().Should().BeFalse("the requester holds the bootstrap mutex at this stage");
             var opener = Task.Run(() =>
             {
                 using var db = new LiteDatabase(Connection(0));
@@ -168,6 +169,67 @@ namespace LiteDB.Internals
             result.Outcome.Should().Be("acquired");
             SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
             DocsNow().Should().HaveCount(6);
+        }
+
+        // T1 (review r-linger-s4, F7): a process killed while in use leaves its slot Ready with marker 0,
+        // and its liveness byte is released. Next to it this process lingers. The requester trusts a
+        // marker only on a live slot: the dead slot is not "a peer in use", so the handoff succeeds.
+        [OneFileFact]
+        public void Dead_slot_left_ready_never_makes_a_live_idle_peer_look_in_use()
+        {
+            Seed();
+            var table = IdleTable();
+            var peer = StartPeer(0);
+            peer.Do("open");
+            var map = table.Authority.Map;
+            var stride = table.Authority.Header.Stride;
+            int dead = -1;
+            for (var slot = 0; slot < table.Authority.Header.Processes && dead < 0; slot++)
+                if (slot != table.Authority.Slot && map.Load(SharedMemoryLayout.Blocks + (long)slot * stride) == 1) dead = slot;
+            dead.Should().BeGreaterThanOrEqualTo(0, "the peer claimed a slot");
+            peer.Kill(othersAttached: true);
+            SpinWait.SpinUntil(() => !table.Authority.Locks.IsLive(dead), TimeSpan.FromSeconds(10)).Should().BeTrue("a killed owner loses its liveness byte");
+            var block = SharedMemoryLayout.Blocks + (long)dead * stride;
+            map.Load(block).Should().Be(1, "a killed process never clears its slot");
+            map.Load(block + SharedMemoryLayout.IdleUntil).Should().Be(0, "it was in use when it died");
+            table.Idle.Should().BeTrue();
+            var result = Requester().Do("direct");
+            Report(result);
+            result.Ok.Should().BeTrue(result.Line);
+            result.Outcome.Should().Be("acquired", "only a live slot can be a peer in use");
+            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
+        // N1 (review r-linger-s4, deviation 3): on a slot that is not live, a marker counts as "recently
+        // left" (so a refusal retries through the release tail) only when it is in the recent past: a
+        // leaver's marker is its drain start. A future marker (a peer that died while idle, another
+        // boot's clock in a reused map) or a zero one does not. Scanned on this process's live map.
+        [OneFileFact]
+        public void Only_a_recent_past_marker_on_a_slot_that_is_not_live_counts_as_recently_left()
+        {
+            Seed();
+            var table = IdleTable();
+            var authority = table.Authority;
+            var slot = authority.Header.Processes - 1;
+            slot.Should().NotBe(authority.Slot);
+            var marker = SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride + SharedMemoryLayout.IdleUntil;
+            authority.Map.Load(SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride).Should().Be(0, "a free slot");
+            // The requester's own view of the map, as a participant sees it; this process's slot is its own.
+            var view = new SharedExclusiveRequestView(authority.Map, authority.Header, authority.Locks.IsLive, authority.Slot);
+            try
+            {
+                bool RecentlyLeft(long value)
+                {
+                    authority.Map.Store(marker, value);
+                    return SharedExclusiveRequest.Scan(view).RecentlyLeft;
+                }
+                var now = SharedIdleTicker.Now;
+                RecentlyLeft(now - 100).Should().BeTrue("a drain that started 100 ms ago");
+                RecentlyLeft(0).Should().BeFalse("no marker");
+                RecentlyLeft(now + 60000).Should().BeFalse("a deadline in the future is not a leaver's drain start");
+                RecentlyLeft(now - SharedExclusiveRequest.RecentlyLeftMilliseconds - 1000).Should().BeFalse("too old");
+            }
+            finally { authority.Map.Store(marker, 0); }
         }
 
         // A requester waits outside the Direct host registry: a Direct open of another database in the
