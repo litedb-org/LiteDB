@@ -103,7 +103,43 @@ namespace LiteDB
         private SharedCallFrames.Scope OwnershipFrame(Func<bool> retains) =>
             SharedCallFrames.Enter(_mutexName, this, retains);
 
-        internal IDisposable EnterOwnershipFrame() => this.OwnershipFrame(this.CallRetains);
+        internal IDisposable EnterOwnershipFrame()
+        {
+            // A transaction that started under a pin only holds it between engine calls, so
+            // between those calls the pin looks idle to RetainsOwnershipOnCurrentThread and a
+            // same-thread peer call inside the frame's scope waits for the transaction's hold
+            // until the frame returns - which it never does. Keep an operation of this thread
+            // active for the frame's scope so the frame still retains the mutex; on scope exit
+            // the operation ends and only the transaction's hold outlives the frame. When the
+            // pin cannot take this thread's operation, the plain frame still covers the calls
+            // of an owner thread.
+            var pin = _pin;
+            if (pin != null && pin.TryEnter())
+            {
+                return new PinnedFrame(this.OwnershipFrame(this.CallRetains), pin);
+            }
+
+            return this.OwnershipFrame(this.CallRetains);
+        }
+
+        /// <summary>Ends a frame and the pin operation entered for it, keeping any hold of the scope.</summary>
+        private sealed class PinnedFrame : IDisposable
+        {
+            private readonly SharedCallFrames.Scope _frame;
+            private readonly SharedMutexPin _pin;
+
+            public PinnedFrame(SharedCallFrames.Scope frame, SharedMutexPin pin)
+            {
+                _frame = frame;
+                _pin = pin;
+            }
+
+            public void Dispose()
+            {
+                _frame.Dispose();
+                _pin.Exit(hold: false);
+            }
+        }
 
         /// <summary>
         /// A reader streaming under the ownership of <paramref name="use"/>, or else of the
