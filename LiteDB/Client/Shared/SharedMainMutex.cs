@@ -11,6 +11,8 @@ namespace LiteDB.Client.Shared
     /// database's <see cref="SharedLockFile"/> after the mutex and drops it before the mutex, as
     /// <see cref="SharedMutexTurnstile"/> does: another process whose named mutex lives in another
     /// store (account, runtime patch, container) holds the same flock and so still excludes this one.
+    /// Where a named mutex is itself a file lock (macOS, Linux ARM64) both waits poll instead of a
+    /// blocking timed WaitOne (<see cref="SharedNamedMutexWait"/>).
     /// </summary>
     internal sealed class SharedMainMutex : IDisposable
     {
@@ -32,7 +34,7 @@ namespace LiteDB.Client.Shared
             var waited = Stopwatch.StartNew();
             abandoned = false;
             bool held;
-            try { held = _main.WaitOne(timeout); }
+            try { held = SharedNamedMutexWait.WaitOne(_main, timeout); }
             catch (AbandonedMutexException) { held = true; abandoned = true; }
             if (!held || _file == null) return held;
             bool entered;
