@@ -539,6 +539,20 @@
       "reason": "Split engine shared coordination and allocation families and shared mapped/upgrade process families into separate sessions using Windows TRX timing evidence. No tests, assertions, concurrency or failure injection are removed; the unchanged discovery verifier and per-leg evidence manifest account for every partition."
     },
     {
+      "id": "p4-windows-x86-engine-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method runs in exactly one partition on every leg, each VSTest session keeps its 300-second limit with the runtime/architecture and test-hook guards, and the Windows shard boundary is unchanged.",
+      "reason": "Windows x86 .NET 8 aborted the engine session at 300 s after 430 of 596 cases with 0 failures on phase 4 (CI 49041626827, job 150860937484); the other x86 legs needed 254-284 s, phase 3 138-223 s. The engine session is split into PrimaryKeyDeleteFault, the other PrimaryKeyDelete classes, TransactionHandle+Coordinator, and the complement; each slice is the old filter AND a prefix list, the complement the old filter AND NOT those prefixes. The verifier reports 3363 methods with 0 not in exactly one partition for the old 29 and new 32 sessions; old engine 299 == 2+6+115+176, no other method changes session, and VSTest's /TestCaseFilter selection matches each new filter. No timeout, test or case changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "3034-evidence-jobs",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -1537,6 +1551,35 @@
       "reason": "Windows x64 aborted the shared session at 300 s with 0 failures and later ran out of the 40-minute step in remaining. The shared session is split into three prefix slices plus its complement, and remaining into regressions plus its complement; each slice is the old filter AND a prefix list, and the complement is the old filter AND NOT those prefixes. Windows runs the partitions in two steps of disjoint shards. Every shard verifies and declares all partitions, so Safety evidence still requires each result. The verifier reports 3176 methods with 0 not in exactly one partition; old shared 266 == 14+45+55+152 and old remaining 524 == 116+410. No timeout, test or case changes (docs/ci-partition-capacity.md).",
       "coveredBy": [
         ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "p3-framework-xunit-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework test case runs in exactly one xunit.console session on every Framework leg, each session job keeps the 35-minute job limit, and Safety evidence requires a clean result from every framework x session leg.",
+      "reason": "The single xunit.console session no longer fits the 35-minute Framework job: phase 3 net462 needed 28.6-29.4 min of 35 (CI 49041620946, 49004953417) and phase 4 net462 was cancelled at the limit after all 6383 cases passed in 1989 s (CI 49041626827, job 150849158357). The assembly now runs as three jobs per framework: -namespace LiteDB.Tests.Engine; -namespace LiteDB.Tests.QueryTest/Issues/Regressions; and the complement with -nonamespace for all four, so the sessions are disjoint and their union is the assembly, new namespaces included. Verifier (run-ci-tests.ps1 -VerifyPartitions, the same clauses): 3222 methods, 0 not in exactly one session; base net462 results split 1271+3449+1622 = 6342 (phase 3) and 1462+3301+1619 = 6382 (phase 4) cases with 0 in two or none. The query-issues-regressions and complement jobs also run LiteDB.Tests.Engine.TestHost_Tests in a guard-only pass (partition host-guard), as every x64 partition adds TestHost_Tests, so every leg proves its runtime and architecture; the verifier counts that class once, in engine. No timeout, test, case or assertion changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "p3-framework-host-guard-per-session",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Framework session leg runs and passes TestHost_Tests.RequestedRuntimeAndArchitecture_AreActuallyRunning, so Safety evidence can prove each leg's runtime and architecture.",
+      "reason": "After the session split the runtime guard (LiteDB.Tests.Engine.TestHost_Tests) ran only in the engine session, and Safety evidence failed the query-issues-regressions and complement legs (CI 49048358186, Full CI 49048360763). Those jobs now add a guard-only xunit.console pass (-class LiteDB.Tests.Engine.TestHost_Tests, partition host-guard), as every x64 partition adds TestHost_Tests. The session filters and the verifier result (3222 methods, 0 not in exactly one session) are unchanged; no test, case, assertion or timeout changes.",
+      "coveredBy": [
+        ".github/scripts/check_test_evidence.py",
         "docs/ci-partition-capacity.md"
       ]
     },

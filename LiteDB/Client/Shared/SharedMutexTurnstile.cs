@@ -42,19 +42,32 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public void Wait(Mutex mutex, TimeSpan? timeout = null) => this.WaitCancellable(mutex, timeout, CancellationToken.None, null);
 
+        // Where a named mutex is a file lock, waits poll instead of blocking (SharedNamedMutexWait).
+#if DEBUG || TESTING
+        /// <summary>Test hook: this turnstile's waits poll (or not), whatever the platform.</summary>
+        internal bool Polls { get; set; } = SharedNamedMutexWait.PollsByDefault;
+        /// <summary>Test hook: the slice of this turnstile's blocking cancellable waits.</summary>
+        internal TimeSpan Slice { get; set; } = CancelPoll;
+#else
+        private bool Polls => SharedNamedMutexWait.PollsByDefault;
+        private TimeSpan Slice => CancelPoll;
+#endif
+
         /// <summary>
         /// As <see cref="Wait"/> without a limit, but gives up both gates and throws
         /// <see cref="ObjectDisposedException"/> once <paramref name="cancelled"/> turns true (the
         /// connection was disposed). Named mutexes cannot join a WaitAny on every platform, so the
-        /// wait blocks in short slices. Holding the turnstile meanwhile keeps every other waiter
-        /// behind it, so leaving the main mutex's queue between slices loses no turn.
+        /// wait blocks in short slices (where named mutexes are file locks it polls instead, see
+        /// <see cref="SharedNamedMutexWait"/>).
+        /// Holding the turnstile meanwhile keeps every other waiter behind it, so leaving the main
+        /// mutex's queue between slices loses no turn.
         /// </summary>
         public void WaitCancellable(Mutex mutex, Func<bool> cancelled) => this.WaitCancellable(mutex, null, CancellationToken.None, cancelled);
 
         internal void WaitCancellable(Mutex mutex, TimeSpan? timeout, CancellationToken cancellation) =>
             this.WaitCancellable(mutex, timeout, cancellation, null);
 
-        // How often a cancellable wait looks at its cancellation; it blocks in between.
+        // How often a cancellable wait looks at its cancellation where it blocks in between.
         private static readonly TimeSpan CancelPoll = TimeSpan.FromMilliseconds(20);
 
         /// <summary>
@@ -74,7 +87,7 @@ namespace LiteDB.Client.Shared
                 var abandoned = false;
                 try
                 {
-                    if (!WaitNative(mutex, Left(timeout, clock), cancellation, cancelled))
+                    if (!this.WaitNative(mutex, Left(timeout, clock), cancellation, cancelled))
                         throw LiteException.LockTimeout("Shared native writer", timeout.Value);
                 }
                 catch (AbandonedMutexException) { abandoned = true; }
@@ -99,7 +112,7 @@ namespace LiteDB.Client.Shared
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             bool queued;
-            try { queued = _turn.WaitOne(timeout); }
+            try { queued = SharedNamedMutexWait.WaitOne(_turn, timeout, this.Polls); }
             catch (AbandonedMutexException) { queued = true; }
             if (!queued) return false;
             try
@@ -109,7 +122,7 @@ namespace LiteDB.Client.Shared
 #endif
                 var remaining = timeout - clock.Elapsed;
                 var abandoned = false;
-                try { if (!mutex.WaitOne(remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero)) return false; }
+                try { if (!SharedNamedMutexWait.WaitOne(mutex, remaining > System.TimeSpan.Zero ? remaining : System.TimeSpan.Zero, this.Polls)) return false; }
                 catch (AbandonedMutexException) { abandoned = true; }
                 // The lock file shares the same budget.
                 remaining = timeout - clock.Elapsed;
@@ -185,7 +198,7 @@ namespace LiteDB.Client.Shared
                     if (_file.Enter(slice)) return;
                     if (left.HasValue && clock.Elapsed >= timeout.Value)
                         throw LiteException.LockTimeout("Shared native writer", timeout.Value);
-                    if (cancelled != null) ThrowIfCancelled(cancelled);
+                    if (cancelled != null) SharedNamedMutexWait.ThrowIfCancelled(cancelled);
                 }
             }
             catch
@@ -219,34 +232,48 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// Wait for a named mutex within <paramref name="timeout"/> (none: no limit). With a cancellation
-        /// it blocks in short slices: the begin token is checked before each slice, the disposal check
-        /// after each slice that did not acquire.
+        /// it waits in steps: the begin token is checked before each try, the disposal check after each
+        /// try that did not acquire. A step is a blocking slice, or where named mutexes are file locks
+        /// (<see cref="Polls"/>) a WaitOne(0) followed by the back-off pause of
+        /// <see cref="SharedNamedMutexWait"/>; a limited wait without cancellation uses its timed wait.
         /// </summary>
-        private static bool WaitNative(Mutex mutex, TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled)
+        private bool WaitNative(Mutex mutex, TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled)
         {
             if (!cancellation.CanBeCanceled && cancelled == null)
-                return timeout.HasValue ? mutex.WaitOne(timeout.Value) : mutex.WaitOne();
+                return timeout.HasValue ? SharedNamedMutexWait.WaitOne(mutex, timeout.Value, this.Polls) : mutex.WaitOne();
             var clock = Stopwatch.StartNew();
             while (true)
             {
                 if (cancellation.CanBeCanceled) Engine.TransactionBeginScope.Check(cancellation);
                 var left = Left(timeout, clock);
-                if (mutex.WaitOne(left.HasValue && left.Value < CancelPoll ? left.Value : CancelPoll)) return true;
+                if (this.Polls)
+                {
+                    if (mutex.WaitOne(0)) return true;
+                }
+                else
+                {
+                    var slice = left.HasValue && left.Value < this.Slice ? left.Value : this.Slice;
+#if DEBUG || TESTING
+                    if (slice > TimeSpan.Zero) SharedNamedMutexWait.BlockingTimedWaits++;
+#endif
+                    if (mutex.WaitOne(slice)) return true;
+                }
                 if (left.HasValue && clock.Elapsed >= timeout.Value) return false;
-                if (cancelled != null) ThrowIfCancelled(cancelled);
+                if (cancelled != null) SharedNamedMutexWait.ThrowIfCancelled(cancelled);
+                if (this.Polls)
+                {
+                    var pause = TimeSpan.FromMilliseconds(SharedNamedMutexWait.PauseMilliseconds(clock.ElapsedMilliseconds));
+                    var rest = Left(timeout, clock);
+                    Thread.Sleep(rest.HasValue && rest.Value < pause ? rest.Value : pause);
+                }
             }
-        }
-
-        private static void ThrowIfCancelled(Func<bool> cancelled)
-        {
-            if (cancelled()) throw new ObjectDisposedException(nameof(SharedEngine));
         }
 
         private bool Enter(TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled)
         {
             try
             {
-                if (!WaitNative(_turn, timeout, cancellation, cancelled)) throw LiteException.LockTimeout("Shared turnstile", timeout.Value);
+                if (!this.WaitNative(_turn, timeout, cancellation, cancelled)) throw LiteException.LockTimeout("Shared turnstile", timeout.Value);
                 return true;
             }
             catch (AbandonedMutexException)

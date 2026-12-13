@@ -60,6 +60,14 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileTruncateHarness.cs"
           ]
+        },
+        {
+          "fuzz": "shared",
+          "model": "interleaving",
+          "proves": "Every one-file round: a child process streams a snapshot larger than a buffered result under its lease while this process commits and checkpoints. The attempt drains at the stage, keeps the WAL for the lease that outlives the deadline (partial:lease), and the released snapshot reads exactly the rows it showed when taken; alone again, the next checkpoint truncates.",
+          "via": [
+            "LiteDB.Fuzz/Targets/SharedHeldLeaseCheckpoint.cs"
+          ]
         }
       ],
       "gap": "Interleaving only: nothing durable changes while the attempt waits, so no process-death or power-loss claim is made for this stage."
@@ -2457,6 +2465,14 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileSlotClaim_Tests.cs#Probe_testing_a_dead_owners_slot_does_not_move_the_next_claim",
           "model": "interleaving",
           "proves": "A probe holds a dead owner's slot (locks gone, ready mark left) while the next participant claims: it reclaims that slot, not the next one. Failed first on c16486105 (slot 2)."
+        },
+        {
+          "fuzz": "shared",
+          "model": "process-death",
+          "proves": "Every other one-file round the lease holder is killed with its lease published; the next checkpoint's lease scan probes slot liveness by taking the byte (EmulateLockingProbe on the checkpointing thread; Windows natively), holds the dead holder's slot, finds it free and truncates.",
+          "via": [
+            "LiteDB.Fuzz/Targets/SharedHeldLeaseCheckpoint.cs"
+          ]
         }
       ],
       "gap": "The probe's hold is forced by the hook; on Linux/macOS the locking probe is emulated, production probes there query without taking the range."

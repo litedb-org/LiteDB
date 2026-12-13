@@ -275,8 +275,21 @@ internal static class SharedOneFileHarness
             }
             SharedMemoryMap map = null;
             if (prefix >= 0) SharedMemoryAuthority.MapFile = (file, size) => map = new SharedMemoryMap(file, size);
+            var published = false;
             SharedMemoryAuthority.BootstrapStage = stage =>
             {
+                if (stage == "envelope-a") published = true;
+                // A cut that left B equal to A (A's bytes after the prefix are zero) is a complete
+                // copy: the next opener reuses the pair, writes no envelope and passes "envelope-b"
+                // only. Die there instead, before its storage validation; reusing a torn B is a bug.
+                if (prefix >= 0 && stage == "envelope-b" && !published)
+                {
+                    var complete = map.Read(SharedMemoryLayout.Page, SharedMemoryLayout.EnvelopeBytes)
+                        .SequenceEqual(map.Read(0, SharedMemoryLayout.EnvelopeBytes));
+                    Console.WriteLine(complete ? "ready" : "reused-torn-envelope");
+                    Console.ReadLine();
+                    return;
+                }
                 if (stage != cut) return;
                 if (prefix >= 0)
                     map.Write(SharedMemoryLayout.Page, map.Read(0, SharedMemoryLayout.EnvelopeBytes).Take(prefix).ToArray());

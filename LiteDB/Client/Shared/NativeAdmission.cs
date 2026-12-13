@@ -225,7 +225,7 @@ namespace LiteDB.Client.Shared
                 _mutex = SharedMutexFactory.Create("LiteDB.Admission.Path." + SharedMutexNameFactory.CreateUsingSha1(filename));
                 try
                 {
-                    try { if (!_mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new IOException("Database admission is busy; retry opening."); }
+                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, TimeSpan.FromSeconds(5))) throw new IOException("Database admission is busy; retry opening."); }
                     catch (AbandonedMutexException) { }
                 }
                 catch { _mutex.Dispose(); throw; }

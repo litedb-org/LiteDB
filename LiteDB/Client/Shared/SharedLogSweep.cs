@@ -71,7 +71,7 @@ namespace LiteDB.Client.Shared
                 var held = false;
                 try
                 {
-                    try { held = bootstrap.WaitOne(BootstrapWait); }
+                    try { held = WaitForBootstrap(bootstrap, BootstrapWait); }
                     catch (AbandonedMutexException) { held = true; }
                     if (!held)
                     {
@@ -128,6 +128,14 @@ namespace LiteDB.Client.Shared
                 return Result.Failed;
             }
         }
+
+        /// <summary>
+        /// The sweep's bounded wait for the bootstrap mutex. Where named mutexes are file locks (macOS,
+        /// Linux ARM64) a timed WaitOne would sleep in up to 100 ms steps and make every untimed waiter of
+        /// that mutex poll too, so it polls with WaitOne(0) through <see cref="SharedNamedMutexWait"/>, as
+        /// every other waiting site does. Throws <see cref="AbandonedMutexException"/> as WaitOne does.
+        /// </summary>
+        internal static bool WaitForBootstrap(Mutex bootstrap, TimeSpan wait) => SharedNamedMutexWait.WaitOne(bootstrap, wait);
 
 #if DEBUG || TESTING
         /// <summary>Test injector: "detached" before anything is read, "bootstrap" holding the bootstrap
