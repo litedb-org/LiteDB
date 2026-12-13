@@ -49,13 +49,27 @@ namespace LiteDB.Internals
 
         // Dies inside the copy: "a" keeps only A's first bytes with B still zero, "b" keeps a
         // complete A and only B's first bytes. The rest of each copy is the zeroed map.
-        private static void CutInsideEnvelope(Action opening, string copy, int prefix)
+        private static bool CutInsideEnvelope(Action opening, string copy, int prefix)
         {
             SharedMemoryMap map = null;
             SharedMemoryAuthority.MapFile = (file, size) => map = new SharedMemoryMap(file, size);
+            var published = false;
+            var reused = false;
             SharedMemoryAuthority.BootstrapStage = stage =>
             {
+                // A "b" cut that left B equal to A (A's bytes after the prefix are zero) is a complete
+                // copy: the next opener reuses the pair and passes "envelope-b" only. Die there, before
+                // its storage validation; reusing a torn copy is a bug and fails the expectation below.
+                if (stage == "envelope-b" && !published)
+                {
+                    if (!map.Read(SharedMemoryLayout.Page, SharedMemoryLayout.EnvelopeBytes)
+                            .SequenceEqual(map.Read(0, SharedMemoryLayout.EnvelopeBytes)))
+                        throw new IOException("reused a torn envelope");
+                    reused = true;
+                    throw new IOException("injected envelope cut");
+                }
                 if (stage != "envelope-a") return;
+                published = true;
                 var a = map.Read(0, SharedMemoryLayout.EnvelopeBytes);
                 if (copy == "a") map.Zero(prefix, SharedMemoryLayout.EnvelopeBytes - prefix);
                 else map.Write(SharedMemoryLayout.Page, a.Take(prefix).ToArray());
@@ -67,6 +81,7 @@ namespace LiteDB.Internals
                 SharedMemoryAuthority.MapFile = null;
                 SharedMemoryAuthority.BootstrapStage = null;
             }
+            return reused;
         }
 
         [OneFileTheory]
@@ -83,8 +98,9 @@ namespace LiteDB.Internals
                 if (copy == "b")
                 {
                     SharedMemoryEnvelope.Decode(a, Filename, admission.Identity).HasValidChecksum().Should().BeTrue();
-                    b.Should().NotEqual(a);
+                    // B is A's prefix and the zeroed map: equal to A only when A ends in zeros.
                     b.Take(prefix).Should().Equal(a.Take(prefix));
+                    SharedMemoryEnvelope.IsZero(b.Skip(prefix).ToArray()).Should().BeTrue();
                 }
                 else
                 {
@@ -107,6 +123,30 @@ namespace LiteDB.Internals
             SharedOneFileBootstrap_Tests.Validate(settings, admission);
         }
 
+        // The in-process form of the complete-B case below: B is completed after the first cut, the
+        // second cut lands in the reuse validation, and the next open validates once and recovers.
+        [OneFileFact]
+        public void Cut_after_envelope_b_became_complete_interrupts_reuse_and_recovers()
+        {
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            CutInsideEnvelope(() => { using var authority = Open(settings, admission); }, "b", 255).Should().BeFalse();
+            var (a, _) = Envelopes();
+            using (var file = new FileStream(Authority, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            using (var map = new SharedMemoryMap(file, file.Length))
+                map.Write(SharedMemoryLayout.Page + 255, new[] { a[255] });
+            CutInsideEnvelope(() => { using var authority = Open(settings, admission); }, "b", 255)
+                .Should().BeTrue("two equal valid copies are reused, not reset");
+            var validations = 0;
+            using (var authority = Open(settings, admission, () => { validations++; SharedOneFileBootstrap_Tests.Validate(settings, admission); }))
+            {
+                authority.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+                var (ra, rb) = Envelopes();
+                rb.Should().Equal(ra);
+            }
+            validations.Should().Be(1);
+        }
+
         [OneFileTheory]
         [InlineData(1)] [InlineData(224)] [InlineData(255)]
         public async Task Process_death_inside_envelope_b_recovers_after_repeated_death(int prefix)
@@ -123,6 +163,42 @@ namespace LiteDB.Internals
             recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
             var (a, b) = Envelopes();
             b.Should().Equal(a);
+        }
+
+        // A cut after B's first 255 bytes leaves B equal to A whenever A's last (hash) byte is zero,
+        // which a random authority gives about once in 256 runs: the "partial" copy is complete. The
+        // next opener then finds two equal valid copies of a publication that never became Ready and
+        // takes the reuse path, which writes no envelope and still validates storage before Ready.
+        // Here B is completed after the first death, so that path is taken every time; the second
+        // death interrupts the reuse validation and the next open still recovers.
+        [OneFileFact]
+        public async Task Process_death_after_envelope_b_became_complete_recovers_through_reuse()
+        {
+            using (var child = new MvccProcess("one-file-bootstrap-cut", Filename, null, "envelope-b@255"))
+            {
+                await child.Expect("ready");
+                await child.Kill();
+            }
+            var (a, b) = Envelopes();
+            b.Take(255).Should().Equal(a.Take(255));
+            using (var file = new FileStream(Authority, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            using (var map = new SharedMemoryMap(file, file.Length))
+                map.Write(SharedMemoryLayout.Page + 255, new[] { a[255] });
+            (a, b) = Envelopes();
+            b.Should().Equal(a, "B is complete, yet the publication never became Ready");
+            using (var child = new MvccProcess("one-file-bootstrap-cut", Filename, null, "envelope-b@255"))
+            {
+                // The reuse path's interruption point, before its storage validation.
+                await child.Expect("ready");
+                await child.Kill();
+            }
+            var settings = Settings();
+            using var admission = NativeAdmission.Open(settings, true);
+            using var recovered = Open(settings, admission);
+            recovered.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+            (a, b) = Envelopes();
+            b.Should().Equal(a);
+            SharedOneFileBootstrap_Tests.Validate(settings, admission);
         }
 
         [OneFileFact]
