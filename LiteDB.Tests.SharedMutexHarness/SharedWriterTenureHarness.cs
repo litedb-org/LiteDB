@@ -92,7 +92,15 @@ internal static class SharedWriterTenureHarness
             {
                 observed = true;
                 Console.WriteLine("requested");
-                Console.ReadLine();
+                // While published and told to: "stall" stops this process's renewal, as a starved
+                // thread pool does, so its record lapses while it keeps waiting; "renew" lets the
+                // renewal timer run again. Any other line continues the request.
+                string line;
+                while ((line = Console.ReadLine()) == "stall" || line == "renew")
+                {
+                    SharedWriterRequests.StallRenewal = line == "stall" ? () => true : null;
+                    Console.WriteLine(line == "stall" ? "stalled" : "renewing");
+                }
             }
             if (stage == "request-admitted") Console.WriteLine("waiting-main");
         };

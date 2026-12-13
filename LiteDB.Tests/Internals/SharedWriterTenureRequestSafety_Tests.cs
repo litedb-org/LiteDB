@@ -95,9 +95,9 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Expired_live_request_reenters_after_the_already_published_successor()
+        public void Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor()
         {
-            ExpiredSampleRejoinsAfterSuccessor();
+            ExpiredSampleRenewsItsTicketBeforeAdmission();
             using var files = new SharedOneFilePublicationFixture();
             using (var engine = new SharedEngine(files.Settings))
             using (var stale = new MvccProcess("one-file-tenure-request", files.Filename, null))
@@ -109,18 +109,29 @@ namespace LiteDB.Internals
                 var stopped = true;
                 try
                 {
+                    var staleTicket = authority.Map.Load(block + SharedMemoryLayout.TenureRequest);
                     var expiry = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry);
                     SpinWait.SpinUntil(() => Environment.TickCount64 > expiry + 10, TimeSpan.FromSeconds(5)).Should().BeTrue();
                     using var successor = new MvccProcess("one-file-tenure-request", files.Filename, null);
                     successor.Expect("requested").GetAwaiter().GetResult();
                     var sequence = authority.Map.Load(SharedMemoryLayout.RequestSequence);
+                    var successorTicket = authority.Map.Load(RemoteBlocks(authority).Single(other => other != block) +
+                        SharedMemoryLayout.TenureRequest);
+                    successorTicket.Should().Be(sequence).And.BeGreaterThan(staleTicket);
+                    authority.Map.Load(block + SharedMemoryLayout.TenureRequest).Should().Be(staleTicket, "a lapsed record is not withdrawn");
                     SharedProcessSignals.Resume(stale.ProcessId);
                     stopped = false;
-                    SpinWait.SpinUntil(() => authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > sequence,
-                        TimeSpan.FromSeconds(5)).Should().BeTrue("resuming renewal takes a new ticket instead of resurrecting expired priority");
+                    SpinWait.SpinUntil(() =>
+                    {
+                        var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
+                        return left > 0 && left <= SharedWriterRequests.ExpiryMilliseconds;
+                    }, TimeSpan.FromSeconds(5)).Should().BeTrue("the resumed requester renews its record");
+                    authority.Map.Load(block + SharedMemoryLayout.TenureRequest).Should()
+                        .Be(staleTicket, "a resumed requester keeps its ticket ahead of the younger successor");
+                    authority.Map.Load(SharedMemoryLayout.RequestSequence).Should().Be(sequence, "the renewal took no new ticket");
                     stale.Send("go"); successor.Send("go");
-                    successor.Expect("waiting-main").GetAwaiter().GetResult(); successor.Expect("ready").GetAwaiter().GetResult();
                     stale.Expect("waiting-main").GetAwaiter().GetResult(); stale.Expect("ready").GetAwaiter().GetResult();
+                    successor.Expect("waiting-main").GetAwaiter().GetResult(); successor.Expect("ready").GetAwaiter().GetResult();
                     foreach (var peer in new[] { successor, stale })
                     {
                         peer.Send("write " + (peer == successor ? 911 : 912));
@@ -185,7 +196,7 @@ namespace LiteDB.Internals
             using var cold = new LiteDatabase(files.Filename); Verify(cold, 0);
         }
 
-        private static void ExpiredSampleRejoinsAfterSuccessor()
+        private static void ExpiredSampleRenewsItsTicketBeforeAdmission()
         {
             using var files = new SharedOneFilePublicationFixture();
             using var engine = new SharedEngine(files.Settings);
@@ -198,7 +209,7 @@ namespace LiteDB.Internals
             using var finish = new ManualResetEventSlim();
             var samples = 0;
             var admittedBeforeRecheck = 0;
-            long firstTicket = 0, recheckedTicket = 0;
+            long firstTicket = 0, recheckedTicket = 0, recheckedLeft = 0;
             Exception failure = null;
             var waiter = new Thread(() =>
             {
@@ -215,6 +226,7 @@ namespace LiteDB.Internals
                         else
                         {
                             recheckedTicket = authority.Map.Load(authority.Block + SharedMemoryLayout.TenureRequest);
+                            recheckedLeft = authority.Map.Load(authority.Block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
                             evaluated.Set();
                             finish.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
                         }
@@ -255,7 +267,8 @@ namespace LiteDB.Internals
                     evaluated.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("worker failure={0}; samples={1}", failure, samples);
                     failure.Should().BeNull("the forced expiry worker must reach its second sample without failing");
                     admittedBeforeRecheck.Should().Be(0, "a caller resumed after its own expiry must rejoin before advisory admission");
-                    recheckedTicket.Should().BeGreaterThan(successorTicket);
+                    recheckedLeft.Should().BeInRange(1, SharedWriterRequests.ExpiryMilliseconds, "the caller renewed its record before the recheck");
+                    recheckedTicket.Should().Be(firstTicket, "renewal keeps the caller's ticket").And.BeLessThan(successorTicket);
                 }
                 finally
                 {
@@ -277,9 +290,12 @@ namespace LiteDB.Internals
             cold.GetCollection("tenure").Find(Query.EQ("value", 913)).Single()["payload"].AsString.Should().Be(new string('t', 256));
         }
 
-        private static long RemoteBlock(SharedMemoryAuthority authority) => Enumerable.Range(0, authority.Header.Processes)
+        private static long RemoteBlock(SharedMemoryAuthority authority) => RemoteBlocks(authority).Single();
+
+        // Blocks of other Ready participants that currently publish a writer request.
+        private static long[] RemoteBlocks(SharedMemoryAuthority authority) => Enumerable.Range(0, authority.Header.Processes)
             .Where(slot => slot != authority.Slot).Select(slot => SharedMemoryLayout.Blocks + (long)slot * authority.Header.Stride)
-            .Single(block => authority.Map.Load(block) == 1 && authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0);
+            .Where(block => authority.Map.Load(block) == 1 && authority.Map.Load(block + SharedMemoryLayout.TenureRequest) > 0).ToArray();
     }
 }
 #endif
