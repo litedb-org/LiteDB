@@ -161,15 +161,19 @@ Deployment requirements on Unix:
   created, or cannot be opened for reading, operations refuse with an
   `IOException` naming the file; best-effort cleanup (the checkpoint on reader or
   connection disposal) skips its checkpoint instead, leaving the WAL for the next
-  open. This includes a **read-only** open in a directory that account cannot
-  write, or on a read-only file system (the default read-only fallback of a
-  data-only copy too): native admission does not fence a legacy-family writer of
-  another mutex domain, so reading without the lock could overlap that writer. The
-  refusal names the remedy: pre-create an empty `<database>-lock` readable by every
-  participating account (an existing file is always used and needs read access
-  only), or grant create rights; on a read-only mount (`EROFS`), pre-create the file
-  before mounting the file system read-only, or mount it writable. Do not delete or replace the file while any participant is alive: a new
+  open. Do not delete or replace the file while any participant is alive: a new
   inode would split the participants again.
+- This includes **read-only** connections (the default read-only fallback of a
+  data-only copy too): a reader without the lock could read beside a writer of
+  another mutex domain (native admission does not fence a legacy-family writer), so
+  a read-only account that cannot create files in the directory, or any account on
+  a read-only file system, is refused while `<database>-lock` is missing. The
+  refusal names the file and the remedy: pre-create `<database>-lock` as an empty
+  file readable by every account that shares the database (for example
+  `touch test.db-lock && chmod 0444 test.db-lock`, or `0644` when a writer owns it),
+  or grant create rights in the directory; on a read-only mount (`EROFS`), pre-create
+  the file before mounting the file system read-only, or mount it writable. An
+  existing lock file is always used and needs read access only.
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no
