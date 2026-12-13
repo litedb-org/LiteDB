@@ -69,6 +69,7 @@ namespace LiteDB.Engine
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
+        internal static Action<long> SimulateSortSpillFail;
         internal static Action<PageBuffer> ObserveCacheEviction;
 #endif
 
@@ -168,6 +169,16 @@ namespace LiteDB.Engine
             if (failure != null) throw failure;
         }
 
+        internal const string SortScratchDataKey = "LiteDB.SortScratch";
+
+        internal static void MarkSortScratchFailure(IOException ex)
+        {
+            if (ex != null && !ex.Data.IsReadOnly) ex.Data[SortScratchDataKey] = true;
+        }
+
+        internal static bool IsSortScratchFailure(Exception ex) =>
+            ex is IOException && ex.Data[SortScratchDataKey] as bool? == true;
+
         /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
@@ -177,7 +188,7 @@ namespace LiteDB.Engine
         {
             LOG(ex.Message, "ERROR");
 
-            if (ex is IOException ||
+            if ((ex is IOException && !IsSortScratchFailure(ex)) ||
                 (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&
                     (lex.ErrorCode == LiteException.INVALID_DATAFILE_STATE || lex.ErrorCode == LiteException.CHECKSUM_MISMATCH)))
             {

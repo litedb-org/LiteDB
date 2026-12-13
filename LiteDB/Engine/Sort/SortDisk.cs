@@ -46,7 +46,15 @@ namespace LiteDB.Engine
         /// </summary>
         public Stream GetReader()
         {
-            return _pool.Rent();
+            try
+            {
+                return _pool.Rent();
+            }
+            catch (IOException ex)
+            {
+                EngineState.MarkSortScratchFailure(ex);
+                throw;
+            }
         }
 
         /// <summary>
@@ -89,16 +97,27 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             EngineState.ObserveSortSpill?.Invoke(position);
 #endif
-            var writer = _pool.Writer.Value;
-
-            // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
-            lock(writer)
+            try
             {
-                for (var i = 0; i < _containerSize / PAGE_SIZE; ++i)
+#if DEBUG || TESTING
+                EngineState.SimulateSortSpillFail?.Invoke(position);
+#endif
+                var writer = _pool.Writer.Value;
+
+                // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
+                lock(writer)
                 {
-                    writer.Position = position + i * PAGE_SIZE;
-                    writer.Write(buffer.Array, buffer.Offset + i * PAGE_SIZE, PAGE_SIZE);
+                    for (var i = 0; i < _containerSize / PAGE_SIZE; ++i)
+                    {
+                        writer.Position = position + i * PAGE_SIZE;
+                        writer.Write(buffer.Array, buffer.Offset + i * PAGE_SIZE, PAGE_SIZE);
+                    }
                 }
+            }
+            catch (IOException ex)
+            {
+                EngineState.MarkSortScratchFailure(ex);
+                throw;
             }
         }
 
