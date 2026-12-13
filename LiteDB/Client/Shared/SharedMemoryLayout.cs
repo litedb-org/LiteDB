@@ -18,6 +18,13 @@ namespace LiteDB.Client.Shared
         internal const int FastAdmissionDisabled = Control + 448;
         internal const int WriterWake = Control + 1024;
         internal const int RequestSequence = Control + 1032;
+        // Shared linger exclusive handoff (design 7.1): a counter. A requester that waits for idle
+        // peers to leave increments it; an idle participant leaves at its next tick once the value
+        // differs from the one it read when it became idle. Reserved and zero in ABI 2 (512-1023 and
+        // everything past 1040 in the control page are unused; a reset zeroes the map), and no
+        // earlier build reads it, so it needs no envelope, capability or version change. A counter
+        // has no clock: a value left by a dead requester is just the value the next idle peer reads.
+        internal const int ExclusiveSequence = Control + 1040;
         internal const int TenureRequest = 80;
         internal const int RequestExpiry = 88;
         internal const int Blocks = 4 * Page;

@@ -16,6 +16,7 @@ internal static class SharedOneFileHarness
         if (SharedOneFileOwnershipHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileReuseHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileLingerHarness.TryRun(mode, filename, args)) return true;
+        if (SharedExclusiveRequestHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileSplitHarness.TryRun(mode, filename, args)) return true;
         if (mode == "one-file-mutation-cut")
         {

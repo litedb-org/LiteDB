@@ -139,7 +139,7 @@ namespace LiteDB.Client.Shared
                 }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
-                    throw new IOException("Database admission refused: another process owns incompatible Direct/Shared access, or native locking failed. " + ex.Message, ex);
+                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process owns incompatible Direct/Shared access, or native locking failed. " + ex.Message, ex));
                 }
                 finally { file?.Dispose(); }
             }
@@ -165,14 +165,59 @@ namespace LiteDB.Client.Shared
                     throw new IOException("Offline coordination upgrade requires all other local facades closed.");
                 if (DatabaseFileIdentity.Windows) _entry.File.Unlock(DatabaseFileLock.Admission);
                 try { _entry.File.Lock(DatabaseFileLock.Admission, true); }
-                catch
+                catch (Exception error)
                 {
                     if (DatabaseFileIdentity.Windows) _entry.File.Lock(DatabaseFileLock.Admission, false);
+                    if (error is IOException) MarkRefusedByAnotherProcess(error);
                     throw;
                 }
                 return new OfflineLease(_entry.File);
             }
         }
+
+        /// <summary>
+        /// The caller owns the path mutex. Whether any other process still holds this database's native
+        /// admission: this process's shared admission is converted to exclusive, without waiting, and
+        /// back. A Shared participant that leaves drops its coordination lock (DMS) before its native
+        /// admission, so a maintenance that just became the only participant can still meet the leaver
+        /// here (Shared linger exclusive handoff, design 7.4).
+        /// </summary>
+        internal bool TryProbeExclusive()
+        {
+            lock (Gate)
+            {
+                EnsureValid();
+                var file = _entry.File;
+                if (!_entry.Shared) return true;
+                // Windows cannot convert a range in place: drop the shared layer while the path mutex
+                // fences openers, then restore it (as ExclusiveOffline and LockReplacement do).
+                if (DatabaseFileIdentity.Windows) file.Unlock(DatabaseFileLock.Admission);
+                var acquired = false;
+                try { acquired = file.TryLock(DatabaseFileLock.Admission, true); }
+                finally
+                {
+                    if (acquired) file.Downgrade(DatabaseFileLock.Admission);
+                    else if (DatabaseFileIdentity.Windows) file.Lock(DatabaseFileLock.Admission, false);
+                }
+                return acquired;
+            }
+        }
+
+        private const string RefusedByAnotherProcessKey = "LiteDB.Shared.RefusedByAnotherProcess";
+
+        /// <summary>
+        /// Marks a refusal that another process may cause, which a process that only lingers on the
+        /// database can lift by leaving (Shared linger exclusive handoff). A refusal whose holder is this
+        /// process (<see cref="LocalConflictException"/>) is never marked.
+        /// </summary>
+        internal static Exception MarkRefusedByAnotherProcess(Exception error)
+        {
+            error.Data[RefusedByAnotherProcessKey] = true;
+            return error;
+        }
+
+        internal static bool IsRefusedByAnotherProcess(Exception error) =>
+            error != null && error.Data[RefusedByAnotherProcessKey] is bool refused && refused;
 
         private sealed class OfflineLease : IDisposable
         {

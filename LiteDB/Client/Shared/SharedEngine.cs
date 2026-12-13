@@ -91,7 +91,7 @@ namespace LiteDB
 #endif
                 if (NativeAdmission.IsFile(_settings))
                 {
-                    try { _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true); }
+                    try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
                     catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
                     {
                         // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).

@@ -146,6 +146,10 @@
       "gate": "advisory",
       "reason": "TESTING-only stage injector of the Shared linger idle ticker and drain worker: SharedLingerTicker_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
     },
+    "ExclusiveRequestStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only stage injector of the Shared linger exclusive requester: the handoff tests and the requester harness force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
     "AttachStage": {
       "gate": "advisory",
       "reason": "TESTING-only interleaving hook in the Shared participant registry's attach: SharedLingerTicker_Tests ticks between validation and lease. PR fuzz smoke installs no hook."
@@ -1376,6 +1380,109 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "Another process moved the content words (commit, checkpoint or repair) while this participant was idle: it leaves at that tick, before its deadline, and its coordinated drain finishes the other process's commits once it is alone."
+    },
+    {
+      "name": "situation:linger-exclusive-request-drain",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveSequence_Tests.cs#Moved_exclusive_sequence_drains_the_idle_participant_at_the_next_tick",
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Direct_open_elsewhere_succeeds_after_the_idle_process_leaves"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The exclusive sequence moved while this participant was idle: an exclusive requester in another process waits. It leaves at that tick; its drain opens no storage unless the content words moved too, and never sweeps."
+    },
+    {
+      "name": "situation:linger-exclusive-handoff",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Direct_open_elsewhere_succeeds_after_the_idle_process_leaves",
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Rebuild_in_another_process_succeeds_against_an_idle_process",
+        "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_retries_through_the_release_tail_after_the_last_idle_peer_left"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An exclusive operation that a lingering process refused succeeded after that process was asked to leave (in the wait loop or in the release tail)."
+    },
+    {
+      "name": "refusal:linger-exclusive-peer-in-use",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Direct_open_elsewhere_is_refused_at_once_while_the_process_is_in_use",
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Opener_in_the_idle_process_wins_against_a_waiting_requester"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A live peer is in use (its idle marker is zero), or an opener in a lingering process adopted it first: the exclusive operation is refused at once, as before linger; a process in use is never asked."
+    },
+    {
+      "name": "refusal:linger-exclusive-taken",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Two_requesters_exactly_one_acquires"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Every lingering peer left but the operation stayed refused through the release tail: another owner (another requester, a Direct opener) got there first."
+    },
+    {
+      "name": "refusal:linger-exclusive-overdue",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveHandoff_Tests.cs#Requester_fails_by_the_overdue_rule_when_the_idle_process_never_ticks"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "Every live idle peer is overdue (its idle interval or drain began more than 2 s ago): it is frozen or its drain is slow, and the requester is refused before its deadline."
+    },
+    {
+      "name": "refusal:linger-exclusive-timeout",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_gives_up_at_its_deadline_when_a_lingering_peer_never_ticks",
+        "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Waiting_requester_does_not_hold_the_direct_host_registry"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A lingering peer did not leave within the requester's 5 s deadline: the operation is refused with the same exception type and a sentence naming the peer."
+    },
+    {
+      "name": "refusal:linger-exclusive-no-authority",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedExclusiveRequest.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Opener_arriving_while_a_requester_meets_a_retired_authority_succeeds"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A refused requester that is not a participant found no Ready authority to ask (no coordination file, a retired or damaged map, a busy bootstrap until its deadline): one more try, then the refusal stands."
     },
     {
       "name": "refusal:linger-tick-evaluation-failed",

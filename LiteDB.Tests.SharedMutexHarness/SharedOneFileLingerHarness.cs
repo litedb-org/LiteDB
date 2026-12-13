@@ -34,7 +34,14 @@ internal static class SharedOneFileLingerHarness
         SharedEngine.IdleCheckpointStage = stage => At("idle", stage); // S2
         SharedLogSweep.SweepStage = stage => At("sweep", stage); // S2
         // S3b: this process's idle participants handed to the drain worker.
-        SharedIdleTicker.TickerStage = (stage, _) => { if (stage == "queued") At("ticker", stage); };
+        // S4: "freeze" stops this process's ticker at its next evaluation until "thaw" (an idle
+        // process that never ticks, design 7.7).
+        var thawed = new ManualResetEventSlim(true);
+        SharedIdleTicker.TickerStage = (stage, _) =>
+        {
+            if (stage == "evaluate") thawed.Wait();
+            if (stage == "queued") At("ticker", stage);
+        };
         // S3b: a participant keeps its number for its lifetime, so equal numbers mean it was reused.
         var participants = new System.Runtime.CompilerServices.ConditionalWeakTable<SharedMemoryReaderTable, object>();
         var numbered = 0;
@@ -107,6 +114,11 @@ internal static class SharedOneFileLingerHarness
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(db)!;
                 var number = participants.GetValue(engine.MappedReaderTable, _ => ++numbered);
                 Console.WriteLine("participant:" + number);
+            }
+            else if (command == "freeze" || command == "thaw")
+            {
+                if (command == "freeze") thawed.Reset(); else thawed.Set();
+                Console.WriteLine(command);
             }
             else if (command == "seen")
             {
