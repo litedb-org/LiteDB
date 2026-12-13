@@ -187,6 +187,53 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=peer");
         }
 
+        // Review r-linger-g1 F2: CHECKPOINT = 0 next to an attached read-only process. The step stops at the pragma
+        // and the close reports checkpoint-disabled, not not-attempted.
+        [OneFileFact]
+        public void Checkpoint_pragma_zero_next_to_a_peer_is_reported_as_checkpoint_disabled()
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                db.CheckpointSize = 0;
+                db.GetCollection("docs").Insert(Row(2));
+            }).Should().Equal("due", "entered", "skip:disabled");
+            LogEmpty.Should().BeFalse();
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.CheckpointDisabled);
+            r.Do("close");
+            r.Exit();
+        }
+
+        // Review r-linger-g1 (mutant M2): a read-only connection that leaves after the process's last writable
+        // connection keeps that connection's decision; the close reports it, not not-attempted.
+        [OneFileFact]
+        public void Read_only_connection_leaving_last_keeps_the_writable_leavers_reason()
+        {
+            Seed();
+            var events = Listen();
+            var a = StartPeer(Lingering);
+            a.Do("open");
+            a.Do("read");
+            ConnectionString Default(bool readOnly) => new ConnectionString
+                { Filename = Filename, Connection = ConnectionType.Shared, SharedLinger = Lingering, ReadOnly = readOnly };
+            var ro = new LiteDatabase(Default(readOnly: true));
+            Docs(ro).Should().Equal("1=saved");
+            var w = new LiteDatabase(Default(readOnly: false));
+            w.GetCollection("docs").Insert(Row(2));
+            IdleStages(() => w.Dispose()).Should().Equal("skip:peer");
+            events.Skips(Filename).Should().BeEmpty("the read-only connection still holds the participant");
+            IdleStages(() => ro.Dispose()).Should().Equal("skip:not-due");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.PeerAttached);
+            a.Do("close");
+            a.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=saved");
+        }
+
         // K3: a participant opened with read-only storage only (not ReadOnly) has read-only access too.
         [OneFileFact]
         public void Read_only_storage_alone_publishes_read_only_access()

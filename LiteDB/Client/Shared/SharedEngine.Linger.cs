@@ -125,6 +125,7 @@ namespace LiteDB
                     if (_engine.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0)
                     {
                         Reachability.Sometimes("refusal:linger-idle-checkpoint-disabled");
+                        table.IdleDecision = SharedIdleSkip.CheckpointDisabled;
                         IdleStage("skip:disabled");
                         return;
                     }

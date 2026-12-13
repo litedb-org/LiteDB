@@ -16,6 +16,10 @@ namespace LiteDB.Internals
     [Collection("SharedOneFileRegistry")]
     public sealed class SharedLingerWritableLeaver_Tests : SharedLingerDutyFixture
     {
+        // The default protocol (no SharedOneFile override): read-only and writable connections share one participant.
+        private ConnectionString Default(bool readOnly) => new ConnectionString
+            { Filename = Filename, Connection = ConnectionType.Shared, SharedLinger = Lingering, ReadOnly = readOnly };
+
         private void Seed()
         {
             using var seed = new LiteDatabase(Connection(0));
@@ -91,8 +95,6 @@ namespace LiteDB.Internals
             var r = StartPeer(Lingering);
             r.Do("open:ro");
             r.Do("read");
-            ConnectionString Default(bool readOnly) => new ConnectionString
-                { Filename = Filename, Connection = ConnectionType.Shared, SharedLinger = Lingering, ReadOnly = readOnly };
             var ro = new LiteDatabase(Default(readOnly: true));
             Docs(ro).Should().Equal("1=saved");
             var table = Engine(ro).MappedReaderTable;
@@ -108,6 +110,39 @@ namespace LiteDB.Internals
             events.Skips(Filename).Should().BeEmpty();
             r.Do("close");
             r.Exit();
+        }
+
+        // Review r-linger-g1 F1: after A's last writable connection ran the step, a READ-ONLY connection of A
+        // attaches. A stays leaving (it has no writable connection), so writable process B, which commits and
+        // leaves next to the read-only R and A, completes the data file instead of skipping with peer-attached.
+        [OneFileFact]
+        public void Read_only_connection_that_attaches_after_the_step_keeps_its_process_leaving()
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            var ro1 = new LiteDatabase(Default(readOnly: true));
+            Docs(ro1).Should().Equal("1=saved");
+            var w = new LiteDatabase(Default(readOnly: false));
+            w.GetCollection("docs").Insert(Row(2));
+            IdleStages(() => w.Dispose()).Should().Equal("due", "entered", "checkpointed");
+            var b = StartPeer(Lingering);
+            b.Do("open");
+            b.Do("write:3");
+            var ro2 = new LiteDatabase(Default(readOnly: true));
+            Docs(ro2).Should().HaveCount(3);
+            b.Do("close");
+            b.Seen("idle").Should().Contain("checkpointed", "A has no writable connection left: B is the last writable leaver");
+            b.Exit();
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved", "3=peer" }, "B's Dispose returned");
+            ro2.Dispose();
+            ro1.Dispose();
+            events.Skips(Filename).Should().BeEmpty("nothing is missing from the data file");
+            r.Do("close");
+            r.Exit();
+            DataFileAlone().Should().Equal("1=saved", "2=saved", "3=peer");
         }
 
         // P3 (F1): a read-only process reads after the writer's commit while the writer is still open.

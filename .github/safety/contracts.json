@@ -1695,6 +1695,27 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Read_only_connection_that_attaches_after_the_step_keeps_its_process_leaving",
+          "proves": "A read-only connection that attaches after its process's last writable connection ran the step leaves the process leaving, so a writable process that commits and leaves next to it completes the data file (review r-linger-g1 F1; fails on 37eaa3fbf).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Checkpoint_pragma_zero_next_to_a_peer_is_reported_as_checkpoint_disabled",
+          "proves": "With CHECKPOINT = 0 next to an attached process the idle step stops at the pragma and the close reports checkpoint-disabled (F2; fails on 37eaa3fbf).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Read_only_connection_leaving_last_keeps_the_writable_leavers_reason",
+          "proves": "A read-only connection that leaves after its process's last writable connection keeps that connection's decision: the close reports peer-attached, not not-attempted.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Held_lease_is_reported_as_lease_held",
           "proves": "A reader lease at an older version keeps later commits out of the data file and the lapse is reported as lease-held; the read-only process never completes it, the next writable open does.",
           "via": [

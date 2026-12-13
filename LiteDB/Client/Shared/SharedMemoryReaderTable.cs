@@ -52,8 +52,9 @@ namespace LiteDB.Client.Shared
                 if (writable) _writableFacades++;
             }
 #if NET8_0_OR_GREATER
-            // A connection that attaches may write: this process is no longer leaving.
-            this.WithdrawLeaving();
+            // A writable connection that attaches may write: this process is no longer leaving. A read-only
+            // one never writes, so it leaves the word as it is (review r-linger-g1 F1).
+            if (writable) this.WithdrawLeaving();
 #endif
         }
         internal void DetachFacade(bool writable = false)
