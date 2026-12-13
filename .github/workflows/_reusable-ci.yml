@@ -558,14 +558,26 @@ jobs:
             $filters = @($sessions[$session] | ForEach-Object { '-namespace'; $_ })
           }
           else { throw "Unknown Framework session $session" }
+          # Like every x64 partition (run-ci-tests.ps1 adds |FullyQualifiedName~TestHost_Tests), every
+          # session proves the runtime and architecture it ran on. xunit.console ANDs filter kinds, so a
+          # session without the Engine namespace runs TestHost_Tests in a second, guard-only pass.
+          $guardClass = 'LiteDB.Tests.Engine.TestHost_Tests'
+          $guardResults = $null
+          if (!($session -eq 'engine')) { $guardResults = "LiteDB.Tests\TestResults\TestResults-$framework-$session-host-guard.xml" }
           New-Item -ItemType Directory -Force (Split-Path $results) | Out-Null
           # Record what this leg tested for the Safety evidence job.
           [ordered]@{
             schemaVersion = 1; job = $env:GITHUB_JOB; matrix = ($env:LITEDB_EVIDENCE_MATRIX | ConvertFrom-Json)
             sha = (git rev-parse HEAD); tree = (git rev-parse 'HEAD^{tree}'); buildSha = (git rev-parse HEAD)
             framework = $framework; format = 'xunit'; discovery = $null
-            partitions = [ordered]@{ $session = "TestResults-$framework-$session.xml" }
+            partitions = $(if ($guardResults) { [ordered]@{ $session = "TestResults-$framework-$session.xml"; 'host-guard' = (Split-Path $guardResults -Leaf) } } else { [ordered]@{ $session = "TestResults-$framework-$session.xml" } })
           } | ConvertTo-Json -Depth 8 | Set-Content 'LiteDB.Tests\TestResults\evidence-leg.json' -Encoding utf8
+
+          if ($guardResults) {
+            Write-Host "Framework session $session`: runtime/architecture guard pass (xunit.console -class $guardClass)"
+            & $runner $assembly -nologo -xml $guardResults -class $guardClass
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
           Write-Host "Framework session $session`: xunit.console $($filters -join ' ')"
           & $runner $assembly -nologo -xml $results @filters
