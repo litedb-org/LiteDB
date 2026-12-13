@@ -59,30 +59,39 @@ read-only because the file or the volume is, or because the application must not
 modify the database; phase 3 behaves the same way.
 
 **The rule** (orchestrator decision under the owner's delegation, after review
-r-linger-onp5): any **writable** leaver, that is the last connection of a process
-when that connection is writable, whose `-log` is not empty completes `.db` when
+r-linger-onp5 and its second round): any **writable** leaver, that is the last
+writable connection of a process (read-only connections of the same process may
+remain), whose `-log` is not empty completes `.db` when
 every other attached process is read-only, idle or itself leaving, whether or not
 the leaver committed anything. A tenure it lost to such a peer (a read-only
 process's read takes main, so it ends the writer's tenure) is no excuse: `Dispose`
 makes one attempt, bounded at 250 ms, to take the tenure again, then runs the
-step. A read-only process is never made to write. So a copy of the data file alone
+step, with its own tenure and core: a read-only connection never pins a writable core.
+A read-only process or connection is never made to write. So a copy of the data file alone
 taken after the last writable leaver's `Dispose` returned holds every commit, for
 example for a reporting tool next to a service that has just written and exited.
 What still leaves the data file incomplete when that `Dispose` returns:
 
 - **an active writable peer**: another process that is attached, in use and not
   read-only may still write, so the step is not attempted next to it (no
-  checkpoint next to a possible writer, and no wait); the duty is that process's
-  when it leaves, by the same rule;
+  checkpoint next to a possible writer, and no wait; reason `peer-attached`); the
+  duty is that process's when it leaves, by the same rule, only if it runs
+  `SharedLinger > 0` on a build with this rule. With `shared linger=0` or an older
+  build it never runs the step, and the lapse lasts until the next writable open
+  and close;
 - **a held lease**: a reader of another process holds a lease (an open result or
   snapshot) on a version older than the leaver's last commit: the checkpoint
-  backfills only up to that version, and the read-only process that leaves last
-  writes nothing, so the rest waits for the next writable open and close;
+  backfills only up to that version (reason `lease-held`), and the read-only
+  process that leaves last writes nothing, so the rest waits for the next writable
+  open and close;
+- a result of the process is still open when its last writable connection leaves
+  (reason `not-attempted`);
 - the one reacquisition does not get main within 250 ms (a writable process took
   the writer in between), `Dispose` is called from inside one of the connection's
-  own calls, a recovery is pending (a stopped core's uncertain fence or a dead
-  writer, which only the next ordinary opener repairs), `CHECKPOINT = 0`, or the
-  checkpoint fails.
+  own calls, a recovery is pending when the step starts (a stopped core's
+  uncertain fence or a dead writer: no attempt is made then; a writer that dies
+  during the 250 ms attempt is recovered by the reacquired pin's ordinary open, as
+  by any opener), `CHECKPOINT = 0`, or the checkpoint fails.
 
 The lapse is observable: `-log` is not empty, the leaver's own `Dispose` raised
 `IdleCheckpointSkipped` with its true reason when the step did not complete it, and the
@@ -96,8 +105,11 @@ the connection is marked disposed, and only when all of these hold:
 
 - `SharedLinger > 0` and the connection has a mapped participant;
 - the dispose is not made from inside one of the connection's own calls;
-- it is the participant's last connection, that connection is writable, and no
-  streaming result is open (whether this process committed does not matter);
+- the disposing connection is writable and the participant's last writable
+  connection (read-only connections of this process may remain), and no streaming
+  result of this process is open (otherwise the decision is `not-attempted`);
+  whether this process committed does not matter. A read-only connection never
+  runs the step and leaves the last writable connection's decision as it is;
 - `-log` is not empty by WAL truncation's one definition
   (`EngineSettings.SharedLogIsEmpty`: absent, zero bytes, or an encrypted log no
   longer than its preamble);
@@ -189,10 +201,12 @@ of the close that left it (`checkpoint-disabled`, otherwise
 
 | Reason | Meaning | Who completes the file |
 | --- | --- | --- |
-| `peer-attached` | another process that may write (attached, in use, not read-only, not leaving) was there at `Dispose`; no checkpoint was attempted. On Windows this can name a process that has just died and whose locks the system has not released yet | that process when it leaves (it is writable, so the same rule makes it complete the file next to read-only or idle peers), unless a lease is still held then; the next open if it died |
+| `peer-attached` | another process that may write (attached, in use, not read-only, not leaving) was there at `Dispose`; no checkpoint was attempted. On Windows this can name a process that has just died and whose locks the system has not released yet | that process when it leaves, **only if it runs `SharedLinger > 0` on a build with this rule**: then it completes the file next to read-only or idle peers, unless a lease is still held. With `shared linger=0`, or an older build (which sets none of the words and never runs the step), it is a lapse until the next writable open and close; the next open if it died |
 | `no-tenure-not-alone` | the connection had no writer tenure it could enter, and its one reacquisition was not possible (a live tenure busy on another thread, a pending recovery) or did not get main within 250 ms (a writable process holds the writer), and its close was not alone | that writable process when it leaves; the next open after a recovery |
 | `reentrant` | `Dispose` was called from inside one of the connection's own calls, and the close was not alone | the attached process |
-| `sweep-owned-by-other` | the idle checkpoint ran but could not truncate, and the sweep found another process attached | that process |
+| `sweep-owned-by-other` | the idle checkpoint ran and backfilled every commit (the data file alone is complete) but could not empty the WAL (the bootstrap mutex was busy), and the sweep found another process attached | emptying the WAL: that process when it leaves, or the next opener |
+| `lease-held` | the idle checkpoint ran, but a reader lease (an open result or snapshot, of another process or of a read-only connection of this one) held a version older than the last commit: the data file misses the later commits | the next writable open and close (a read-only process never completes it) |
+| `not-attempted` | the process's last writable connection did not attempt the step: a result of this process was still open when it left (or the WAL had no content yet then) | the attached process if it is writable and runs this rule, otherwise the next writable open and close |
 | `sweep-timeout` | the bootstrap mutex stayed busy for the sweep's 2 s bound | its holder, which is attaching or sweeping |
 | `checkpoint-disabled` | `CHECKPOINT = 0` | nobody, by the user's choice; an explicit `Checkpoint()` |
 | `final-close-declined` | the close (the final close, or the cold close of a sweep that ran alone) was alone and did not empty the WAL: an uncertain image after an earlier failure, the main mutex not available, another file at the path, or content that is simply still there afterwards | the next writable open |

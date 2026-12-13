@@ -10,7 +10,15 @@ namespace LiteDB.Client.Shared
     {
         private SharedMemoryReaderTable _table;
         internal SharedMemoryReaderTable Table => _table;
-        internal SharedMemoryReaders(SharedMemoryReaderTable table) { table.AttachFacade(); _table = table; }
+        // A writable connection's facade: the table counts it, so the last writable one to leave runs
+        // the idle step even when read-only connections of this process remain.
+        private readonly bool _writable;
+        internal SharedMemoryReaders(SharedMemoryReaderTable table, bool writable = false)
+        {
+            table.AttachFacade(writable);
+            _table = table;
+            _writable = writable;
+        }
         public IDisposable Register(int version) => (_table ?? throw new ObjectDisposedException(nameof(SharedMemoryReaders))).Register(version);
         public IDisposable RegisterUnscanned(int version) => this.Register(version);
         public void Probe(int version) { if (_table == null) throw new ObjectDisposedException(nameof(SharedMemoryReaders)); }
@@ -24,7 +32,7 @@ namespace LiteDB.Client.Shared
         public void Dispose()
         {
             GC.SuppressFinalize(this);
-            Interlocked.Exchange(ref _table, null)?.DetachFacade();
+            Interlocked.Exchange(ref _table, null)?.DetachFacade(_writable);
         }
     }
 }

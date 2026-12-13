@@ -52,9 +52,12 @@ namespace LiteDB.Client.Shared
     /// <summary>The closed set of reasons of <see cref="SharedDiagnostics.IdleCheckpointSkipped"/>.</summary>
     internal static class SharedIdleSkip
     {
-        /// <summary>Another process was attached when the last connection was disposed; it finishes the WAL when it leaves.</summary>
+        /// <summary>Another process that may write (attached, in use, not read-only, not leaving) was there when the last
+        /// writable connection was disposed. It finishes the WAL when it leaves only if it runs Shared linger on a
+        /// build with this rule; with shared linger=0 or an older build it is a lapse until the next writable open.</summary>
         internal const string PeerAttached = "peer-attached";
-        /// <summary>The connection held no writer tenure it could enter without waiting, and the close was not alone.</summary>
+        /// <summary>The connection had no writer tenure it could enter, its one bounded reacquisition was not possible or
+        /// timed out, and the close was not alone.</summary>
         internal const string NoTenureNotAlone = "no-tenure-not-alone";
         /// <summary>Dispose was called from inside one of the connection's own calls, and the close was not alone.</summary>
         internal const string Reentrant = "reentrant";
@@ -64,10 +67,17 @@ namespace LiteDB.Client.Shared
         internal const string FinalCloseDeclined = "final-close-declined";
         /// <summary>A read-only participant left last. It never writes; the next writable open and close completes the file.</summary>
         internal const string ReadOnlyLastLeaver = "read-only-last-leaver";
-        /// <summary>The sweep found another process attached (or one that appeared during it): the duty is that process's.</summary>
+        /// <summary>The idle checkpoint ran and backfilled every commit (the data file is complete), but could not empty
+        /// the WAL, and the sweep found another process attached: emptying it is that process's.</summary>
         internal const string SweepOwnedByOther = "sweep-owned-by-other";
         /// <summary>The bootstrap mutex stayed busy for the sweep's bound: its holder is attaching or sweeping.</summary>
         internal const string SweepTimeout = "sweep-timeout";
+        /// <summary>The idle checkpoint ran, but a reader lease (of this or another process) held an older
+        /// version: the data file misses the later commits until the next writable open and close.</summary>
+        internal const string LeaseHeld = "lease-held";
+        /// <summary>The process's last writable connection did not attempt the step: a result of this process
+        /// was still open, or the WAL had no content yet then.</summary>
+        internal const string NotAttempted = "not-attempted";
     }
 }
 #endif

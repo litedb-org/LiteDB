@@ -21,6 +21,9 @@ namespace LiteDB.Client.Shared
             internal volatile bool Retired;
         }
 
+        // A connection that can take the writer tenure (SharedEngine.UsesMappedTenure; every facade here is one-file).
+        private static bool Writable(EngineSettings settings) => !settings.ReadOnly && !settings.ReadOnlyStorage;
+
         internal static SharedMemoryReaders Attach(EngineSettings settings)
         {
             // SharedEngine already holds validated native admission through this
@@ -76,7 +79,7 @@ namespace LiteDB.Client.Shared
                         try
                         {
                             RequireCompatible(table, settings);
-                            var readers = new SharedMemoryReaders(table);
+                            var readers = new SharedMemoryReaders(table, Writable(settings));
                             table.NoteAccess(settings);
                             return readers;
                         }
@@ -88,7 +91,7 @@ namespace LiteDB.Client.Shared
                         table = SharedMemoryReaderTable.Open(settings, admission);
                         table.ClosedCallback = () => Retire(identity, entry);
                         entry.Table = table;
-                        try { return new SharedMemoryReaders(table); }
+                        try { return new SharedMemoryReaders(table, Writable(settings)); }
                         catch { table.Release(); throw; }
                     }
                     catch { Retire(identity, entry); throw; }

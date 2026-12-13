@@ -537,8 +537,8 @@ file then depends on access, not on who leaves last:
 - The contract "the `.db` file alone holds every acknowledged commit when
   `Dispose` returns" therefore belongs to the **last writable leaver**. The exact
   rule, with Shared linger on (`SharedLinger > 0`; orchestrator decision after
-  review r-linger-onp5): any writable leaver (a process's last connection, when it
-  is writable) whose `-log` is not empty completes `.db` when every other attached
+  review r-linger-onp5): any writable leaver (a process's last writable connection;
+  read-only connections of it may remain) whose `-log` is not empty completes `.db` when every other attached
   process is idle, leaving (`Leaving`, process block +112) or has read-only access
   (`ReadOnlyAccess`, +104, set by a read-only participant until it asks for the
   writer), whether or not the leaver committed. It checkpoints through the writer
@@ -553,11 +553,16 @@ file then depends on access, not on who leaves last:
   nothing; the next writable open and close completes the data file. With linger
   on, the read-only process reports that lapse as it leaves
   (`IdleCheckpointSkipped`, reason `read-only-last-leaver`).
-- What remains as a lapse: an **active writable peer** (attached, in use, not
-  read-only: no checkpoint next to a possible writer; the duty is its own when it
-  leaves), a **held lease** as above, and the reacquisition not getting main within
-  250 ms because a writable process holds the writer. Each is reported with its
-  reason (docs/shared-one-file-linger.md). A read-only process is never made to write.
+- What remains as a lapse (the main ones; docs/shared-one-file-linger.md lists all,
+  each reported with its true reason): an **active writable peer** (attached, in
+  use, not read-only: no checkpoint next to a possible writer; `peer-attached`; the
+  duty is its own when it leaves only if it runs `SharedLinger > 0` on a build with
+  this rule, otherwise it lasts until the next writable open), a **held lease** as
+  above (`lease-held`), and the reacquisition not getting main within 250 ms
+  because a writable process holds the writer (`no-tenure-not-alone`). The trigger
+  is the process's last *writable* connection, so read-only connections of the same
+  process that remain do not delay it. A read-only process or connection is never
+  made to write.
 - With `SharedLinger = 0` nothing of this runs: the writer's close completes the
   data file only when it is the last process attached.
 

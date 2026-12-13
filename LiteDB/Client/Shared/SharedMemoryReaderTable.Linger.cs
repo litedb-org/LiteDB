@@ -81,8 +81,11 @@ namespace LiteDB.Client.Shared
                     case SharedLogSweep.Result.Timeout: return SharedIdleSkip.SweepTimeout;
                     case SharedLogSweep.Result.Declined: return SharedIdleSkip.FinalCloseDeclined;
                     case SharedLogSweep.Result.Peer:
+                        // The true reason: the step ran and backfilled everything (only the truncation
+                        // is left to the attached process), or why it did not complete the data file.
                         return decision == IdleNoTenure ? SharedIdleSkip.NoTenureNotAlone
-                            : decision == null || decision == IdleRan ? SharedIdleSkip.SweepOwnedByOther : decision;
+                            : decision == IdleRan ? SharedIdleSkip.SweepOwnedByOther
+                            : decision ?? SharedIdleSkip.NotAttempted;
                     default: return null;
                 }
             }
@@ -115,6 +118,12 @@ namespace LiteDB.Client.Shared
         /// A connection that races in afterwards only makes that checkpoint redundant.
         /// </summary>
         internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0; } }
+
+        /// <summary>
+        /// The disposing writable connection is the participant's last writable one (review r-linger-onp5-round2
+        /// G1): read-only connections of this process may remain, and they never write, so the step is due now.
+        /// </summary>
+        internal bool LastWritableFacade { get { lock (_gate) return _writableFacades == 1; } }
 
         /// <summary>
         /// Another process is attached: a slot other than ours is marked ready and its owner

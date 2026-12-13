@@ -1372,6 +1372,19 @@
       ]
     },
     {
+      "id": "p5-linger-onp5-round2-bound-theory",
+      "kind": "conditional-attribute",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerWritableLeaverBound_Tests.Writable_peer_that_takes_main_first_bounds_the_reacquisition"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The idle step's one tenure reacquisition gives up within its 250 ms bound when a writable process holds the writer, whatever wait budget the caller of Dispose has.",
+      "reason": "Fix round 2 after review r-linger-onp5-round2 (mutants D and E): the fact becomes a theory over a caller's wait budget around Dispose (none, or 30 s) so a reacquisition that joins the caller's budget instead of its own isolated one fails; the bound is asserted against a fixed 200 ms floor and 1 s limit instead of the constant. The original case is the outerBudget=false row with every assertion kept.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition"
+      ]
+    },
+    {
       "id": "p5-linger-s3a-shared-linger-partition",
       "kind": "ci-test-config-changed",
       "subjects": [

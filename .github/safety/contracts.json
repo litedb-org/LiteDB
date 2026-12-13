@@ -1688,6 +1688,34 @@
           ]
         },
         {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Last_writable_connection_completes_the_file_while_a_read_only_one_of_its_process_remains",
+          "proves": "In a writable process whose last connection is read-only, the last writable connection completes the data file with its own tenure when it leaves; the read-only connection writes nothing (review r-linger-onp5-round2 G1; fails on 214c7e6ca).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Held_lease_is_reported_as_lease_held",
+          "proves": "A reader lease at an older version keeps later commits out of the data file and the lapse is reported as lease-held; the read-only process never completes it, the next writable open does.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_without_linger_leaves_the_lapse_to_the_next_writable_open",
+          "proves": "An active writable peer with shared linger=0 is reported as peer-attached and runs no step when it leaves: the lapse lasts until the next writable open.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_leaver_that_never_committed_reports_its_lapse",
+          "proves": "A writable leaver that never committed reports its lapse with the true reason (peer-attached next to an active writer).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Active_writable_peer_blocks_the_step_and_the_lapse_is_reported_without_waiting",
           "proves": "A writable process attached and in use blocks the step without any wait: no checkpoint next to a possible writer, peer-attached is reported, and the duty is that process's when it leaves.",
           "via": [
@@ -1696,7 +1724,7 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition",
-          "proves": "When a writable process holds the writer, the one reacquisition gives up at its 250 ms bound, Dispose returns and no-tenure is reported.",
+          "proves": "When a writable process holds the writer, the one reacquisition gives up at its 250 ms bound (asserted under 1 s, also inside a 30 s wait budget of the caller), Dispose returns and no-tenure is reported.",
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
           ]

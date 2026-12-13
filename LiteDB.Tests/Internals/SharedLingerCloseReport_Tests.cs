@@ -462,7 +462,9 @@ namespace LiteDB.Internals
             IdleStages(() => second.Dispose()).Should().Equal("skip:not-due");
             result.Dispose();
             SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
-            events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepOwnedByOther);
+            // The true reason (review r-linger-onp5-round2): the last writable connection left with a result
+            // open, so the step was never attempted; not "it ran but could not truncate".
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.NotAttempted);
             peer.Do("close").Should().Be("closed:0");
             peer.Exit();
         }

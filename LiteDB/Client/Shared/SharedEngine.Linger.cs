@@ -48,13 +48,24 @@ namespace LiteDB
             if (_settings.SharedLinger <= 0) return;
             var table = (_readers as SharedMemoryReaders)?.Table;
             if (table == null) return;
+            // A read-only connection never writes, so it is never made to; it leaves the decision of
+            // the participant's last writable connection, which the close reports, as it is.
+            if (!this.UsesMappedTenure) { IdleStage("skip:not-due"); return; }
             // The close that follows reports this decision if it leaves WAL content.
             table.IdleDecision = null;
             try
             {
-                // The participant's last connection, no result open, and that connection can write.
-                // A read-only connection never writes, so it is never made to.
-                if (!table.IdleCheckpointDue || !this.UsesMappedTenure) { IdleStage("skip:not-due"); return; }
+                // The participant's last writable connection (read-only connections of this process may
+                // remain: the step uses this connection's own tenure and core, never theirs).
+                if (!table.LastWritableFacade) { IdleStage("skip:not-due"); return; }
+                // A result of this process is still open: the step is not attempted, and the close
+                // that ends with that result says so if it leaves WAL content.
+                if (table.HasReaders)
+                {
+                    table.IdleDecision = SharedIdleSkip.NotAttempted;
+                    IdleStage("skip:not-due");
+                    return;
+                }
                 // From here on this process is leaving: another writable leaver does not count it in use.
                 table.PublishLeaving();
                 // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
@@ -88,7 +99,8 @@ namespace LiteDB
                 {
                     // A live tenure busy on another thread of this connection is not taken over, and a
                     // pending recovery (a stopped core's uncertain fence, a dead writer) is left to the
-                    // next ordinary opener: Dispose never blesses or repairs it.
+                    // next ordinary opener: Dispose makes no attempt then. (A writer that dies during the
+                    // attempt is recovered by the reacquired pin's ordinary open, as by any opener.)
                     if ((pin == null || !pin.Accepting) && _engine?.StorageUncertain != true && !table.RecoveryPending)
                     {
                         frame = this.OwnershipFrame(this.CallRetains);
@@ -118,7 +130,8 @@ namespace LiteDB
                     }
                     table.ValidateWriter();
                     _engine.Checkpoint();
-                    table.IdleDecision = SharedMemoryReaderTable.IdleRan;
+                    // A reader lease at an older version keeps later commits out of the data file.
+                    table.IdleDecision = _engine.DataFileComplete ? SharedMemoryReaderTable.IdleRan : SharedIdleSkip.LeaseHeld;
                     Reachability.Sometimes("maintenance:linger-idle-checkpoint");
                     IdleStage("checkpointed");
                 }

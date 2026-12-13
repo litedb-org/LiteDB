@@ -41,23 +41,28 @@ namespace LiteDB.Client.Shared
         internal Action ClosedCallback;
         private int _references = 1;
         private bool _closing;
-        private int _facades;
+        private int _facades, _writableFacades;
         private int _maintenanceDepth;
-        internal void AttachFacade()
+        internal void AttachFacade(bool writable = false)
         {
             lock (_gate)
             {
                 if (_maintenanceDepth != 0) throw new InvalidOperationException("Shared maintenance requires the only participant; retry after maintenance completes.");
                 _facades++;
+                if (writable) _writableFacades++;
             }
 #if NET8_0_OR_GREATER
             // A connection that attaches may write: this process is no longer leaving.
             this.WithdrawLeaving();
 #endif
         }
-        internal void DetachFacade()
+        internal void DetachFacade(bool writable = false)
         {
-            lock (_gate) _facades--;
+            lock (_gate)
+            {
+                _facades--;
+                if (writable) _writableFacades--;
+            }
             Release();
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);

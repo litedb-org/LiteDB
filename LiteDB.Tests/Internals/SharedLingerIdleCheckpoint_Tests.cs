@@ -221,8 +221,9 @@ namespace LiteDB.Internals
         /// never became exclusive (so it never waited for the main mutex), and its sweep got the
         /// bootstrap mutex and stopped at the attached process. The time bound is a backstop only.
         /// </summary>
-        // Scheduling slack above the reacquisition bound (its budget polls the cancellation every 20 ms).
-        internal static readonly TimeSpan ReacquireSlack = TimeSpan.FromMilliseconds(750);
+        // A fixed expectation, not the constant: the bound is 250 ms; this margin covers scheduling and the
+        // budget's 20 ms polls, and a bound of 1 s or more fails (review r-linger-onp5-round2, mutant D).
+        internal static readonly TimeSpan ReacquireLimit = TimeSpan.FromMilliseconds(1000);
 
         private static void WaitedForNobody(List<string> final, List<string> sweeps, TimeSpan elapsed)
         {
@@ -315,7 +316,7 @@ namespace LiteDB.Internals
             SharedMemoryFinalClose.FinalCloseStage = null;
             // One reacquisition, bounded: the peer holds the writer for longer.
             stages.Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
-            SharedEngine.LastReacquireWait.Should().BeLessThan(SharedEngine.IdleReacquireBound + ReacquireSlack);
+            SharedEngine.LastReacquireWait.Should().BeLessThan(ReacquireLimit);
             WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue("the participant does not linger");

@@ -80,6 +80,36 @@ namespace LiteDB.Internals
             r.Exit();
         }
 
+        // Q1 (review r-linger-onp5-round2 G1): in a writable process whose LAST connection is read-only (the
+        // default protocol shares one participant), the last WRITABLE connection to leave runs the step with
+        // its own tenure and core; the read-only connection that leaves after it writes nothing.
+        [OneFileFact]
+        public void Last_writable_connection_completes_the_file_while_a_read_only_one_of_its_process_remains()
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            ConnectionString Default(bool readOnly) => new ConnectionString
+                { Filename = Filename, Connection = ConnectionType.Shared, SharedLinger = Lingering, ReadOnly = readOnly };
+            var ro = new LiteDatabase(Default(readOnly: true));
+            Docs(ro).Should().Equal("1=saved");
+            var table = Engine(ro).MappedReaderTable;
+            table.Should().NotBeNull("the default protocol selects the mapped participant here");
+            var w = new LiteDatabase(Default(readOnly: false));
+            Engine(w).MappedReaderTable.Should().BeSameAs(table);
+            w.GetCollection("docs").Insert(Row(2));
+            IdleStages(() => w.Dispose()).Should().Equal("due", "entered", "checkpointed");
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved" }, "the last writable connection's Dispose returned");
+            table.Closed.Should().BeFalse("the read-only connection still holds the participant");
+            IdleStages(() => ro.Dispose()).Should().Equal("skip:not-due");
+            DataFileAlone().Should().Equal("1=saved", "2=saved");
+            events.Skips(Filename).Should().BeEmpty();
+            r.Do("close");
+            r.Exit();
+        }
+
         // P3 (F1): a read-only process reads after the writer's commit while the writer is still open.
         // Its read takes main, so the writer's tenure ends; the writer takes it again at Dispose.
         [OneFileTheory]
