@@ -539,6 +539,20 @@
       "reason": "Split engine shared coordination and allocation families and shared mapped/upgrade process families into separate sessions using Windows TRX timing evidence. No tests, assertions, concurrency or failure injection are removed; the unchanged discovery verifier and per-leg evidence manifest account for every partition."
     },
     {
+      "id": "p4-windows-x86-engine-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method runs in exactly one partition on every leg, each VSTest session keeps its 300-second limit with the runtime/architecture and test-hook guards, and the Windows shard boundary is unchanged.",
+      "reason": "Windows x86 .NET 8 aborted the engine session at 300 s after 430 of 596 cases with 0 failures on phase 4 (CI 49041626827, job 150860937484); the other x86 legs needed 254-284 s, phase 3 138-223 s. The engine session is split into PrimaryKeyDeleteFault, the other PrimaryKeyDelete classes, TransactionHandle+Coordinator, and the complement; each slice is the old filter AND a prefix list, the complement the old filter AND NOT those prefixes. The verifier reports 3363 methods with 0 not in exactly one partition for the old 29 and new 32 sessions; old engine 299 == 2+6+115+176, no other method changes session, and VSTest's /TestCaseFilter selection matches each new filter. No timeout, test or case changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "3034-evidence-jobs",
       "kind": "ci-test-config-changed",
       "subjects": [

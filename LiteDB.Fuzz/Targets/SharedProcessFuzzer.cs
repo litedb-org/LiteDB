@@ -103,7 +103,8 @@ internal class SharedProcessFuzzer : IFuzzTarget
                 }
             }
 
-            using var verify = Open(database, _legacy);
+            var outcomes = new List<string>();
+            using var verify = Open(database, _legacy, out _, outcome => { lock (outcomes) outcomes.Add(outcome); });
             var actual = verify.GetCollection("rows").FindAll().ToArray();
             context.Check(actual.Any(row => row["_id"].AsInt32 == 1 && row["value"].AsString == "control"),
                 "Owner death lost the control transaction.");
@@ -118,6 +119,8 @@ internal class SharedProcessFuzzer : IFuzzTarget
             }
             context.Check(expected.Count == workers.Count && expected.All(pair => workers.TryGetValue(pair.Key, out var value) && value == pair.Value),
                 "Recovered shared-mode state disagreed with acknowledged child ledgers.");
+            // One-file only: a legacy-format checkpoint never truncates next to attached processes.
+            if (!_legacy) await SharedHeldLeaseCheckpoint.RunAsync(context, database, verify, actual, rounds, outcomes);
             verify.Checkpoint();
             DatabaseIntegrityVerifier.Verify(context, database);
             integrityChecks++;
@@ -241,11 +244,11 @@ internal class SharedProcessFuzzer : IFuzzTarget
 
     private static LiteDatabase Open(string database, bool legacy) => Open(database, legacy, out _);
 
-    private static LiteDatabase Open(string database, bool legacy, out SharedEngine engine)
+    private static LiteDatabase Open(string database, bool legacy, out SharedEngine engine, Action<string> checkpointOutcome = null)
     {
         var settings = new Engine.EngineSettings
         {
-            Filename = database, DurableCommits = true, TransactionPageLimit = 4
+            Filename = database, DurableCommits = true, TransactionPageLimit = 4, CheckpointOutcome = checkpointOutcome
         };
         if (legacy) settings.SharedOneFile = false;
         engine = new SharedEngine(settings);

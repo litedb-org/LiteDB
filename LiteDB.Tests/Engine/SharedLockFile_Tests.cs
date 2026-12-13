@@ -178,6 +178,30 @@ namespace LiteDB.Tests.Engine
             lockFile.IsHeld.Should().BeFalse();
         }
 
+        // A read-only mount (EROFS) is the other permission failure the read-only fallback accepts
+        // (DatabaseLockFile.IsPermissionFailure). .NET raises it as an IOException whose HResult is
+        // the errno. Its refusal names the remedy that works on such a mount; other I/O errors keep
+        // the generic requirement.
+        [Fact]
+        public void A_create_refused_by_a_read_only_file_system_names_the_remedy()
+        {
+            if (Windows) return;
+            var path = this.Filename + "-lock";
+            var lockFile = new SharedLockFile(path, p => throw new IOException("Read-only file system : '" + p + "'", 30));
+
+            Action enter = () => lockFile.Enter(block: true);
+
+            var message = enter.Should().Throw<IOException>().Which.Message;
+            message.Should().Contain("read-only file system").And.Contain("pre-create '" + path + "'")
+                .And.Contain("before mounting it read-only").And.Contain("mount it writable");
+            lockFile.IsHeld.Should().BeFalse();
+            File.Exists(path).Should().BeFalse();
+
+            var failing = new SharedLockFile(path, p => throw new IOException("Input/output error : '" + p + "'", 5));
+            Action other = () => failing.Enter(block: true);
+            other.Should().Throw<IOException>().Which.Message.Should().Contain("could not be created").And.NotContain("pre-create");
+        }
+
         [Fact]
         public void Dispose_skips_its_checkpoint_but_completes_when_the_lock_file_is_unusable()
         {
