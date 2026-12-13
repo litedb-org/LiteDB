@@ -269,6 +269,59 @@ namespace LiteDB.Internals
             cold.GetCollection("tenure").FindAll().Select(d => d["_id"].AsInt32).OrderBy(id => id).Should().Equal(921, 922);
         }
 
+        // Samples request records on its own thread and reports the first sign that one lapsed. A
+        // record is live at time t when t < its expiry. Between two samples (t1, e1) and (t2, e2),
+        // each time taken after reading the record, it stayed live if t2 < e1, or if the last renewal
+        // (e2 - ExpiryMilliseconds: a renewal stores its own clock plus the expiry) came before e1 and
+        // e2 > t2. Anything else is reported, so a slow sampler can only report too much.
+        private sealed class LapseWatch : IDisposable
+        {
+            private readonly Thread _thread;
+            private int _stop;
+            private string _lapse;
+            internal LapseWatch(SharedMemoryAuthority authority, params (long Block, long Ticket)[] records)
+            {
+                _thread = new Thread(() =>
+                {
+                    var last = new long[records.Length];
+                    while (Volatile.Read(ref _stop) == 0)
+                    {
+                        for (var i = 0; i < records.Length; i++)
+                        {
+                            // Expiry before ticket: retirement clears the ticket before the expiry.
+                            var expiry = authority.Map.Load(records[i].Block + SharedMemoryLayout.RequestExpiry);
+                            var ticket = authority.Map.Load(records[i].Block + SharedMemoryLayout.TenureRequest);
+                            var at = Environment.TickCount64;
+                            // The first retirement decides the order; nothing after it matters.
+                            if (ticket == 0) return;
+                            string lapse = null;
+                            if (ticket != records[i].Ticket) lapse = $"ticket {records[i].Ticket} became {ticket}";
+                            else if (expiry <= at || expiry - at > SharedWriterRequests.ExpiryMilliseconds)
+                                lapse = $"expiry {expiry} at {at}";
+                            else if (last[i] != 0 && at >= last[i] && expiry - SharedWriterRequests.ExpiryMilliseconds >= last[i])
+                                lapse = $"renewed at {expiry - SharedWriterRequests.ExpiryMilliseconds}, not before the expiry {last[i]}";
+                            if (lapse != null)
+                            {
+                                _lapse = $"ticket {records[i].Ticket}: {lapse}";
+                                return;
+                            }
+                            last[i] = expiry;
+                        }
+                        Thread.Sleep(1);
+                    }
+                }) { IsBackground = true };
+                _thread.Start();
+            }
+            /// <summary>Stops watching; returns the first lapse seen, or null.</summary>
+            internal string Stop()
+            {
+                Volatile.Write(ref _stop, 1);
+                _thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                return _lapse;
+            }
+            public void Dispose() => Stop();
+        }
+
         private static void Wait(Task task) => task.GetAwaiter().GetResult();
 
         // Releases the younger requester first, then the older one, ends the holder's transaction
@@ -278,6 +331,9 @@ namespace LiteDB.Internals
         {
             var authority = holder.MappedReaderTable.Authority;
             long Ticket(long block) => authority.Map.Load(block + SharedMemoryLayout.TenureRequest);
+            // A lapse matters from the moment the younger one may scan for older tickets until the
+            // first retirement decides the order, so watch both records for all of that time.
+            using var watch = new LapseWatch(authority, (olderBlock, olderTicket), (youngerBlock, youngerTicket));
             // Release the younger one first: only its ticket decides its turn. Were it admitted
             // regardless, it would be queued at the turnstile before the older one is released.
             var name = SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy);
@@ -296,7 +352,8 @@ namespace LiteDB.Internals
             // its record is lapsed, so a younger one may be admitted then; it keeps its ticket when
             // its renewal resumes, and one that lapsed while already queued at the turnstile keeps
             // its place there. So the order is checked only when neither record lapsed or changed
-            // while both waited.
+            // while both waited. A lapse that a revival ends leaves the ticket unchanged, so it is
+            // seen only by watching the expiry (LapseWatch), not by comparing tickets afterwards.
             bool Live(long block, long ticket)
             {
                 var left = authority.Map.Load(block + SharedMemoryLayout.RequestExpiry) - Environment.TickCount64;
@@ -311,11 +368,13 @@ namespace LiteDB.Internals
                 youngerNow = Ticket(youngerBlock); olderNow = Ticket(olderBlock);
                 return olderNow == 0 || youngerNow == 0;
             }, TimeSpan.FromSeconds(20)).Should().BeTrue();
+            var watched = watch.Stop();
+            lapsed |= watched != null;
             var olderFirst = olderNow == 0;
             // Say which it was: a run in which a record lapsed checks no order and must not
             // read as a pass of the FIFO claim.
             _output.WriteLine(lapsed
-                ? $"ORDER NOT CHECKED: a request record lapsed or was republished (older first: {olderFirst})"
+                ? $"ORDER NOT CHECKED: a request record lapsed or was republished (older first: {olderFirst}; {watched ?? "sampled"})"
                 : $"order checked: tickets {olderTicket} < {youngerTicket}, older first: {olderFirst}");
             if (!lapsed) olderFirst.Should().BeTrue("the lower live ticket is served first");
             (olderFirst ? youngerNow : olderNow).Should().NotBe(0, "the other requester was still waiting then");
