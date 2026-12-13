@@ -64,7 +64,17 @@ net462 results, the split puts 1,271 + 3,449 + 1,622 = 6,342 cases (phase 3) and
 1,462 + 3,301 + 1,619 = 6,382 cases (phase 4) each in exactly one session. Each
 job declares its one session in `evidence-leg.json`, and `ci-evidence.json` lists
 `session` as a leg dimension, so Safety evidence requires a clean, nonempty result
-from every framework x session job. No test, case, assertion or timeout changes.
+from every framework x session job.
+
+Every leg must also prove its runtime and architecture with
+`TestHost_Tests.RequestedRuntimeAndArchitecture_AreActuallyRunning`. On the x64 legs
+every VSTest partition adds `|FullyQualifiedName~TestHost_Tests`; xunit.console ANDs
+filter kinds, so the `query-issues-regressions` and `complement` jobs run
+`-class LiteDB.Tests.Engine.TestHost_Tests` in a second, guard-only pass with its own
+result file, declared as partition `host-guard` (the `engine` session contains the
+class already). As on x64, the verifier evaluates the session filters only, without
+the guard addition: each method, `TestHost_Tests` included, belongs to exactly one
+session, and the guard pass reruns that class on purpose in every other session. No test, case, assertion or timeout changes.
 With about 4-5 minutes of build per job, the largest phase 4 session uses about
 18 of 35 minutes.
 
