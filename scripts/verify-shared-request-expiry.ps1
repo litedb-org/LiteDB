@@ -8,7 +8,7 @@ if (!$entry -or @($entry).Count -ne 1) { throw 'Missing unique expired-request p
 $output = Join-Path $root 'artifacts_temp/request-expiry-proof'
 New-Item -ItemType Directory -Force $output | Out-Null
 $before = Join-Path ([IO.Path]::GetTempPath()) ('litedb-expiry-proof-' + [Guid]::NewGuid().ToString('N'))
-$method = 'Expired_live_request_reenters_after_the_already_published_successor'
+$method = 'Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor'
 $class = 'SharedWriterTenureRequestSafety_Tests'
 $testSource = 'LiteDB.Tests/Internals/SharedWriterTenureRequestSafety_Tests.cs'
 $harnessSource = 'LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs'
