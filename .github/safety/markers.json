@@ -1207,7 +1207,7 @@
       "targets": [
         "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition",
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
-        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Open_transaction_of_another_thread_is_discarded_as_without_linger"
+        "LiteDB.Tests/Internals/SharedLingerDiscardedTransaction_Tests.cs#Open_transaction_of_another_thread_is_discarded_as_without_linger"
       ],
       "gate": "advisory",
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",

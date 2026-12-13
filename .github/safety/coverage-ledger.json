@@ -1413,6 +1413,19 @@
       ]
     },
     {
+      "id": "p5-linger-s5-k8-forced-schedules",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests.Open_transaction_of_another_thread_is_discarded_as_without_linger"
+      ],
+      "disposition": "replaced",
+      "invariant": "Another thread's open transaction is discarded at Dispose on every idle path: the WAL is empty, the data file alone holds only committed rows, and the discarded row is in neither file; the idle step never runs inside a tenure still holding that transaction.",
+      "reason": "Orchestrator instructed (step p5-linger-s5, round 2), after Full CI 49162274877 job 151235968455 (ARM64 .NET 10) saw {due, reacquire, entered, checkpointed} instead of {due, skip:no-tenure}. With an exited owner the idle path depends on whether the holder's owner-exit close finished before Dispose; both outcomes are correct (CanPin refuses while the transaction is recorded; the abandoned close clears it only after closing its core; the reacquire needs main, released after that close). The test moves to its own class (file size limit) under the same name and now forces each schedule instead of racing: owner alive at the step (both linger values, same stage lists as before), close held mid-way ({due, skip:no-tenure}), close finished ({due, reacquire, entered, checkpointed}, old core closed before the step entered, fresh core, participant lingers). Every schedule keeps the original LogEmpty and data-file assertions and adds a raw-byte check of the data file and WAL. table.Closed is asserted where no idle checkpoint ran; after one the participant is clean and lingers, so Idle is asserted there instead.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerDiscardedTransaction_Tests.cs"
+      ]
+    },
+    {
       "id": "p5-linger-s3b-read-only-drain-by-tick",
       "kind": "conditional-attribute",
       "subjects": [
