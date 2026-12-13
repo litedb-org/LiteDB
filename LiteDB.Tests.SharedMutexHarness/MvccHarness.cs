@@ -20,6 +20,7 @@ internal static class MvccHarness
         var mode = args[1];
         var filename = args[2];
         var password = args[3] == "-" ? null : args[3];
+        if (MutexHandoffHarness.TryRun(mode, filename, args)) return true;
         if (AllocationHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedOneFileHarness.TryRun(mode, filename, args)) return true;
         if (DirectHostHarness.TryRun(mode, filename, password)) return true;
