@@ -126,14 +126,16 @@ hold "the" database mutex at once. Shared connections on Unix now also take an
 exclusive flock on a new `<database>-lock` file with every mutex acquisition.
 The empty file is persistent (LiteDB never deletes it, like `-readers`); give every
 participating account read access to it, and delete it together with the database
-only after every participant has closed. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
+only after every participant has closed. A read-only account in a directory it
+cannot write needs the file to exist already: pre-create it (empty, readable by every
+participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
 In v6 this also applies to a default read-only Shared open of a database in a
 directory the account cannot write, or on a read-only file system: it is refused
 unless `<database>-lock` already exists (before, it read through the legacy read-only
-fallback without creating a file). Pre-create an empty `<database>-lock` readable by
-every account, or grant create rights; on a read-only mount, pre-create it before
-mounting the file system read-only, or mount it writable. Windows is unchanged.
+fallback without creating a file). The remedy above applies; on a read-only mount,
+pre-create the file before mounting the file system read-only, or mount it writable.
+Windows is unchanged.
 
 ## Shared mapped reads
 

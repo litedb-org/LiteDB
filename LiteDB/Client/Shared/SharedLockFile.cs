@@ -178,7 +178,7 @@ namespace LiteDB.Client.Shared
                 // it could read beside a writer of another mutex domain, so it is refused; an existing
                 // file needs read access only.
                 throw this.CannotCreate("The directory of '" + this.Database() + "' is not writable",
-                    "or grant create rights in the directory", ex);
+                    "or grant create rights in its directory", ex);
             }
             catch (IOException ex) when ((ex.HResult & 0xffff) == EROFS)
             {
@@ -197,9 +197,9 @@ namespace LiteDB.Client.Shared
             _path.EndsWith("-lock", StringComparison.Ordinal) ? _path.Substring(0, _path.Length - 5) : _path;
 
         private IOException CannotCreate(string reason, string remedy, Exception ex) =>
-            new IOException(reason + " and '" + _path + "' does not exist: pre-create '" + _path +
-                "' (an empty file readable by every account that opens the database) " + remedy + ". " +
-                this.Requirement() + " It could not be created: " + ex.Message, ex);
+            new IOException(reason + " and '" + _path + "' does not exist. Pre-create '" + _path +
+                "' as an empty file readable by every account that shares the database (an existing lock file needs read access only), " +
+                remedy + ". " + this.Requirement() + " It could not be created: " + ex.Message, ex);
 
         private static void CreateFile(string path)
         {

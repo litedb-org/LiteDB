@@ -174,7 +174,8 @@ namespace LiteDB.Tests.Engine
 
             Action enter = () => lockFile.Enter(block: true);
 
-            enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create");
+            enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create")
+                .And.Contain("Pre-create '" + path + "'").And.Contain("readable by every account").And.Contain("create rights");
             lockFile.IsHeld.Should().BeFalse();
         }
 
@@ -192,14 +193,84 @@ namespace LiteDB.Tests.Engine
             Action enter = () => lockFile.Enter(block: true);
 
             var message = enter.Should().Throw<IOException>().Which.Message;
-            message.Should().Contain("read-only file system").And.Contain("pre-create '" + path + "'")
+            message.Should().Contain("read-only file system").And.Contain("Pre-create '" + path + "'")
                 .And.Contain("before mounting it read-only").And.Contain("mount it writable");
             lockFile.IsHeld.Should().BeFalse();
             File.Exists(path).Should().BeFalse();
 
             var failing = new SharedLockFile(path, p => throw new IOException("Input/output error : '" + p + "'", 5));
             Action other = () => failing.Enter(block: true);
-            other.Should().Throw<IOException>().Which.Message.Should().Contain("could not be created").And.NotContain("pre-create");
+            other.Should().Throw<IOException>().Which.Message.Should().Contain("could not be created").And.NotContain("Pre-create");
+        }
+
+        [Fact]
+        public void The_remedy_names_a_lock_path_that_contains_an_apostrophe()
+        {
+            if (Windows) return;
+            var directory = Path.Combine(_directory, "it's here");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "test.db-lock");
+            var lockFile = new SharedLockFile(path, _ => throw new UnauthorizedAccessException("denied"));
+
+            Action enter = () => lockFile.Enter(block: true);
+
+            PreCreatePath(enter.Should().Throw<IOException>().Which.Message).Should().Be(path);
+            lockFile.IsHeld.Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_read_only_open_without_create_rights_needs_a_pre_created_lock_file()
+        {
+            if (Windows) return;
+#if NET8_0_OR_GREATER
+            var lockPath = this.Filename + "-lock";
+            using (var writer = new LiteDatabase(new ConnectionString { Filename = this.Filename, Connection = ConnectionType.Shared }))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            }
+            File.Delete(lockPath);
+            var writable = File.GetUnixFileMode(_directory);
+            var readOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+            int ReadOnlyCount()
+            {
+                using var reader = new LiteDatabase(new ConnectionString
+                {
+                    Filename = this.Filename, Connection = ConnectionType.Shared, ReadOnly = true
+                });
+                return reader.GetCollection("docs").Count();
+            }
+
+            File.SetUnixFileMode(_directory, readOnlyDirectory);
+            try
+            {
+                if (CanCreate(Path.Combine(_directory, "probe"))) return; // root ignores the mode; nothing to model
+
+                Action open = () => ReadOnlyCount();
+                var message = open.Should().Throw<IOException>().Which.Message;
+                message.Should().Contain("readable by every account").And.Contain("create rights");
+                File.Exists(lockPath).Should().BeFalse();
+                // The message may spell the directory through its resolved path (macOS
+                // /var is a symlink to /private/var); it must name this lock file.
+                var remedy = PreCreatePath(message);
+                Path.GetFileName(remedy).Should().Be(Path.GetFileName(lockPath));
+
+                // The remedy, followed as written: an empty lock file the reading account can only read.
+                File.SetUnixFileMode(_directory, writable);
+                File.WriteAllBytes(remedy, new byte[0]);
+                File.SetUnixFileMode(remedy, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                File.SetUnixFileMode(_directory, readOnlyDirectory);
+                File.Exists(lockPath).Should().BeTrue("the message names the lock file beside the database");
+
+                ReadOnlyCount().Should().Be(1);
+                ReadOnlyCount().Should().Be(1, "the lock file stays usable for the next read-only open");
+                new FileInfo(lockPath).Length.Should().Be(0);
+            }
+            finally
+            {
+                File.SetUnixFileMode(_directory, writable);
+            }
+#endif
         }
 
         [Fact]
@@ -245,6 +316,25 @@ namespace LiteDB.Tests.Engine
                 System.Threading.Thread.Sleep(10);
             }
             peer.Exit();
+        }
+
+        private static string PreCreatePath(string message)
+        {
+            // Delimit by the surrounding text, not the first quote: a path may contain an apostrophe.
+            const string prefix = "Pre-create '";
+            const string suffix = "' as an empty file";
+            var start = message.IndexOf(prefix, StringComparison.Ordinal);
+            start.Should().BeGreaterOrEqualTo(0, "the message names the lock file to pre-create: {0}", message);
+            start += prefix.Length;
+            var end = message.IndexOf(suffix, start, StringComparison.Ordinal);
+            end.Should().BeGreaterThan(start, "the named path is quoted: {0}", message);
+            return message.Substring(start, end - start);
+        }
+
+        private static bool CanCreate(string path)
+        {
+            try { File.WriteAllBytes(path, new byte[0]); File.Delete(path); return true; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static bool CanOpen(string path)

@@ -96,6 +96,7 @@ namespace LiteDB.Internals
         // pins), the timed helper (admission, bootstrap), SharedMainMutex.TryEnter (final close, open
         // validation without a slot, mapped rebuild recovery), SharedMainMutex.TryEnterQueued (attach) and
         // the turnstile's waits within a transaction's budget, with or without a begin token.
+        // The turnstile and SharedMainMutex take <db>-lock after the mutex on Unix, as in production.
         [Fact]
         public void Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks()
         {
@@ -108,7 +109,8 @@ namespace LiteDB.Internals
                 using var main = SharedMutexFactory.Create(name);
                 using var turn = SharedMutexFactory.Create(name + ".Turn");
                 using var direct = new SharedMainMutex(settings);
-                var turnstile = new SharedMutexTurnstile(turn);
+                // As SharedEngine builds it: on Unix every acquisition also takes <db>-lock.
+                var turnstile = new SharedMutexTurnstile(turn, SharedLockFile.For(settings.Filename, customStreams: false));
                 void HoldBriefly()
                 {
                     using var holding = new ManualResetEventSlim();
@@ -131,17 +133,17 @@ namespace LiteDB.Internals
                 }
                 var counts = new System.Collections.Generic.Dictionary<string, int>
                 {
-                    ["cancellable"] = Count(() => { turnstile.WaitCancellable(main, () => false); main.ReleaseMutex(); }),
+                    ["cancellable"] = Count(() => { turnstile.WaitCancellable(main, () => false); turnstile.Release(main); }),
                     ["timed"] = Count(() => { SharedNamedMutexWait.WaitOne(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); }),
                     ["TryEnter"] = Count(() => { direct.TryEnter(TimeSpan.FromSeconds(20), out _).Should().BeTrue(); direct.Exit(); }),
                     ["TryEnterQueued"] = Count(() => { direct.TryEnterQueued(turn, TimeSpan.FromSeconds(20), out _).Should().BeTrue(); direct.Exit(); }),
                     // Phase 4: a transaction's wait budget, alone and with a begin cancellation token.
-                    ["budget"] = Count(() => { turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), CancellationToken.None); main.ReleaseMutex(); }),
+                    ["budget"] = Count(() => { turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), CancellationToken.None); turnstile.Release(main); }),
                     ["budget+token"] = Count(() =>
                     {
                         using var begin = new CancellationTokenSource();
                         turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), begin.Token);
-                        main.ReleaseMutex();
+                        turnstile.Release(main);
                     })
                 };
                 var report = string.Join(", ", counts.Select(pair => pair.Key + " " + pair.Value));

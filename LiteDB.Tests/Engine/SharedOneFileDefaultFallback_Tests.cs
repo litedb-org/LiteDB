@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Engine
                         };
                         if (OperatingSystem.IsWindows()) open();
                         else open.Should().Throw<IOException>().Which.Message.Should()
-                            .Contain("is not writable").And.Contain("pre-create '" + lockFile + "'");
+                            .Contain("is not writable").And.Contain("Pre-create '" + lockFile + "'");
                         Directory.GetFileSystemEntries(copies).Should().Equal(filename);
                     }
                 }
