@@ -58,6 +58,12 @@ namespace LiteDB.Tests.Regressions
             // A subsequent large spilling sort succeeds with exact count and ordering.
             rows.Query().OrderBy("k").ToList().Select(row => row["_id"].AsInt32)
                 .Should().Equal(Enumerable.Range(1, 6001).Reverse());
+
+            // Committed data survives a close and a fresh open after the scratch failure.
+            db.Dispose();
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.GetCollection("rows").Query().OrderBy("k").ToList().Select(row => row["_id"].AsInt32)
+                .Should().Equal(Enumerable.Range(1, 6001).Reverse());
         }
 
         [Fact]
@@ -81,6 +87,11 @@ namespace LiteDB.Tests.Regressions
 
             db.Dispose();
             File.Exists(scratchPath).Should().BeFalse();
+
+            // Committed data survives a close and a fresh open after the transient open failure.
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.GetCollection("rows").Query().OrderBy("k").ToList().Select(row => row["_id"].AsInt32)
+                .Should().Equal(Enumerable.Range(1, 6000).Reverse());
         }
 
         private static void InsertRows(ILiteCollection<BsonDocument> rows)
