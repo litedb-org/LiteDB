@@ -56,23 +56,36 @@ participant is read-only only while no writable connection of its process has
 joined it: once one has (phase 3, W1-14-1), its final close, sweep and report
 follow the writable access, not the settings of the connection that opened it. It may be
 read-only because the file or the volume is, or because the application must not
-modify the database; phase 3 behaves the same way. Since slice S3b (orchestrator
-decision after the phase 3 integration review) the writer completes the data file
-itself when it leaves next to processes that are only read-only or idle: its
-idle checkpoint runs next to them (conditions below), so a copy of the data file
-alone taken after the writer's `Dispose` returned holds all its commits, for
+modify the database; phase 3 behaves the same way.
+
+**The rule** (orchestrator decision under the owner's delegation, after review
+r-linger-onp5): any **writable** leaver, that is the last connection of a process
+when that connection is writable, whose `-log` is not empty completes `.db` when
+every other attached process is read-only, idle or itself leaving, whether or not
+the leaver committed anything. A tenure it lost to such a peer (a read-only
+process's read takes main, so it ends the writer's tenure) is no excuse: `Dispose`
+makes one attempt, bounded at 250 ms, to take the tenure again, then runs the
+step. A read-only process is never made to write. So a copy of the data file alone
+taken after the last writable leaver's `Dispose` returned holds every commit, for
 example for a reporting tool next to a service that has just written and exited.
-Two cases still leave the data file incomplete until the next writable open and
-close, because the read-only process that leaves last writes nothing:
+What still leaves the data file incomplete when that `Dispose` returns:
 
-- a reader of another process holds a lease (an open result or snapshot) on a
-  version older than the writer's last commit: the checkpoint backfills only up
-  to that version;
-- the writer has no writer tenure left at its `Dispose`, because another process
-  asked for the writer after the commit (see "Limits" below).
+- **an active writable peer**: another process that is attached, in use and not
+  read-only may still write, so the step is not attempted next to it (no
+  checkpoint next to a possible writer, and no wait); the duty is that process's
+  when it leaves, by the same rule;
+- **a held lease**: a reader of another process holds a lease (an open result or
+  snapshot) on a version older than the leaver's last commit: the checkpoint
+  backfills only up to that version, and the read-only process that leaves last
+  writes nothing, so the rest waits for the next writable open and close;
+- the one reacquisition does not get main within 250 ms (a writable process took
+  the writer in between), `Dispose` is called from inside one of the connection's
+  own calls, a recovery is pending (a stopped core's uncertain fence or a dead
+  writer, which only the next ordinary opener repairs), `CHECKPOINT = 0`, or the
+  checkpoint fails.
 
-The lapse is observable: `-log` is not empty, the writer's own `Dispose` raised
-`IdleCheckpointSkipped` with its reason when it did not run the step, and the
+The lapse is observable: `-log` is not empty, the leaver's own `Dispose` raised
+`IdleCheckpointSkipped` with its true reason when the step did not complete it, and the
 read-only process, when it has `SharedLinger > 0`, raises it with reason
 `read-only-last-leaver` as it leaves while `-log` still has content. Content that
 is already applied but could not be truncated next to the read-only process is
@@ -83,22 +96,30 @@ the connection is marked disposed, and only when all of these hold:
 
 - `SharedLinger > 0` and the connection has a mapped participant;
 - the dispose is not made from inside one of the connection's own calls;
-- it is the participant's last connection, no streaming result is open, and this
-  process committed since the participant last became active;
+- it is the participant's last connection, that connection is writable, and no
+  streaming result is open (whether this process committed does not matter);
 - `-log` is not empty by WAL truncation's one definition
   (`EngineSettings.SharedLogIsEmpty`: absent, zero bytes, or an encrypted log no
   longer than its preamble);
 - no other process that may write is attached and in use: no other slot is marked ready
-  with its lock held, an idle marker of zero and no read-only access word (process block
-  +104). This is attachment, not writer pressure, so it does not change with tenure policy.
-  Peers that are all idle, draining from idle, or in use with read-only access only do not
-  prevent the step (slice S3b): a read-only process never writes, so this writer is the last
-  writable leaver and the contract is its own. Both words are trusted only for a slot that is
-  ready and live; a build without them never sets them, so such a process always counts as a
-  possible writer in use. A read-only participant sets its word after it opened and clears it
-  before its first writer request (a writable facade joined it), with any `SharedLinger`;
+  with its lock held, an idle marker of zero, no read-only access word (process block
+  +104) and no leaving word (+112). This is attachment, not writer pressure, so it does not
+  change with tenure policy. Peers that are all idle, draining from idle, leaving, or in use
+  with read-only access only do not prevent the step: a read-only process never writes, so
+  this is the last writable leaver and the contract is its own. The words are trusted only
+  for a slot that is ready and live; a build without them never sets them, so such a process
+  always counts as a possible writer in use. A read-only participant sets its word after it
+  opened and clears it before its first writer request (a writable facade joined it), with
+  any `SharedLinger`. A writable last connection sets the leaving word as its step begins
+  (before this check), and a connection that attaches to the participant clears it: two
+  writers that dispose together cannot both see the other in use, so at least one runs the
+  step;
 - the connection holds a writer tenure that is idle and can be entered without
-  waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting);
+  waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting), or it has none (it ended,
+  or it never took one) and takes one again in one attempt bounded at 250 ms: the ordinary pin
+  start (writer request, turnstile, main mutex, then the `<db>-lock`) inside one isolated wait
+  budget. A live tenure busy on another thread of the connection is not taken over, and no
+  attempt is made while a recovery is pending;
 - the `CHECKPOINT` pragma is above zero.
 
 It then validates the mapped authority and calls the engine's explicit checkpoint
@@ -116,8 +137,8 @@ the WAL next to them (the name stays while they are attached). Otherwise the WAL
 keeps its content, this participant does not linger, and its sweep or the idle
 peers' drains empty it: the commit moved the content words, so each idle peer
 leaves at its next tick and whoever detaches last truncates. If any condition fails, nothing is
-attempted and the close is the one without linger, which checkpoints when the
-process is alone.
+attempted (or the attempt timed out) and the close is the one without linger, which
+checkpoints when the process is alone.
 
 `Dispose` returns only after the connection's own writer tenure has released its
 participant reference, also when that tenure ended on its own shortly before
@@ -135,7 +156,8 @@ through the holder thread's reference, the WAL is authoritative, and the final
 close runs on that thread when it gets there; any open in the meantime, in this
 process or another, reads the committed state through the WAL.
 
-What the step can wait for: the engine's exclusive lock against local readers
+What the step can wait for: the one tenure reacquisition (250 ms, only without a
+tenure), the engine's exclusive lock against local readers
 (10 ms), the checkpoint's own I/O, and, next to attached processes, the drain of
 reader leases its fenced scan found (at most `MAX_DRAIN_MILLISECONDS`, 250 ms):
 a peer seen idle can start a read before the scan. The truncate lease (bootstrap
@@ -155,7 +177,7 @@ lingers while the WAL has content.
 | Id | Event | Level | Payload | When |
 | --- | --- | --- | --- | --- |
 | 1 | `IdleCheckpointFailed` | Warning | file name, exception type, message | an exception ended the idle checkpoint, the final close or the sweep |
-| 2 | `IdleCheckpointSkipped` | Informational | file name, reason | nothing failed, the close is over, and `-log` still has content that was this participant's to finish: it committed, or it was the last to leave |
+| 2 | `IdleCheckpointSkipped` | Informational | file name, reason | nothing failed, the close is over, and `-log` still has content that was this participant's to finish: it committed, its writable last connection's step was due, or it was the last to leave |
 
 Event 2 follows the outcome, not the skip: a skipped idle checkpoint whose
 ordinary close then completes the file reports nothing. The state of `-log` when
@@ -167,8 +189,8 @@ of the close that left it (`checkpoint-disabled`, otherwise
 
 | Reason | Meaning | Who completes the file |
 | --- | --- | --- |
-| `peer-attached` | another process was attached at `Dispose`; no checkpoint was attempted. On Windows this can name a process that has just died and whose locks the system has not released yet | that process when it leaves, if it is writable; the next open if it died |
-| `no-tenure-not-alone` | the connection held no writer tenure it could enter without waiting, and its close was not alone | the attached process |
+| `peer-attached` | another process that may write (attached, in use, not read-only, not leaving) was there at `Dispose`; no checkpoint was attempted. On Windows this can name a process that has just died and whose locks the system has not released yet | that process when it leaves (it is writable, so the same rule makes it complete the file next to read-only or idle peers), unless a lease is still held then; the next open if it died |
+| `no-tenure-not-alone` | the connection had no writer tenure it could enter, and its one reacquisition was not possible (a live tenure busy on another thread, a pending recovery) or did not get main within 250 ms (a writable process holds the writer), and its close was not alone | that writable process when it leaves; the next open after a recovery |
 | `reentrant` | `Dispose` was called from inside one of the connection's own calls, and the close was not alone | the attached process |
 | `sweep-owned-by-other` | the idle checkpoint ran but could not truncate, and the sweep found another process attached | that process |
 | `sweep-timeout` | the bootstrap mutex stayed busy for the sweep's 2 s bound | its holder, which is attaching or sweeping |
@@ -176,8 +198,9 @@ of the close that left it (`checkpoint-disabled`, otherwise
 | `final-close-declined` | the close (the final close, or the cold close of a sweep that ran alone) was alone and did not empty the WAL: an uncertain image after an earlier failure, the main mutex not available, another file at the path, or content that is simply still there afterwards | the next writable open |
 | `read-only-last-leaver` | a read-only participant left last | the next writable open and close |
 
-Next to another attached process expect event 2 on every `Dispose` that wrote; that
-is why it is Informational and has its own id. Events are raised on the closing
+Next to another attached process that may write, expect event 2 on every writable
+last `Dispose` that leaves WAL content, whether or not it wrote; that is why it is
+Informational and has its own id. Events are raised on the closing
 thread while the participant is closing; a listener must not open the same
 database from its callback. Foreign files (a drain that found files it did not
 stamp, or WAL content next to an idle participant whose content words never moved)
@@ -242,13 +265,13 @@ cold open and close (the same checkpoint, on the same WAL) when this process is
 the last one out, and at most the 2 s bootstrap wait when another process holds
 the bootstrap mutex for that long.
 
-**Limits until later slices.** Next to another attached process that is in use no
-idle checkpoint is attempted. The step runs only through a tenure the connection
-still holds at `Dispose`. Attachment alone is not writer pressure (phase 3): a
-writer next to idle or read-only peers keeps its tenure until `Dispose`. Only a
-process that asks for the writer ends it, after the 1 ms / 8-transaction budget;
-a `Dispose` that comes after that finds no tenure and skips the step
-(`no-tenure`), and the duty is then the requesting process's, which is in use. When the process that leaves last is read-only, or has
+**Limits until later slices.** Next to another attached process that may write and
+is in use no idle checkpoint is attempted. Attachment alone is not writer pressure
+(phase 3), but every process that needs main publishes a request, a read-only
+process's read included, and that ends the writer's tenure after the 1 ms /
+8-transaction budget. A `Dispose` that then finds no tenure takes it again once,
+bounded at 250 ms; if a writable process holds the writer for longer the step is
+skipped (`no-tenure`) and the duty is that writable process's when it leaves. When the process that leaves last is read-only, or has
 `shared linger=0` and closes together with another one, the WAL waits for the next
 writable open, however long that takes. A process killed between its detach and
 its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
@@ -333,7 +356,13 @@ S3b) to tell idle peers from peers in use, only for slots that are ready and
 whose lock is held; S4's requester will read it too. The word at offset 104
 (`ReadOnlyAccess`, slice S3b) is 1 while the process's participant has only
 read-only access and never asked for the writer; same reserved bytes, same
-compatibility argument, and a build without it reads as a possible writer. The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
+compatibility argument, and a build without it reads as a possible writer. The word
+at offset 112 (`Leaving`, fix round of review r-linger-onp5) is 1 from the moment the
+process's last writable connection starts its idle step until another connection of
+the process attaches; same reserved bytes and compatibility argument. Safety never
+depends on these words: a peer wrongly counted as idle, read-only or leaving can only
+make another process do a checkpoint that the lease scan, the fence and main keep
+safe. The bytes are reserved and zero in ABI 2 (claiming a slot zeroes the
 block) and no earlier build reads them, so the layout keeps its envelope, version
 and capability bits: a non-zero optional capability would make every existing
 ABI-2 peer refuse the map.

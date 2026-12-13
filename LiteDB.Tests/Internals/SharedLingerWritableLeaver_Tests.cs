@@ -1,0 +1,110 @@
+#if NET8_0_OR_GREATER
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// Review r-linger-onp5 F1-F3, as regression tests of the rule of the fix round (orchestrator
+    /// decision under the owner's delegation): any writable leaver whose -log is not empty completes
+    /// the data file when every other attached process is read-only or idle, whether or not it
+    /// committed itself, and a tenure lost to such a peer's read is taken again once, bounded. Each
+    /// test asserts what the data file alone holds once the last writable leaver's Dispose returned.
+    /// </summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerWritableLeaver_Tests : SharedLingerDutyFixture
+    {
+        private void Seed()
+        {
+            using var seed = new LiteDatabase(Connection(0));
+            seed.GetCollection("docs").Insert(Row(1));
+        }
+
+        // P1 (F2): the writer leaves while a writable process A that never commits is in use, next to a
+        // read-only process R. A, the last writable leaver, completes the data file.
+        [OneFileFact]
+        public void Writable_process_that_never_committed_completes_the_file_when_it_leaves_last()
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            var a = StartPeer(Lingering);
+            a.Do("open");
+            a.Do("read");
+            IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                db.GetCollection("docs").Insert(Row(2));
+            }).Should().Equal(new[] { "skip:peer" }, "A may still write");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.PeerAttached);
+            DataFileAlone().Should().Equal("1=saved");
+            a.Do("close");
+            a.Seen("idle").Should().Contain("checkpointed");
+            a.Exit();
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved" }, "the last writable leaver's Dispose returned");
+            r.Do("close");
+            r.Exit();
+        }
+
+        // P2 (F3): two writers dispose together next to a read-only process R. W2 is held at its decision
+        // (it saw W1 in use) while W1 disposes; W1 sees W2 leaving and completes the data file.
+        [OneFileFact]
+        public void Two_writers_that_dispose_together_next_to_a_read_only_process_complete_the_file()
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            var w2 = StartPeer(Lingering);
+            var w1 = new LiteDatabase(Connection(Lingering));
+            w1.GetCollection("docs").Insert(Row(2));
+            w2.Do("open");
+            w2.Do("write:3");
+            w2.Do("hold:idle:skip:peer");
+            w2.Send("close");
+            w2.Reply("at:skip:peer");
+            // W2 wrote after W1, so W1 takes the tenure back; W2's idle pin hands it over.
+            IdleStages(() => w1.Dispose()).Should().Equal("due", "reacquire", "entered", "checkpointed");
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved", "3=peer" }, "W1's Dispose returned");
+            w2.Send("go");
+            w2.Reply("closed:");
+            w2.Exit();
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved", "3=peer" }, "both writable leavers' Dispose returned");
+            events.Skips(Filename).Should().BeEmpty();
+            r.Do("close");
+            r.Exit();
+        }
+
+        // P3 (F1): a read-only process reads after the writer's commit while the writer is still open.
+        // Its read takes main, so the writer's tenure ends; the writer takes it again at Dispose.
+        [OneFileTheory]
+        [InlineData(1)]
+        [InlineData(5)]
+        public void Read_only_reads_after_the_commit_do_not_leave_the_file_incomplete(int reads)
+        {
+            Seed();
+            var events = Listen();
+            var r = StartPeer(Lingering);
+            r.Do("open:ro");
+            r.Do("read");
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Connection(Lingering));
+                db.GetCollection("docs").Insert(Row(2));
+                for (var i = 0; i < reads; i++) r.Do("read").Should().Be("read:2");
+            });
+            // The tenure went to R's read; Dispose took it back once, within its bound.
+            stages.Should().Equal("due", "reacquire", "entered", "checkpointed");
+            DataFileAlone().Should().Equal(new[] { "1=saved", "2=saved" }, "the last writable leaver's Dispose returned");
+            events.Skips(Filename).Should().BeEmpty();
+            r.Do("close");
+            r.Exit();
+        }
+    }
+}
+#endif

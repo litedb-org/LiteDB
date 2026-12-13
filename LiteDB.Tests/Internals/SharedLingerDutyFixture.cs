@@ -71,6 +71,17 @@ namespace LiteDB.Internals
             return stages;
         }
 
+        /// <summary>
+        /// Idle stages of <paramref name="action"/> while this database's main mutex is held elsewhere until
+        /// the idle step's tenure reacquisition times out ("reacquire-timeout"); then main is free again for
+        /// the close that follows. The real path of a writable leaver whose step could not get main.
+        /// </summary>
+        protected List<string> IdleStagesWithReacquireRefused(Action action)
+        {
+            using var hold = new SharedLingerMainHold(Filename);
+            return IdleStages(action, stage => { if (stage == "reacquire-timeout") hold.Release(); });
+        }
+
         /// <summary>Stages every post-detach sweep reported while <paramref name="action"/> ran.</summary>
         protected static List<string> SweepStages(Action action, Action<string> at = null)
         {

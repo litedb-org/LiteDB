@@ -1340,7 +1340,7 @@
       "coveredBy": [
         "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_checkpoints_at_dispose_and_then_lingers",
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Write_request_leaves_a_complete_data_file_and_lingers",
-        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously"
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_completes_the_data_file"
       ]
     },
     {

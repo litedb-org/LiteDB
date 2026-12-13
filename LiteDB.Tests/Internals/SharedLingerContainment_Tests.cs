@@ -352,8 +352,9 @@ namespace LiteDB.Internals
             using var reached = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
             var db = new LiteDatabase(Connection(60000));
-            // The last connection never held the writer tenure, so no idle checkpoint can run in
-            // it (S2): the WAL content its sibling left makes this an ordinary close, not one from idle.
+            // The last connection never held the writer tenure and its one reacquisition is refused (main
+            // is held until it times out), so no idle checkpoint runs in it: the WAL content its sibling
+            // left makes this an ordinary close, not one from idle.
             using (var writer = new LiteDatabase(Connection(60000)))
                 writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2, ["value"] = "newer" });
             File.Exists(FileHelper.GetLogFile(Filename)).Should().BeTrue();
@@ -363,7 +364,13 @@ namespace LiteDB.Internals
                 reached.Set();
                 if (!resume.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Close was not resumed.");
             };
-            var closer = new Thread(db.Dispose) { IsBackground = true };
+            var closer = new Thread(() =>
+            {
+                using var hold = new SharedLingerMainHold(Filename);
+                SharedEngine.IdleCheckpointStage = stage => { if (stage == "reacquire-timeout") hold.Release(); };
+                try { db.Dispose(); }
+                finally { SharedEngine.IdleCheckpointStage = null; }
+            }) { IsBackground = true };
             try
             {
                 closer.Start();

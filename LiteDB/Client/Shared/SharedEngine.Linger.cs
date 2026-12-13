@@ -30,12 +30,16 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// The idle checkpoint (linger design v2.1 section 3.2): the last connection of a process
-        /// that committed completes the data file before its participant may go idle. Runs on
-        /// the disposing thread before the connection is marked disposed, only inside the writer
-        /// tenure this connection already holds and can enter without waiting. Anything else
-        /// means "not attempted": Dispose continues as without linger, and that close
-        /// checkpoints when the process is alone. Never throws, never takes ownership.
+        /// The idle checkpoint (linger design v2.1 section 3.2, rule of the orchestrator's decision
+        /// after review r-linger-onp5): the last connection of a process, when it is writable and the
+        /// WAL has content, completes the data file before its participant may go idle, whether or
+        /// not this process committed, unless another process that may write is attached and in use.
+        /// Runs on the disposing thread before the connection is marked disposed, inside the writer
+        /// tenure this connection holds and can enter without waiting. A connection whose tenure has
+        /// ended (a read-only or idle peer asked for main, for a read) or that never took one makes
+        /// ONE attempt to take it again, bounded by <see cref="IdleReacquireBound"/>. Anything else,
+        /// and an attempt that does not get main within the bound, means "not done": Dispose
+        /// continues as without linger and the close reports the lapse. Never throws.
         /// </summary>
         private void IdleCheckpoint()
         {
@@ -48,8 +52,11 @@ namespace LiteDB
             table.IdleDecision = null;
             try
             {
-                // The participant's last connection, no result open, and this process committed.
-                if (!table.IdleCheckpointDue) { IdleStage("skip:not-due"); return; }
+                // The participant's last connection, no result open, and that connection can write.
+                // A read-only connection never writes, so it is never made to.
+                if (!table.IdleCheckpointDue || !this.UsesMappedTenure) { IdleStage("skip:not-due"); return; }
+                // From here on this process is leaving: another writable leaver does not count it in use.
+                table.PublishLeaving();
                 // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
                 if (_settings.SharedLogIsEmpty()) { IdleStage("skip:log-empty"); return; }
                 // Not from inside one of this connection's own calls or callbacks.
@@ -60,12 +67,11 @@ namespace LiteDB
                     return;
                 }
                 // Another attached process in use that may write is the later writable leaver: the
-                // duty is its own, and work done here would be repeated. Peers that are all idle (or
-                // draining), or in use with read-only access only, do not prevent the step (S3b):
-                // this is the last writable leaver. The checkpoint backfills and syncs everything no
-                // reader lease of any process still needs, and empties the WAL where truncation is
-                // allowed. Idle peers leave at their next tick because this commit moved the content
-                // words; whoever detaches last empties the WAL (design 3.5).
+                // duty is its own. Peers that are all idle (or draining), leaving, or in use with
+                // read-only access only do not prevent the step: this is the last writable leaver.
+                // The checkpoint backfills and syncs everything no reader lease of any process still
+                // needs, and empties the WAL where truncation is allowed. Idle peers leave at their
+                // next tick because the content words moved; whoever detaches last empties the WAL.
                 if (table.HasPeerInUse())
                 {
                     Reachability.Sometimes("refusal:linger-idle-checkpoint-peer");
@@ -75,12 +81,30 @@ namespace LiteDB
                 }
                 IdleStage("due");
                 var pin = _pin;
+                var reacquired = false;
+                // A reacquired pin is a call of this connection: its own frame and admission, as Call has.
+                var frame = default(SharedCallFrames.Scope);
                 if (pin == null || !pin.TryEnterIdle())
                 {
-                    Reachability.Sometimes("refusal:linger-idle-checkpoint-no-tenure");
-                    table.IdleDecision = SharedMemoryReaderTable.IdleNoTenure;
-                    IdleStage("skip:no-tenure");
-                    return;
+                    // A live tenure busy on another thread of this connection is not taken over, and a
+                    // pending recovery (a stopped core's uncertain fence, a dead writer) is left to the
+                    // next ordinary opener: Dispose never blesses or repairs it.
+                    if ((pin == null || !pin.Accepting) && _engine?.StorageUncertain != true && !table.RecoveryPending)
+                    {
+                        frame = this.OwnershipFrame(this.CallRetains);
+                        try { pin = this.ReacquireForIdleCheckpoint(); }
+                        catch { frame.Dispose(); this.EndAdmissions(0); throw; }
+                        reacquired = pin != null;
+                        if (!reacquired) { frame.Dispose(); this.EndAdmissions(0); }
+                    }
+                    else pin = null;
+                    if (pin == null)
+                    {
+                        Reachability.Sometimes("refusal:linger-idle-checkpoint-no-tenure");
+                        table.IdleDecision = SharedMemoryReaderTable.IdleNoTenure;
+                        IdleStage("skip:no-tenure");
+                        return;
+                    }
                 }
                 try
                 {
@@ -94,11 +118,16 @@ namespace LiteDB
                     }
                     table.ValidateWriter();
                     _engine.Checkpoint();
+                    table.IdleDecision = SharedMemoryReaderTable.IdleRan;
                     Reachability.Sometimes("maintenance:linger-idle-checkpoint");
                     IdleStage("checkpointed");
                 }
                 // A stopped core leaves through its forced release, which this waits for.
-                finally { this.CloseDatabase(pin); }
+                finally
+                {
+                    try { this.CloseDatabase(pin); }
+                    finally { if (reacquired) { frame.Dispose(); this.EndAdmissions(0); } }
+                }
             }
             catch (Exception error)
             {
@@ -110,6 +139,42 @@ namespace LiteDB
             }
 #endif
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// One attempt to take the writer tenure again for the idle checkpoint, through the ordinary
+        /// pin start (writer request, turnstile, main mutex, then the &lt;db&gt;-lock), with every wait
+        /// of it inside one isolated budget of <see cref="IdleReacquireBound"/>. Null when the
+        /// connection cannot start a pin here or main is not owned within the bound. Holds nothing
+        /// while it waits: no table gate, no bootstrap mutex, no exclusive DMS.
+        /// </summary>
+        private SharedMutexPin ReacquireForIdleCheckpoint()
+        {
+            if (!this.CanPin()) return null;
+            IdleStage("reacquire");
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using (new TransactionWaitBudget(IdleReacquireBound, isolated: true)) return this.StartPin();
+            }
+            catch (LiteException error) when (error.ErrorCode == LiteException.LOCK_TIMEOUT)
+            {
+                Reachability.Sometimes("refusal:linger-idle-reacquire-timeout");
+                IdleStage("reacquire-timeout");
+                return null;
+            }
+            finally { LastReacquireWait = waited.Elapsed; }
+        }
+
+        /// <summary>The bound of the idle step's one tenure reacquisition: the lease drain's bound.</summary>
+        internal static readonly TimeSpan IdleReacquireBound = TimeSpan.FromMilliseconds(WalIndexService.MAX_DRAIN_MILLISECONDS);
+#if DEBUG || TESTING
+        /// <summary>Tests: how long the last reacquisition waited, whatever its outcome.</summary>
+        internal static TimeSpan LastReacquireWait;
+#else
+        private static TimeSpan LastReacquireWait { set { } }
+#endif
+#endif
 
 #if NET8_0_OR_GREATER
 #if DEBUG || TESTING

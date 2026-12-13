@@ -50,6 +50,10 @@ namespace LiteDB.Client.Shared
                 if (_maintenanceDepth != 0) throw new InvalidOperationException("Shared maintenance requires the only participant; retry after maintenance completes.");
                 _facades++;
             }
+#if NET8_0_OR_GREATER
+            // A connection that attaches may write: this process is no longer leaving.
+            this.WithdrawLeaving();
+#endif
         }
         internal void DetachFacade()
         {

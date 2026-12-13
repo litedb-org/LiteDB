@@ -1661,7 +1661,42 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
-          "proves": "Dispose never waits for another process because of the idle checkpoint: when the tenure cannot be entered nothing is attempted and the participant does not linger.",
+          "proves": "Dispose never waits for another process because of the idle checkpoint beyond one reacquisition bounded at 250 ms: when main is not obtained within it nothing is attempted and the participant does not linger.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Writable_process_that_never_committed_completes_the_file_when_it_leaves_last",
+          "proves": "A writable process that never committed and leaves last next to a read-only process completes the data file (review r-linger-onp5 F2; fails on 58a1f661b).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Two_writers_that_dispose_together_next_to_a_read_only_process_complete_the_file",
+          "proves": "Two writers that dispose together next to a read-only process do not both leave the WAL to the other: the second sees the first leaving and completes the data file (F3; fails on 58a1f661b).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Read_only_reads_after_the_commit_do_not_leave_the_file_incomplete",
+          "proves": "Reads of a read-only process after the writer's commit end its tenure, and the writer's Dispose takes it back once and completes the data file, with 1 and 5 reads (F1; fails on 58a1f661b).",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Active_writable_peer_blocks_the_step_and_the_lapse_is_reported_without_waiting",
+          "proves": "A writable process attached and in use blocks the step without any wait: no checkpoint next to a possible writer, peer-attached is reported, and the duty is that process's when it leaves.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition",
+          "proves": "When a writable process holds the writer, the one reacquisition gives up at its 250 ms bound, Dispose returns and no-tenure is reported.",
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
           ]
@@ -1723,7 +1758,7 @@
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing",
-          "proves": "With Shared linger on, Dispose returns only after the connection's own writer tenure has released its participant reference, so the final close never runs on a holder thread after the last Dispose returned; with linger off Dispose does not wait, as before."
+          "proves": "Dispose returns only after the connection's own writer tenure has released its participant reference, with linger on or off (phase 5 waits for its releasing pins), so the final close never runs on a holder thread after the last Dispose returned."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerSweepOutcome_Tests.cs#Sweep_that_ran_alone_with_checkpoint_pragma_zero_reports_checkpoint_disabled",

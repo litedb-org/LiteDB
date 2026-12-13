@@ -38,7 +38,9 @@ namespace LiteDB.Internals
         // Phase 5 detaches a final close that won the bootstrap mutex before it releases it, so a
         // peer that closes during that detach only waits out its sweep bound. Here our final close
         // fails at its bootstrap try instead (this test thread holds the mutex until then), and
-        // detaches without it, as a close that lost the try does.
+        // detaches without it, as a close that lost the try does. Since the fix round after review
+        // r-linger-onp5 the peer, seeing us leaving, makes its one tenure reacquisition: main is held
+        // here until the peer has closed, so it times out and the peer's step leaves the WAL too.
         [OneFileFact]
         public void Two_processes_that_leave_together_still_empty_the_wal()
         {
@@ -62,7 +64,9 @@ namespace LiteDB.Internals
                 if (stage != "slot-cleared" || peerClosed != null) return;
                 detaching.Set();
                 released.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
-                peerClosed = peer.Do("close");
+                // Our tenure has ended (Dispose), so main is free to hold through the peer's close.
+                using (new SharedLingerMainHold(Filename)) peerClosed = peer.Do("close");
+                // Released: our sweep's cold open needs main.
             };
             Exception thrown = null;
             var disposing = new Thread(() => { try { db.Dispose(); } catch (Exception error) { thrown = error; } });
@@ -91,6 +95,7 @@ namespace LiteDB.Internals
             sweeps.Should().Equal("detached", "bootstrap", "alone", "swept"); // S2
             BootstrapWasReleased();
             peer.Seen("sweep").Should().Equal("detached", "bootstrap", "peer"); // S2
+            peer.Seen("idle").Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             peer.Exit();
             // The sweep left nothing held: another process attaches and leaves at once.
             var late = StartPeer(0);

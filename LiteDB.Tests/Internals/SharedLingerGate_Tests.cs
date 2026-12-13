@@ -125,18 +125,20 @@ namespace LiteDB.Internals
                 elapsed.Elapsed.Should().BeGreaterThanOrEqualTo(SharedEngine.DisposeCallWait - TimeSpan.FromMilliseconds(50));
                 events.Overdue(Filename).Should().Be(1);
                 events.Skips(Filename).Should().BeEmpty("the overdue close is reported once, by DisposeCloseOverdue");
-                // The holder still has its reference: the participant is attached, the WAL authoritative.
+                // The holder still has its reference: the participant is attached. Its idle step took the
+                // tenure again (main was already free) and completed the file meanwhile.
                 table.Closed.Should().BeFalse();
                 table.Idle.Should().BeFalse();
-                LogEmpty.Should().BeFalse();
+                LogEmpty.Should().BeTrue();
             }
             finally
             {
                 resume.Set();
                 SharedMutexPin.TenureReleaseStage = null;
             }
-            // The final close runs on the holder thread when it gets there, and completes the file.
-            SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            // The last reference is released on the holder thread when it gets there; the file is already
+            // complete, so the participant closes or, clean, lingers.
+            SpinWait.SpinUntil(() => table.Closed || table.Idle, TimeSpan.FromSeconds(10)).Should().BeTrue();
             LogEmpty.Should().BeTrue();
             using (var next = new LiteDatabase(Connection(Lingering))) Docs(next).Should().Equal("1=saved");
         }

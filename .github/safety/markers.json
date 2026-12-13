@@ -1080,7 +1080,7 @@
         "LiteDB/Client/Shared/SharedIdleStamp.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously",
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Active_writable_peer_blocks_the_step_and_the_lapse_is_reported_without_waiting",
         "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously"
       ],
       "gate": "advisory",
@@ -1201,14 +1201,30 @@
         "LiteDB/Client/Shared/SharedEngine.Linger.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_closes_synchronously",
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition",
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
         "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Open_transaction_of_another_thread_is_discarded_as_without_linger"
       ],
       "gate": "advisory",
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
-      "reason": "The disposing connection holds no writer tenure it can enter without waiting: nothing is attempted, nobody is waited for."
+      "reason": "The disposing connection has no writer tenure it can enter: its one bounded reacquisition was not possible (a live tenure busy on another thread, a pending recovery) or did not get main within its bound; nothing is attempted."
+    },
+    {
+      "name": "refusal:linger-idle-reacquire-timeout",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Linger.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
+        "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Two_processes_that_leave_together_still_empty_the_wal"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The idle step's one tenure reacquisition did not get main within its 250 ms bound (another process holds the writer): Dispose goes on and the close reports no-tenure."
     },
     {
       "name": "refusal:linger-idle-checkpoint-disabled",

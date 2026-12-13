@@ -36,6 +36,12 @@ namespace LiteDB.Client.Shared
         // IdleUntil). Written only by the owning process. A writable leaver may complete the data
         // file next to such a process: it never writes, so it can never finish the WAL itself.
         internal const int ReadOnlyAccess = 104;
+        // 1 from the moment this process's last writable connection starts its idle step in Dispose
+        // (Shared linger) until another connection of the process attaches; 0 otherwise, and in
+        // every build before it (same reserved, zeroed bytes). Written only by the owning process.
+        // A leaving process is not a peer in use: two writers that dispose together do not both
+        // leave the data file to the other. Safety never depends on it (lease scan, fence, main).
+        internal const int Leaving = 112;
         internal const int CoordinatorOffset = Control + 512;
         internal const int CoordinatorBytes = 512;
         internal const int DefaultProcesses = 256;

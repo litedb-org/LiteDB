@@ -535,12 +535,15 @@ file then depends on access, not on who leaves last:
   It is read-only only while no writable connection of its process has joined it;
   once one has, its final close completes the data file (W1-14-1).
 - The contract "the `.db` file alone holds every acknowledged commit when
-  `Dispose` returns" therefore belongs to the **last writable leaver**. With
-  Shared linger on (`SharedLinger > 0`, design slice S3b), a writable process
-  whose last `Dispose` finds other processes attached that are only idle or have
-  read-only access (`ReadOnlyAccess`, process block +104, set by a read-only
-  participant until it asks for the writer) checkpoints through the writer
-  tenure it still holds. That backfills and syncs every commit up to the oldest
+  `Dispose` returns" therefore belongs to the **last writable leaver**. The exact
+  rule, with Shared linger on (`SharedLinger > 0`; orchestrator decision after
+  review r-linger-onp5): any writable leaver (a process's last connection, when it
+  is writable) whose `-log` is not empty completes `.db` when every other attached
+  process is idle, leaving (`Leaving`, process block +112) or has read-only access
+  (`ReadOnlyAccess`, +104, set by a read-only participant until it asks for the
+  writer), whether or not the leaver committed. It checkpoints through the writer
+  tenure it holds, or takes the tenure again in one attempt bounded at 250 ms when
+  it has none (a read-only process's read ends the writer's tenure). That backfills and syncs every commit up to the oldest
   version a reader lease of any process still holds, and empties the WAL where
   truncation is allowed (alone, or next to attached processes under the rules of
   "WAL truncation next to attached processes": fenced lease scan, one bootstrap try).
@@ -550,9 +553,11 @@ file then depends on access, not on who leaves last:
   nothing; the next writable open and close completes the data file. With linger
   on, the read-only process reports that lapse as it leaves
   (`IdleCheckpointSkipped`, reason `read-only-last-leaver`).
-- The step needs the writer tenure at `Dispose`. Attachment alone is not tenure
-  pressure, so only a process that asked for the writer can end it first; that
-  process is in use and the duty is then its own (docs/shared-one-file-linger.md).
+- What remains as a lapse: an **active writable peer** (attached, in use, not
+  read-only: no checkpoint next to a possible writer; the duty is its own when it
+  leaves), a **held lease** as above, and the reacquisition not getting main within
+  250 ms because a writable process holds the writer. Each is reported with its
+  reason (docs/shared-one-file-linger.md). A read-only process is never made to write.
 - With `SharedLinger = 0` nothing of this runs: the writer's close completes the
   data file only when it is the last process attached.
 

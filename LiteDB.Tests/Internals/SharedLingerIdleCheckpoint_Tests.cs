@@ -74,12 +74,12 @@ namespace LiteDB.Internals
                 LogEmpty.Should().BeTrue();
                 DataFileAlone().Should().HaveCount(request);
             }
-            // 3.3: a request that committed nothing has no checkpoint due.
+            // A request that committed nothing finds the WAL empty: the step stops at its first file check.
             IdleStages(() =>
             {
                 using var db = new LiteDatabase(Connection(Lingering));
                 Docs(db).Should().HaveCount(3);
-            }).Should().Equal("skip:not-due");
+            }).Should().Equal("skip:log-empty");
         }
 
         // K2: an I/O failure before anything reached the data file, after partial progress, and
@@ -221,6 +221,9 @@ namespace LiteDB.Internals
         /// never became exclusive (so it never waited for the main mutex), and its sweep got the
         /// bootstrap mutex and stopped at the attached process. The time bound is a backstop only.
         /// </summary>
+        // Scheduling slack above the reacquisition bound (its budget polls the cancellation every 20 ms).
+        internal static readonly TimeSpan ReacquireSlack = TimeSpan.FromMilliseconds(750);
+
         private static void WaitedForNobody(List<string> final, List<string> sweeps, TimeSpan elapsed)
         {
             final.Should().NotContain("exclusive").And.NotContain("main");
@@ -257,9 +260,10 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=peer", "3=peer", "4=peer");
         }
 
-        // K6.
+        // K6, under the rule of the fix round after review r-linger-onp5: a writable last connection
+        // completes the data file whether or not it wrote; without a tenure it takes one again (bounded).
         [OneFileFact]
-        public void Connection_that_never_wrote_and_is_disposed_last_closes_synchronously()
+        public void Connection_that_never_wrote_and_is_disposed_last_completes_the_data_file()
         {
             SharedMemoryReaderTable table = null;
             {
@@ -271,10 +275,10 @@ namespace LiteDB.Internals
                 IdleStages(() => writer.Dispose()).Should().Equal("skip:not-due");
                 LogEmpty.Should().BeFalse("a connection that is not the last one attempts nothing");
                 table.Closed.Should().BeFalse();
-                IdleStages(() => reader.Dispose()).Should().Equal("due", "skip:no-tenure");
+                IdleStages(() => reader.Dispose()).Should().Equal("due", "reacquire", "entered", "checkpointed");
             }
-            // No tenure to run it in: the participant is not clean and the synchronous final close truncates.
-            table.Closed.Should().BeTrue();
+            // The step completed and truncated: the participant is clean and lingers.
+            table.Idle.Should().BeTrue();
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().Equal("1=saved");
         }
@@ -309,7 +313,9 @@ namespace LiteDB.Internals
                 elapsed.Start();
             });
             SharedMemoryFinalClose.FinalCloseStage = null;
-            stages.Should().Equal("due", "skip:no-tenure");
+            // One reacquisition, bounded: the peer holds the writer for longer.
+            stages.Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
+            SharedEngine.LastReacquireWait.Should().BeLessThan(SharedEngine.IdleReacquireBound + ReacquireSlack);
             WaitedForNobody(final, sweeps, elapsed.Elapsed);
             table.Idle.Should().BeFalse();
             table.Closed.Should().BeTrue("the participant does not linger");

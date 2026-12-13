@@ -95,7 +95,9 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Request_that_committed_nothing_since_the_participant_became_active_attempts_nothing()
+        // Fix round after review r-linger-onp5 (F2): the last writable connection completes the data
+        // file whether or not this process committed; here another process's commit.
+        public void Request_that_committed_nothing_since_the_participant_became_active_completes_the_data_file()
         {
             SharedMemoryReaderTable table = null;
             // A write request: the participant goes idle and forgets that it committed.
@@ -119,9 +121,9 @@ namespace LiteDB.Internals
                 Engine(db).Pin.Should().NotBeNull();
             });
             peer.Exit();
-            stages.Should().Equal("skip:not-due");
-            // Not clean, so the synchronous final close finishes the other process's commit.
-            table.Closed.Should().BeTrue();
+            stages.Should().Equal("due", "entered", "checkpointed");
+            // The step finished the other process's commit in the tenure the call kept; clean, so it lingers.
+            table.Idle.Should().BeTrue();
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().Equal("1=saved", "2=peer");
         }
@@ -312,9 +314,10 @@ namespace LiteDB.Internals
                 resume.Set();
                 SharedMutexPin.TenureReleaseStage = null;
             }
-            // So the last connection's Dispose is the last reference, and the file is complete when it returns.
+            // So the last connection's Dispose is the last reference, and the file is complete when it returns:
+            // with linger on, its idle step (it takes the tenure again) completes it and the participant lingers.
             reader.Dispose();
-            table.Closed.Should().BeTrue();
+            (linger == 0 ? table.Closed : table.Closed || table.Idle).Should().BeTrue();
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().Equal("1=saved");
         }

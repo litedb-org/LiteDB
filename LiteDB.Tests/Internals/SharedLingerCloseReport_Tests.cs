@@ -56,6 +56,10 @@ namespace LiteDB.Internals
             return last;
         }
 
+        // The last connection's idle step cannot get main within its bound (held elsewhere until then):
+        // it leaves the WAL to the final close, whose outcome these tests are about.
+        private List<string> DisposeWithoutTenure(LiteDatabase last) => IdleStagesWithReacquireRefused(() => last.Dispose());
+
         // F-A, scenario 1: a writer commits next to an attached read-only process, which leaves last.
         // From S3b (orchestrator decision after the phase 3 integration review) the writer is the last
         // writable leaver: its Dispose completes the data file next to us, up to the oldest version
@@ -291,7 +295,8 @@ namespace LiteDB.Internals
             peer.Exit();
         }
 
-        // The final close itself finds CHECKPOINT = 0: no tenure, so the idle step never read the pragma.
+        // The final close itself finds CHECKPOINT = 0: no tenure (its reacquisition timed out), so the idle
+        // step never read the pragma.
         [OneFileFact]
         public void Final_close_with_checkpoint_pragma_zero_reports_checkpoint_disabled()
         {
@@ -302,7 +307,7 @@ namespace LiteDB.Internals
             }
             var events = Listen();
             var last = LastWithoutTenure(out var table);
-            IdleStages(() => last.Dispose()).Should().Equal("due", "skip:no-tenure");
+            DisposeWithoutTenure(last).Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             table.Closed.Should().BeTrue();
             LogEmpty.Should().BeFalse();
             events.Skips(Filename).Should().Equal(SharedIdleSkip.CheckpointDisabled);
@@ -363,7 +368,7 @@ namespace LiteDB.Internals
             }
             var final = new List<string>();
             SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
-            last.Dispose();
+            DisposeWithoutTenure(last).Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             SharedMemoryFinalClose.FinalCloseStage = null;
             final.Should().Contain("main").And.NotContain("write");
             File.ReadAllBytes(Filename).Should().Equal(replacement);
@@ -382,7 +387,7 @@ namespace LiteDB.Internals
             {
                 if (stage == "checkpointed") File.WriteAllBytes(Log, new byte[8192]);
             };
-            last.Dispose();
+            DisposeWithoutTenure(last).Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             SharedMemoryFinalClose.FinalCloseStage = null;
             table.Closed.Should().BeTrue();
             LogEmpty.Should().BeFalse();
@@ -408,7 +413,7 @@ namespace LiteDB.Internals
             {
                 if (insideCheckpoint && opened && stage == "checkpoint-after-page-write") throw new IOException("injected final close failure");
             };
-            Action dispose = () => last.Dispose();
+            Action dispose = () => DisposeWithoutTenure(last).Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             dispose.Should().NotThrow();
             SharedMemoryFinalClose.FinalCloseStage = null;
             EngineState.SimulateProcessCrash = null;
@@ -469,7 +474,7 @@ namespace LiteDB.Internals
             Seed();
             var events = Listen();
             var last = LastWithoutTenure(out var table);
-            IdleStages(() => last.Dispose()).Should().Equal("due", "skip:no-tenure");
+            DisposeWithoutTenure(last).Should().Equal("due", "reacquire", "reacquire-timeout", "skip:no-tenure");
             table.Closed.Should().BeTrue();
             LogEmpty.Should().BeTrue();
             using (var db = new LiteDatabase(Connection(Lingering))) db.GetCollection("docs").Insert(Row(3));

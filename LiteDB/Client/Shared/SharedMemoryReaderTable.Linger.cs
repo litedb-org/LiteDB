@@ -27,7 +27,7 @@ namespace LiteDB.Client.Shared
         /// final close finds that itself). Read once, by the close.
         /// </summary>
         internal volatile string IdleDecision;
-        internal const string IdleNoTenure = "no-tenure", IdleFailed = "failed";
+        internal const string IdleNoTenure = "no-tenure", IdleFailed = "failed", IdleRan = "ran";
 
         /// <summary>
         /// One event at the end of a close with Shared linger on (design 3.2, review F-A and
@@ -72,15 +72,17 @@ namespace LiteDB.Client.Shared
                 // cold close left content: report why, whoever committed it. What the idle step
                 // decided before is not the reason.
                 if (sweep == SharedLogSweep.Result.Swept) return left;
-                // Someone else is attached. Only a process whose own commits are in the WAL reports
-                // (a participant that cannot write has no sweep result to report).
-                if (!_committed) return null;
+                // Someone else is attached. A writable leaver whose idle step was due reports (it made
+                // a decision, or the step ran), and so does a process whose own commits are in the WAL.
+                // A participant that cannot write has no sweep result to report.
+                if (!_committed && decision == null) return null;
                 switch (sweep)
                 {
                     case SharedLogSweep.Result.Timeout: return SharedIdleSkip.SweepTimeout;
                     case SharedLogSweep.Result.Declined: return SharedIdleSkip.FinalCloseDeclined;
                     case SharedLogSweep.Result.Peer:
-                        return decision == IdleNoTenure ? SharedIdleSkip.NoTenureNotAlone : decision ?? SharedIdleSkip.SweepOwnedByOther;
+                        return decision == IdleNoTenure ? SharedIdleSkip.NoTenureNotAlone
+                            : decision == null || decision == IdleRan ? SharedIdleSkip.SweepOwnedByOther : decision;
                     default: return null;
                 }
             }
@@ -107,11 +109,12 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The disposing connection is the participant's last, no result is open, and this
-        /// process committed since the participant became active: its idle checkpoint is due.
+        /// The disposing connection is the participant's last and no result is open: if that
+        /// connection is writable and the WAL has content, its idle checkpoint is due, whether or
+        /// not this process committed (orchestrator decision, review r-linger-onp5 F2/F3).
         /// A connection that races in afterwards only makes that checkpoint redundant.
         /// </summary>
-        internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0 && _committed; } }
+        internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0; } }
 
         /// <summary>
         /// Another process is attached: a slot other than ours is marked ready and its owner
@@ -151,7 +154,8 @@ namespace LiteDB.Client.Shared
                 if (authority.Map.Load(block) != 1 || !authority.Locks.IsLive(slot)) continue;
                 if (!inUseOnly) return true;
                 if (authority.Map.Load(block + SharedMemoryLayout.IdleUntil) == 0 &&
-                    authority.Map.Load(block + SharedMemoryLayout.ReadOnlyAccess) != 1) return true;
+                    authority.Map.Load(block + SharedMemoryLayout.ReadOnlyAccess) != 1 &&
+                    authority.Map.Load(block + SharedMemoryLayout.Leaving) != 1) return true;
             }
             return false;
         }
@@ -182,6 +186,44 @@ namespace LiteDB.Client.Shared
             if (!_readOnlyAccess) return;
             _readOnlyAccess = false;
             Authority.Map.Store(Authority.Block + SharedMemoryLayout.ReadOnlyAccess, 0);
+        }
+
+        /// <summary>A recovery owner is set or the structural fence is odd: content may need repair first.</summary>
+        internal bool RecoveryPending
+        {
+            get
+            {
+                try
+                {
+                    var map = Authority.Map;
+                    return map.Load(SharedMemoryLayout.RecoveryOwner) != 0 || (map.Load(SharedMemoryLayout.Control + 8) & 1) != 0;
+                }
+                catch (Exception) { return true; }
+            }
+        }
+
+        // This process's last writable connection is leaving (SharedMemoryLayout.Leaving).
+        private volatile bool _leaving;
+
+        /// <summary>The last writable connection starts its idle step: from now on this process is not in use.</summary>
+        internal void PublishLeaving()
+        {
+            try
+            {
+                if (Authority.Slot < 0) return;
+                _leaving = true;
+                Authority.Map.Store(Authority.Block + SharedMemoryLayout.Leaving, 1);
+            }
+            catch (Exception) { /* A hint only: without it the process counts as in use. */ }
+        }
+
+        /// <summary>Another connection of this process attached: it may write, so the process is in use again.</summary>
+        internal void WithdrawLeaving()
+        {
+            if (!_leaving) return;
+            _leaving = false;
+            try { Authority.Map.Store(Authority.Block + SharedMemoryLayout.Leaving, 0); }
+            catch (Exception) { /* The next claim zeroes the block. */ }
         }
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING
