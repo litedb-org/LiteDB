@@ -1344,6 +1344,34 @@
       ]
     },
     {
+      "id": "p5-linger-onp5-writable-leaver-k6",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests.Connection_that_never_wrote_and_is_disposed_last_closes_synchronously"
+      ],
+      "disposition": "replaced",
+      "invariant": "When a writable connection that never wrote is the last one disposed and the WAL has content, the data file alone holds every commit afterwards and the WAL is gone.",
+      "reason": "Fix round after review r-linger-onp5 (orchestrator decision under the owner's delegation): any writable leaver whose -log is not empty completes the data file, whether or not it committed, and takes the writer tenure again in one attempt bounded at 250 ms when it has none. The old expectation (no tenure, so the synchronous final close truncates) is the F2 lapse and is inverted on purpose; the renamed test asserts due, reacquire, entered, checkpointed, an empty WAL, a lingering clean participant and the data file alone. The final-close path without a tenure stays covered by the CloseReport tests that hold main until the reacquisition times out.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_completes_the_data_file",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Close_that_completes_the_file_reports_nothing",
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Writable_process_that_never_committed_completes_the_file_when_it_leaves_last"
+      ]
+    },
+    {
+      "id": "p5-linger-onp5-writable-leaver-not-committed",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpointConditions_Tests.Request_that_committed_nothing_since_the_participant_became_active_attempts_nothing"
+      ],
+      "disposition": "replaced",
+      "invariant": "Another process's commit that is still only in the WAL when this process's last writable connection leaves is in the data file afterwards.",
+      "reason": "Fix round after review r-linger-onp5 (F2, orchestrator decision): 'a request that committed nothing has no checkpoint due' is the rule that left the data file incomplete next to read-only processes. The renamed test keeps the scenario (the participant reused from idle, another process commits and leaves, this request commits nothing) and now asserts that its idle step completes the other process's commit and the participant lingers clean.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Request_that_committed_nothing_since_the_participant_became_active_completes_the_data_file"
+      ]
+    },
+    {
       "id": "p5-linger-s3a-shared-linger-partition",
       "kind": "ci-test-config-changed",
       "subjects": [
