@@ -103,8 +103,7 @@ internal static class SharedOneFileLingerHarness
             }
             else if (command == "participant")
             {
-                var engine = (SharedEngine)typeof(LiteDatabase).GetField("_engine",
-                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(db)!;
+                var engine = LiteDB.Tests.DatabaseEngine.Shared(db);
                 var number = participants.GetValue(engine.MappedReaderTable, _ => ++numbered);
                 Console.WriteLine("participant:" + number);
             }

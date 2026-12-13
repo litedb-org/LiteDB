@@ -1,4 +1,5 @@
 using System;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
 namespace LiteDB
@@ -24,7 +25,7 @@ namespace LiteDB
                 var transaction = TransactionContext.Unbound(() =>
                 {
                     if (_engine is LiteEngine engine) return new LiteTransaction(engine, Mapper, _transactionHandles);
-                    if (_engine is SharedEngine shared) return new LiteTransaction(shared, Mapper, _transactionHandles);
+                    if (SharedConnectionLease.Unwrap(_engine) is SharedEngine shared) return new LiteTransaction(shared, Mapper, _transactionHandles);
                     throw new NotSupportedException("This custom engine does not support transaction handles.");
                 });
                 if (!_transactionHandles.Register(transaction))

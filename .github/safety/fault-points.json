@@ -2534,6 +2534,28 @@
       ]
     },
     {
+      "name": "LeaseStage",
+      "protocol": "Shared connection lease (linger slice S5): a call counted in flight before it reads the released flag, a call admitted past the check before it reaches the connection, and the first release after it set the flag and before it reads the in-flight count",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_admitted_before_the_release_makes_the_release_real",
+          "model": "interleaving",
+          "proves": "A call through a captured collection that passed the lease check before the database was disposed makes the release see it in flight and dispose the connection for real; the call then meets the disposed connection and its write is absent after reopen."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_counted_before_the_release_is_refused_and_the_release_is_real",
+          "model": "interleaving",
+          "proves": "A call counted before the release but checked after it is refused without reaching the connection, and the release disposes the connection for real."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_after_the_release_flag_is_refused_before_it_reaches_the_connection",
+          "model": "interleaving",
+          "proves": "A call arriving after the release set its flag is refused before it reaches the connection; the release finds nothing in flight."
+        }
+      ],
+      "gap": "In-process interleavings only. No parking exists yet (S6): every release disposes the connection."
+    },
+    {
       "name": "IdleCheckpointStage",
       "protocol": "Shared linger idle checkpoint in Dispose: each skip decision, the checkpoint being due (before the writer tenure is entered), inside the entered tenure before and after the checkpoint, and after a caught failure",
       "evidence": [

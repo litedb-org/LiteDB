@@ -42,8 +42,7 @@ namespace LiteDB.Internals
             Directory.CreateDirectory(_foreign);
         }
 
-        protected static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
-            .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
+        protected static SharedEngine Engine(LiteDatabase db) => LiteDB.Tests.DatabaseEngine.Shared(db);
 
         protected ConnectionString Connection(int linger, bool readOnly = false, string filename = null) => new ConnectionString
         {

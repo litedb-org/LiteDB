@@ -117,7 +117,7 @@ internal static class SharedOneFileHarness
             { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
             {
                 db.GetCollection("docs").FindById(1);
-                var shared = (SharedEngine)typeof(LiteDatabase).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
+                var shared = LiteDB.Tests.DatabaseEngine.Shared(db);
                 var parked = typeof(SharedProtectedSnapshot).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 if (parked.GetValue(shared.MappedReaderTable.ProtectedSnapshot) == null) throw new Exception("No protected engine was retained");
                 db.Rebuild();

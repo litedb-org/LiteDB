@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
 namespace LiteDB
@@ -340,7 +341,8 @@ namespace LiteDB
             }
             else if (this.Connection == ConnectionType.Shared)
             {
-                return new SharedEngine(settings);
+                // Objects created from the database reach the connection only through the lease.
+                return new SharedConnectionLease(new SharedEngine(settings));
             }
             else
             {

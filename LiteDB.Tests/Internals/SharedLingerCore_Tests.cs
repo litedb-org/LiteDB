@@ -17,8 +17,7 @@ namespace LiteDB.Internals
         private readonly string _directory = Path.Combine(SharedMappedDirectory.Root, "litedb-linger-core-" + Guid.NewGuid().ToString("N"));
         private string Filename => Path.Combine(_directory, "test.db");
         public SharedLingerCore_Tests() => Directory.CreateDirectory(_directory);
-        private static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
-            .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
+        private static SharedEngine Engine(LiteDatabase db) => LiteDB.Tests.DatabaseEngine.Shared(db);
         private ConnectionString Connection => new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 1000 };
 
         [OneFileFact]
