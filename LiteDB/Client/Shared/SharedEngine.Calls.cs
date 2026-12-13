@@ -103,6 +103,8 @@ namespace LiteDB
         private SharedCallFrames.Scope OwnershipFrame(Func<bool> retains) =>
             SharedCallFrames.Enter(_mutexName, this, retains);
 
+        internal IDisposable EnterOwnershipFrame() => this.OwnershipFrame(this.CallRetains);
+
         /// <summary>
         /// A reader streaming under the ownership of <paramref name="use"/>, or else of the
         /// connection's ownership <paramref name="generation"/>, which it keeps until disposed.
