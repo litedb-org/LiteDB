@@ -373,3 +373,40 @@ Wall times on windows-latest x64 .NET 8 in 48969665545 put shard 1 at about
 each: roughly 21-22 of 40 minutes per step. The runner tests check that the two
 shards are disjoint, that their union is every declared partition, and that a
 shard spec not matching the configured count is refused.
+
+## Windows x86 engine complement split
+
+Phase 4's transaction-handle classes land in the `engine` complement. On phase 4
+(7f8d105dc), CI [49041626827](https://github.com/litedb-org/LiteDB/actions/runs/49041626827)
+job 150860937484 (windows-latest x86 .NET 8) aborted that session at the 300-second
+limit after 430 of its 596 cases, none failed; an x86 .NET 10 leg on an earlier phase 4
+head hit the same limit. The other x86 legs of that run needed 254 s and 284 s.
+On phase 3, the same session took 138-223 s on every x86 leg (CI 49041620946), so the
+split starts at phase 4.
+
+The session is split into three slices and a complement, as the shared split above:
+each slice is the old `engine` filter AND one list of class prefixes, and the
+complement is the old filter AND NOT every prefix. New engine classes still land in
+the complement. Test work per new session, from the `TestResults-engine.trx` files of
+49041626827 (guards excluded; the aborted leg's later slices are partial):
+
+| Session | Class prefixes (`LiteDB.Tests.Engine.`) | x86 .NET 8 (aborted) | x86 .NET 10 | x86 .NET 9 (2022) | x64 .NET 10 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| engine-primary-key-delete-fault | PrimaryKeyDeleteFault | 115 s (8/8) | 34 s | 38 s | 29 s |
+| engine-primary-key-delete | PrimaryKeyDelete (not Fault) | 31 s (28/46) | 27 s | 108 s | 35 s |
+| engine-handles-coordinator | TransactionHandle, Coordinator | 67 s (197/230) | 89 s | 61 s | 61 s |
+| engine (complement) | everything else of the old selection | 84 s (195/310) | 104 s | 77 s | 81 s |
+
+The two PrimaryKeyDelete classes vary most between runners (34-115 s and 27-108 s),
+so each has its own session; the largest scaled estimate is the aborted leg's
+complement at about 134 s.
+
+Coverage disposition: on the phase 4 tree the runner's exhaustive verifier reports
+3,363 discovered methods with 0 that are not in exactly one partition, for both the
+old 29-session table and the new 32-session table. The old `engine` session had 299
+methods; the new sessions hold 2 + 6 + 115 + 176 = 299 of them, the same set, and no
+other method changes session. VSTest's own `/TestCaseFilter` selection
+(`/ListFullyQualifiedTests`) matches the verifier for each new filter. All four
+sessions run in shard 1 (the shard boundary is unchanged), on every modern leg, since
+the partition table is shared. The 300-second limit, tests, cases and assertions are
+unchanged; each new session adds the two repeated host-guard results.
