@@ -2621,7 +2621,7 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing",
           "model": "interleaving",
-          "proves": "With the holder held at this point, Dispose of the connection (linger on) does not return until the holder resumes; with linger off it returns at once, as before."
+          "proves": "With the holder held at this point, Dispose of the connection does not return until the holder resumes, with linger on or off (phase 5 waits for its releasing pins in both)."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_from_inside_a_call_does_not_wait_and_the_call_waits_for_the_releasing_tenure",
