@@ -28,7 +28,7 @@ jobs:
       - name: Run the class at each revision
         shell: bash
         run: |
-          set -u
+          set +e -u +o pipefail
           echo "TMPDIR=${TMPDIR:-unset}"; ls -ld /var; sw_vers; uname -m
           # name revision expected-outcome
           cat > revs.txt <<'REVS'
