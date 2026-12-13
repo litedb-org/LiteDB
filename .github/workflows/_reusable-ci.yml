@@ -496,16 +496,18 @@ jobs:
           if-no-files-found: warn
 
   test-windows-framework:
-    name: Test (Windows ${{ matrix.framework }})
+    name: Test (Windows ${{ matrix.framework }} ${{ matrix.session }})
     runs-on: windows-2022
-    # The Framework runner still executes the complete assembly in one xunit
-    # console session. Keep its full coverage while allowing the measured
-    # Windows net481 duration and 40% capacity headroom (see the capacity doc).
+    # The Framework runner (xunit.console) runs the assembly in three sessions, one
+    # job each with the unchanged job limit: engine, query+issues+regressions, and
+    # the complement of those four namespaces, so every test runs in exactly one
+    # session (see the capacity doc).
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         framework: ${{ fromJson(inputs.tier == 'full' && '["net462","net481"]' || '["net481"]') }}
+        session: [engine, query-issues-regressions, complement]
     env:
       XUNIT_RUNNER_VERSION: 2.9.2
       LITEDB_EXPECTED_RUNTIME_MAJOR: '4'
@@ -538,24 +540,40 @@ jobs:
           LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
         run: |
           $framework = '${{ matrix.framework }}'
+          $session = '${{ matrix.session }}'
           $runner = Join-Path $env:USERPROFILE ".nuget\packages\xunit.runner.console\$env:XUNIT_RUNNER_VERSION\tools\$framework\xunit.console.exe"
           $assembly = "LiteDB.Tests\bin\Release\$framework\LiteDB.Tests.dll"
-          $results = "LiteDB.Tests\TestResults\TestResults-$framework.xml"
+          $results = "LiteDB.Tests\TestResults\TestResults-$framework-$session.xml"
+          # Each named session includes whole namespaces; the complement excludes every one
+          # of them with the same matcher, so the sessions are disjoint and their union is
+          # the whole assembly, new namespaces included (verifier: docs/ci-partition-capacity.md).
+          $sessions = [ordered]@{
+            'engine' = @('LiteDB.Tests.Engine')
+            'query-issues-regressions' = @('LiteDB.Tests.QueryTest', 'LiteDB.Tests.Issues', 'LiteDB.Tests.Regressions')
+          }
+          if ($session -eq 'complement') {
+            $filters = @($sessions.Values | ForEach-Object { $_ } | ForEach-Object { '-nonamespace'; $_ })
+          }
+          elseif ($sessions.Contains($session)) {
+            $filters = @($sessions[$session] | ForEach-Object { '-namespace'; $_ })
+          }
+          else { throw "Unknown Framework session $session" }
           New-Item -ItemType Directory -Force (Split-Path $results) | Out-Null
           # Record what this leg tested for the Safety evidence job.
           [ordered]@{
             schemaVersion = 1; job = $env:GITHUB_JOB; matrix = ($env:LITEDB_EVIDENCE_MATRIX | ConvertFrom-Json)
             sha = (git rev-parse HEAD); tree = (git rev-parse 'HEAD^{tree}'); buildSha = (git rev-parse HEAD)
             framework = $framework; format = 'xunit'; discovery = $null
-            partitions = [ordered]@{ all = "TestResults-$framework.xml" }
+            partitions = [ordered]@{ $session = "TestResults-$framework-$session.xml" }
           } | ConvertTo-Json -Depth 8 | Set-Content 'LiteDB.Tests\TestResults\evidence-leg.json' -Encoding utf8
 
-          & $runner $assembly -nologo -xml $results
+          Write-Host "Framework session $session`: xunit.console $($filters -join ' ')"
+          & $runner $assembly -nologo -xml $results @filters
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           [xml]$report = Get-Content $results
           $total = [int]$report.assemblies.assembly.total
-          if ($total -eq 0) { throw "The $framework runner discovered zero tests." }
+          if ($total -eq 0) { throw "The $framework $session session discovered zero tests." }
 
       - name: Upload test results
         if: always()
