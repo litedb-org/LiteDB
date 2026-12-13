@@ -205,15 +205,20 @@ namespace LiteDB.Tests.Engine
                 if (CanCreate(Path.Combine(_directory, "probe"))) return; // root ignores the mode; nothing to model
 
                 Action open = () => ReadOnlyCount();
-                open.Should().Throw<IOException>().Which.Message.Should().Contain("Pre-create '" + lockPath + "'")
-                    .And.Contain("readable by every account").And.Contain("create rights");
+                var message = open.Should().Throw<IOException>().Which.Message;
+                message.Should().Contain("readable by every account").And.Contain("create rights");
                 File.Exists(lockPath).Should().BeFalse();
+                // The message may spell the directory through its resolved path (macOS
+                // /var is a symlink to /private/var); it must name this lock file.
+                var remedy = PreCreatePath(message);
+                Path.GetFileName(remedy).Should().Be(Path.GetFileName(lockPath));
 
-                // The remedy: an empty lock file that the reading account can only read.
+                // The remedy, followed as written: an empty lock file the reading account can only read.
                 File.SetUnixFileMode(_directory, writable);
-                File.WriteAllBytes(lockPath, new byte[0]);
-                File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                File.WriteAllBytes(remedy, new byte[0]);
+                File.SetUnixFileMode(remedy, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
                 File.SetUnixFileMode(_directory, readOnlyDirectory);
+                File.Exists(lockPath).Should().BeTrue("the message names the lock file beside the database");
 
                 ReadOnlyCount().Should().Be(1);
                 ReadOnlyCount().Should().Be(1, "the lock file stays usable for the next read-only open");
@@ -269,6 +274,17 @@ namespace LiteDB.Tests.Engine
                 System.Threading.Thread.Sleep(10);
             }
             peer.Exit();
+        }
+
+        private static string PreCreatePath(string message)
+        {
+            const string prefix = "Pre-create '";
+            var start = message.IndexOf(prefix, StringComparison.Ordinal);
+            start.Should().BeGreaterOrEqualTo(0, "the message names the lock file to pre-create: {0}", message);
+            start += prefix.Length;
+            var end = message.IndexOf('\'', start);
+            end.Should().BeGreaterThan(start, "the named path is quoted: {0}", message);
+            return message.Substring(start, end - start);
         }
 
         private static bool CanCreate(string path)
