@@ -1,0 +1,73 @@
+name: F-lockfile-macos diagnostic
+
+# Diagnostic only (step f-lockfile-macos): runs SharedLockFile_Tests on hosted macOS
+# against the revisions before and after the lock file test fix, on dev and v6.
+on:
+  push:
+    branches: [v6/wip-f-lockfile-macos-diag]
+  workflow_dispatch:
+
+jobs:
+  lockfile-macos:
+    name: SharedLockFile_Tests on macOS (before/after)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Run the class at each revision
+        shell: bash
+        run: |
+          set -u
+          echo "TMPDIR=${TMPDIR:-unset}"; ls -ld /var; sw_vers; uname -m
+          # name revision expected-outcome
+          cat > revs.txt <<'REVS'
+          v6-before b945718f3a7ecbca25a4e8cd08420fc84989691a fail
+          v6-after 5cea38ea3255439fc885ece0cbab477ab8e9b809 pass
+          dev-before 0a2dc90cf256a2df10231be4534ca12fa9fa432e pass
+          dev-after b0d5922365e3c9cce34ff1254ee3c3c68fa9e798 pass
+          REVS
+          status=0
+          mkdir -p results
+          while read -r name rev expect; do
+            [ -z "$name" ] && continue
+            echo "::group::$name $rev (expect $expect)"
+            rm -rf "wt-$name"; git worktree add -q --detach "wt-$name" "$rev"
+            (cd "wt-$name" && git log --oneline -1 &&
+              dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release /p:TestingEnabled=true -f net8.0 -v q -nologo > ../results/$name-build-net8.log 2>&1 &&
+              dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release /p:TestingEnabled=true -f net10.0 -v q -nologo > ../results/$name-build-net10.log 2>&1) || { echo "BUILD FAILED $name"; tail -30 results/$name-build-net8.log results/$name-build-net10.log; status=1; echo "::endgroup::"; continue; }
+            for fw in net8.0 net10.0; do
+              (cd "wt-$name" && dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true -f $fw \
+                --filter "FullyQualifiedName~LiteDB.Tests.Engine.SharedLockFile_Tests" \
+                --logger "trx;LogFileName=$PWD/../results/$name-$fw.trx" > ../results/$name-$fw.log 2>&1)
+              rc=$?
+              got=pass; [ $rc -ne 0 ] && got=fail
+              grep -E "Passed!|Failed!|Error Message|Expected open" -A1 results/$name-$fw.log | cut -c1-700
+              echo "RESULT $name $fw rev=$rev expect=$expect got=$got rc=$rc"
+              echo "RESULT $name $fw rev=$rev expect=$expect got=$got rc=$rc" >> results/summary.txt
+              [ "$got" = "$expect" ] || status=1
+            done
+            echo "::endgroup::"
+          done < revs.txt
+          cat results/summary.txt
+          if grep -q "^RESULT v6-before net8.0 .*got=fail" results/summary.txt && ! grep -q "Pre-create '/private/var" results/v6-before-net8.0.log; then
+            echo "v6-before failed, but not with the /private/var remedy path"; status=1
+          fi
+          exit $status
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f-lockfile-macos-results
+          path: results/
