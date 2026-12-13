@@ -34,6 +34,7 @@ internal static class Program
 
         if (options.Child == "verify-checkpointed") return CheckpointedFileVerifier.Run(options);
         if (options.Child == "shared" || options.Child == "shared-legacy") return SharedProcessFuzzer.RunChild(options);
+        if (options.Child == SharedHeldLeaseCheckpoint.ChildName) return SharedHeldLeaseCheckpoint.RunChild(options);
         if (options.Child == "snapshot-writer") return SnapshotWriterProcess.RunChild(options);
         if (options.Child == "snapshot-reader") return SnapshotFuzzer.RunChild(options);
         if (options.List)
