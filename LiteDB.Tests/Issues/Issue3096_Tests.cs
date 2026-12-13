@@ -47,9 +47,11 @@ namespace LiteDB.Tests.Issues
             // A second Dispose is a no-op and does not throw.
             db.Dispose();
 
-            // Coordination was still disposed despite the earlier failure.
+#if NET8_0_OR_GREATER
+            // Mapped coordination was still disposed despite the earlier failure.
             var coordinationField = typeof(SharedEngine).GetField("_coordination", BindingFlags.Instance | BindingFlags.NonPublic);
             coordinationField.GetValue(engine).Should().BeNull();
+#endif
         }
 
         private sealed class ThrowingFileStream : FileStream
