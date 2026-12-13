@@ -177,9 +177,9 @@ namespace LiteDB.Client.Shared
                 // it could read beside a writer of another mutex domain, so it is refused; an existing
                 // file needs read access only.
                 throw new IOException("The directory of '" + (_path.EndsWith("-lock", StringComparison.Ordinal) ? _path.Substring(0, _path.Length - 5) : _path) +
-                    "' is not writable and '" + _path + "' does not exist: pre-create '" + _path +
-                    "' (an empty file readable by every account that opens the database) or grant create rights in the directory. " +
-                    this.Requirement() + " It could not be created: " + ex.Message, ex);
+                    "' is not writable and '" + _path + "' does not exist. Pre-create '" + _path +
+                    "' as an empty file readable by every account that shares the database (an existing lock file needs read access only)," +
+                    " or grant create rights in its directory. " + this.Requirement() + " It could not be created: " + ex.Message, ex);
             }
             catch (IOException ex)
             {
