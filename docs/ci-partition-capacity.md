@@ -37,6 +37,47 @@ previous completed `net481` run leaves 1,021 seconds, or 48.6%. This is a timeou
 capacity guard, not a claim that the Framework suite is fast; future growth or
 another cancellation should trigger a dedicated xunit partitioning change.
 
+### Framework sessions (supersedes the single session above)
+
+That growth came. On phase 3 the single session needed 28.6 min (net462, CI
+[49041620946](https://github.com/litedb-org/LiteDB/actions/runs/49041620946)) to
+29.4 min (CI [49004953417](https://github.com/litedb-org/LiteDB/actions/runs/49004953417))
+of the 35-minute job; on phase 4 the net462 job was cancelled at the limit after
+all 6,383 cases had passed in 1,989 s (CI
+[49041626827](https://github.com/litedb-org/LiteDB/actions/runs/49041626827),
+job 150849158357). The limit stays. Each Framework leg now runs as three jobs
+(matrix `framework` x `session`), each with the unchanged 35-minute job limit:
+
+| session | xunit.console filter | net462 test time, phase 3 / phase 4 |
+|---|---|---|
+| `engine` | `-namespace LiteDB.Tests.Engine` | 550 s / 781 s |
+| `query-issues-regressions` | `-namespace` LiteDB.Tests.QueryTest, .Issues, .Regressions | 649 s / 727 s |
+| `complement` | `-nonamespace` for each of those four | 419 s / 479 s |
+
+The named sessions include whole namespaces and the complement excludes every one
+of them with the same xunit matcher, so the sessions are disjoint and their union
+is the whole assembly; a new namespace lands in the complement. Written as the
+runner's clauses (`FullyQualifiedName~LiteDB.Tests.Engine.`, ...; the complement as
+the conjunction of `!~` clauses), the exhaustive verifier of `run-ci-tests.ps1`
+reports 3,222 methods with 0 not in exactly one session. Applied to the base
+net462 results, the split puts 1,271 + 3,449 + 1,622 = 6,342 cases (phase 3) and
+1,462 + 3,301 + 1,619 = 6,382 cases (phase 4) each in exactly one session. Each
+job declares its one session in `evidence-leg.json`, and `ci-evidence.json` lists
+`session` as a leg dimension, so Safety evidence requires a clean, nonempty result
+from every framework x session job.
+
+Every leg must also prove its runtime and architecture with
+`TestHost_Tests.RequestedRuntimeAndArchitecture_AreActuallyRunning`. On the x64 legs
+every VSTest partition adds `|FullyQualifiedName~TestHost_Tests`; xunit.console ANDs
+filter kinds, so the `query-issues-regressions` and `complement` jobs run
+`-class LiteDB.Tests.Engine.TestHost_Tests` in a second, guard-only pass with its own
+result file, declared as partition `host-guard` (the `engine` session contains the
+class already). As on x64, the verifier evaluates the session filters only, without
+the guard addition: each method, `TestHost_Tests` included, belongs to exactly one
+session, and the guard pass reruns that class on purpose in every other session. No test, case, assertion or timeout changes.
+With about 4-5 minutes of build per job, the largest phase 4 session uses about
+18 of 35 minutes.
+
 The new filters regroup each TRX result using its TestDefinitions class/method
 name and VSTest's case-insensitive FullyQualifiedName matching. Sum the recorded
 result durations for each new slice, excluding the two repeated TestHost guards.
