@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -100,9 +101,10 @@ namespace LiteDB.Engine
             try
             {
 #if DEBUG || TESTING
+                Reachability.FaultPoint("SimulateSortSpillFail");
                 EngineState.SimulateSortSpillFail?.Invoke(position);
 #endif
-                var writer = _pool.Writer.Value;
+                var writer = _pool.GetRetryableWriter();
 
                 // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
                 lock(writer)

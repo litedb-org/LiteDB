@@ -19,13 +19,7 @@ namespace LiteDB.Tests.Regressions
             using var db = new LiteDatabase(file.Filename);
 
             var rows = db.GetCollection("rows");
-            var docs = Enumerable.Range(1, 6000)
-                .Select(i => new BsonDocument
-                {
-                    ["_id"] = i,
-                    ["k"] = $"{6001 - i:D5}-" + new string('a', 195)
-                });
-            rows.Insert(docs);
+            InsertRows(rows);
 
             var previous = EngineState.SimulateSortSpillFail;
             var failedOnce = false;
@@ -62,11 +56,41 @@ namespace LiteDB.Tests.Regressions
             });
 
             // A subsequent large spilling sort succeeds with exact count and ordering.
-            var sorted = rows.Query().OrderBy("k").ToList();
-            sorted.Should().HaveCount(6001);
-            sorted[0]["_id"].AsInt32.Should().Be(6001);
-            sorted[1]["_id"].AsInt32.Should().Be(6000);
-            sorted[6000]["_id"].AsInt32.Should().Be(1);
+            rows.Query().OrderBy("k").ToList().Select(row => row["_id"].AsInt32)
+                .Should().Equal(Enumerable.Range(1, 6001).Reverse());
+        }
+
+        [Fact]
+        public void Sort_Spill_Retries_Opening_The_Writer_After_A_Transient_Failure()
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            InsertRows(rows);
+
+            var scratchPath = FileHelper.GetTempFile(file.Filename);
+            using (new FileStream(scratchPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                Action sort = () => rows.Query().OrderBy("k").ToList();
+                var failure = sort.Should().Throw<IOException>().Which;
+                EngineState.IsSortScratchFailure(failure).Should().BeTrue();
+            }
+
+            rows.Query().OrderBy("k").ToList().Select(row => row["_id"].AsInt32)
+                .Should().Equal(Enumerable.Range(1, 6000).Reverse());
+
+            db.Dispose();
+            File.Exists(scratchPath).Should().BeFalse();
+        }
+
+        private static void InsertRows(ILiteCollection<BsonDocument> rows)
+        {
+            rows.Insert(Enumerable.Range(1, 6000)
+                .Select(i => new BsonDocument
+                {
+                    ["_id"] = i,
+                    ["k"] = $"{6001 - i:D5}-" + new string('a', 195)
+                }));
         }
     }
 }

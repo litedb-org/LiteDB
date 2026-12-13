@@ -1713,6 +1713,17 @@
       ]
     },
     {
+      "name": "SimulateSortSpillFail",
+      "protocol": "temporary sort spill writes",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Regressions/Issue3050_SortSpillIoSafety_Tests.cs#Sort_Spill_IO_Failure_Fails_Only_The_Query_And_Keeps_Engine_Usable",
+          "model": "exception",
+          "proves": "An injected spill failure aborts the query while the same database instance remains readable and writable and a later spilling sort returns all rows in order."
+        }
+      ]
+    },
+    {
       "name": "SimulateErrno",
       "protocol": "file sync (fsync)",
       "evidence": [
