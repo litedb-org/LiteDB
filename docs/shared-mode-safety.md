@@ -161,6 +161,14 @@ Deployment requirements on Unix:
   connection disposal) skips its checkpoint instead, leaving the WAL for the next
   open. Do not delete or replace the file while any participant is alive: a new
   inode would split the participants again.
+- This includes **read-only** connections: a reader without the lock could read
+  beside a writer of another mutex domain, so a read-only account that cannot
+  create files in the directory is refused while `<database>-lock` is missing. The
+  refusal names the file and the remedy: pre-create `<database>-lock` as an empty
+  file readable by every account that shares the database (for example
+  `touch test.db-lock && chmod 0444 test.db-lock`, or `0644` when a writer owns it),
+  or grant create rights in the directory. An existing lock file is always used
+  and needs read access only.
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no
