@@ -50,7 +50,8 @@ namespace LiteDB
             {
                 // The participant's last connection, no result open, and this process committed.
                 if (!table.IdleCheckpointDue) { IdleStage("skip:not-due"); return; }
-                if (!LogHasContent(_settings.Filename)) { IdleStage("skip:log-empty"); return; }
+                // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
+                if (_settings.SharedLogIsEmpty()) { IdleStage("skip:log-empty"); return; }
                 // Not from inside one of this connection's own calls or callbacks.
                 if (this.AdmittedDepth() != 0)
                 {

@@ -275,6 +275,7 @@ namespace LiteDB.Internals
         // reference on its holder thread, after it released the main mutex. Dispose of that
         // connection waits for it; otherwise the final close would run on the holder thread after the
         // last Dispose had returned. Failing-first on 92853eeb6: Dispose returned at once.
+        // Phase 5 waits with linger on or off (SharedEngine.AwaitPinsReleased).
         [OneFileTheory]
         [InlineData(Lingering)]
         [InlineData(0)]
@@ -304,8 +305,7 @@ namespace LiteDB.Internals
                 var returned = disposing.Join(TimeSpan.FromMilliseconds(300));
                 resume.Set();
                 disposing.Join(TimeSpan.FromSeconds(20)).Should().BeTrue();
-                // With linger off nothing changed: Dispose does not wait, as in phase 3.
-                returned.Should().Be(linger == 0, "with linger on, Dispose returns only after the connection's tenure has released its participant reference");
+                returned.Should().BeFalse("Dispose returns only after the connection's tenure has released its participant reference");
             }
             finally
             {
@@ -314,7 +314,6 @@ namespace LiteDB.Internals
             }
             // So the last connection's Dispose is the last reference, and the file is complete when it returns.
             reader.Dispose();
-            if (linger == 0) SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
             table.Closed.Should().BeTrue();
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().Equal("1=saved");

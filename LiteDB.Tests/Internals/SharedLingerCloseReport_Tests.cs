@@ -59,8 +59,8 @@ namespace LiteDB.Internals
         // F-A, scenario 1: a writer commits next to an attached read-only process, which leaves last.
         // From S3b (orchestrator decision after the phase 3 integration review) the writer is the last
         // writable leaver: its Dispose completes the data file next to us, up to the oldest version
-        // a reader lease of ours still holds. The writer keeps its tenure until Dispose, as on the
-        // phase 3 line (an attached process that asks for nothing is not pressure there).
+        // a reader lease of ours still holds. The writer keeps its tenure until Dispose by phase 3's
+        // policy: an attached process that asks for nothing is not tenure pressure.
         [OneFileTheory]
         [InlineData(Lingering, false)]
         [InlineData(0, false)]
@@ -81,7 +81,6 @@ namespace LiteDB.Internals
                 Docs(db).Should().Equal("1=saved");
                 var held = lease ? Lease(db) : null;
                 var writer = StartPeer(Lingering);
-                writer.Do("keep-tenure");
                 writer.Do("open");
                 writer.Do("write:2");
                 writer.Do("close");
@@ -92,20 +91,28 @@ namespace LiteDB.Internals
                 held?.Dispose();
                 Docs(db).Should().Equal("1=saved", "2=peer");
                 before = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(TempFile.ReadAllBytesShared(Filename)));
-                SharedMemoryFinalClose.FinalCloseStage = stage => final.Add(stage);
+                SharedMemoryFinalClose.FinalCloseStage = stage => { lock (final) final.Add(stage); };
                 sweeps = SweepStages(() => db.Dispose());
+                // A lease always leaves content. Without one the writer emptied the WAL next to us
+                // (WAL truncation next to attached processes), so with linger on this participant is
+                // clean and lingers; it closes when released, as the last to leave.
+                LogEmpty.Should().Be(!lease);
+                if (linger > 0 && !lease)
+                {
+                    table.Idle.Should().BeTrue("a clean participant lingers");
+                    final.Should().BeEmpty();
+                    sweeps.AddRange(SweepStages(() => LiteDatabase.ReleaseIdle(Filename)));
+                }
             }
             SharedMemoryFinalClose.FinalCloseStage = null;
-            table.Closed.Should().BeTrue("a participant next to WAL content never lingers");
+            table.Closed.Should().BeTrue(lease ? "a participant next to WAL content never lingers" : "it closed or was released");
             // Read-only is read-only: no core, no checkpoint, no sweep, the data file untouched.
             final.Should().Contain("exclusive", "it was the last to leave").And.NotContain("write");
             sweeps.Should().BeEmpty();
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(TempFile.ReadAllBytesShared(Filename))).Should().Be(before);
             // WAL content left behind is said with linger on; with linger off nothing new runs (phase 3).
-            // A lease always leaves content. Without one the WAL is empty where truncation next to
-            // attached processes is allowed (phase 3 line) and applied but present where it is not.
-            if (lease) LogEmpty.Should().BeFalse();
-            events.Skips(Filename).Should().Equal(linger == 0 || LogEmpty ? Array.Empty<string>() : new[] { SharedIdleSkip.ReadOnlyLastLeaver });
+            LogEmpty.Should().Be(!lease);
+            events.Skips(Filename).Should().Equal(linger == 0 || !lease ? Array.Empty<string>() : new[] { SharedIdleSkip.ReadOnlyLastLeaver });
             events.For(Filename).Should().BeEmpty();
             // What completes the file: the next writable open and close.
             using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved", "2=peer");
@@ -117,7 +124,7 @@ namespace LiteDB.Internals
         // From S3b the moved content words alone start the drain at the next tick; the tick is held
         // until the writer has left, and the drain is started by that tick or by ReleaseIdle. The
         // writer, the last writable leaver, completes the data file next to the idle process (it
-        // keeps its tenure until Dispose, as on the phase 3 line).
+        // keeps its tenure until Dispose by phase 3's policy).
         [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
@@ -137,7 +144,6 @@ namespace LiteDB.Internals
             using (var tick = new SharedLingerTickHold(table))
             {
                 var writer = StartPeer(Lingering);
-                writer.Do("keep-tenure");
                 writer.Do("open");
                 writer.Do("write:2");
                 writer.Do("close");
@@ -160,9 +166,10 @@ namespace LiteDB.Internals
             table.Closed.Should().BeTrue();
             final.Should().Contain("exclusive").And.NotContain("write");
             sweeps.Should().BeEmpty();
-            // WAL content (already applied) that the writer could not truncate next to us waits for the
-            // next writable open, not for an interval, and is said; an emptied WAL is not.
-            events.Skips(Filename).Should().Equal(LogEmpty ? Array.Empty<string>() : new[] { SharedIdleSkip.ReadOnlyLastLeaver });
+            // The idle process holds no reader lease, so the writer emptied the WAL next to it (WAL
+            // truncation next to attached processes): nothing is left, and nothing is said.
+            LogEmpty.Should().BeTrue();
+            events.Skips(Filename).Should().BeEmpty();
             DataFileAlone().Should().Equal("1=saved", "2=peer");
             using (var next = new LiteDatabase(Connection(0))) Docs(next).Should().Equal("1=saved", "2=peer");
             LogEmpty.Should().BeTrue();
@@ -172,8 +179,8 @@ namespace LiteDB.Internals
         // read-only process never writes, so a writer that disposes next to one is the last writable
         // leaver, and the data file alone holds every commit when its Dispose returns, up to the
         // oldest version a reader lease of that process still holds. This process keeps its writer
-        // tenure until Dispose, as on the phase 3 line (an attached process that asks for nothing is
-        // not tenure pressure there; on this line it is, see docs/shared-one-file-linger.md).
+        // tenure until Dispose by phase 3's policy: an attached process that asks for nothing is
+        // not tenure pressure.
         [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
@@ -186,13 +193,11 @@ namespace LiteDB.Internals
             reader.Do("open:ro");
             reader.Do("read").Should().Be("read:1");
             if (lease) reader.Do("lease");
-            SharedWriterTenure.BudgetOverride = int.MaxValue;
             IdleStages(() =>
             {
                 using var db = new LiteDatabase(Connection(Lingering));
                 db.GetCollection("docs").InsertBulk(Enumerable.Range(2, 5).Select(id => Row(id)));
             }).Should().Equal("due", "entered", "checkpointed");
-            SharedWriterTenure.BudgetOverride = null;
             var all = new[] { "1=saved", "2=saved", "3=saved", "4=saved", "5=saved", "6=saved" };
             DataFileAlone().Should().Equal(lease ? new[] { "1=saved" } : all,
                 lease ? "the lease holds the version before these commits" : "nothing holds an older version");
@@ -218,28 +223,22 @@ namespace LiteDB.Internals
         public void Read_only_participant_joined_by_a_writer_counts_as_a_writer()
         {
             Seed();
-            using var reader = new LiteDatabase(Connection(Lingering, readOnly: true));
+            // The default protocol (no SharedOneFile override): read-only and writable connections share one participant.
+            ConnectionString Default(bool readOnly) => new ConnectionString
+                { Filename = Filename, Connection = ConnectionType.Shared, SharedLinger = Lingering, ReadOnly = readOnly };
+            using var reader = new LiteDatabase(Default(readOnly: true));
             Docs(reader).Should().Equal("1=saved");
             var table = Engine(reader).MappedReaderTable;
             long Word() => table.Authority.Map.Load(table.Authority.Block + SharedMemoryLayout.ReadOnlyAccess);
             Word().Should().Be(1);
-            LiteDatabase writer;
-            try { writer = new LiteDatabase(Connection(Lingering)); }
-            catch (InvalidOperationException)
-            {
-                // This line refuses a writable connection next to an open read-only one in the same
-                // process, so the participant stays read-only. The phase 3 line lets it join (W1-14-1);
-                // there the rest of this test runs.
-                Word().Should().Be(1);
-                return;
-            }
-            using var joined = writer;
+            table.Should().NotBeNull("the default protocol selects the mapped participant here");
+            // Phase 3 lets a writable connection join a participant opened read-only (W1-14-1).
+            using var writer = new LiteDatabase(Default(readOnly: false));
             Engine(writer).MappedReaderTable.Should().BeSameAs(table, "a writable connection joins the participant");
             Word().Should().Be(1, "joining alone does not write");
             writer.GetCollection("docs").Insert(Row(3));
             Word().Should().Be(0, "its writer tenure was requested");
             var peer = StartPeer(Lingering);
-            peer.Do("keep-tenure");
             peer.Do("open");
             peer.Do("write:2");
             peer.Do("close");

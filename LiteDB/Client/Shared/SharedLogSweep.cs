@@ -47,8 +47,8 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// The caller's final close has fully detached (slot cleared, mapping unmapped, DMS
-        /// released) and still holds its native admission. Never throws. A read-only
-        /// participant never sweeps: it never writes the database files.
+        /// released) and still holds its native admission. Never throws. A participant no
+        /// writable facade ever joined never sweeps: it never writes the database files.
         /// </summary>
         /// <param name="left">With <see cref="Result.Swept"/>: why the sweep's own close left content,
         /// if it did (one of <see cref="SharedIdleSkip"/>).</param>
@@ -56,12 +56,14 @@ namespace LiteDB.Client.Shared
         {
             left = null;
             var settings = table.Settings;
-            if (settings.SharedLingerMilliseconds <= 0 || settings.ReadOnly || settings.ReadOnlyStorage) return Result.None;
+            // Writable access follows the most capable facade that attached (phase 3, W1-14-1),
+            // not the captured settings of the facade that opened the participant first.
+            if (settings.SharedLingerMilliseconds <= 0 || !table.WritableFinalClose) return Result.None;
             try
             {
                 Stage("detached");
-                var log = new FileInfo(FileHelper.GetLogFile(settings.Filename));
-                if (!log.Exists || log.Length == 0) return Result.Empty;
+                // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
+                if (settings.SharedLogIsEmpty()) return Result.Empty;
                 // The wait below can last 2 s; never on the unchanged drain lane.
                 SharedIdleTicker.LeavingQuickLane();
                 var path = SharedMemoryAuthority.PathFor(settings.Filename);
@@ -100,6 +102,7 @@ namespace LiteDB.Client.Shared
                     // Like final close's own core, it never upgrades or rebuilds from here.
                     // Its release through ReleaseCold never lingers, sweeps or reports.
                     var cold = settings.Clone();
+                    cold.ReadOnly = cold.ReadOnlyStorage = false;
                     cold.Upgrade = cold.AutoRebuild = false;
                     var close = SharedFinalCloseResult.Alone;
                     Exception failure = null;

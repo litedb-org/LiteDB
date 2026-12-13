@@ -112,10 +112,8 @@ namespace LiteDB.Internals
         // P7, forced in each order (N4): process B writes and disposes while process A (this one) is
         // idle. The data file alone is complete when B's Dispose returns, and the WAL is empty once
         // both have detached. Inside and After need 3.2's "others all idle" branch: B checkpoints next
-        // to the idle A instead of leaving everything in the WAL. B keeps its tenure until Dispose,
-        // as on the phase 3 line, where an idle attached process is not tenure pressure. On this
-        // line it is, so a B whose Dispose comes later than the 1 ms budget after its commit has no
-        // tenure left, skips the step ("no-tenure"), and depends on A's tick instead (see the log).
+        // to the idle A instead of leaving everything in the WAL. B keeps its tenure until Dispose
+        // by phase 3's policy: an idle attached process is not tenure pressure.
         [OneFileTheory]
         [InlineData(TickOrder.Before)]
         [InlineData(TickOrder.Inside)]
@@ -126,7 +124,6 @@ namespace LiteDB.Internals
             var events = Listen();
             var table = IdleTable();
             var peer = StartPeer(Lingering);
-            peer.Do("keep-tenure");
             string closed;
             using (var hold = new SharedLingerTickHold(table))
             {
@@ -145,7 +142,9 @@ namespace LiteDB.Internals
                     peer.Send("close");
                     peer.Reply("at:checkpointed");
                     DataFileAlone().Should().Equal(new[] { "1=saved", "2=peer" }, "B's idle checkpoint backfilled and synced next to the idle A");
-                    LogEmpty.Should().BeFalse("nothing truncates while A is attached");
+                    // A holds no reader lease while idle: B's checkpoint empties the WAL next to it
+                    // (WAL truncation next to attached processes).
+                    LogEmpty.Should().BeTrue("B's checkpoint truncated next to the idle A");
                     hold.Release();
                     SpinWait.SpinUntil(() => table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
                     hold.QueuedAt.Should().Be(1);
@@ -164,8 +163,8 @@ namespace LiteDB.Internals
             }
             peer.Seen("idle").Should().Equal(new[] { "due", "entered", "checkpointed" },
                 "B checkpoints alone (Before) or next to an A that is only idle (Inside, After)");
-            if (order == TickOrder.After) closed.Should().NotBe("closed:0", "A was still attached when B left");
-            else closed.Should().Be("closed:0", "A had detached before B's final close");
+            // Every order: B's Dispose leaves an empty WAL, alone (Before) or next to the idle A.
+            closed.Should().Be("closed:0", "B's Dispose returned with the WAL emptied");
             DataFileAlone().Should().Equal("1=saved", "2=peer");
             LogEmpty.Should().BeTrue("the last process to detach emptied the WAL");
             // A reports nothing: the commits were B's, and A's drain finished them or found them done.

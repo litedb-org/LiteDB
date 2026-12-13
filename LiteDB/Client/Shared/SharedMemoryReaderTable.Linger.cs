@@ -50,8 +50,8 @@ namespace LiteDB.Client.Shared
                 }
                 var reason = this.SkipReason(close, sweep, left);
                 if (reason == null) return;
-                var log = new System.IO.FileInfo(FileHelper.GetLogFile(Settings.Filename));
-                if (!log.Exists || log.Length == 0) return;
+                // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
+                if (Settings.SharedLogIsEmpty()) return;
                 Reachability.Sometimes("refusal:linger-close-left-wal");
                 SharedDiagnostics.Skipped(Settings.Filename, reason);
             }
@@ -64,7 +64,8 @@ namespace LiteDB.Client.Shared
             // Its own failure was reported where it happened; foreign files are not ours, and
             // neither is content next to an idle participant whose content words never moved.
             if (close == SharedFinalCloseResult.Foreign || close == SharedFinalCloseResult.Unchanged || decision == IdleFailed) return null;
-            var readOnly = Settings.ReadOnly || Settings.ReadOnlyStorage;
+            // Read-only means no writable facade ever joined (phase 3, W1-14-1), not the first facade's settings.
+            var readOnly = !WritableFinalClose;
             if (close == SharedFinalCloseResult.NotAlone)
             {
                 // The sweep ran alone, so this process was the last to leave after all, and its own

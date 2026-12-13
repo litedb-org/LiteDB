@@ -51,7 +51,7 @@ namespace LiteDB.Client.Shared
                 var settings = table.Settings;
                 // Caller streams are not the files at the path: never linger on them.
                 if (!NativeAdmission.IsFile(settings)) return Refuse();
-                var files = Probe.Read(settings.Filename, "capture");
+                var files = Probe.Read(settings, "capture");
                 if (!files.LogEmpty) return Refuse();
                 if (files.Data != table.Admission.Identity || files.Shm != table.Authority.Locks.Identity)
                     return Refuse();
@@ -86,7 +86,7 @@ namespace LiteDB.Client.Shared
                 try
                 {
                     Stage("probing", null);
-                    var files = Probe.Read(table.Settings.Filename, "validate");
+                    var files = Probe.Read(table.Settings, "validate");
                     if (files.LogEmpty && files.Data == _data && files.Shm == _shm && files.Length == _length &&
                         files.Modified == _modified && files.Changed == _changed && files.Header.AsSpan().SequenceEqual(_header))
                     {
@@ -178,11 +178,12 @@ namespace LiteDB.Client.Shared
             internal DateTime Modified;
             internal byte[] Header;
 
-            internal static Probe Read(string filename, string stage)
+            internal static Probe Read(EngineSettings settings, string stage)
             {
+                var filename = settings.Filename;
                 var files = new Probe();
-                var log = new FileInfo(FileHelper.GetLogFile(filename));
-                files.LogEmpty = !log.Exists || log.Length == 0;
+                // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
+                files.LogEmpty = settings.SharedLogIsEmpty();
                 using (var data = DatabaseFileIdentity.Open(filename, readOnly: true, create: false))
                 {
                     files.Data = DatabaseFileIdentity.Read(data);

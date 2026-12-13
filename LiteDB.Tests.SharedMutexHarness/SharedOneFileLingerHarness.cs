@@ -101,13 +101,6 @@ internal static class SharedOneFileLingerHarness
                 lease = null;
                 Console.WriteLine(command);
             }
-            else if (command == "keep-tenure")
-            {
-                // S3b: tenures opened from now on last until Dispose next to an idle peer, as on the
-                // phase 3 line where an attached process that asks for nothing is not pressure.
-                SharedWriterTenure.BudgetOverride = int.MaxValue;
-                Console.WriteLine(command);
-            }
             else if (command == "participant")
             {
                 var engine = (SharedEngine)typeof(LiteDatabase).GetField("_engine",

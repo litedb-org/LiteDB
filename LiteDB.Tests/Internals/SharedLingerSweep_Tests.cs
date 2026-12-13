@@ -35,6 +35,10 @@ namespace LiteDB.Internals
 
         // K13, forced: our final close has failed to become exclusive and we are still attached
         // while the peer runs its whole close. Failing-first on S1: the WAL stayed behind.
+        // Phase 5 detaches a final close that won the bootstrap mutex before it releases it, so a
+        // peer that closes during that detach only waits out its sweep bound. Here our final close
+        // fails at its bootstrap try instead (this test thread holds the mutex until then), and
+        // detaches without it, as a close that lost the try does.
         [OneFileFact]
         public void Two_processes_that_leave_together_still_empty_the_wal()
         {
@@ -48,14 +52,33 @@ namespace LiteDB.Internals
             var final = new List<string>();
             var sweeps = new List<string>();
             string peerClosed = null;
-            SharedLogSweep.SweepStage = stage => sweeps.Add(stage); // S2
+            using var detaching = new ManualResetEventSlim();
+            using var released = new ManualResetEventSlim();
+            SharedLogSweep.SweepStage = stage => { lock (sweeps) sweeps.Add(stage); }; // S2
             SharedMemoryFinalClose.FinalCloseStage = stage =>
             {
-                final.Add(stage);
+                lock (final) final.Add(stage);
                 // Slot cleared, mapping and shared DMS still held: the peer cannot be alone either.
-                if (stage == "slot-cleared" && peerClosed == null) peerClosed = peer.Do("close");
+                if (stage != "slot-cleared" || peerClosed != null) return;
+                detaching.Set();
+                released.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                peerClosed = peer.Do("close");
             };
-            db.Dispose();
+            Exception thrown = null;
+            var disposing = new Thread(() => { try { db.Dispose(); } catch (Exception error) { thrown = error; } });
+            _bootstrapHandle.WaitOne();
+            try
+            {
+                disposing.Start();
+                detaching.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue("our final close lost its bootstrap try and detaches");
+            }
+            finally
+            {
+                _bootstrapHandle.ReleaseMutex();
+                released.Set();
+            }
+            disposing.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            thrown.Should().BeNull();
             SharedMemoryFinalClose.FinalCloseStage = null;
             SharedLogSweep.SweepStage = null; // S2
             final.TakeWhile(stage => stage != "slot-cleared").Should().NotContain("exclusive", "our own final close was not alone");
@@ -148,6 +171,9 @@ namespace LiteDB.Internals
         }
 
         // K16: a kill at each point of the sweep; "bootstrap" and "alone" die holding the bootstrap mutex.
+        // Phase 5 detaches a final close that won the bootstrap mutex before it releases it. So that
+        // the peer is still attached, without the mutex, while we sweep, its final close loses the
+        // bootstrap try (this test thread holds the mutex), and ours does too, until our sweep starts.
         [OneFileTheory]
         [InlineData("detached", false)]
         [InlineData("bootstrap", false)]
@@ -163,13 +189,46 @@ namespace LiteDB.Internals
             db.GetCollection("docs").Insert(Row(3));
             peer.Do("hold:final:slot-cleared");
             peer.Do("hold:sweep:" + cut);
-            peer.Send("close");
-            // The peer's final close was not alone and it is still attached: neither are we.
-            peer.Reply("at:slot-cleared");
             var events = Listen();
-            SweepStages(() => db.Dispose()).Should().Equal("detached", "bootstrap", "peer");
-            // Next to an attached process our writer tenure had ended, and the close was not alone.
-            events.Skips(Filename).Should().Equal(SharedIdleSkip.NoTenureNotAlone);
+            List<string> sweeps = null, idle = null;
+            using var sweeping = new ManualResetEventSlim();
+            using var released = new ManualResetEventSlim();
+            Exception thrown = null;
+            var disposing = new Thread(() =>
+            {
+                try
+                {
+                    idle = IdleStages(() => sweeps = SweepStages(() => db.Dispose(), stage =>
+                    {
+                        if (stage != "detached") return;
+                        sweeping.Set();
+                        released.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue();
+                    }));
+                }
+                catch (Exception error) { thrown = error; }
+            });
+            _bootstrapHandle.WaitOne();
+            try
+            {
+                peer.Send("close");
+                // The peer's final close was not alone and it is still attached: neither are we.
+                peer.Reply("at:slot-cleared");
+                disposing.Start();
+                sweeping.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue("our final close was not alone either");
+            }
+            finally
+            {
+                _bootstrapHandle.ReleaseMutex();
+                released.Set();
+            }
+            disposing.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            thrown.Should().BeNull();
+            sweeps.Should().Equal("detached", "bootstrap", "peer");
+            // The peer's slot is cleared, so it is not in use: our idle checkpoint ran, and only backfilled
+            // (the bootstrap mutex was busy for its truncation). Our sweep found the peer attached.
+            idle.Should().Equal("due", "entered", "checkpointed");
+            events.Skips(Filename).Should().Equal(SharedIdleSkip.SweepOwnedByOther);
+            DataFileAlone().Should().Equal("1=saved", "2=peer", "3=saved");
             peer.Send("continue");
             peer.Reply("at:" + cut);
             peer.Kill();

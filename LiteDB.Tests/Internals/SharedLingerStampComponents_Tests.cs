@@ -208,7 +208,10 @@ namespace LiteDB.Internals
         [OneFileFact]
         public async System.Threading.Tasks.Task Commit_and_checkpoints_move_a_content_word()
         {
-            using var db = new LiteDatabase(Connection(0));
+            // Truncation next to attached processes off for this engine: the checkpoint next to the
+            // child below then only backfills, which is the case this test is about.
+            using var db = new LiteDatabase(new SharedEngine(new LiteDB.Engine.EngineSettings
+                { Filename = Filename, SharedOneFile = true, SharedTruncateWithPeers = false }), disposeOnClose: true);
             db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "saved" });
             var map = Engine(db).MappedReaderTable.Authority.Map;
             var initial = Words(map);
@@ -220,12 +223,16 @@ namespace LiteDB.Internals
             {
                 await child.Expect("ready");
                 await child.ReadLine(TimeSpan.FromSeconds(20));
+                // The child's attach can end our tenure, whose close may already truncate: commit
+                // again next to the attached child, so the checkpoint below has WAL content to backfill.
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3, ["value"] = "next to the child" });
+                var attachedCommit = Words(map);
                 db.Checkpoint();
                 var partial = Words(map);
                 var log = new FileInfo(FileHelper.GetLogFile(Filename));
-                _output.WriteLine("partial checkpoint words: " + committed + " -> " + partial + ", log " + (log.Exists ? log.Length : -1));
+                _output.WriteLine("partial checkpoint words: " + attachedCommit + " -> " + partial + ", log " + (log.Exists ? log.Length : -1));
                 // A backfill changes no readable content; the WAL keeps it, which the file probe sees.
-                (partial != committed || (log.Exists && log.Length > 0)).Should().BeTrue();
+                (partial != attachedCommit || (log.Exists && log.Length > 0)).Should().BeTrue();
                 child.Send("continue");
                 await child.Expect("done");
                 await child.Finish();

@@ -51,7 +51,10 @@ checkpoint failed. `Dispose` never throws because of this and never waits for
 another process or thread because of the checkpoint.
 
 **The contract belongs to the last writable leaver.** A read-only participant
-never writes the database files: no checkpoint, no truncation, no sweep. It may be
+never writes the database files: no checkpoint, no truncation, no sweep. A
+participant is read-only only while no writable connection of its process has
+joined it: once one has (phase 3, W1-14-1), its final close, sweep and report
+follow the writable access, not the settings of the connection that opened it. It may be
 read-only because the file or the volume is, or because the application must not
 modify the database; phase 3 behaves the same way. Since slice S3b (orchestrator
 decision after the phase 3 integration review) the writer completes the data file
@@ -65,7 +68,8 @@ close, because the read-only process that leaves last writes nothing:
 - a reader of another process holds a lease (an open result or snapshot) on a
   version older than the writer's last commit: the checkpoint backfills only up
   to that version;
-- the writer has no writer tenure left at its `Dispose` (see "Limits" below).
+- the writer has no writer tenure left at its `Dispose`, because another process
+  asked for the writer after the commit (see "Limits" below).
 
 The lapse is observable: `-log` is not empty, the writer's own `Dispose` raised
 `IdleCheckpointSkipped` with its reason when it did not run the step, and the
@@ -81,7 +85,9 @@ the connection is marked disposed, and only when all of these hold:
 - the dispose is not made from inside one of the connection's own calls;
 - it is the participant's last connection, no streaming result is open, and this
   process committed since the participant last became active;
-- `-log` has content;
+- `-log` is not empty by WAL truncation's one definition
+  (`EngineSettings.SharedLogIsEmpty`: absent, zero bytes, or an encrypted log no
+  longer than its preamble);
 - no other process that may write is attached and in use: no other slot is marked ready
   with its lock held, an idle marker of zero and no read-only access word (process block
   +104). This is attachment, not writer pressure, so it does not change with tenure policy.
@@ -99,14 +105,17 @@ It then validates the mapped authority and calls the engine's explicit checkpoin
 inside that tenure. Alone, this truncates the WAL and rotates its salt; the
 tenure's ordinary close removes the empty `-log`, and the participant goes idle
 with a stamp taken after the truncation. Next to peers that are only idle or
-read-only it backfills every page no reader lease of any process still needs and
-syncs the data file, so `.db` alone is complete when `Dispose` returns unless a
-reader holds a lease on an older version (then the later commits stay only in the
-WAL until the next writable open and close; the read-only process reports
-`read-only-last-leaver` as it leaves); the WAL stays (it cannot be truncated while they are attached),
-this participant does not linger, and its sweep or the idle peers' drains empty it:
-the commit moved the content words, so each idle peer leaves at its next tick and
-whoever detaches last truncates. If any condition fails, nothing is
+read-only the checkpoint follows WAL truncation next to attached processes
+(docs/shared-one-file-ownership.md): it backfills every page no reader lease of
+any process still needs and syncs the data file, so `.db` alone is complete when
+`Dispose` returns unless a reader holds a lease on an older version (then the
+later commits stay only in the WAL until the next writable open and close; the
+read-only process reports `read-only-last-leaver` as it leaves). With no lease
+left in its fenced scan and the bootstrap mutex won in its one try, it also empties
+the WAL next to them (the name stays while they are attached). Otherwise the WAL
+keeps its content, this participant does not linger, and its sweep or the idle
+peers' drains empty it: the commit moved the content words, so each idle peer
+leaves at its next tick and whoever detaches last truncates. If any condition fails, nothing is
 attempted and the close is the one without linger, which checkpoints when the
 process is alone.
 
@@ -127,8 +136,10 @@ close runs on that thread when it gets there; any open in the meantime, in this
 process or another, reads the committed state through the WAL.
 
 What the step can wait for: the engine's exclusive lock against local readers
-(10 ms), and the checkpoint's own I/O. The truncate lease (bootstrap mutex and
-exclusive DMS) is a try without a wait.
+(10 ms), the checkpoint's own I/O, and, next to attached processes, the drain of
+reader leases its fenced scan found (at most `MAX_DRAIN_MILLISECONDS`, 250 ms):
+a peer seen idle can start a read before the scan. The truncate lease (bootstrap
+mutex, and exclusive DMS when alone) is a try without a wait.
 
 **Failures.** The whole step is one `try`. Any exception means "not clean": the
 participant does not linger, the WAL stays authoritative and the next opener
@@ -183,7 +194,8 @@ together can both fail, and then nobody truncates. A writable participant with
 after it has detached (slot cleared, mapping unmapped, DMS released, native
 admission still held):
 
-1. `-log` absent or empty: stop.
+1. `-log` empty by `EngineSettings.SharedLogIsEmpty` (an emptied encrypted log
+   keeps its preamble): stop.
 2. Take the bootstrap mutex, waiting at most 2 s. On timeout stop (reported as
    `sweep-timeout`): the holder is attaching or sweeping.
 3. With a descriptor of its own on `-shm`, try exclusive DMS without waiting.
@@ -198,7 +210,7 @@ Detaching means dropping shared DMS, and among processes that leave one drops it
 last; its sweep finds nobody attached. A sweep runs on the thread that ran the
 final close. It does not run after a foreign drain, after a final close that was
 alone (a failed or disabled checkpoint is not retried from `Dispose`), for a
-read-only participant, with `shared linger=0`, or in a drain that native admission
+participant no writable connection ever joined, with `shared linger=0`, or in a drain that native admission
 starts while a Direct open of the same process holds the process-wide Direct gate
 (that opener takes the files exclusively and recovers the WAL itself, or is
 refused because another process is attached). The sweep is a cold open and
@@ -212,10 +224,11 @@ rejected).
 constant: one read of the whole WAL to validate it, one data-page write for every
 distinct page in it (a core does not remember what an earlier core backfilled),
 and three or four syncs. Alone, the `CHECKPOINT` pragma keeps the WAL small and
-this is milliseconds. Next to another attached process the WAL is never truncated
-and grows with every commit (measured on the phase 3 line: 23 MB after 2,000
-single-document inserts, 89 MB after 10,000), so the first `Dispose` after that
-process has left checkpoints all of it and can take seconds. That is also what
+this is milliseconds. Next to another attached process the WAL is truncated only
+when no reader lease and no attaching process stands in the way; while one does it
+grows with every commit (measured before truncation next to attached processes
+existed: 23 MB after 2,000 single-document inserts, 89 MB after 10,000), so the
+first `Dispose` after that has ended checkpoints all of it and can take seconds. That is also what
 the final close without linger costs in the same situation, plus a reopen; S2
 does not add to it, and does not bound it. `Dispose` does not decline above some
 WAL size: declining in the idle step would only move the same checkpoint into the
@@ -231,15 +244,11 @@ the bootstrap mutex for that long.
 
 **Limits until later slices.** Next to another attached process that is in use no
 idle checkpoint is attempted. The step runs only through a tenure the connection
-still holds at `Dispose`. On this line any attached process, idle ones included,
-is writer pressure, so a writer next to an idle peer keeps its tenure for at most
-the 1 ms / 8-transaction budget after the pressure is first seen. A `Dispose` that
-comes later finds no tenure and skips the step (`no-tenure`). The data file then
-waits for the idle peer's next tick: the peer drains and, once it is alone,
-finishes the WAL. With several processes `.db` alone can therefore lag by one
-tick plus a drain (about 20 ms, 32 ms on Windows) after such a `Dispose`. The
-phase 3 line does not count attachment alone as pressure, so this lag does not
-arise there; optional slice S10 would remove it here. When the process that leaves last is read-only, or has
+still holds at `Dispose`. Attachment alone is not writer pressure (phase 3): a
+writer next to idle or read-only peers keeps its tenure until `Dispose`. Only a
+process that asks for the writer ends it, after the 1 ms / 8-transaction budget;
+a `Dispose` that comes after that finds no tenure and skips the step
+(`no-tenure`), and the duty is then the requesting process's, which is in use. When the process that leaves last is read-only, or has
 `shared linger=0` and closes together with another one, the WAL waits for the next
 writable open, however long that takes. A process killed between its detach and
 its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
