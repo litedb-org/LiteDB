@@ -140,7 +140,9 @@ namespace LiteDB.Internals
             var database = assembly.GetType("LiteDB.LiteDatabase", true);
             var db = (IDisposable)database.GetConstructor(new[] { typeof(string), assembly.GetType("LiteDB.BsonMapper", true) })
                 .Invoke(new object[] { $"filename={Filename};connection=shared;shared one file=true;shared linger={Lingering}", null });
-            var engine = database.GetField("_engine", Instance).GetValue(db);
+            // DatabaseEngine.Of, against the copy loaded in the context: unwrap the connection lease.
+            var engine = assembly.GetType("LiteDB.Client.Shared.SharedConnectionLease", true).GetMethod("Unwrap", Flags)
+                .Invoke(null, new[] { database.GetField("_engine", Instance).GetValue(db) });
             var table = engine.GetType().GetProperty("MappedReaderTable", Instance).GetValue(engine);
             var visited = false;
             assembly.GetType("LiteDB.Client.Shared.SharedParticipantRegistry", true).GetField("AttachStage", Flags)

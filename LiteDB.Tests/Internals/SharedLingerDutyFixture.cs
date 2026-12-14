@@ -38,8 +38,7 @@ namespace LiteDB.Internals
             SharedLinger = linger, ReadOnly = readOnly, Password = password
         };
 
-        protected static SharedEngine Engine(LiteDatabase db) => (SharedEngine)typeof(LiteDatabase)
-            .GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(db);
+        protected static SharedEngine Engine(LiteDatabase db) => LiteDB.Tests.DatabaseEngine.Shared(db);
 
         protected static BsonDocument Row(int id, string value = "saved") => new BsonDocument { ["_id"] = id, ["value"] = value };
 

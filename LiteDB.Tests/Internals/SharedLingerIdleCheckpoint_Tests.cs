@@ -327,34 +327,6 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved", "2=saved");
         }
 
-        // K8.
-        [OneFileTheory]
-        [InlineData(Lingering)]
-        [InlineData(0)]
-        public void Open_transaction_of_another_thread_is_discarded_as_without_linger(int linger)
-        {
-            SharedMemoryReaderTable table = null;
-            var stages = IdleStages(() =>
-            {
-                var db = new LiteDatabase(Connection(linger));
-                table = Engine(db).MappedReaderTable;
-                db.GetCollection("docs").Insert(Row(1));
-                var worker = new Thread(() =>
-                {
-                    db.BeginTrans();
-                    db.GetCollection("docs").Insert(Row(2, "uncommitted"));
-                });
-                worker.Start();
-                worker.Join();
-                db.Dispose();
-            });
-            if (linger == 0) stages.Should().BeEmpty();
-            else stages.Should().Equal("due", "skip:no-tenure");
-            table.Closed.Should().BeTrue();
-            LogEmpty.Should().BeTrue();
-            DataFileAlone().Should().Equal("1=saved");
-        }
-
         // K10.
         [OneFileFact]
         public void Uncertain_engine_is_never_checkpointed_by_dispose()

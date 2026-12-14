@@ -75,7 +75,7 @@ namespace LiteDB.Tests.Engine
         /// <summary>Report on <paramref name="db"/> too, and record its ownership events in the timeline.</summary>
         public void Watch(LiteDatabase db, string label)
         {
-            var engine = Field<ILiteEngine>(db, "_engine") as SharedEngine;
+            var engine = DatabaseEngine.Of(db) as SharedEngine;
             if (engine == null) return;
             lock (_sync) _watched.Add(new KeyValuePair<string, SharedEngine>(label, engine));
         }
