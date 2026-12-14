@@ -402,6 +402,12 @@ namespace LiteDB
             this.ThrowIfTeardownReentry();
             // Still a live connection: the step uses the tenure this connection holds.
             this.IdleCheckpoint();
+            this.DisposeAfterIdleStep();
+        }
+
+        // Dispose once the idle step ran (or was not due); a lease that could not park continues here.
+        private void DisposeAfterIdleStep()
+        {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
             var deferred = false;

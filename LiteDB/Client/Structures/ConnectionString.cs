@@ -342,7 +342,8 @@ namespace LiteDB
             else if (this.Connection == ConnectionType.Shared)
             {
                 // Objects created from the database reach the connection only through the lease.
-                return new SharedConnectionLease(new SharedEngine(settings));
+                // A connection parked by an earlier lease is adopted when its settings are equal (linger).
+                return SharedConnectionLease.Open(settings);
             }
             else
             {

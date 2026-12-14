@@ -26,6 +26,15 @@ namespace LiteDB.Client.Shared
 
         internal static SharedMemoryReaders Attach(EngineSettings settings)
         {
+            // A connection parked in an idle participant that this opener reuses without adopting it
+            // (other settings, design 6.3) is disposed once the opener is attached, outside every gate.
+            SharedEngine evicted = null;
+            try { return Attach(settings, ref evicted); }
+            finally { SharedMemoryReaderTable.DisposeEvicted(evicted); }
+        }
+
+        private static SharedMemoryReaders Attach(EngineSettings settings, ref SharedEngine evicted)
+        {
             // SharedEngine already holds validated native admission through this
             // entire attach. Retain that owner instead of reopening/qualifying
             // the same file twice inside one protected construction.
@@ -50,31 +59,13 @@ namespace LiteDB.Client.Shared
                             // after it ended: a close waits for every inspection.
                             var release = false;
                             var mismatch = SharedIdleMismatch.None;
-                            try
-                            {
-                                Stage("inspecting");
-                                try
-                                {
-                                    RequireCompatible(table, settings);
-                                    // A remote writer can die while we linger. A writable
-                                    // opener must independently recover an uncertain image;
-                                    // retaining the old bootstrap cannot certify that repair.
-                                    release = !settings.ReadOnly && !table.Settings.ReadOnly &&
-                                        (!table.Reads.TryRead(out _) || table.Authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0);
-                                }
-                                catch (InvalidOperationException) { release = true; }
-                                // Never reuse anything retained across the interval unless the
-                                // files at the path are still the stamped ones (design v2 4.2).
-                                if (!release)
-                                    mismatch = admission.Identity != table.Admission.Identity
-                                        ? SharedIdleMismatch.Foreign : table.ValidateIdle();
-                            }
+                            try { release = !Inspect(table, settings, admission.Identity, checkCompatible: true, out mismatch); }
                             finally { table.EndInspection(); }
                             if (release && table.ReleaseIdle()) continue;
                             if (mismatch != SharedIdleMismatch.None && table.ReleaseIdle(known: mismatch)) continue;
                             Stage("validated");
                         }
-                        if (!table.TryRetain()) { Retire(identity, entry); continue; }
+                        if (!table.TryRetain(out evicted)) { Retire(identity, entry); continue; }
                         Stage("retained");
                         try
                         {
@@ -98,6 +89,71 @@ namespace LiteDB.Client.Shared
                     finally { entry.Initializer = null; }
                 }
             }
+        }
+
+        /// <summary>
+        /// Inspect an idle participant before reuse (inside an inspection). False: release it, the opener
+        /// bootstraps independently. True with a mismatch: release it with that verdict (design v2 4.3).
+        /// </summary>
+        private static bool Inspect(SharedMemoryReaderTable table, EngineSettings settings, string admissionIdentity, bool checkCompatible,
+            out SharedIdleMismatch mismatch)
+        {
+            mismatch = SharedIdleMismatch.None;
+            Stage("inspecting");
+            try
+            {
+                if (checkCompatible) RequireCompatible(table, settings);
+                // A remote writer can die while we linger. A writable
+                // opener must independently recover an uncertain image;
+                // retaining the old bootstrap cannot certify that repair.
+                if (!settings.ReadOnly && !table.Settings.ReadOnly &&
+                    (!table.Reads.TryRead(out _) || table.Authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0)) return false;
+            }
+            catch (InvalidOperationException) { return false; }
+            // Never reuse anything retained across the interval unless the
+            // files at the path are still the stamped ones (design v2 4.2).
+            mismatch = admissionIdentity != null && admissionIdentity != table.Admission.Identity
+                ? SharedIdleMismatch.Foreign : table.ValidateIdle();
+            return true;
+        }
+
+        /// <summary>
+        /// Connection reuse (design v2.3 6.3): the connection parked in this file's idle participant, when
+        /// the opener's settings equal the ones it was constructed from and the files at the path are still
+        /// the stamped ones. The lookup key is the opener's full path, compared ordinally with the
+        /// participant's canonical path: no file-system call; any other spelling misses and the opener
+        /// takes the normal construction path. A mismatch of settings changes nothing here: the normal
+        /// attach then reuses the participant and evicts the parked connection. A mismatch of files
+        /// releases the participant (with its parked connection), as an attach would.
+        /// </summary>
+        internal static SharedEngine TryAdopt(EngineSettings settings, EngineSettingsFingerprint fingerprint)
+        {
+            if (fingerprint == null || settings.SharedLinger <= 0) return null;
+            string path;
+            try { path = System.IO.Path.GetFullPath(settings.Filename); }
+            catch (Exception) { return null; }
+            if (!Entries.TryGetValue(path, out var entry)) return null;
+            SharedEngine adopted;
+            lock (entry.Gate)
+            {
+                if (entry.Retired || entry.Initializer != null) return null;
+                var table = entry.Table;
+                if (table == null || !table.ParkedMatches(fingerprint) || !table.TryBeginInspection()) return null;
+                bool reusable;
+                SharedIdleMismatch mismatch;
+                // Settings equal the parked connection's, which this participant admitted: no compatibility
+                // check. The files at the opener's path are validated (the path is the participant's).
+                try { reusable = Inspect(table, settings, admissionIdentity: null, checkCompatible: false, out mismatch); }
+                finally { table.EndInspection(); }
+                if (!reusable) { table.ReleaseIdle(); return null; }
+                if (mismatch != SharedIdleMismatch.None) { table.ReleaseIdle(known: mismatch); return null; }
+                Stage("validated");
+                adopted = table.TryAdoptParked(fingerprint, settings);
+                if (adopted == null) return null;
+                Stage("retained");
+            }
+            adopted.Adopted();
+            return adopted;
         }
 
 #if DEBUG || TESTING

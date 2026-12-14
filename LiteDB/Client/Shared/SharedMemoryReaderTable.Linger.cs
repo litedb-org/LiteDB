@@ -415,6 +415,8 @@ namespace LiteDB.Client.Shared
             _idle = false;
             _stamp = null;
             _requestedDrain = false;
+            // T3 takes a parked connection out of its slot; the close disposes it first (T4).
+            _evicted = this.TakeParkedLocked();
             SharedIdleTicker.LeaveForDrain(this);
             // T3: from now on the marker is the start of the drain, until the slot is cleared.
             this.PublishIdleUntil(SharedIdleTicker.Now);

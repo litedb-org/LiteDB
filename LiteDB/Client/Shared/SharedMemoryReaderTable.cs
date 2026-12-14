@@ -57,14 +57,14 @@ namespace LiteDB.Client.Shared
             if (writable) this.WithdrawLeaving();
 #endif
         }
-        internal void DetachFacade(bool writable = false)
+        internal void DetachFacade(bool writable = false, bool stampRefused = false)
         {
             lock (_gate)
             {
                 _facades--;
                 if (writable) _writableFacades--;
             }
-            Release();
+            this.Release(stampRefused);
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
@@ -206,54 +206,6 @@ namespace LiteDB.Client.Shared
             catch { admission.Dispose(); throw; }
         }
 
-        internal bool TryRetain()
-        {
-            lock (_gate)
-            {
-                while (_closing)
-                {
-                    if (_closeThread == Thread.CurrentThread)
-                        throw new InvalidOperationException("Recursive Shared participant open during release is unsupported.");
-                    Monitor.Wait(_gate);
-                }
-                if (_references == 0) return false;
-                if (_idle)
-                {
-                    // T2: the opener leaves the gate with the marker cleared and no tick watching.
-                    _idle = false;
-                    _stamp = null;
-                    SharedIdleTicker.Unregister(this);
-                    this.PublishIdleUntil(0);
-                    Interlocked.Exchange(ref ReadCache.LingerDeadline, 0);
-                    // Transfer the idle reference to the new facade.
-                    return true;
-                }
-                _references++;
-                return true;
-            }
-        }
-
-        internal void Release()
-        {
-            // Only a clean participant lingers. The stamp reads files, so take it
-            // before the gate; a racing retain or writer voids it below.
-            var stamp = Settings.SharedLingerMilliseconds > 0 && ClosedCallback != null && Volatile.Read(ref _references) == 1
-                ? SharedIdleStamp.TryCapture(this) : null;
-            lock (_gate)
-            {
-                if (--_references != 0) return;
-                if (!this.TryEnterIdle(stamp))
-                {
-                    _closing = true;
-                    _closeFromIdle = false;
-                    stamp = null;
-                }
-            }
-            // Idle now: at most SharedIdleTicker.Cap idle participants per process (design 5.4).
-            if (stamp != null) SharedIdleTicker.EnforceCap();
-            else CloseResources(drain: null, stamp: null);
-        }
-
         // An ordinary last release passes null: the full final close, as before linger.
         private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
             Action<SharedFinalCloseResult, Exception> observe = null)
@@ -273,6 +225,8 @@ namespace LiteDB.Client.Shared
                 Exception failure = null;
                 try
                 {
+                    // A connection parked here (T3 took it out) is gone before anything is released.
+                    DisposeEvicted(Interlocked.Exchange(ref _evicted, null));
                     try { ProtectedSnapshot.Dispose(); }
                     finally { ReadCache.Dispose(); }
                     // A foreign drain leaves the authority Ready with no participant,

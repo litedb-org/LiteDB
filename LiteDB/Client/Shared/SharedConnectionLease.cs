@@ -28,20 +28,44 @@ namespace LiteDB.Client.Shared
     /// Ordering rule: a call increments <c>_inFlight</c> and then reads <c>_released</c>; a release
     /// sets <c>_released</c> and then reads <c>_inFlight</c>. Both first steps are interlocked (full
     /// fences), so at least one side sees the other: either the call is refused, or the release sees
-    /// a call in flight and disposes the connection for real. No parking is built yet: every release
-    /// disposes the connection, exactly as disposing the connection itself did before.
+    /// a call in flight and disposes the connection for real. A release with no call in flight may
+    /// park the connection in its idle participant (Shared linger, design 6.2), where a later lease
+    /// with equal settings adopts it; the released lease never reaches it again.
     /// </remarks>
     internal sealed class SharedConnectionLease : ILiteEngine
     {
         private readonly SharedEngine _engine;
+        // The settings the connection was constructed from; null: never parked (linger off, a caller
+        // delegate or stream, or a connection not opened from a connection string).
+        private readonly EngineSettingsFingerprint _fingerprint;
         private int _inFlight;
         private int _released;
         private int _release;
+        // The first release, when it may park: set once it parked or disposed.
+        private readonly ManualResetEventSlim _releaseDone = new ManualResetEventSlim(false);
+        private volatile Thread _releaser;
+        private volatile bool _parked;
 
-        internal SharedConnectionLease(SharedEngine engine)
+        internal SharedConnectionLease(SharedEngine engine, EngineSettingsFingerprint fingerprint = null)
         {
             _engine = engine ?? throw new ArgumentNullException(nameof(engine));
+            _fingerprint = fingerprint;
         }
+
+        /// <summary>
+        /// The lease of a Shared connection opened from a connection string: the connection parked in
+        /// the file's idle participant when its settings are equal (design 6.3), else a new one.
+        /// </summary>
+        internal static SharedConnectionLease Open(EngineSettings settings)
+        {
+            // Linger off: no fingerprint, nothing of connection reuse runs (I10).
+            var fingerprint = settings.SharedLinger > 0 ? settings.LingerFingerprint() : null;
+            var adopted = fingerprint == null ? null : SharedEngine.TryAdopt(settings, fingerprint);
+            return new SharedConnectionLease(adopted ?? new SharedEngine(settings), fingerprint);
+        }
+
+        /// <summary>The connection was parked by this lease's release.</summary>
+        internal bool Parked => _parked;
 
         /// <summary>The leased connection.</summary>
         internal SharedEngine Engine => _engine;
@@ -144,19 +168,37 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// Releases the lease. The first release decides how it found the lease (no call in flight,
-        /// or a call in flight, including one of the disposing thread's own); every release then
-        /// disposes the connection, as disposing it directly did, so a later or concurrent release
-        /// still returns only once the connection is closed.
+        /// or a call in flight, including one of the disposing thread's own). With no call in flight
+        /// and a fingerprint it may park the connection; otherwise, and whenever parking is refused, it
+        /// disposes the connection as disposing it directly did. A later or concurrent release returns
+        /// once the first has parked or closed the connection, and never disposes a parked one.
         /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
-                this.Stage("dispose-released");
-                var release = Volatile.Read(ref _inFlight) != 0 ? SharedLeaseRelease.InFlight : SharedLeaseRelease.Idle;
-                Volatile.Write(ref _release, (int)release);
+                _releaser = Thread.CurrentThread;
+                SharedLeaseRelease release;
+                try
+                {
+                    this.Stage("dispose-released");
+                    release = Volatile.Read(ref _inFlight) != 0 ? SharedLeaseRelease.InFlight : SharedLeaseRelease.Idle;
+                    Volatile.Write(ref _release, (int)release);
+                }
+                catch { _releaseDone.Set(); throw; }
+                if (release == SharedLeaseRelease.Idle && _fingerprint != null)
+                {
+                    try { _parked = _engine.ReleaseFromLease(_fingerprint); }
+                    finally { _releaseDone.Set(); }
+                    return;
+                }
+                _releaseDone.Set();
+                _engine.Dispose();
+                return;
             }
-            // No parking yet: an idle release disposes the connection as well.
+            // A later release: wait for the first to decide, unless this is its own thread (re-entry).
+            if (!ReferenceEquals(_releaser, Thread.CurrentThread)) _releaseDone.Wait(SharedEngine.DisposeCallWait);
+            if (_parked) return;
             _engine.Dispose();
         }
     }

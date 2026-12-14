@@ -15,7 +15,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// All engine settings used to starts new engine
     /// </summary>
-    public class EngineSettings
+    public partial class EngineSettings
     {
         private int? _transactionPageLimit;
 #if DEBUG || TESTING

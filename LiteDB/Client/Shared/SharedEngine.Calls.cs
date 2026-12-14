@@ -34,6 +34,8 @@ namespace LiteDB
                 Reachability.Sometimes("refusal:shared-call-after-dispose");
                 throw new ObjectDisposedException(nameof(SharedEngine));
             }
+            // Parked (Shared linger): nothing reaches the connection until an opener adopts it.
+            if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             var thread = Environment.CurrentManagedThreadId;
             _admitted.TryGetValue(thread, out var depth);
             _admitted[thread] = depth + 1;
