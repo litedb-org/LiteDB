@@ -519,6 +519,57 @@ and the offline upgrade, with a requester child) and
 maintenance and native admission, the Direct registry). The same-process wait
 for a close that began from idle (X10) is covered by `SharedLingerContainment_Tests`.
 
+## Connection reuse (slice S6)
+
+A `LiteDatabase` opened from a Shared connection string holds its connection
+through a lease (S5). When that database is disposed with no call in flight, the
+lease may **park** the connection in its participant instead of disposing it
+(`SharedEngine.ReleaseFromLease`, `SharedMemoryReaderTable.TryPark`). One slot per
+participant.
+
+**When a connection parks** (design 6.2). The idle step runs first, exactly as in
+`Dispose`. Then the connection must be quiescent: no call, retained read, open
+result, explicit transaction, phase-4 handle or deferred `Dispose`; native
+admission valid; no caller stream or `ReadTransform`. Its writer tenure ends now
+(a non-forced end, as at its idle limit), so no main, WRITE, core or holder thread
+survives. Last, the participant must enter the idle state with a valid stamp while
+this connection's facade holds its only reference. The facade's reference then
+becomes the idle reference: a parked connection holds **no** participant
+reference, so maintenance's facade count and the final close never see it. Any
+refusal closes the connection exactly as `Dispose` would; a stamp the refused park
+already captured and refused is not captured twice, and Dispose's one bound covers
+the tenure wait of the refused park.
+
+**Adoption** (design 6.3). `ConnectionString.CreateEngine` looks the opener's
+`Path.GetFullPath(filename)` up in the participant registry, compared ordinally
+with the canonical path; another spelling misses and the opener constructs a new
+connection. The opener's settings fingerprint (`EngineSettings.LingerFingerprint`)
+must equal the parked connection's: every `EngineSettings` property is compared
+(the password in memory, the filename as its full path), refuses a fingerprint when
+set (a delegate, stream or resource), or only exposes another compared property; a
+reflection test keeps that list complete. Then the files are validated as for any
+reuse of an idle participant (4.2), plus the identity of the file at the opener's
+path against the participant's native admission, and the writable-opener rule
+(unreadable fast-read status or a remote writer owner releases the participant).
+The adopted connection starts with fresh per-connection diagnostics.
+
+**Eviction.** An opener with other settings reuses the participant and disposes
+the parked connection outside every gate. Everything that ends the idle state
+(the tick at the deadline, moved content words, an exclusive request, the cap,
+`ReleaseIdle`, a local exclusive open, exit and unload) takes the connection out of
+its slot (T3) and disposes it before the close releases anything (T4). A parked
+connection refuses every call. A later release of the lease that parked it returns
+without touching it.
+
+Phase 4 transaction handles: a connection with a handle never parks; routing
+handles through the lease is slice S7.
+
+Tests: `SharedLingerParking_Tests` (engine identity for read-only and writable
+reopen, the settings matrix, the password, P1 forced and unforced, P4, eviction
+before the final close, X9 with a parked sibling, local and remote exclusive opens,
+an overwritten file, refusals) and `SharedLingerFingerprint_Tests` (the reflection
+test).
+
 ## Qualification gate
 
 Before enabling a nonzero default or merging into phase3: failing-first reuse
