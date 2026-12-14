@@ -209,8 +209,13 @@ namespace LiteDB.Internals
             byte[] valid;
             using (var authority = Open(settings, admission)) valid = authority.Map.Read(0, SharedMemoryLayout.EnvelopeBytes);
             var other = SharedMemoryEnvelope.Create(settings, admission.Identity).Bytes;
+            // Byte 99 lies in the identity hash, which differs per file. Flipping its low bit turned
+            // a 1 into 0 about once in 256 runs, which leaves A's first 99 bytes and zeros: a genuine
+            // cut of B that the repair rightly accepts. Use a nonzero byte A does not have instead.
             var unexplained = valid.Take(100).ToArray();
-            unexplained[99] ^= 1;
+            unexplained[99] = (byte)(valid[99] == 0xff ? 0x01 : valid[99] + 1);
+            unexplained[99].Should().NotBe(0, "the written prefix must end at the unexplained byte");
+            IsCutOf(valid, unexplained).Should().BeFalse("B must hold a byte A does not explain");
             var unknown = (byte[])valid.Clone();
             unknown[8] ^= 4; // ABI major, re-hashed: a complete copy this build cannot read
             Buffer.BlockCopy(SharedMemoryEnvelope.Hash(unknown.Take(SharedMemoryEnvelope.HashOffset).ToArray()), 0,
@@ -310,6 +315,14 @@ namespace LiteDB.Internals
                 executed.Should().BeFalse();
                 MappedPlatformTestNative.ReadAllBytes(Authority).Should().Equal(before);
             }
+        }
+
+        // Independent of the product predicate: a copy is a cut of another when everything up to
+        // its last nonzero byte equals the other copy.
+        private static bool IsCutOf(byte[] complete, byte[] partial)
+        {
+            var written = Array.FindLastIndex(partial, b => b != 0) + 1;
+            return partial.Take(written).SequenceEqual(complete.Take(written));
         }
 
         private void Write(byte[] a, byte[] b)
