@@ -170,8 +170,8 @@ namespace LiteDB.Internals
             ((Action)(() => tx.Commit())).Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(injected);
             EngineState.SimulateProcessCrash = null;
             tx.State.Should().Be(LiteTransactionState.Committed);
-            engine.Pin.Should().NotBeNull();
-            engine.Pin.HandleBound.Should().BeTrue("precondition: the abandoned handle's tenure is still bound");
+            engine.Pin.Should().NotBeNull("precondition: the abandoned handle's tenure is still bound to the pin");
+            engine.Pin.IsIdle.Should().BeFalse("precondition: the abandoned handle still holds its tenure");
             var clock = Stopwatch.StartNew();
             db.Dispose();
             clock.Stop();
