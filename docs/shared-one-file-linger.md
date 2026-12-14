@@ -134,6 +134,10 @@ reads and one update for `mixed`), dispose.
 | **linger 1000 ms (default)** | **0.71x [0.68, 0.72]** | **0.80x [0.73, 0.83]** | **0.92x [0.71, 1.03]** |
 | one `LiteDatabase` kept open | 0.24x | 0.07x | 0.14x |
 
+A confirmation run on the head that switches the default (dd2d7ec4b, run
+49386356768, the same product code) measured linger 1000 ms at 0.70x (Linux), 0.77x
+(Windows) and 1.08x [0.81, 1.39] (macOS).
+
 The first S8 run on the S7 head (49358853226) met the gate on Linux (0.69x) and
 Windows (0.57x) but measured 5.4-5.7x on macOS, confirmed by a repeat (49366818435,
 4.8-4.9x). The cause was connection reuse comparing `Path.GetFullPath`: the macOS temp
@@ -154,7 +158,8 @@ loop). The criterion is that linger on is within noise of linger off (`request-l
 against `request-linger0`; orchestrator's restatement in S8): on Windows a per-request
 peer costs the writer about 1.35x of W alone whether linger is on or off, so the peer,
 not linger, is what the comparison with W alone measures. S7 head, run 49358853226,
-W's median insert:
+W's median insert (the confirmation run on the switch head measured linger 1000 / linger 0
+at 1.00x, 1.00x and 0.97x):
 
 | Ratio | Linux | Windows | macOS |
 | --- | --- | --- | --- |
@@ -162,10 +167,10 @@ W's median insert:
 | peer with linger 0 / W alone | 1.02x | 1.34x | 1.02x |
 | a `LiteDatabase` held open idle / W alone | 1.02x | 1.00x | 0.97x |
 
-**Two processes taking turns** (report only): reads with linger cost 0.13-0.14x
-(Linux, Windows) and 0.37-0.39x (macOS) of linger 0; inserts 0.95-0.97x, 0.81-0.84x
-and 1.00-1.11x. Four processes (report only): reads 0.01-0.08x of linger 0; inserts
-0.94-1.05x.
+**Two processes taking turns** (report only; confirmation run 49386356768 on the
+switch head): reads with linger cost 0.13-0.16x of linger 0 on every OS; inserts
+0.95-0.98x (Linux), 0.81-0.83x (Windows) and 0.99x (macOS). Four processes (report
+only, S7 head): reads 0.01-0.08x of linger 0; inserts 0.94-1.05x.
 
 **Reuse validation** (the two probes of the files, 4.2) costs 0.20-0.27 of one 5.0.21
 read request on every OS.
