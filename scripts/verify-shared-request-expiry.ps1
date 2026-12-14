@@ -53,7 +53,9 @@ try {
     & git worktree add --detach $before $entry.knownBadRevision
     if ($LASTEXITCODE -ne 0) { throw 'Cannot check out the registered real known-bad revision.' }
     # Overlay only the current permanent test and its child harness on the real
-    # historical product. Both variants execute identical test-only source.
+    # historical product. Both variants execute identical test-only source. The harness reaches
+    # TESTING hooks newer than the known-bad revision (StallRenewal) by reflection, so it compiles
+    # there unchanged; the proof's modes never ask for them.
     foreach ($source in @($testSource, $harnessSource)) {
         Copy-Item (Join-Path $root $source) (Join-Path $before $source) -Force
         if ((Get-FileHash (Join-Path $before $source)).Hash -ne (Get-FileHash $source).Hash) {

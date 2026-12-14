@@ -132,6 +132,14 @@ namespace LiteDB.Internals
             var value = 0;
             void Commit(int count) { for (var i = 0; i < count; i++) db.GetCollection("docs").Update(SharedOneFileTruncateFixture.Row(1, ++value)); }
             long Wal() => fixture.LogLength;
+            // Freeze the back-off: after each truncation only the first commit over the threshold
+            // waits, with a WAL below four checkpoint sizes. On the wall clock a runner stall
+            // lets a later commit wait and report the new episode early, and the explicit
+            // checkpoint below then reports a genuine doubling of that smaller size.
+            var settings = (EngineSettings)typeof(SharedEngine)
+                .GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            var now = Stopwatch.Frequency;
+            settings.CheckpointBackoff.Timestamp = () => now;
             db.CheckpointSize = pages;
 
             fixture.Checkpoint(db).Should().Be("truncated");
