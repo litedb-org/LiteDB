@@ -15,17 +15,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # S8 round 2: one-process cells on the canonical-path fix, every OS, phase breakdown.
+        # S8 confirmation on the final head (default linger 1000): every cell except four, every OS.
         os: [ubuntu-24.04, windows-2025, macos-15]
         framework: [net8.0]
         round: [1, 2, 3]
     env:
       DOTNET_TieredCompilation: '0'
-      # v6/wip-p5-linger-s8 @ 83937fe2c: S7 + canonical-path connection reuse (SharedLinger default 0, set per config).
-      BENCHMARK_CANDIDATE_SHA: '83937fe2c33efa2786f5f811e97ef7313fcd7ac2'
-      BENCHMARK_DEFAULT_LINGER: '0'
+      # v6/wip-p5-linger-s8 final head: canonical-path reuse + default linger 1000 (configs still set it explicitly).
+      BENCHMARK_CANDIDATE_SHA: 'dd2d7ec4bb8d69f5dd93ead0416be9f8d404eeef'
+      BENCHMARK_DEFAULT_LINGER: '1000'
       BENCHMARK_ROUND: ${{ matrix.round }}
-      BENCHMARK_KINDS: 'one'
+      BENCHMARK_KINDS: 'one,pair,writer,probe'
       BENCHMARK_HARNESS_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
-          ref: '83937fe2c33efa2786f5f811e97ef7313fcd7ac2'
+          ref: 'dd2d7ec4bb8d69f5dd93ead0416be9f8d404eeef'
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -59,6 +59,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linger-s8-canonical-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
+          name: linger-s8-final-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
           path: artifacts/request/
           if-no-files-found: error
