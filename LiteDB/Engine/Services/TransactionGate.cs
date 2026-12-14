@@ -21,6 +21,10 @@ namespace LiteDB.Engine
         private Thread _writer;
         private int _waitingWriters;
         private bool _disposed;
+#if DEBUG || TESTING
+        // Called under the gate's monitor when an exclusive caller starts waiting for admission.
+        internal Action ExclusiveWaitBegun;
+#endif
 
         public bool IsReadLockHeld
         {
@@ -90,6 +94,9 @@ namespace LiteDB.Engine
                     throw new LockRecursionException("Cannot enter exclusive mode inside a transaction.");
                 }
                 _waitingWriters++;
+#if DEBUG || TESTING
+                if (_writer != null || _readerCount != 0) ExclusiveWaitBegun?.Invoke();
+#endif
                 try
                 {
                     while (_writer != null || _readerCount != 0)
