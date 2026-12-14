@@ -2479,7 +2479,7 @@
     },
     {
       "name": "FinalCloseStage",
-      "protocol": "Mapped Shared final checkpoint, retirement and native release",
+      "protocol": "Mapped Shared final checkpoint, retirement and native release (admission-release: before a closing participant releases native admission)",
       "evidence": [
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileCloseCompletion_Tests.cs#Closed_requires_completed_final_storage_and_native_release",
@@ -2503,6 +2503,17 @@
           "test": "LiteDB.Tests/Internals/SharedLingerTickerWorker_Tests.cs#Worker_survives_a_drain_that_throws_and_serves_the_next_one",
           "model": "exception",
           "proves": "A non-I/O exception escaping an idle drain's final close on the worker does not end the thread or the process: the participant is released, the cap stops counting it, and the next drain on the same lane runs."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Rebuild_waits_until_the_leaving_process_released_its_native_admission",
+          "model": "interleaving",
+          "proves": "Held at 'admission-release' (slot, DMS and bootstrap mutex released, native admission still held), a drain started by an exclusive request keeps a maintenance requester in another process out until native admission is released; Rebuild then succeeds."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_retries_through_the_release_tail_after_the_last_idle_peer_left",
+          "model": "process-death",
+          "via": ["LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"],
+          "proves": "An idle child held at 'admission-release' and killed there: the Direct requester retries through the release tail and acquires once the child's admission is gone; no data is lost."
         }
       ],
       "gap": "Linux x64 modern runtimes; no device reset or whole-path modeled power-loss claim."
@@ -2714,6 +2725,34 @@
         }
       ],
       "gap": "In-process interleavings and exceptions only. A drain is the existing final close and sweep (FinalCloseStage, SweepStage); the ticker writes only the idle marker of its own process block."
+    },
+    {
+      "name": "ExclusiveRequestStage",
+      "protocol": "Shared linger exclusive handoff requester: after the first refusal, holding the bootstrap mutex and shared DMS before the map is read, with a Ready map kept (bootstrap released), after each increment of the exclusive sequence, and each retry in the release tail",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Waiting_requester_does_not_hold_the_direct_host_registry",
+          "model": "interleaving",
+          "proves": "While a Direct requester waits for a lingering peer that never ticks (seen at the 'requested' stage), a Direct open of another database in the same process completes: the wait holds no process-wide lock; the requester is refused at its deadline."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_holding_its_mapping_never_lets_a_bootstrap_shrink_the_file",
+          "model": "interleaving",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedExclusiveRequestHarness.cs"
+          ],
+          "proves": "With the requester held at 'mapped' (Ready map, shared DMS), the idle process leaves without retiring the authority and a Shared opener asking for a smaller capacity attaches to the live authority: the coordination file keeps its length and the requester is then refused as in use."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Opener_arriving_while_a_requester_meets_a_retired_authority_succeeds",
+          "model": "interleaving",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedExclusiveRequestHarness.cs"
+          ],
+          "proves": "With the requester held at 'refused' while the idle process retires the authority, and at 'dms' while a Shared opener arrives, the requester keeps no map that is not Ready (outcome no-authority) and the opener succeeds."
+        }
+      ],
+      "gap": "Cross-process schedules are forced in the requester child; the requester's own crash is X4 (killed while waiting)."
     },
     {
       "name": "AttachStage",

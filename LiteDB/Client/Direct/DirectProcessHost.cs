@@ -42,6 +42,15 @@ namespace LiteDB.Client.Direct
             Engine = new LiteEngine(Settings);
         }
 
+        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create)
+        {
+#if NET8_0_OR_GREATER
+            return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create));
+#else
+            return NativeAdmission.Open(settings, shared: false, normalized: true, create: create);
+#endif
+        }
+
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
 #if DEBUG || TESTING
@@ -55,6 +64,10 @@ namespace LiteDB.Client.Direct
             // Existing files are fenced by native admission. Only creation needs
             // the path mutex, acquired BEFORE local gates (replacement uses that order).
             using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);
+            // The first admission is taken before the registry gate: when another process refuses it and
+            // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
+            // bounded, and must not hold the process-wide host registry while it does.
+            NativeAdmission first = OpenAdmission(settings, create: path != null);
             while (true)
             {
                 DirectProcessHost waiting = null;
@@ -62,7 +75,8 @@ namespace LiteDB.Client.Direct
                 NativeAdmission.Entry openingKey = null;
                 lock (Gate)
                 {
-                    admission = NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null);
+                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null);
+                    first = null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))

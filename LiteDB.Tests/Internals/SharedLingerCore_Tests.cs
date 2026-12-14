@@ -272,12 +272,16 @@ namespace LiteDB.Internals
                 var instance = database.GetConstructor(new[] { typeof(string), assembly.GetType("LiteDB.BsonMapper") })
                     .Invoke(new object[] { "filename=" + Filename + ";connection=shared;shared one file=true;shared linger=60000", null });
                 ((IDisposable)instance).Dispose();
-                Action directWhileIdle = () => { using var denied = new LiteDatabase(Filename); };
-                directWhileIdle.Should().Throw<IOException>();
+                // The idle copy still holds native admission. Probed directly: since slice S4 an exclusive
+                // open would ask the idle copy to leave and get in, which is not what this test is about.
+                using (var probe = new DatabaseFileLock(Filename, true, false))
+                    probe.Conflicts(DatabaseFileLock.Admission).Should().BeTrue("the idle participant keeps native admission");
             }
             finally { context.Unload(); }
+            SharedExclusiveRequest.LastOutcome = null;
             using var released = new LiteDatabase(Filename);
             released.GetCollection("docs").Count().Should().Be(0);
+            SharedExclusiveRequest.LastOutcome.Should().BeNull("unloading released the admission: the open needed no exclusive request");
         }
 
         [OneFileFact]

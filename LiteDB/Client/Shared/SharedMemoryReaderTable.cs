@@ -300,7 +300,12 @@ namespace LiteDB.Client.Shared
                                 this.ReportClose(close, failure, sweep, left);
                             }
                         }
-                        finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                        finally
+                        {
+                            // Slot, DMS and the bootstrap mutex are gone; native admission still held.
+                            try { SharedMemoryFinalClose.Stage("admission-release"); }
+                            finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                        }
                     }
                 }
             }

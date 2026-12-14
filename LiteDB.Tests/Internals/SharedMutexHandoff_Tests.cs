@@ -102,6 +102,9 @@ namespace LiteDB.Internals
         // bootstrap mutex. Its other waits are covered above (an idle drain's final close and the sweep's
         // cold close take main through SharedMainMutex.TryEnter, the cold open through the timed helper);
         // its bootstrap tries are WaitOne(0), one non-blocking try that registers no timed waiter.
+        // Its exclusive handoff (S4): a requester that is not a participant waits for the bootstrap
+        // mutex within its 5 s deadline; a maintenance requester only tries it (WaitOne(0)) between
+        // its retries, and its DMS and admission locks are non-blocking tries.
         [Fact]
         public void Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks()
         {
@@ -159,7 +162,8 @@ namespace LiteDB.Internals
                                 CancellationToken.None, () => false);
                         turnstile.Release(main);
                     }),
-                    ["linger-sweep-bootstrap"] = Count(() => { SharedLogSweep.WaitForBootstrap(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); })
+                    ["linger-sweep-bootstrap"] = Count(() => { SharedLogSweep.WaitForBootstrap(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); }),
+                    ["linger-exclusive-request-bootstrap"] = Count(() => { SharedExclusiveRequest.WaitForBootstrap(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); })
                 };
                 var report = string.Join(", ", counts.Select(pair => pair.Key + " " + pair.Value));
                 _output.WriteLine($"polls={SharedNamedMutexWait.PollsByDefault} blocking timed WaitOne calls: {report}");

@@ -307,8 +307,9 @@ process leaves at the first tick after it and does not stay next to that writer;
 its drain is coordinated and finishes the other process's commits once it is
 alone. The writer epoch, the fence and a set writer owner are not triggers: a cold
 attach elsewhere moves them without changing content, so processes that only read
-keep lingering side by side, with read-only or writable connection strings. The
-exclusive request is slice S4. Each idle interval has its own number,
+keep lingering side by side, with read-only or writable connection strings. Since
+slice S4 a moved exclusive sequence (an exclusive requester elsewhere is waiting)
+is a trigger too; see "Exclusive handoff". Each idle interval has its own number,
 so a tick that copied the set before a participant was reused cannot close it or
 its next interval.
 
@@ -367,7 +368,7 @@ runtime field is ever missing, the participant still leaves at its deadline.
 ends while it is idle, and the start of its drain from then until the slot is
 cleared. Only the owning process writes it. The idle checkpoint reads it (slice
 S3b) to tell idle peers from peers in use, only for slots that are ready and
-whose lock is held; S4's requester will read it too. The word at offset 104
+whose lock is held; S4's exclusive requester reads it the same way. The word at offset 104
 (`ReadOnlyAccess`, slice S3b) is 1 while the process's participant has only
 read-only access and never asked for the writer; same reserved bytes, same
 compatibility argument, and a build without it reads as a possible writer. The word
@@ -421,16 +422,10 @@ to checkpoint. Preserve uncertain fences and recoverable WAL on
 failure. Timer exceptions cannot escape to the runtime. Explicit release must
 not silently hide an unexpected teardown failure.
 
-Cross-process exclusive requests must use the mapped wake/request protocol,
-with a renewable bounded request, and wait at most TIMEOUT. Direct open,
-maintenance/Rebuild, offline upgrade, final close and exclusive DMS conversion
-must request release from idle peers before claiming exclusivity. A request is
-only a hint to relinquish idle resources; it never grants native admission or
-storage access. Active owners/results remain authoritative. Native admission
-must not wait for a timer that needs the same process gate; bootstrap/main/DMS
-lock order must also allow a releasing peer to finish final-close work. Process
-death expires requests and releases OS locks; stale requests must not reserve
-access. Existing ABI-2 peers without linger continue to work.
+Cross-process exclusive requests are described in "Exclusive handoff (slice S4)"
+below: a request is only a hint to relinquish idle resources; it never grants
+native admission or storage access, and active owners and results remain
+authoritative.
 
 Phase4 handles retain the same ownership that they do today. Neither a live
 handle nor a cursor counts as idle. Completion/rollback must precede idle
@@ -441,6 +436,88 @@ On Windows the file can remain open briefly after Dispose. Before immediate
 File.Delete, replacement or external offline work, call ReleaseIdle(filename)
 after disposing every owner, or use shared linger=0. Test helpers must do this
 explicitly; do not loosen deletion/recovery assertions.
+
+## Exclusive handoff (slice S4)
+
+An operation that needs the database alone and is refused by another process
+asks the processes that only linger on it to leave, and waits for them at most
+5 s (design Q2, a constant). A process in use is never asked: the refusal stands
+at once, as before linger. Four operations ask: a Direct open, a legacy-family
+Shared open (one-file off: an explicit override or caller streams), maintenance
+in a mapped participant (`Rebuild`, upgrade, auto-rebuild), and the offline
+upgrade of legacy coordination remnants. Final close and WAL truncation do not
+ask; they yield as before, and an idle peer leaves on its own when another
+process commits (S3b). The read-only legacy fallbacks keep their own refusals.
+
+**The request word.** `ExclusiveSequence` at control offset 1040 of the mapped
+file is a counter, in reserved bytes that are zero in ABI 2 (no envelope,
+version or capability change). A waiting requester increments it; an idle
+participant reads it when its idle interval begins (also when it keeps its
+stamp) and leaves at the first tick at which it differs. A counter has no clock:
+a value left by a dead requester is just the value the next idle process reads.
+A drain started by a request opens no storage unless the content words moved
+too, and never runs the post-detach sweep: the requester holds the coordination
+lock (DMS) or the bootstrap mutex while it waits, and opens and recovers the
+files itself.
+
+**The requester.** It first tries the operation as before; success touches
+nothing else. On a refusal by another process:
+
+1. A requester that is not a participant opens `-shm` (on macOS also its lock
+   file) without creating anything, takes the bootstrap mutex (waiting within its
+   deadline through the polling helper on platforms where named mutexes are file
+   locks), then shared DMS without waiting, and maps the file at its current
+   length. It keeps the map only for a Ready authority with equal, valid
+   envelopes and the declared length; otherwise it drops DMS before the bootstrap
+   mutex and the refusal stands after one more try. Nobody can reset, resize,
+   rekey or retire the map while shared DMS is held, and a Shared opener that
+   arrives meanwhile attaches to it as to any live authority. Maintenance is
+   already a participant and skips this step.
+2. It scans the live slots (Ready and liveness byte held; a marker on any other
+   slot is ignored). Any live peer with a zero idle marker: the refusal stands at
+   once. No live peer that lingers: the refusal stands.
+3. Every live peer lingers: every 5 ms it increments the counter and retries the
+   operation. It gives up when a peer is in use again (an opener there won), when
+   every live idle peer is overdue (its interval ended, or its drain began, more
+   than 2 s ago: frozen or slow), or at the 5 s deadline. The last two throw the
+   same exception type as the refusal, with a sentence naming the peer's process.
+4. When the last idle peer's slot is gone but the operation is still refused, it
+   retries through a release tail: a leaving participant clears its slot and
+   drops DMS before it releases native admission, and on Windows a byte-range
+   lock outlives its close. The tail is 250 ms, 1000 ms on Windows (unmeasured
+   until hosted runs report it); after it, another owner got there first. A
+   refusal with no live idle peer also takes the tail when a slot that is no
+   longer live carries a marker from the last 5 s and not in the future (a
+   leaver's drain start); a future marker (a peer that died while idle, another
+   boot's clock in a reused map) does not.
+5. It keeps its map and shared DMS until the request ends, unmapping before it
+   drops DMS. Success is only ever the native operation succeeding.
+
+Maintenance additionally checks, after a peer was asked, that no other process
+still holds native admission (its own shared admission is converted to
+exclusive without waiting, and back), because the replacement that follows a
+`Rebuild` needs native admission alone. A Direct open runs the request before it
+takes the process-wide Direct host registry, so a wait never blocks Direct opens
+of other databases in the process.
+
+**After a handoff** the authority is left Ready with no participant: the idle
+peer could not retire it while the requester held DMS. The next Shared first
+opener takes the reuse path and validates storage independently, as after a
+crash.
+
+**What an exclusive opener observes.** A peer in use: refused at once. Peers that
+only linger: success after about one tick and a storage-free drain. A frozen
+peer or a drain longer than 2 s: refused about 2 s after the peer's deadline or
+drain start, at most 5 s. A .NET Framework or netstandard2.0 process cannot ask
+(the mapped stack is .NET 8 and later only) and is refused until the interval
+ends (design Q8).
+
+Tests: `SharedLingerExclusiveSequence_Tests` (the idle side),
+`SharedLingerExclusiveHandoff_Tests` (X1-X5, X8, X9, X12, the legacy-family open
+and the offline upgrade, with a requester child) and
+`SharedLingerExclusiveRaces_Tests` (X6, X7, the release tail, the deadline,
+maintenance and native admission, the Direct registry). The same-process wait
+for a close that began from idle (X10) is covered by `SharedLingerContainment_Tests`.
 
 ## Qualification gate
 

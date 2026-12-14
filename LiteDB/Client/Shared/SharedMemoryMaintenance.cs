@@ -28,15 +28,9 @@ namespace LiteDB.Client.Shared
                 _path = NativeAdmission.EnterPath(settings.Filename);
                 _bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
                     SharedMemoryAuthority.PathFor(settings.Filename)) + ".Bootstrap");
-                try { _held = _bootstrap.WaitOne(0); } catch (AbandonedMutexException) { _held = true; }
-                if (!_held)
-                    throw new InvalidOperationException("Shared maintenance requires the only participant. Close all other processes, facades and readers first.");
-                if (!table.Authority.Locks.ExclusiveDms)
-                {
-                    if (!table.Authority.Locks.TryExclusiveDms())
-                        throw new InvalidOperationException("Shared maintenance requires the only participant. Close all other processes, facades and readers first.");
-                    _converted = true;
-                }
+                // Another process that only lingers is asked to leave, and waited for, bounded
+                // (Shared linger exclusive handoff, design 7.4); one in use refuses at once.
+                SharedExclusiveRequest.RunAsParticipant(table.Authority, this.TryBecomeAlone);
                 _exclusive = true;
                 Stage("exclusive");
                 table.ProtectedSnapshot.Dispose();
@@ -51,6 +45,37 @@ namespace LiteDB.Client.Shared
                 throw;
             }
         }
+
+        // Bootstrap, then the only DMS. Refusals are another process's: they are marked so that a
+        // process that only lingers can be asked to leave. After it was asked, its native admission
+        // must be gone too: a participant that leaves drops DMS before native admission, and the
+        // replacement that follows (Rebuild) needs native admission alone.
+        private bool TryBecomeAlone(bool asked)
+        {
+            try { _held = _bootstrap.WaitOne(0); } catch (AbandonedMutexException) { _held = true; }
+            if (!_held) throw NotAlone();
+            if (!_table.Authority.Locks.ExclusiveDms)
+            {
+                if (!_table.Authority.Locks.TryExclusiveDms()) { this.ReleaseBootstrap(); throw NotAlone(); }
+                _converted = true;
+            }
+            if (asked && !_table.Admission.TryProbeExclusive())
+            {
+                if (_converted) { _table.Authority.Locks.DowngradeDms(); _converted = false; }
+                this.ReleaseBootstrap();
+                throw NotAlone();
+            }
+            return true;
+        }
+
+        private void ReleaseBootstrap()
+        {
+            _held = false;
+            _bootstrap.ReleaseMutex();
+        }
+
+        private static Exception NotAlone() => NativeAdmission.MarkRefusedByAnotherProcess(
+            new InvalidOperationException("Shared maintenance requires the only participant. Close all other processes, facades and readers first."));
 
         public void Dispose()
         {

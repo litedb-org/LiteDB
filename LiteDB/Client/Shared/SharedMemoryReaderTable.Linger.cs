@@ -20,6 +20,14 @@ namespace LiteDB.Client.Shared
         private Thread _closeThread;
         // This process published a commit since the participant last became active.
         private volatile bool _committed;
+        // The exclusive sequence (design 7.1) read when the current idle interval began; a tick that
+        // finds another value leaves at once (an exclusive requester elsewhere is waiting).
+        private long _idleExclusive;
+        // The running close from idle was started by an exclusive request: it never sweeps. The
+        // requester holds the coordination lock (DMS) or the bootstrap mutex while it waits, so a
+        // sweep could only wait for it (2 s for the bootstrap mutex a maintenance holds) and then find
+        // it attached; the requester opens the files itself and replays the WAL (design 3.5).
+        private bool _requestedDrain;
         /// <summary>
         /// Why the last connection's idle checkpoint was not attempted although it was due: one
         /// of <see cref="SharedIdleSkip"/>, "no-tenure", or <see cref="IdleFailed"/> after its
@@ -292,23 +300,36 @@ namespace LiteDB.Client.Shared
         /// so this process no longer stays next to that writer and its drain finishes the other
         /// process's commits when it is alone (S3b). The writer epoch, the fence and a set writer
         /// owner are not triggers: a cold attach elsewhere moves them without changing content.
-        /// S4 adds the exclusive sequence. A due participant leaves the idle state here (T3) and
-        /// its drain goes to the worker, never onto the timer thread.
+        /// The exclusive sequence moved (S4, design 7.4): an exclusive requester in another process
+        /// waits for this one to leave; its drain opens no storage unless the content words moved
+        /// too, and never sweeps. A due participant leaves the idle state here (T3) and its drain
+        /// goes to the worker, never onto the timer thread.
         /// </summary>
         internal void TickIdle(long interval, long now)
         {
             SharedIdleStamp stamp;
-            bool moved;
+            bool moved, requested;
             lock (_gate)
             {
                 if (!_idle || _idleInterval != interval) return;
-                // Four mapped loads under the gate, as at idle entry; no file I/O.
+                // Five mapped loads under the gate, as at idle entry; no file I/O.
                 moved = !this.Unchanged(_stamp);
-                if (!moved && now < _idleDeadline) return;
+                requested = this.ExclusiveRequested();
+                if (!moved && !requested && now < _idleDeadline) return;
                 stamp = this.BeginIdleClose();
+                _requestedDrain = requested;
             }
             if (moved) Reachability.Sometimes("situation:linger-content-moved-drain");
+            if (requested) Reachability.Sometimes("situation:linger-exclusive-request-drain");
             SharedIdleTicker.Queue(this, stamp, !moved && this.Unchanged(stamp));
+        }
+
+        // An exclusive requester incremented the sequence since this idle interval began. A map
+        // that cannot be read counts as a request: the participant then leaves, as on any doubt.
+        private bool ExclusiveRequested()
+        {
+            try { return Authority.Map.Load(SharedMemoryLayout.ExclusiveSequence) != _idleExclusive; }
+            catch (Exception) { return true; }
         }
 
         /// <summary>
@@ -332,7 +353,12 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>A drain that began from idle (T3 already happened): validate, then close.</summary>
-        internal void DrainQueued(SharedIdleStamp stamp) => this.CloseResources(this.Drain(stamp, null), stamp);
+        internal void DrainQueued(SharedIdleStamp stamp)
+        {
+            bool requested;
+            lock (_gate) requested = _requestedDrain;
+            this.CloseResources(this.Drain(stamp, null), stamp, sweepAllowed: !requested);
+        }
 
         // The content words still match the stamp: the drain will open no storage (4.3).
         private bool Unchanged(SharedIdleStamp stamp)
@@ -379,6 +405,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         internal long IdleInterval { get { lock (_gate) return _idle ? _idleInterval : 0; } }
         internal long IdleUntilWord => Authority.Map.Load(Authority.Block + SharedMemoryLayout.IdleUntil);
+        internal long ExclusiveSequenceWord => Authority.Map.Load(SharedMemoryLayout.ExclusiveSequence);
 #endif
 
         // Caller holds the gate and found the participant idle.
@@ -387,6 +414,7 @@ namespace LiteDB.Client.Shared
             var stamp = _stamp;
             _idle = false;
             _stamp = null;
+            _requestedDrain = false;
             SharedIdleTicker.LeaveForDrain(this);
             // T3: from now on the marker is the start of the drain, until the slot is cleared.
             this.PublishIdleUntil(SharedIdleTicker.Now);
@@ -439,6 +467,11 @@ namespace LiteDB.Client.Shared
             _committed = false;
             _idleInterval = interval;
             _idleDeadline = deadline;
+            // Read afresh at every idle entry, also when the stamp is kept (design 3.3), and before
+            // the marker says idle: a requester increments only after it saw the marker, so its
+            // increment always comes after this read.
+            try { _idleExclusive = Authority.Map.Load(SharedMemoryLayout.ExclusiveSequence); }
+            catch (Exception) { _idleExclusive = long.MinValue; /* leaves at the first tick */ }
             this.PublishIdleUntil(deadline);
             return true;
         }
