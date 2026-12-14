@@ -33,11 +33,18 @@ namespace LiteDB.Internals
         // The fixture as first written (failed on macOS and Windows with "Live
         // Shared authority is not Ready"): a graceful close retires the map, and
         // the DMS holder stands for a closer or forked child still leaving it.
-        [Fact]
-        public async Task Concurrent_processes_open_use_dispose_behind_a_retired_map_and_a_departing_dms_holder()
+        // The seed's close must retire the map before the DMS holder starts: with shared linger=0 its Dispose
+        // does; with the default (linger on since S8) the seed lingers until LiteDatabase.ReleaseIdle retires it.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Concurrent_processes_open_use_dispose_behind_a_retired_map_and_a_departing_dms_holder(bool lingerOff)
         {
-            using (var seed = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
+            var connection = new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared };
+            if (lingerOff) connection.SharedLinger = 0;
+            using (var seed = new LiteDatabase(connection))
                 seed.GetCollection("sentinel").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "untouched" });
+            if (!lingerOff) LiteDatabase.ReleaseIdle(Filename);
             await this.OpenUseDisposeBehindDms();
         }
 

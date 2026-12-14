@@ -14,14 +14,37 @@ namespace LiteDB.Internals
 {
     /// <summary>
     /// Shared linger slice S5 (design v2.3 section 6.1): a database opened from a Shared connection
-    /// string reaches its connection only through a <see cref="SharedConnectionLease"/>. No parking
-    /// yet: every release still disposes the connection.
+    /// string reaches its connection only through a <see cref="SharedConnectionLease"/>. With
+    /// <c>shared linger=0</c> every release disposes the connection; with the default (linger on since
+    /// S8) an idle release of a one-file connection parks it instead, and nothing else changes.
     /// </summary>
     public sealed class SharedConnectionLease_Tests
     {
         private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
-        private static ConnectionString Shared(string filename) => new ConnectionString { Filename = filename, Connection = ConnectionType.Shared };
+        private static ConnectionString Shared(string filename, int? linger = null)
+        {
+            var connection = new ConnectionString { Filename = filename, Connection = ConnectionType.Shared };
+            if (linger.HasValue) connection.SharedLinger = linger.Value;
+            return connection;
+        }
+
+        // Before the release: does the connection have a mapped (one-file) participant, which can linger?
+        private static bool OneFile(SharedConnectionLease lease) => lease.Engine.MappedReaderTable != null;
+
+        // How a release ended the connection. Linger 0: it is disposed. The default (linger on): an idle
+        // release of a one-file connection parks it (not disposed); any other release disposes it.
+        private static void Settled(SharedConnectionLease lease, int? linger, bool oneFile, string because)
+        {
+            if (linger == 0 || lease.Release != SharedLeaseRelease.Idle || !oneFile)
+            {
+                Disposed(lease.Engine).Should().BeTrue(because);
+                lease.Parked.Should().BeFalse();
+                return;
+            }
+            lease.Parked.Should().BeTrue("linger is on by default: an idle release parks the one-file connection");
+            Disposed(lease.Engine).Should().BeFalse("a parked connection is not disposed");
+        }
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["value"] = "v" + id };
 
@@ -76,20 +99,23 @@ namespace LiteDB.Internals
             }
         }
 
-        [Fact]
-        public void Captured_collection_after_Dispose_is_refused_and_reaches_no_connection()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(null)]
+        public void Captured_collection_after_Dispose_is_refused_and_reaches_no_connection(int? linger)
         {
             using var file = new TempFile();
-            var db = new LiteDatabase(Shared(file.Filename));
+            var db = new LiteDatabase(Shared(file.Filename, linger));
             var docs = db.GetCollection("docs");
             docs.Insert(Row(1));
             var lease = DatabaseEngine.Lease(db);
             var engine = lease.Engine;
+            var oneFile = OneFile(lease);
             db.Dispose();
 
             lease.Released.Should().BeTrue();
             lease.Release.Should().Be(SharedLeaseRelease.Idle, "no call was in flight");
-            Disposed(engine).Should().BeTrue("without parking the release disposes the connection");
+            Settled(lease, linger, oneFile, "without parking the release disposes the connection");
 
             using (var stages = new Stages(lease))
             {
@@ -144,16 +170,19 @@ namespace LiteDB.Internals
             stages.Contains("call-admitted").Should().BeFalse();
         }
 
-        [Fact]
-        public void Every_release_disposes_the_connection_and_later_releases_wait_as_before()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(null)]
+        public void Every_release_disposes_the_connection_and_later_releases_wait_as_before(int? linger)
         {
             using var file = new TempFile();
-            var lease = (SharedConnectionLease)Shared(file.Filename).CreateEngine();
+            var lease = (SharedConnectionLease)Shared(file.Filename, linger).CreateEngine();
             lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32);
+            var oneFile = OneFile(lease);
             lease.Dispose();
             lease.Dispose();
             lease.Release.Should().Be(SharedLeaseRelease.Idle);
-            Disposed(lease.Engine).Should().BeTrue();
+            Settled(lease, linger, oneFile, "with linger 0 every release disposes the connection");
             Ids(file.Filename).Should().Equal(1);
         }
 
@@ -310,13 +339,16 @@ namespace LiteDB.Internals
         // P2, order "release first": the release set the flag and has not read the in-flight count
         // when a call arrives. The call is refused before it reaches the connection; the release
         // then finds nothing in flight (S6 would offer the connection for parking here).
-        [Fact]
-        public void P2_call_after_the_release_flag_is_refused_before_it_reaches_the_connection()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(null)]
+        public void P2_call_after_the_release_flag_is_refused_before_it_reaches_the_connection(int? linger)
         {
             using var file = new TempFile();
-            var db = new LiteDatabase(Shared(file.Filename));
+            var db = new LiteDatabase(Shared(file.Filename, linger));
             db.GetCollection("docs").Insert(Row(1));
             var lease = DatabaseEngine.Lease(db);
+            var oneFile = OneFile(lease);
             using var released = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
             Task dispose;
@@ -337,17 +369,19 @@ namespace LiteDB.Internals
                 stages.Contains("call-admitted").Should().BeFalse("never a call on a released connection");
             }
             lease.Release.Should().Be(SharedLeaseRelease.Idle);
-            Disposed(lease.Engine).Should().BeTrue("no parking yet: the idle release disposes too");
+            Settled(lease, linger, oneFile, "with linger 0 the idle release disposes too");
             Ids(file.Filename).Should().Equal(1);
         }
 
         // P2 unforced: a call that observes the release after it was admitted always made the
         // release real. Kills an ordering that reads the flag before counting the call.
-        [Fact]
-        public void P2_racing_call_and_release_never_leave_an_admitted_call_behind_an_idle_release()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(null)]
+        public void P2_racing_call_and_release_never_leave_an_admitted_call_behind_an_idle_release(int? linger)
         {
             using var file = new TempFile();
-            using (var seed = new LiteDatabase(Shared(file.Filename))) seed.GetCollection("docs").Insert(Row(1));
+            using (var seed = new LiteDatabase(Shared(file.Filename, linger))) seed.GetCollection("docs").Insert(Row(1));
             var lateAdmissions = 0;
             var violations = new List<string>();
             SharedConnectionLease.LeaseStage = (stage, instance) =>
@@ -358,8 +392,9 @@ namespace LiteDB.Internals
             {
                 for (var round = 0; round < 40; round++)
                 {
-                    var lease = (SharedConnectionLease)Shared(file.Filename).CreateEngine();
+                    var lease = (SharedConnectionLease)Shared(file.Filename, linger).CreateEngine();
                     lease.Pragma(Pragmas.USER_VERSION);
+                    var oneFile = OneFile(lease);
                     var before = Volatile.Read(ref lateAdmissions);
                     using var start = new Barrier(2);
                     var call = Task.Run(() =>
@@ -374,7 +409,7 @@ namespace LiteDB.Internals
                     var admittedLate = Volatile.Read(ref lateAdmissions) != before;
                     if (admittedLate && lease.Release != SharedLeaseRelease.InFlight)
                         violations.Add($"round {round}: admitted after the flag, release {lease.Release}");
-                    Disposed(lease.Engine).Should().BeTrue();
+                    Settled(lease, linger, oneFile, "an in-flight release, or any release with linger 0, disposes");
                 }
             }
             finally { SharedConnectionLease.LeaseStage = null; }
