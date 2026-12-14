@@ -30,7 +30,17 @@ namespace LiteDB.Engine
 #endif
             if (string.IsNullOrEmpty(this.Filename) || this.Filename == ":memory:" || this.Filename == ":temp:") return null;
             string path;
-            try { path = Path.GetFullPath(this.Filename); }
+            // The canonical path (symlinks resolved, the volume's own case), the key of the participant registry:
+            // every spelling of one file has the same fingerprint and reuses the parked connection (S8).
+            // A path that cannot be canonicalized (a dangling link, no access) is not reused.
+            try
+            {
+#if NET8_0_OR_GREATER
+                path = LiteDB.Client.Shared.DatabaseFileIdentity.CanonicalPath(this.Filename);
+#else
+                path = Path.GetFullPath(this.Filename);
+#endif
+            }
             catch (Exception) { return null; }
             return new EngineSettingsFingerprint(this.LingerValues(path, engineManaged: true));
         }
@@ -89,7 +99,7 @@ namespace LiteDB.Engine
             };
         }
 
-        /// <summary>Properties whose values the fingerprint compares (Filename as its full path).</summary>
+        /// <summary>Properties whose values the fingerprint compares (Filename as its canonical path).</summary>
         internal static readonly string[] FingerprintCompared =
         {
             nameof(Filename), nameof(Password), nameof(InitialSize), nameof(IndexMigrationLimitSize), nameof(CacheSize),
@@ -130,6 +140,9 @@ namespace LiteDB.Engine
         private readonly object[] _values;
 
         internal EngineSettingsFingerprint(object[] values) { _values = values; }
+
+        /// <summary>The compared filename: the canonical path for a connection's own fingerprint.</summary>
+        internal string Path => _values[0] as string;
 
         public bool Equals(EngineSettingsFingerprint other)
         {

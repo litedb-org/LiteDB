@@ -120,17 +120,25 @@ namespace LiteDB.Client.Shared
         /// <summary>
         /// Connection reuse (design v2.3 6.3): the connection parked in this file's idle participant, when
         /// the opener's settings equal the ones it was constructed from and the files at the path are still
-        /// the stamped ones. The lookup key is the opener's full path, compared ordinally with the
-        /// participant's canonical path: no file-system call; any other spelling misses and the opener
-        /// takes the normal construction path. A mismatch of settings changes nothing here: the normal
+        /// the stamped ones. The lookup key is the fingerprint's canonical path (symlinks resolved, the
+        /// volume's own case), the participant registry's key: every spelling of the file finds it (S8).
+        /// An alias with a WAL of its own is left to the cold open, which refuses it. A mismatch of settings changes nothing here: the normal
         /// attach then reuses the participant and evicts the parked connection. A mismatch of files
         /// releases the participant (with its parked connection), as an attach would.
         /// </summary>
         internal static SharedEngine TryAdopt(EngineSettings settings, EngineSettingsFingerprint fingerprint)
         {
             if (fingerprint == null || settings.SharedLinger <= 0) return null;
-            string path;
-            try { path = System.IO.Path.GetFullPath(settings.Filename); }
+            // The registry key is the canonical path, and so is the fingerprint's filename: any spelling of the
+            // file (a linked directory or file, another case on a case-insensitive volume) finds the participant.
+            var path = fingerprint.Path;
+            string original;
+            try
+            {
+                original = System.IO.Path.GetFullPath(settings.Filename);
+                // An alias whose own WAL is not the file's: the cold open refuses it; adoption must not bypass that.
+                if (path == null || NativeAdmission.AliasHasSeparateLog(original, path)) return null;
+            }
             catch (Exception) { return null; }
             if (!Entries.TryGetValue(path, out var entry)) return null;
             SharedEngine adopted;
@@ -145,7 +153,7 @@ namespace LiteDB.Client.Shared
                 // check. The files at the opener's path are validated (the path is the participant's), and,
                 // as a cold opener's native admission would, the file at the path must be the one the
                 // participant's admission holds, independently of the stamp.
-                try { reusable = Inspect(table, settings, OpenerIdentity(path), checkCompatible: false, out mismatch); }
+                try { reusable = Inspect(table, settings, OpenerIdentity(original), checkCompatible: false, out mismatch); }
                 finally { table.EndInspection(); }
                 if (!reusable) { table.ReleaseIdle(); return null; }
                 if (mismatch != SharedIdleMismatch.None) { table.ReleaseIdle(known: mismatch); return null; }

@@ -42,19 +42,26 @@ namespace LiteDB.Client.Shared
         {
             var original = System.IO.Path.GetFullPath(settings.Filename);
             var canonical = DatabaseFileIdentity.CanonicalPath(original);
-            if (original != canonical)
-            {
-                var parentResolved = System.IO.Path.Combine(DatabaseFileIdentity.CanonicalPath(System.IO.Path.GetDirectoryName(original)),
-                    System.IO.Path.GetFileName(original));
-                var aliasLog = FileHelper.GetLogFile(original);
-                if (parentResolved != canonical && FileHelper.ExistsOrThrow(aliasLog) &&
-                    DatabaseFileIdentity.CanonicalPath(aliasLog) != DatabaseFileIdentity.CanonicalPath(FileHelper.GetLogFile(canonical)))
-                    throw new IOException("Database alias has a separate WAL. Recover the matching data/WAL pair before opening.");
-            }
+            if (AliasHasSeparateLog(original, canonical))
+                throw new IOException("Database alias has a separate WAL. Recover the matching data/WAL pair before opening.");
             settings.Filename = canonical;
             // Alias/WAL validation above performs additional filesystem work. Revalidate
             // in that case; only an unchanged path has an adjacent canonical proof.
             RebuildRecovery.EnsureAvailable(settings, original == canonical ? canonical : null);
+        }
+
+        /// <summary>
+        /// The filename is a link to a data file in another place (not a linked directory) and a WAL sits next to
+        /// the link that is not the data file's own WAL. An open through such an alias is refused (the pair is ambiguous).
+        /// </summary>
+        internal static bool AliasHasSeparateLog(string original, string canonical)
+        {
+            if (original == canonical) return false;
+            var parentResolved = System.IO.Path.Combine(DatabaseFileIdentity.CanonicalPath(System.IO.Path.GetDirectoryName(original)),
+                System.IO.Path.GetFileName(original));
+            var aliasLog = FileHelper.GetLogFile(original);
+            return parentResolved != canonical && FileHelper.ExistsOrThrow(aliasLog) &&
+                DatabaseFileIdentity.CanonicalPath(aliasLog) != DatabaseFileIdentity.CanonicalPath(FileHelper.GetLogFile(canonical));
         }
 
         internal static void NormalizeSharedNamespace(EngineSettings settings)
