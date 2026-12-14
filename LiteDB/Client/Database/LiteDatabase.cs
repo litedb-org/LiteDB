@@ -403,11 +403,28 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (disposing) _transactionHandles.Close();
-            if (disposing && _disposeOnClose)
+            if (!disposing) return;
+            // Closing from inside an executing handle operation is refused before any state changes:
+            // the database stays open and usable (phase 4).
+            _transactionHandles.ThrowIfClosingFromHandleCall();
+            Exception failure = null;
+            try { _transactionHandles.Close(); }
+            catch (Exception error) { failure = error; throw; }
+            finally { if (_disposeOnClose) this.ReleaseEngine(failure); }
+        }
+
+        // The engine is released even when settling the transaction handles threw (Shared linger design
+        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
+        // database; the settling failure stays the one reported.
+        private void ReleaseEngine(Exception failure)
+        {
+            if (failure == null) { _engine.Dispose(); return; }
+            try
             {
-                _engine.Dispose();
+                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
+                else _engine.Dispose();
             }
+            catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
         }
     }
 }

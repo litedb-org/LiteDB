@@ -83,6 +83,8 @@ namespace LiteDB.Client.Shared
         public Thread Owner => _owner;
 
         internal bool IsIdle { get { lock (_sync) return _accepting && _operations == 0 && _holds == 0; } }
+        /// <summary>A transaction handle is bound to this pin: its tenure belongs to that handle until it is unbound.</summary>
+        internal bool HandleBound { get { lock (_sync) return _handle != null; } }
         /// <summary>False once the pin is ending: it accepts no new top-level operation.</summary>
         internal bool Accepting { get { lock (_sync) return _accepting; } }
 

@@ -207,6 +207,7 @@ namespace LiteDB.Internals
                 "release" => "released",
                 "read" => "read:",
                 "seen" => "seen:",
+                "engine" => "engine:",
                 _ when command.StartsWith("hold:", StringComparison.Ordinal) => "holding",
                 _ => command
             };

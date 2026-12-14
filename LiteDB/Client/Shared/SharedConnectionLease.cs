@@ -45,6 +45,8 @@ namespace LiteDB.Client.Shared
         private readonly ManualResetEventSlim _releaseDone = new ManualResetEventSlim(false);
         private volatile Thread _releaser;
         private volatile bool _parked;
+        // Set before the release when the database could not settle its transaction handles: never park.
+        private int _refusePark;
 
         internal SharedConnectionLease(SharedEngine engine, EngineSettingsFingerprint fingerprint = null)
         {
@@ -166,6 +168,20 @@ namespace LiteDB.Client.Shared
         public bool Pragma(string name, BsonValue value)
         { this.Enter(); try { return _engine.Pragma(name, value); } finally { this.Exit(); } }
 
+        /// <summary>Begins a phase 4 transaction handle on the leased connection, under the ordering rule.</summary>
+        internal SharedEngine.SharedHandleLease BeginHandle()
+        { this.Enter(); try { return _engine.BeginHandle(); } finally { this.Exit(); } }
+
+        /// <summary>
+        /// Releases the lease and disposes the connection for real, never parking it: the database could not
+        /// settle its transaction handles (design v2.3 section 8, D8), so nothing of it is offered for reuse.
+        /// </summary>
+        internal void DisposeWithoutParking()
+        {
+            Volatile.Write(ref _refusePark, 1);
+            this.Dispose();
+        }
+
         /// <summary>
         /// Releases the lease. The first release decides how it found the lease (no call in flight,
         /// or a call in flight, including one of the disposing thread's own). With no call in flight
@@ -186,7 +202,7 @@ namespace LiteDB.Client.Shared
                     Volatile.Write(ref _release, (int)release);
                 }
                 catch { _releaseDone.Set(); throw; }
-                if (release == SharedLeaseRelease.Idle && _fingerprint != null)
+                if (release == SharedLeaseRelease.Idle && _fingerprint != null && Volatile.Read(ref _refusePark) == 0)
                 {
                     try { _parked = _engine.ReleaseFromLease(_fingerprint); }
                     finally { _releaseDone.Set(); }

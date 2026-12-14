@@ -45,6 +45,9 @@ internal static class SharedOneFileLingerHarness
         // S3b: a participant keeps its number for its lifetime, so equal numbers mean it was reused.
         var participants = new System.Runtime.CompilerServices.ConditionalWeakTable<SharedMemoryReaderTable, object>();
         var numbered = 0;
+        // S7: a connection object keeps its number for its lifetime, so equal numbers mean it was adopted.
+        var engines = new System.Runtime.CompilerServices.ConditionalWeakTable<SharedEngine, object>();
+        var numberedEngines = 0;
         Console.WriteLine("ready");
         while (true)
         {
@@ -113,6 +116,19 @@ internal static class SharedOneFileLingerHarness
                 var engine = LiteDB.Tests.DatabaseEngine.Shared(db);
                 var number = participants.GetValue(engine.MappedReaderTable, _ => ++numbered);
                 Console.WriteLine("participant:" + number);
+            }
+            else if (command == "engine")
+            {
+                var engine = LiteDB.Tests.DatabaseEngine.Shared(db);
+                Console.WriteLine("engine:" + engines.GetValue(engine, _ => ++numberedEngines));
+            }
+            else if (command.StartsWith("handle:", StringComparison.Ordinal))
+            {
+                // S7: a phase 4 transaction handle writes one row and commits.
+                using var transaction = db!.BeginTransaction();
+                transaction.GetCollection("docs").Upsert(new BsonDocument { ["_id"] = int.Parse(command.Substring(7)), ["value"] = "handle" });
+                transaction.Commit();
+                Console.WriteLine(command);
             }
             else if (command == "freeze" || command == "thaw")
             {
