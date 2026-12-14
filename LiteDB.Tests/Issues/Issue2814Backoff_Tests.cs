@@ -96,6 +96,54 @@ namespace LiteDB.Tests.Issues
             File.Exists(LogFile(file)).Should().BeFalse("closing checkpoints without consulting the back-off");
         }
 
+        [Fact]
+        public async Task Waiting_attempts_outwait_a_reader_descheduled_inside_its_lease()
+        {
+            // A short reader preempted inside its lease stays for a whole time slice. Each one here
+            // leaves 40 ms after the committer starts waiting for it: a fixed 10 ms wait never sees
+            // it go, so the WAL grows without bound however often the back-off retries.
+            const int OverstayMilliseconds = 40;
+            using var file = new TempFile();
+            using var engine = new LiteEngine(file.Filename);
+            engine.Pragma(Pragmas.CHECKPOINT, 1);
+            var clock = new FakeClock();
+            GetBackoff(engine).Timestamp = clock.Read;
+            var id = 0;
+            void Commit() => engine.Insert("rows", new[] { new BsonDocument { ["_id"] = ++id, ["payload"] = new string('x', 4000) } }, BsonAutoId.Int32);
+
+            var emptied = false;
+            for (var attempt = 0; attempt < 8 && !emptied; attempt++)
+            {
+                using var reader = HeldReader.Open(engine);
+                var leave = Task.Run(async () =>
+                {
+                    await WaitForWaitingWriter(engine);
+                    await Task.Delay(OverstayMilliseconds);
+                    await reader.CloseAsync();
+                });
+                // Every commit is due a waiting attempt: no delay exceeds MaxDelayMilliseconds.
+                clock.Advance(MaxDelayMilliseconds);
+                Commit();
+                await leave;
+                emptied = new FileInfo(LogFile(file)).Length == 0;
+            }
+
+            emptied.Should().BeTrue("a later waiting attempt must outwait the overstaying reader");
+        }
+
+        private static async Task WaitForWaitingWriter(LiteEngine engine)
+        {
+            var locker = typeof(LiteEngine).GetField("_locker", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(engine);
+            var gate = typeof(LockService).GetField("_transaction", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(locker);
+            var waiting = typeof(TransactionGate).GetField("_waitingWriters", BindingFlags.NonPublic | BindingFlags.Instance);
+            var deadline = Stopwatch.StartNew();
+            while ((int)waiting.GetValue(gate) == 0)
+            {
+                deadline.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), "the commit must start a waiting attempt");
+                await Task.Yield();
+            }
+        }
+
         private static string LogFile(TempFile file) => Path.ChangeExtension(file.Filename, null) + "-log.db";
 
         private static CheckpointBackoff GetBackoff(LiteEngine engine)

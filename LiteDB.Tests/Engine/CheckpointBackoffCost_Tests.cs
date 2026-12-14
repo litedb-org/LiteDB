@@ -60,6 +60,24 @@ namespace LiteDB.Tests.Engine
             backoff.TryClaimWaitingAttempt().Should().BeTrue("a reclaiming checkpoint ends every back-off");
         }
 
+        [Fact]
+        public void Each_failed_attempt_waits_longer_for_readers_up_to_a_fifth_of_its_delay()
+        {
+            var backoff = this.Backoff();
+            var waits = new int[8];
+            for (var i = 0; i < waits.Length; i++)
+            {
+                waits[i] = backoff.ClaimWaitingAttempt();
+                backoff.ClaimWaitingAttempt().Should().Be(0, "the next attempt is not due yet");
+                _now += Ticks(1000);
+            }
+            // Delays 50, 100, 200, 400, 800 and then 1000 ms: a fifth of each, 10 to 100 ms.
+            waits.Should().Equal(10, 20, 40, 80, 100, 100, 100, 100);
+
+            backoff.Reset();
+            backoff.ClaimWaitingAttempt().Should().Be(10, "a reclaiming checkpoint restarts the ladder");
+        }
+
         [Theory]
         [InlineData(1, 1, 10)]
         [InlineData(0, 1, 10)]
