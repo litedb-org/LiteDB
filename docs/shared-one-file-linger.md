@@ -561,14 +561,36 @@ its slot (T3) and disposes it before the close releases anything (T4). A parked
 connection refuses every call. A later release of the lease that parked it returns
 without touching it.
 
-Phase 4 transaction handles: a connection with a handle never parks; routing
-handles through the lease is slice S7.
-
 Tests: `SharedLingerParking_Tests` (engine identity for read-only and writable
 reopen, the settings matrix, the password, P1 forced and unforced, P4, eviction
 before the final close, X9 with a parked sibling, local and remote exclusive opens,
 an overwritten file, refusals) and `SharedLingerFingerprint_Tests` (the reflection
 test).
+
+## Phase 4 transaction handles (slice S7)
+
+- **Begin through the lease.** `LiteDatabase.BeginTransaction` begins a Shared
+  handle through `SharedConnectionLease.BeginHandle`, under the lease's ordering
+  rule. A released lease refuses the begin, so it never begins a handle on a
+  connection that another database has adopted.
+- **An open or abandoned handle blocks parking** (rule 4 of design 6.2). An open
+  handle keeps its lease on the connection. A handle whose release failed after it
+  left the connection still has its tenure bound to the pin. The park's tenure step
+  cannot end that pin, so it refuses at once and the connection closes as `Dispose`
+  does, without waiting.
+- **`Dispose` always releases the engine** (design 8, D8). `LiteDatabase.Dispose`
+  settles its handles (each active one is rolled back) in a `try` and releases the
+  engine in the `finally`. When settling threw, the failure surfaces, and the lease
+  disposes its connection for real (`DisposeWithoutParking`). The participant is
+  released, and a reopen constructs a fresh connection. Closing from inside an
+  executing handle operation is still refused before any state changes, and the
+  database stays usable (phase 4).
+- **Nothing of a handle reaches an adopter.** A kept handle of a disposed database
+  has been rolled back and refuses every call. Error 141 lives on the participant:
+  the refusal and the rollback are the same before and after adoption.
+
+Tests: `SharedLingerHandles_Tests` (the five tests of design section 8, an
+abandoned handle's tenure, and a begin through a released lease).
 
 ## Qualification gate
 
