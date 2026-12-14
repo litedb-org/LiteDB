@@ -7,6 +7,14 @@ using LiteDB;
 /// </summary>
 internal sealed class Requests : IDisposable
 {
+    internal static long OpenTicks, WorkTicks, DisposeTicks, PhaseCount;
+    internal static void ResetPhases() { OpenTicks = WorkTicks = DisposeTicks = PhaseCount = 0; }
+    internal static Dictionary<string, object> Phases()
+    {
+        double Ms(long ticks) => PhaseCount == 0 ? 0 : ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / PhaseCount;
+        return new() { ["phaseOpenMs"] = Ms(OpenTicks), ["phaseWorkMs"] = Ms(WorkTicks), ["phaseDisposeMs"] = Ms(DisposeTicks), ["phaseCount"] = PhaseCount };
+    }
+
     private readonly string _path;
     private readonly int _linger;
     private readonly bool _checkpoint;
@@ -46,8 +54,21 @@ internal sealed class Requests : IDisposable
     {
         if (_held.Length == 0)
         {
-            using var db = _open(_path, _linger, null);
-            _work(db, slot, iteration);
+            // Phase breakdown (S8 macOS repeat): construction (attach or adopt), the work, Dispose (close or park).
+            var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            var db = _open(_path, _linger, null);
+            var t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { _work(db, slot, iteration); }
+            finally
+            {
+                var t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                db.Dispose();
+                var t3 = System.Diagnostics.Stopwatch.GetTimestamp();
+                Interlocked.Add(ref OpenTicks, t1 - t0);
+                Interlocked.Add(ref WorkTicks, t2 - t1);
+                Interlocked.Add(ref DisposeTicks, t3 - t2);
+                Interlocked.Increment(ref PhaseCount);
+            }
             return;
         }
         var retained = _held[iteration % _held.Length]!;

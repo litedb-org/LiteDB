@@ -79,7 +79,8 @@ else if (mode == "worker")
     if (errors.FirstOrDefault(e => e != null) is { } failure) throw new AggregateException(failure);
     Write(worker, results.Average(r => r.ms), results.Min(r => r.start), results.Max(r => r.end),
         new() { ["threadMilliseconds"] = results.Select(r => r.ms).ToArray(), ["idleAfterLoop"] = results.Select(r => r.idle).ToArray(),
-            ["parkedAfterLoop"] = parkedAfterLoop, ["pairIdleAfterRequest"] = pairIdle, ["pairParkedAfterRequest"] = pairParked });
+            ["parkedAfterLoop"] = parkedAfterLoop, ["pairIdleAfterRequest"] = pairIdle, ["pairParkedAfterRequest"] = pairParked,
+            ["phases"] = Requests.Phases() });
 }
 else if (mode == "writer")
 {
@@ -178,6 +179,7 @@ else throw new ArgumentException("mode");
         for (var i = 0; i < 10; i++) warm.Run(slot, i);
     var main = new Requests(path, baseConfig, linger, Work, Open);
     main.Prime();
+    Requests.ResetPhases();
     ready.Signal();
     Barrier();
     var turn = Path.Combine(root, "turn");
