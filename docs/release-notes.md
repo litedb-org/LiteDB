@@ -95,6 +95,82 @@ event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
 the writer instead. See
 [WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
 
+## Shared linger on by default (v6 migration note)
+
+One-file Shared connections now **linger**: when the last `LiteDatabase` of a
+process for a database is disposed, the process keeps its participant (the
+`-shm` mapping, native admission and, on Windows, its open file handles) and one
+parked connection for `shared linger` milliseconds, **@@MS@@ ms by default**. A new
+`LiteDatabase` with the same connection settings in that interval adopts the
+parked connection instead of attaching from scratch. Applications that open,
+work and dispose per request stop paying the attach on every request: on hosted
+runners a per-request point read now costs @@READ@@ of 5.0.21's, where linger off
+costs @@READ0@@ ([measurement](shared-one-file-linger.md#choosing-the-default-interval)).
+Per-request writes are reported, not gated: @@WRITE@@.
+
+Set `shared linger=0` in the connection string, or `SharedLinger = 0` on
+`ConnectionString` or `EngineSettings`, to close synchronously at `Dispose` as
+before. Legacy Shared coordination, caller streams, memory and temporary
+databases, and .NET Framework and netstandard2.0 builds never linger.
+
+**What lingers.** Only a clean database: `Dispose` of the last writable
+connection first runs one checkpoint (as 5.0.21 did on every close) and empties
+`-log`; a participant whose WAL still has content after that closes at once.
+No writer tenure, main mutex or WRITE lock survives `Dispose`, so a lingering
+process never holds up a writer in another process for longer than one 20 ms tick.
+
+**How a lingering participant is released.**
+
+- at the end of its interval;
+- at process exit (`ProcessExit`, and `AssemblyLoadContext` unloading);
+- by `LiteDatabase.ReleaseIdle(filename)` (one database) or
+  `LiteDatabase.ReleaseAllIdle()` (every idle participant of the process); both
+  return after the files are closed;
+- when another process commits to the database (at the next tick);
+- when another .NET 8+ process needs the database alone: a Direct open, a
+  legacy-family Shared open, `Rebuild` or upgrade maintenance, or the offline
+  upgrade of legacy coordination files asks the lingering processes to leave
+  and waits for them up to 5 s; a process that is in use is never asked;
+- by a Direct or legacy-family open of the same file in the same process, which
+  releases this process's idle participant first.
+
+**Windows: `File.Delete` and other exclusive file operations.** A lingering
+process keeps the database files open. On Windows, `File.Delete`, `File.Move`,
+`File.Replace`, `Directory.Delete` of the folder, and an exclusive open by
+another tool are refused (sharing violation) for up to the interval after the
+last `Dispose`, for at most 8 databases per process. Call
+`LiteDatabase.ReleaseIdle(filename)` (or `ReleaseAllIdle()`) after disposing
+every owner and before such an operation, or set `shared linger=0`. On Linux and
+macOS the operations succeed; the next open sees the new file.
+
+**Checking that `.db` alone is complete.** The contract belongs to the last
+writable connection to leave: when it was writable and no other process has the
+database open, every acknowledged commit is in `.db` and `-log` is empty or
+absent when its `Dispose` returns. `Dispose` never throws because of this. Check
+it before copying `.db` alone: `-log` absent or empty means `.db` alone is
+complete; a non-empty `-log` means a checkpoint failed or did not run (for
+example a read-only process left last, another writable process was attached, or
+`CHECKPOINT = 0`). The cause is reported on the `LiteDB.Shared` event source:
+event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
+(Informational, with a reason). Callers that need a hard guarantee call
+`Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
+together needs no check.
+
+**Mixed runtimes.** The coordination that lets a process ask a lingering one to
+leave exists only in .NET 8 and later builds. A .NET Framework or netstandard2.0
+process that opens the file exclusively (Direct mode) next to a lingering .NET 8+
+process is refused until the interval ends, in every release. In mixed-runtime
+deployments set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle` there
+before the other process opens the file.
+
+**Reserved key.** The connection-string key `shared linger checkpoint` is
+reserved for a possible later opt-out from the idle checkpoint (lingering with
+WAL content). No build reads it: today it is an unknown key with no effect, and
+it must not be used as a custom option. Applications that need write speed keep
+one `LiteDatabase` open instead of opening one per request.
+
+See [Shared one-file linger](shared-one-file-linger.md) for the full behaviour.
+
 ## Direct process host: admission and index-ensure changes
 
 - **A unique `EnsureIndex` on an existing non-unique index throws.** The named
