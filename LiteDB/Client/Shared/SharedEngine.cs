@@ -456,7 +456,7 @@ namespace LiteDB
                 return true;
             }
             // A pin that ended on its own may still be releasing on its holder thread.
-            this.AwaitPinsReleased();
+            this.AwaitPinsReleased(spent: _parkWaited);
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();

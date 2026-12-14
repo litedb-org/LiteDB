@@ -25,6 +25,21 @@ namespace LiteDB
         internal SharedFileHandles FileHandles => _handles;
 #endif
 
+        /// <summary>
+        /// Adoption (Shared linger, design 6.3): the per-connection test counters describe the adopting
+        /// LiteDatabase's use only, as they would for a connection constructed for it.
+        /// </summary>
+        [Conditional("DEBUG"), Conditional("TESTING")]
+        private void ResetConnectionCounters()
+        {
+#if DEBUG || TESTING
+            this.EngineOpens = 0;
+            this.SnapshotOpens = 0;
+            System.Threading.Interlocked.Exchange(ref this.CoordinatedReadHits, 0);
+            System.Threading.Interlocked.Exchange(ref this.MeasuredStreamingReaders, 0);
+#endif
+        }
+
         [Conditional("DEBUG"), Conditional("TESTING")]
         private void AtOwnershipStage(string stage)
         {

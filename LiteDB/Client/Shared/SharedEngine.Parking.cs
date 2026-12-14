@@ -20,6 +20,8 @@ namespace LiteDB
     {
         // Parked in its idle participant: every admission is refused until an opener adopts it.
         private volatile bool _parked;
+        // How long a refused park of the current release waited for the tenure it ended.
+        private TimeSpan _parkWaited;
 
         /// <summary>
         /// The release of a lease that found no call in flight. Runs the idle step once, then parks the
@@ -60,12 +62,19 @@ namespace LiteDB
                 if (pin != null)
                 {
                     // Rule 6: the tenure ends now, as at its idle limit: main, WRITE and the core end with it.
+                    // Dispose's one bound covers this wait too, when the park is refused (AwaitPinsReleased).
+                    var waited = Stopwatch.StartNew();
                     pin.RequestRelease(force: false);
-                    if (!pin.CanWaitFrom(Thread.CurrentThread) || !pin.WaitEnded(DisposeCallWait)) return Refused("tenure");
+                    try
+                    {
+                        if (!pin.CanWaitFrom(Thread.CurrentThread) || !pin.WaitEnded(DisposeCallWait)) return Refused("tenure");
+                    }
+                    finally { _parkWaited = waited.Elapsed; }
                     try { pin.WaitReleased(); }
                     catch (Exception error) { pinError = error; return Refused("tenure-close-failed"); }
                 }
-                // A tenure that ended on its own may still be releasing its participant reference.
+                // A tenure that ended on its own and is still releasing its participant reference: not
+                // waited for here (Dispose waits for it, within its bound); the connection is not parked.
                 if (!this.EndingPinsReleased()) return Refused("tenure");
                 lock (_useLock)
                 {
@@ -101,18 +110,13 @@ namespace LiteDB
             return true;
         }
 
-        // Wait, bounded, for pins of this connection that started closing; the list stays for Dispose.
+        // Every pin of this connection that started closing has released (the list stays for Dispose).
         private bool EndingPinsReleased()
         {
             List<SharedMutexPin> pins;
             lock (_useLock) pins = new List<SharedMutexPin>(_endingPins);
-            var waited = Stopwatch.StartNew();
             foreach (var pin in pins)
-            {
-                if (pin.IsHolder(Thread.CurrentThread)) return false;
-                var remaining = DisposeCallWait - waited.Elapsed;
-                if (!pin.WaitEnded(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero)) return false;
-            }
+                if (pin.IsHolder(Thread.CurrentThread) || !pin.WaitEnded(TimeSpan.Zero)) return false;
             return true;
         }
 
@@ -124,6 +128,7 @@ namespace LiteDB
         {
             // The WAL recovery a previous LiteDatabase saw is not the new one's ($database reports it).
             _recoveryReport = null;
+            this.ResetConnectionCounters();
             lock (_useLock) _parked = false;
             ParkStage("adopted");
         }

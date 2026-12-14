@@ -142,8 +142,10 @@ namespace LiteDB.Client.Shared
                 bool reusable;
                 SharedIdleMismatch mismatch;
                 // Settings equal the parked connection's, which this participant admitted: no compatibility
-                // check. The files at the opener's path are validated (the path is the participant's).
-                try { reusable = Inspect(table, settings, admissionIdentity: null, checkCompatible: false, out mismatch); }
+                // check. The files at the opener's path are validated (the path is the participant's), and,
+                // as a cold opener's native admission would, the file at the path must be the one the
+                // participant's admission holds, independently of the stamp.
+                try { reusable = Inspect(table, settings, OpenerIdentity(path), checkCompatible: false, out mismatch); }
                 finally { table.EndInspection(); }
                 if (!reusable) { table.ReleaseIdle(); return null; }
                 if (mismatch != SharedIdleMismatch.None) { table.ReleaseIdle(known: mismatch); return null; }
@@ -154,6 +156,17 @@ namespace LiteDB.Client.Shared
             }
             adopted.Adopted();
             return adopted;
+        }
+
+        // The identity of the file at the opener's path; one that cannot be read never matches.
+        private static string OpenerIdentity(string path)
+        {
+            try
+            {
+                using var handle = DatabaseFileIdentity.Open(path, readOnly: true, create: false);
+                return DatabaseFileIdentity.Read(handle);
+            }
+            catch (Exception) { return "unreadable"; }
         }
 
 #if DEBUG || TESTING
