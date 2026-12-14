@@ -5,7 +5,6 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
-using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -82,7 +81,6 @@ namespace LiteDB
                         _owner.IsHeld || _acquiring.Count != 0) return Refused("busy");
                     _parked = parking = true;
                 }
-                ParkStage("offered");
                 if (mapped.TryPark(this, fingerprint)) return true;
             }
             catch (Exception)
@@ -130,7 +128,6 @@ namespace LiteDB
             _recoveryReport = null;
             this.ResetConnectionCounters();
             lock (_useLock) _parked = false;
-            ParkStage("adopted");
         }
 
         /// <summary>Connection reuse: the parked connection an opener with these settings adopts, or null.</summary>
@@ -143,23 +140,9 @@ namespace LiteDB
 #if DEBUG || TESTING
         internal bool Parked => _parked;
         internal bool Disposed => Volatile.Read(ref _disposed) != 0;
-        /// <summary>Tests: "refused:reason", "offered" (the connection is quiescent and offered to its participant), "adopted".</summary>
-        internal static Action<string, SharedEngine> ParkingStage;
 #endif
 
-        [Conditional("DEBUG"), Conditional("TESTING")]
-        private void ParkStage(string stage)
-        {
-#if DEBUG || TESTING
-            Reachability.FaultPoint("SharedEngineParkingStage");
-            ParkingStage?.Invoke(stage, this);
-#endif
-        }
-
-        private bool Refused(string reason)
-        {
-            this.ParkStage("refused:" + reason);
-            return false;
-        }
+        // Why a park was refused is not observable: the connection then closes exactly as Dispose would.
+        private static bool Refused(string reason) => false;
     }
 }

@@ -28,7 +28,6 @@ namespace LiteDB.Internals
         public override void Dispose()
         {
             SharedMemoryReaderTable.ParkingStage = null;
-            SharedEngine.ParkingStage = null;
             base.Dispose();
         }
 

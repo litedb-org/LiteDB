@@ -2545,6 +2545,17 @@
       ]
     },
     {
+      "name": "ParkingStage",
+      "protocol": "Shared linger connection parking (slice S6): the last Dispose's stamp is captured and the participant is not yet idle (stamped), the connection is parked (parked), and each refusal (refused:reason)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Opener_between_stamp_and_park_keeps_the_disposing_connection_from_parking",
+          "model": "interleaving",
+          "proves": "An opener that attaches between the stamp and the idle entry keeps the disposing connection from parking: it is disposed for real, never parked under a live database, and the opener's own connection parks later."
+        }
+      ]
+    },
+    {
       "name": "LeaseStage",
       "protocol": "Shared connection lease (linger slice S5): a call counted in flight before it reads the released flag, a call admitted past the check before it reaches the connection, and the first release after it set the flag and before it reads the in-flight count",
       "evidence": [

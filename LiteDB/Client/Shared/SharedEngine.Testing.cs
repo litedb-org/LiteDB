@@ -35,8 +35,10 @@ namespace LiteDB
 #if DEBUG || TESTING
             this.EngineOpens = 0;
             this.SnapshotOpens = 0;
+#if NET8_0_OR_GREATER
             System.Threading.Interlocked.Exchange(ref this.CoordinatedReadHits, 0);
             System.Threading.Interlocked.Exchange(ref this.MeasuredStreamingReaders, 0);
+#endif
 #endif
         }
 

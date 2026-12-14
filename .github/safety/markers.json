@@ -138,6 +138,10 @@
       "gate": "advisory",
       "reason": "TESTING-only stage injector of the Shared linger post-detach sweep: SharedLingerSweep_Tests force each stage. PR fuzz smoke does not enable Shared linger (default 0)."
     },
+    "ParkingStage": {
+      "gate": "advisory",
+      "reason": "TESTING-only interleaving hook of Shared linger connection parking (slice S6): SharedLingerParking_Tests order an opener against the last Dispose at the stamp. PR fuzz smoke does not enable Shared linger (default 0)."
+    },
     "LeaseStage": {
       "gate": "advisory",
       "reason": "TESTING-only interleaving hook of the Shared connection lease (linger slice S5): SharedConnectionLease_Tests order a call against the release at each stage. PR fuzz smoke installs no hook."
@@ -1354,6 +1358,51 @@
       "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
       "doc": "docs/shared-one-file-linger.md",
       "reason": "A close left WAL content that was this participant's to finish (it committed, or it left last): reported once as IdleCheckpointSkipped with a reason from a closed set."
+    },
+    {
+      "name": "situation:linger-connection-parked",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Parking.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Reopen_with_equal_settings_adopts_the_parked_connection",
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#A_second_release_never_disposes_the_parked_connection"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "The last Dispose of a quiescent connection parked it in its participant as the participant became idle (design 6.2); the facade's reference became the idle reference."
+    },
+    {
+      "name": "situation:linger-connection-adopted",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Parking.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Reopen_with_equal_settings_adopts_the_parked_connection",
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Two_openers_never_share_the_parked_connection"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An opener with equal settings adopted the parked connection after validating the files (design 6.3, T2)."
+    },
+    {
+      "name": "situation:linger-connection-evicted",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedMemoryReaderTable.Parking.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Opener_with_other_settings_evicts_the_parked_connection_and_one_final_close_follows",
+        "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Expiry_disposes_the_parked_connection_before_the_final_close"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke does not enable Shared linger (default 0); the focused linger tests force each branch.",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "A parked connection left its slot without being adopted (an opener with other settings, or T3) and was disposed outside every gate before the participant released anything."
     },
     {
       "name": "situation:linger-cap-evicted",
