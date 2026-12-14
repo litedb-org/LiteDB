@@ -1,4 +1,4 @@
-"""S0 request measurement (p5-linger design v2.1 section 11). Report only.
+"""S8 request measurement (p5-linger design v2.3 section 11 and the S8 row). Section 11.3 rows; S8 gate on reads.
 
 Process startup, warm-up, seeding, retained-connection opens and verification are untimed.
 One job runs every cell; each round visits every cell, and the configurations of a cell run
@@ -15,10 +15,13 @@ import sys
 import tempfile
 import time
 
-ONE = ["v5", "linger0", "linger", "anchor", "anchor-ckpt", "siblings", "siblings-ckpt"]
-FOUR = ["v5", "linger0", "linger", "siblings-ckpt"]
-PAIR = ["pair-v5", "pair-linger0", "pair-linger"]
-PEERS = ["none", "open-idle", "request-linger0", "request-linger"]
+# S8 (design v2.3 S8 row): the linger interval sweep 100/250/1000 ms on the final candidate.
+INTERVALS = [100, 250, 1000]
+LINGERS = [f"linger{ms}" for ms in INTERVALS]
+ONE = ["v5", "linger0", *LINGERS, "anchor"]
+FOUR = ["v5", "linger0", *LINGERS]
+PAIR = ["pair-v5", "pair-linger0", *[f"pair-{c}" for c in LINGERS]]
+PEERS = ["none", "open-idle", "request-linger0", *[f"request-{c}" for c in LINGERS]]
 PROBES = ["probe-plain", "probe-encrypted"]
 
 
@@ -34,8 +37,6 @@ def groups():
         writes = scenario != "read"
         out.append([cell("one", scenario, c, 1, 100 if writes else 200) for c in ONE])
         out.append([cell("four", scenario, c, 4, 20 if writes else 50) for c in FOUR])
-        # One process, four threads, each with its own sibling pair (decides S9 against the one-process cell).
-        out.append([cell("threads4", scenario, "threads4-siblings-ckpt", 1, 50 if writes else 200, slots=4)])
     for scenario in ("read", "insert"):
         out.append([cell("pair", scenario, c, 2, 50 if scenario == "insert" else 100) for c in PAIR])
     out.append([cell("writer", "insert", f"writer-{p}", 1 if p == "none" else 2, 2000, slots=1) for p in PEERS])
@@ -59,7 +60,7 @@ def runner_for(config, v5, v6):
 
 
 def sample(c, v5, v6, smoke):
-    root = Path(tempfile.mkdtemp(prefix="litedb-s0-"))
+    root = Path(tempfile.mkdtemp(prefix="litedb-s8-"))
     runner = str(Path(runner_for(c["config"], v5, v6)).resolve())
     base = ["dotnet", runner, None, str(root), c["scenario"], str(c["slots"]), str(c["requests"]), c["config"]]
     def command(mode, *extra):
@@ -146,11 +147,12 @@ def main():
     output = Path(directory)
     output.mkdir(parents=True, exist_ok=True)
     plan = groups()
-    repetitions, rounds = ((1,), 1) if smoke else ((1, 2), 6)
+    # S8: three rounds per repetition, two repetitions (order reversed); the workflow runs three such jobs per OS.
+    repetitions, rounds = ((1,), 1) if smoke else ((1, 2), 3)
     if smoke:
         # Seconds-long start-up proof: one member of most groups, tiny counts. Not a measurement.
-        pick = {("one", "insert"): ONE, ("one", "read"): ["linger0", "linger"], ("four", "mixed"): ["linger"], ("threads4", "mixed"): None,
-                ("pair", "insert"): PAIR, ("writer", "insert"): ["writer-open-idle", "writer-request-linger"],
+        pick = {("one", "insert"): ONE, ("one", "read"): ["linger0", "linger250"], ("four", "mixed"): ["linger100"],
+                ("pair", "insert"): PAIR, ("writer", "insert"): ["writer-open-idle", "writer-request-linger250"],
                 ("probe", "probe"): ["probe-encrypted"]}
         plan = [[dict(c, requests=min(c["requests"], 50 if c["kind"] in ("writer", "probe") else 3)) for c in g
                  if pick[(c["kind"], c["scenario"])] is None or c["config"] in pick[(c["kind"], c["scenario"])]]

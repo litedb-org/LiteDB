@@ -7,8 +7,9 @@ using LiteDB;
 
 // Arguments: mode root scenario slots requests config [worker]
 // slots: id ranges and update rows are partitioned by slot (one per process, or one per thread).
-// config: v5 | linger0 | linger | anchor | anchor-ckpt | siblings | siblings-ckpt
-//         | threads4-siblings-ckpt | pair-<v5|linger0|linger> | writer-<peer> | probe-<plain|encrypted>
+// config: v5 | linger<ms> | anchor | anchor-ckpt | siblings | siblings-ckpt
+//         | threads4-siblings-ckpt | pair-<v5|linger<ms>> | writer-<none|open-idle|request-linger<ms>> | probe-<plain|encrypted>
+// S8: linger<ms> sets "shared linger" explicitly (0, 100, 250, 1000); anchor and siblings use 0.
 var smoke = Environment.GetEnvironmentVariable("BENCHMARK_SMOKE") == "1";
 if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" && !smoke)
     throw new InvalidOperationException("Measurements run only on GitHub CI.");
@@ -29,11 +30,13 @@ Require(baseConfig != "v5", "v5 config on the candidate");
 #else
 Require(baseConfig == "v5", "v6 config on 5.0.21");
 #endif
-var linger = baseConfig == "linger" ? 1000 : 0;
+var linger = LingerOf(baseConfig);
 var password = config == "probe-encrypted" ? "s0-probe" : null;
 Directory.CreateDirectory(root);
 var path = Path.Combine(root, "requests.db");
 var pairIdle = 0; // pair cells: requests after which this process's participant was left idle
+var pairParked = 0; // ... and held a parked connection (design 6.2)
+var parkedAfterLoop = false;
 if (mode == "seed")
 {
     Seed(path, password);
@@ -76,7 +79,7 @@ else if (mode == "worker")
     if (errors.FirstOrDefault(e => e != null) is { } failure) throw new AggregateException(failure);
     Write(worker, results.Average(r => r.ms), results.Min(r => r.start), results.Max(r => r.end),
         new() { ["threadMilliseconds"] = results.Select(r => r.ms).ToArray(), ["idleAfterLoop"] = results.Select(r => r.idle).ToArray(),
-            ["pairIdleAfterRequest"] = pairIdle });
+            ["parkedAfterLoop"] = parkedAfterLoop, ["pairIdleAfterRequest"] = pairIdle, ["pairParkedAfterRequest"] = pairParked });
 }
 else if (mode == "writer")
 {
@@ -108,7 +111,8 @@ else if (mode == "writer")
     {
         var count = 0;
         var idle = 0;
-        var peerLinger = peer == "request-linger" ? 1000 : 0;
+        var parked = 0;
+        var peerLinger = peer.StartsWith("request-") ? LingerOf(peer["request-".Length..]) : 0;
         var start = DateTime.UtcNow;
         if (peer == "open-idle")
         {
@@ -120,7 +124,7 @@ else if (mode == "writer")
         }
         else
         {
-            Require(peer is "request-linger0" or "request-linger", "peer");
+            Require(peer.StartsWith("request-linger"), "peer");
             var deadline = Stopwatch.StartNew();
             while (!File.Exists(done))
             {
@@ -128,26 +132,27 @@ else if (mode == "writer")
                 using (var db = Open(path, peerLinger, null))
                     Require(db.GetCollection("docs").FindById(100 + count % 900) != null, "peer read");
                 if (IdleAfterLoop()) idle++; // untimed: did this peer request leave an idle participant?
+                if (ParkedAfterLoop()) parked++;
                 if (count++ == 0) File.WriteAllText(Path.Combine(root, "ready-1"), "ready");
                 Thread.Sleep(50);
             }
         }
-        Write(1, 0, start, DateTime.UtcNow, new() { ["peerRequests"] = count, ["peerIdleAfterRequest"] = idle, ["peer"] = peer });
+        Write(1, 0, start, DateTime.UtcNow, new() { ["peerRequests"] = count, ["peerIdleAfterRequest"] = idle, ["peerParkedAfterRequest"] = parked, ["peer"] = peer });
     }
 }
 #if DEV
 else if (mode == "probe")
 {
-    // The S1 reuse validation's own file I/O (SharedIdleStamp.Probe.Read: -log length, .db identity, length,
-    // write and change time, first 16,384 bytes, -shm identity) plus Path.GetFullPath. No engine work.
+    // The reuse validation's own file I/O (SharedIdleStamp.Probe.Read(EngineSettings, stage) on the S7 head: -log length,
+    // .db identity, length, write and change time, first 16,384 bytes, -shm identity) plus Path.GetFullPath. No engine work.
     // A held connection keeps -shm present, as for an idle participant.
     Seed(path, password);
     using var holder = Open(path, 0, password);
     Require(holder.GetCollection("docs").FindById(1) != null, "holder read");
     var type = typeof(LiteDatabase).Assembly.GetType("LiteDB.Client.Shared.SharedIdleStamp+Probe", true)!;
     var read = type.GetMethod("Read", BindingFlags.Static | BindingFlags.NonPublic)!
-        .CreateDelegate<Func<string, string, object>>();
-    object Once() => read(Path.GetFullPath(path), "validate");
+        .CreateDelegate<Func<LiteDB.Engine.EngineSettings, string, object>>();
+    object Once() => read(new LiteDB.Engine.EngineSettings { Filename = Path.GetFullPath(path), Password = password }, "validate");
     var sample = Once();
     Require((bool)type.GetField("LogEmpty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sample)!, "probe -log empty");
     Require(((byte[])type.GetField("Header", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sample)!).Length == 16384, "probe header bytes");
@@ -187,17 +192,26 @@ else throw new ArgumentException("mode");
         main.Run(slot, i);
         if (pair) clock.Stop();
         if (pair && IdleAfterLoop()) pairIdle++;
+        if (pair && ParkedAfterLoop()) pairParked++;
         if (pair) PassTurn(turn, 2 * i + slot + 1, slot);
     }
     clock.Stop();
     var end = DateTime.UtcNow;
     main.Dispose();
+    if (ParkedAfterLoop()) parkedAfterLoop = true;
     return (clock.Elapsed.TotalMilliseconds, start, end, IdleAfterLoop());
 }
 
 // Untimed evidence that the configuration did what it names: after the last request's Dispose, is this
 // process's participant for the measured file retained idle (linger) or gone (linger 0)?
-bool IdleAfterLoop()
+bool IdleAfterLoop() => Participant() is { } table &&
+    (bool)table.GetType().GetProperty("Idle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(table)!;
+
+// Untimed: does the idle participant hold a parked connection that the next open can adopt (design 6.2)?
+bool ParkedAfterLoop() => Participant() is { } table &&
+    table.GetType().GetField("_parked", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(table) != null;
+
+object? Participant()
 {
 #if DEV
     var registry = typeof(LiteDatabase).Assembly.GetType("LiteDB.Client.Shared.SharedParticipantRegistry", true)!;
@@ -207,12 +221,14 @@ bool IdleAfterLoop()
         var key = (string)entry.Key;
         if (!key.EndsWith("requests.db") || !key.Contains(Path.GetFileName(root))) continue;
         var table = entry.Value!.GetType().GetField("Table", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(entry.Value);
-        if (table != null && (bool)table.GetType().GetProperty("Idle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(table)!)
-            return true;
+        if (table != null) return table;
     }
 #endif
-    return false;
+    return null;
 }
+
+static int LingerOf(string config) =>
+    config.StartsWith("linger") ? int.Parse(config["linger".Length..], System.Globalization.CultureInfo.InvariantCulture) : 0;
 
 void Barrier()
 {
@@ -265,6 +281,7 @@ void Write(int worker, double milliseconds, DateTime start, DateTime end, Dictio
         ["assemblySha256"] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly.Location))),
         ["candidateCommit"] = Environment.GetEnvironmentVariable("BENCHMARK_CANDIDATE_SHA"),
         ["harnessCommit"] = Environment.GetEnvironmentVariable("BENCHMARK_HARNESS_SHA"),
+        ["jobRound"] = Environment.GetEnvironmentVariable("BENCHMARK_ROUND"),
         ["tieredCompilation"] = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation"),
         ["tempPath"] = Path.GetTempPath()
     };
@@ -325,7 +342,9 @@ static LiteDatabase Open(string filename, int linger, string? password)
         Collation = new Collation(127, System.Globalization.CompareOptions.Ordinal), Password = password };
 #if DEV
     Require(connection.SharedOneFile && connection.DurableCommits, "v6 defaults required");
-    Require(connection.SharedLinger == 0, "candidate default linger 0");
+    // The candidate's default (0 on the S7 head); a re-run on a head with another default states it.
+    Require(connection.SharedLinger == int.Parse(Environment.GetEnvironmentVariable("BENCHMARK_DEFAULT_LINGER") ?? "0"),
+        "candidate default linger");
     connection.SharedLinger = linger;
 #else
     Require(linger == 0, "5.0.21 has no linger");

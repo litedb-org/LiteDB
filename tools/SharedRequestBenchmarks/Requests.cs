@@ -17,12 +17,13 @@ internal sealed class Requests : IDisposable
     internal Requests(string path, string config, int linger, Func<LiteDatabase, int, int, bool> work,
         Func<string, int, string?, LiteDatabase> open)
     {
-        // v5, linger0, linger: open, work, dispose per request.
+        // v5, linger<ms>: open, work, dispose per request.
         // anchor: one retained LiteDatabase. siblings: two, request i uses i mod 2, so every write moves tenure
         // between them (core close and reopen). "-ckpt": Checkpoint() after each request that wrote.
         var held = config switch
         {
-            "v5" or "linger0" or "linger" => 0,
+            "v5" => 0,
+            _ when config.StartsWith("linger") => 0,
             "anchor" or "anchor-ckpt" => 1,
             "siblings" or "siblings-ckpt" => 2,
             _ => throw new ArgumentException("config " + config)
