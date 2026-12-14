@@ -87,18 +87,24 @@ namespace LiteDB.Internals
             Engine(db).Should().NotBeSameAs(first);
         }
 
-        [OneFileFact]
-        public void Parked_connection_refuses_every_call_until_adopted()
+        // A read-only connection reads through its own core under main, without the participant facade:
+        // only the parked flag refuses it.
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Parked_connection_refuses_every_call_until_adopted(bool readOnly)
         {
             Seed();
-            var (parked, _) = Use(Connection(Lingering), db => Docs(db).Should().Equal("1=saved"));
+            var (parked, _) = Use(Connection(Lingering, readOnly: readOnly), db => Docs(db).Should().Equal("1=saved"));
             parked.Parked.Should().BeTrue();
-            ((Action)(() => parked.Insert("docs", new[] { Row(9) }, BsonAutoId.Int32))).Should().Throw<ObjectDisposedException>();
+            ((Action)(() => parked.Pragma(Pragmas.USER_VERSION))).Should().Throw<ObjectDisposedException>();
             ((Action)(() => parked.Query("docs", new Query()).Read())).Should().Throw<ObjectDisposedException>();
-            using var db = new LiteDatabase(Connection(Lingering));
+            ((Action)(() => parked.Insert("docs", new[] { Row(9) }, BsonAutoId.Int32))).Should().Throw<ObjectDisposedException>();
+            using var db = new LiteDatabase(Connection(Lingering, readOnly: readOnly));
             Engine(db).Should().BeSameAs(parked);
-            db.GetCollection("docs").Insert(Row(9));
-            Docs(db).Should().Equal("1=saved", "9=saved");
+            db.Pragma(Pragmas.USER_VERSION).AsInt32.Should().Be(0);
+            if (!readOnly) db.GetCollection("docs").Insert(Row(9));
+            Docs(db).Should().Equal(readOnly ? new[] { "1=saved" } : new[] { "1=saved", "9=saved" });
         }
 
         // I6: the released lease never reaches the connection again, also once another database adopted it.
