@@ -96,9 +96,15 @@ namespace LiteDB.Internals
 
         private const string Uncommitted = "uncommitted";
 
+        // A transaction page limit far below the transaction's size makes it spill its dirty pages into
+        // the WAL as unconfirmed pages before it ends, so the file checks below are not met trivially.
+        private const int SpillPageLimit = 4;
+        private const int UncommittedRows = 298;
+
         /// <summary>What every K8 schedule must leave: the WAL empty, the data file alone complete, and the
-        /// discarded transaction's row in neither file. Without an idle checkpoint the participant closes;
-        /// after one it is clean and lingers.</summary>
+        /// discarded transaction's rows (spilled into the WAL before Dispose) in neither file: no checkpoint
+        /// copied an unconfirmed page. Without an idle checkpoint the participant closes; after one it is
+        /// clean and lingers.</summary>
         private void TransactionDiscarded(SharedMemoryReaderTable table, bool lingers)
         {
             if (lingers) table.Idle.Should().BeTrue();
@@ -107,12 +113,13 @@ namespace LiteDB.Internals
             DataFileAlone().Should().Equal("1=saved");
             foreach (var file in new[] { Filename, Log }.Where(File.Exists))
                 System.Text.Encoding.UTF8.GetString(TempFile.ReadAllBytesShared(file)).Should()
-                    .NotContain(Uncommitted, $"{Path.GetFileName(file)} never holds the discarded row");
+                    .NotContain(Uncommitted, $"{Path.GetFileName(file)} never holds the discarded rows");
         }
 
         /// <summary>
-        /// A database with one committed row and an open transaction (one uncommitted row) begun on a
-        /// worker thread that stays alive until <see cref="Exit"/>. Keeps the transaction's pin and core.
+        /// A database with one committed row and an open transaction begun on a worker thread that stays
+        /// alive until <see cref="Exit"/>. The transaction's uncommitted rows are already in the WAL (as
+        /// unconfirmed pages; asserted). Keeps the transaction's pin and core.
         /// </summary>
         private sealed class TransactionOwner : IDisposable
         {
@@ -124,7 +131,9 @@ namespace LiteDB.Internals
 
             public TransactionOwner(SharedLingerDiscardedTransaction_Tests test, int linger)
             {
-                Db = new LiteDatabase(test.Connection(linger));
+                var connection = test.Connection(linger);
+                connection.TransactionPageLimit = SpillPageLimit;
+                Db = new LiteDatabase(connection);
                 Db.GetCollection("docs").Insert(Row(1));
                 var engine = Engine(Db);
                 using var ready = new ManualResetEventSlim();
@@ -134,7 +143,8 @@ namespace LiteDB.Internals
                     try
                     {
                         Db.BeginTrans();
-                        Db.GetCollection("docs").Insert(Row(2, Uncommitted));
+                        Db.GetCollection("docs").Insert(Enumerable.Range(2, UncommittedRows)
+                            .Select(id => Row(id, Uncommitted + new string('x', 900))));
                         TransactionCore = Core(engine);
                         TransactionPin = Field<SharedMutexPin>(engine, "_pin");
                     }
@@ -147,6 +157,8 @@ namespace LiteDB.Internals
                 failure.Should().BeNull();
                 TransactionCore.Should().NotBeNull();
                 TransactionPin.Should().NotBeNull();
+                System.Text.Encoding.UTF8.GetString(TempFile.ReadAllBytesShared(test.Log)).Should()
+                    .Contain(Uncommitted, "the open transaction spilled its rows into the WAL before Dispose");
             }
 
             /// <summary>The owner thread returns, leaving its transaction open.</summary>

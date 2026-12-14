@@ -157,6 +157,60 @@ namespace LiteDB.Internals
             Ids(file.Filename).Should().Equal(1);
         }
 
+        private static int InFlight(SharedConnectionLease lease) =>
+            (int)typeof(SharedConnectionLease).GetField("_inFlight", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lease);
+
+        // A call that throws leaves no count behind: the next release finds the lease idle.
+        [Fact]
+        public void A_throwing_call_leaves_the_lease_idle_for_its_release()
+        {
+            using var file = new TempFile();
+            var lease = (SharedConnectionLease)Shared(file.Filename).CreateEngine();
+            lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32);
+            for (var i = 0; i < 2; i++)
+            {
+                ((Action)(() => lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32))).Should().Throw<LiteException>()
+                    .Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                InFlight(lease).Should().Be(0, "a throwing call returns its count exactly once");
+            }
+            lease.Dispose();
+            lease.Release.Should().Be(SharedLeaseRelease.Idle, "no call is in flight after the failed ones returned");
+            Ids(file.Filename).Should().Equal(1);
+        }
+
+        // After calls that threw, a call that is in flight still makes the release real: a count
+        // returned twice by a throwing call would hide it.
+        [Fact]
+        public void A_call_in_flight_after_throwing_calls_still_makes_the_release_real()
+        {
+            using var file = new TempFile();
+            var lease = (SharedConnectionLease)Shared(file.Filename).CreateEngine();
+            lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32);
+            for (var i = 0; i < 2; i++)
+                ((Action)(() => lease.Insert("docs", new[] { Row(1) }, BsonAutoId.Int32))).Should().Throw<LiteException>();
+            using var admitted = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            Task call;
+            using (new Stages(lease, stage =>
+            {
+                if (stage != "call-admitted") return;
+                admitted.Set();
+                resume.Wait(Wait).Should().BeTrue();
+            }))
+            {
+                call = Task.Run(() => lease.Insert("docs", new[] { Row(2) }, BsonAutoId.Int32));
+                admitted.Wait(Wait).Should().BeTrue();
+                InFlight(lease).Should().Be(1);
+                lease.Dispose();
+                lease.Release.Should().Be(SharedLeaseRelease.InFlight);
+                resume.Set();
+                call.Invoking(task => task.Wait(Wait)).Should().Throw<AggregateException>()
+                    .WithInnerException<ObjectDisposedException>();
+            }
+            InFlight(lease).Should().Be(0);
+            Ids(file.Filename).Should().Equal(1);
+        }
+
         // A release that waits for another thread's admitted call holds every later release until the
         // connection closed, as a second Dispose of the bare connection does.
         [Fact]
