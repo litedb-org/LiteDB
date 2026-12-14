@@ -29,9 +29,9 @@ namespace LiteDB.Engine
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
-        private int _sharedLinger = 0;
+        private int _sharedLinger = LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds;
         /// <summary>Idle retention in milliseconds for qualified one-file Shared connections.
-        /// Defaults to 0, which closes synchronously; only a clean participant lingers. Legacy Shared ignores this setting.
+        /// Defaults to 1000; 0 closes synchronously; only a clean participant lingers. Legacy Shared ignores this setting.
         /// Files can remain open after Dispose; use LiteDatabase.ReleaseIdle before deleting them.</summary>
         public int SharedLinger
         {

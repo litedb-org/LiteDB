@@ -23,15 +23,17 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void Public_configuration_roundtrips_and_validates_duration()
         {
-            // Opt-in until the final linger slice (design v2 S8).
-            new EngineSettings().SharedLinger.Should().Be(0);
-            new ConnectionString().SharedLinger.Should().Be(0);
+            // On by default since the final linger slice (design v2.3 S8); explicit 0 turns it off and survives rendering.
+            new EngineSettings().SharedLinger.Should().Be(1000);
+            new ConnectionString().SharedLinger.Should().Be(1000);
             new ConnectionString("filename=test.db").ToString().Should().NotContain("Shared Linger");
+            new ConnectionString("filename=test.db;shared linger=1000").ToString().Should().NotContain("Shared Linger");
             var parsed = new ConnectionString("filename=test.db;connection=shared;shared linger=250");
             parsed.SharedLinger.Should().Be(250);
             new ConnectionString(parsed.ToString()).SharedLinger.Should().Be(250);
             var zero = new ConnectionString("filename=test.db;connection=shared;shared linger=0");
             zero.SharedLinger.Should().Be(0);
+            zero.ToString().Should().Contain("Shared Linger=0");
             new ConnectionString(zero.ToString()).SharedLinger.Should().Be(0);
             Action badSetting = () => new EngineSettings { SharedLinger = -1 };
             badSetting.Should().Throw<ArgumentOutOfRangeException>();
