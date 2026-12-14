@@ -1,14 +1,189 @@
 # Shared one-file linger
 
-## Design (P5-SHARED-LINGER)
+A one-file Shared connection **lingers** after the last `Dispose` of its process:
+for `shared linger` milliseconds, **1000 ms by default**, the process keeps its
+participant (the `-shm` mapping, native admission and, on Windows, its open file
+handles) and one parked connection. The next `LiteDatabase` with the same
+settings in that interval adopts the parked connection instead of attaching from
+scratch, so applications that open, work and dispose per request stop paying the
+attach each time. The owner decided "linger, on by default"; this page describes
+the behaviour and the evidence. Design: `p5-linger-design-v2.md` (v2.3), slices
+S1–S8.
 
-The owner chose default-on linger on 2026-11-09. Until the final slice of the
-linger design (v2, slice S8) `SharedLinger` defaults to `0` (off) on
-`EngineSettings` and `ConnectionString`; a positive value in milliseconds, or
-`shared linger=<ms>`, opts in. This WIP is not integration-qualified; exclusive
-handoff is a later slice. No performance measurement or qualification is claimed.
+## At a glance
 
-## Containment (slice S1)
+- **Only a clean database lingers.** `Dispose` of the last writable connection
+  first checkpoints and empties `-log`; a participant whose WAL still has content
+  closes at once, as with `shared linger=0`.
+- **No ownership survives `Dispose`.** Writer tenure, main, WRITE and the storage
+  core end at `Dispose`; the parked connection keeps settings, mutex handles,
+  native admission and cached file handles only.
+- **Nothing is trusted blindly.** Every reuse validates the files at the path
+  against a stamp taken when the participant went idle (identity, length, times,
+  the first 16 KiB, the `-shm` identity and the content words).
+- **An idle process does not stay in anyone's way.** A commit by another process
+  or a waiting exclusive requester ends the idle state at the next 20 ms tick.
+- **Opt out** with `shared linger=0` (`SharedLinger = 0` on `ConnectionString` or
+  `EngineSettings`). Legacy Shared, caller streams, memory and temporary
+  databases, and .NET Framework or netstandard2.0 builds never linger.
+
+## Configuration
+
+| Setting | Value |
+| --- | --- |
+| Connection-string key | `shared linger=<milliseconds>` |
+| Properties | `ConnectionString.SharedLinger`, `EngineSettings.SharedLinger` |
+| Default | 1000 (`SharedProtocolDefaults.LingerMilliseconds`); rendered by `ConnectionString.ToString()` only when it differs, so an explicit `0` round-trips |
+| `0` | close synchronously at `Dispose` (the behaviour before linger) |
+| Negative | `ArgumentOutOfRangeException` |
+| Applies to | qualified one-file (ABI-2) Shared on physical files, .NET 8 and later |
+| Reserved | `shared linger checkpoint` (see below) |
+
+The interval is part of the settings fingerprint: a parked connection is adopted
+only by an opener whose settings, `SharedLinger` included, are all equal.
+
+## Releasing an idle participant
+
+An idle participant closes, and its files are released, when any of these happens:
+
+| Trigger | When the files are closed |
+| --- | --- |
+| the interval ends | at the next tick (20 ms) after the deadline |
+| `LiteDatabase.ReleaseIdle(filename)` | before the call returns; active participants are left open |
+| `LiteDatabase.ReleaseAllIdle()` | every idle participant of the process, before the call returns |
+| process exit, `AssemblyLoadContext` unloading | best effort, on the exiting thread |
+| a Direct or legacy-family open of the file in the same process | before that open takes native admission |
+| another process commits (content words moved) | at the next tick; the drain finishes that process's commits when it is alone |
+| another .NET 8+ process needs the database alone: Direct open, legacy-family Shared open, `Rebuild` or upgrade maintenance, offline upgrade of legacy coordination files | at the next tick; the requester waits up to 5 s. A process in use is never asked, and the refusal then stands at once ("Exclusive handoff" below) |
+| a ninth database goes idle in the process | the one idle longest leaves the idle state at once and drains on the worker (at most 8 idle participants) |
+
+## What a user sees after the last `Dispose`
+
+| Action | Outcome |
+| --- | --- |
+| Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last |
+| Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
+| Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick |
+| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage) |
+| Delete and recreate | the next open sees the new file |
+| Delete a stray `-log` | nothing is lost: it is empty |
+| `File.Delete`, `File.Move`, `File.Replace`, exclusive open by another tool, `Directory.Delete` on Windows | can be refused for up to the interval, for at most 8 databases per process: call `ReleaseIdle` or `ReleaseAllIdle` first, or set `shared linger=0` (the Windows side effect below) |
+| Exclusive open from another .NET 8+ process | succeeds after at most one tick and a short drain |
+| Exclusive open from a .NET Framework or netstandard2.0 process | refused until the interval ends (mixed runtimes below) |
+| Process killed between requests | nothing to recover |
+| A long-lived writer in another process | the idle process leaves at the first tick after that writer's commit |
+| `Dispose` after a write | includes one checkpoint, as in 5.0.21; never waits for another process; never throws because of it |
+| `CHECKPOINT = 0` | no linger while the WAL has content |
+
+### Windows: `File.Delete` and other exclusive file operations
+
+This is the documented side effect of the default. A lingering process keeps the
+database files open with the sharing modes of an open connection. On Windows,
+deleting, moving or replacing `.db`, `-log` or `-shm`, deleting their folder, or
+opening them exclusively from other code fails with a sharing violation until the
+participant closes, at most the interval after the last `Dispose`. Do this:
+
+```csharp
+db.Dispose();                       // every owner of the file disposed first
+LiteDatabase.ReleaseIdle(filename); // closes this process's idle participant now
+File.Delete(filename);
+```
+
+`ReleaseAllIdle()` does the same for every database of the process (test
+fixtures, shutdown code). Applications that cannot add the call set
+`shared linger=0`. Linux and macOS do not refuse these operations; the next open
+validates the files and sees the new state. LiteDB's own test helpers (`TempFile`,
+`WindowsFileRelease.DeleteDirectory`) release idle participants before deleting.
+
+### Mixed runtimes
+
+The words a requester uses to ask a lingering process to leave live in the mapped
+`-shm` file, and the whole mapped stack exists only in .NET 8 and later builds. A
+.NET Framework or netstandard2.0 process cannot ask: its Direct (exclusive) open
+of a database that a .NET 8+ process lingers on is refused until that interval
+ends, in every release. Mixed-runtime deployments set `shared linger=0` on the
+.NET 8+ side, or call `ReleaseIdle` there before the other process opens the file.
+Whether those builds get a requester is open (design Q8).
+
+### Reserved key: `shared linger checkpoint`
+
+The name is reserved for a possible opt-out from the idle checkpoint, that is,
+lingering with WAL content, which is exactly the state this design removes. No
+build reads it: today it is an unknown key with no effect, so a later
+implementation cannot change the meaning of a key someone already uses. Do not
+use it as a custom option. Applications that need write speed keep one
+`LiteDatabase` open instead of opening one per request.
+
+## Choosing the default interval
+
+Measured on hosted runners only (`tools/SharedRequestBenchmarks` on the scratch branch
+`v6/wip-p5-linger-s8-measure`; .NET 8, tiered compilation off). Each OS ran three jobs,
+each two repetitions of three interleaved rounds: 18 paired samples per cell. Ratios
+are paired medians [p25, p75]; 5.0.21 is the NuGet package on the same runner, in the
+same round. A request is: open a `LiteDatabase`, one point read (or one insert, or ten
+reads and one update for `mixed`), dispose.
+
+**The gate: per-request read, one process, against 5.0.21 (limit 1.5x).** Candidate
+83937fe2c (S7 plus reuse by canonical path), run 49382839497:
+
+| Config | Linux x64 | Windows x64 | macOS ARM64 |
+| --- | --- | --- | --- |
+| `shared linger=0` | 10.35x [10.13, 10.48] | 9.39x [9.14, 10.45] | 25.18x [20.62, 31.24] |
+| linger 100 ms | 0.70x [0.68, 0.71] | 0.80x [0.74, 0.84] | 0.86x [0.74, 1.20] |
+| linger 250 ms | 0.72x [0.70, 0.74] | 0.80x [0.77, 0.83] | 0.94x [0.78, 1.46] |
+| **linger 1000 ms (default)** | **0.71x [0.68, 0.72]** | **0.80x [0.73, 0.83]** | **0.92x [0.71, 1.03]** |
+| one `LiteDatabase` kept open | 0.24x | 0.07x | 0.14x |
+
+The first S8 run on the S7 head (49358853226) met the gate on Linux (0.69x) and
+Windows (0.57x) but measured 5.4-5.7x on macOS, confirmed by a repeat (49366818435,
+4.8-4.9x). The cause was connection reuse comparing `Path.GetFullPath`: the macOS temp
+directory is a link (`/var` -> `/private/var`), so every open re-attached and evicted
+the parked connection. Reuse now compares the canonical path ("Connection reuse"
+below). On Windows that costs one `GetFinalPathNameByHandle` per open (open 0.26 ms
+against 0.03 ms on Linux), which is why Windows moved from 0.57x to 0.80x.
+
+**Writes are reported, not gated** (per-request insert / mixed against 5.0.21, linger
+1000 ms; linger 0 in brackets): Linux 4.64x / 1.87x (7.08x / 2.56x), Windows 2.86x /
+2.32x (3.76x / 3.01x), macOS 4.85x / 2.52x (7.06x / 3.66x). Every write request pays
+the idle checkpoint at `Dispose` (the contract of the last writable leaver) and a
+writer tenure; linger removes the attach, not those.
+
+**A writer next to a per-request peer** (process W keeps one `LiteDatabase` and times
+2,000 single inserts; process P opens, reads once, disposes and sleeps 50 ms, in a
+loop). The criterion is that linger on is within noise of linger off (`request-linger`
+against `request-linger0`; orchestrator's restatement in S8): on Windows a per-request
+peer costs the writer about 1.35x of W alone whether linger is on or off, so the peer,
+not linger, is what the comparison with W alone measures. S7 head, run 49358853226,
+W's median insert:
+
+| Ratio | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| peer with linger 1000 / peer with linger 0 | 0.99x [0.97, 1.01] | 1.00x [0.95, 1.08] | 0.98x [0.91, 1.06] |
+| peer with linger 0 / W alone | 1.02x | 1.34x | 1.02x |
+| a `LiteDatabase` held open idle / W alone | 1.02x | 1.00x | 0.97x |
+
+**Two processes taking turns** (report only): reads with linger cost 0.13-0.14x
+(Linux, Windows) and 0.37-0.39x (macOS) of linger 0; inserts 0.95-0.97x, 0.81-0.84x
+and 1.00-1.11x. Four processes (report only): reads 0.01-0.08x of linger 0; inserts
+0.94-1.05x.
+
+**Reuse validation** (the two probes of the files, 4.2) costs 0.20-0.27 of one 5.0.21
+read request on every OS.
+
+**Why 1000 ms.** The sweep could not tell 100, 250 and 1000 ms apart on any cell: a
+request that follows within the interval adopts the parked connection, and the
+measured loops never paused long enough to separate them. 1000 ms is the owner's
+original value and also covers sparser request patterns (a request every few hundred
+milliseconds). What it costs is that a lingering process holds the files for at most
+one second after its last `Dispose`; on Windows that is the delete effect above, and
+an exclusive opener in another .NET 8+ process asks it to leave anyway (orchestrator's
+decision, S8).
+
+## How it works
+
+The sections below describe each mechanism as built, with the slice that added it.
+
+### Only a clean database lingers (slice S1)
 
 A participant lingers only while its database is clean: the WAL is empty or
 absent, no writer tenure or recovery owner is set and the fence is even, and the
@@ -42,7 +217,7 @@ retired over. A difference the probe finds while a coordinated writer holds the
 tenure, or after the content words moved, is a coordinated mismatch, not a
 foreign one.
 
-## Idle checkpoint and truncation duty (slice S2)
+### Idle checkpoint and truncation duty (slice S2)
 
 Contract: when the last `LiteDatabase` of a process is disposed, **that
 connection is writable**, and no other process has the database open, every
@@ -279,7 +454,7 @@ cold open and close (the same checkpoint, on the same WAL) when this process is
 the last one out, and at most the 2 s bootstrap wait when another process holds
 the bootstrap mutex for that long.
 
-**Limits until later slices.** Next to another attached process that may write and
+**Remaining limits.** Next to another attached process that may write and
 is in use no idle checkpoint is attempted. Attachment alone is not writer pressure
 (phase 3), but every process that needs main publishes a request, a read-only
 process's read included, and that ends the writer's tenure after the 1 ms /
@@ -291,7 +466,7 @@ writable open, however long that takes. A process killed between its detach and
 its sweep, or a sweep that times out, leaves the WAL to the next opener, as a
 crash does.
 
-## Ticker, drain worker, cap and idle marker (slice S3a)
+### Ticker, drain worker, cap and idle marker (slices S3a, S3b)
 
 **One ticker per process.** Idle participants are watched by one process-wide
 ticker, not by a timer each. One lock guards the set of idle participants and
@@ -390,54 +565,39 @@ A same-process Direct or legacy-family open waits up to 5 s for a close that
 began from idle, before it takes any process-wide or admission lock; a close that
 began from an ordinary last release is still refused at once, as before linger.
 
-The process participant moves from active to idle after its last facade and
-escaping result release, then to closing when its interval ends (the process-wide ticker), then closed.
-An eligible open atomically cancels idle expiry and reuses the participant.
-Closing cannot be cancelled: same-file openers must wait for storage and native
-admission teardown before constructing another participant. Ticker evaluations,
-cap evictions, explicit release, process exit and reopen race through one lifetime gate.
+**Lifetime.** The process participant moves from active to idle after its last
+facade and escaping result release, then to closing when its interval ends (the
+process-wide ticker), then closed. An eligible open atomically cancels idle
+expiry and reuses the participant. Closing cannot be cancelled: same-file openers
+wait for storage and native admission teardown before constructing another
+participant. Ticker evaluations, cap evictions, explicit release, process exit and
+reopen race through one lifetime gate.
 
-Idle retention keeps the participant, authority mapping and native admission.
-Retaining an engine is a separate lifetime edge: an idle read cache may survive
-only under its existing invalidation protocol; a writable engine cannot be
-transferred between facade owners without transferring and validating ownership.
-Writer tenure must obey the existing pressure/hold rules, including while idle;
-linger must never reserve cross-process WRITE for its full interval. Retaining
-only the mapping is an intermediate implementation, not the full performance
-objective. Commit acknowledgement still requires a covering sync when durable
-commits are enabled. Linger changes no durability promise.
+**What is retained.** The participant, its mapping and native admission, and at
+most one parked connection without writer tenure ("Connection reuse" below). An
+idle read cache survives only under its existing invalidation protocol. Writer
+tenure follows the existing pressure and hold rules; linger never reserves
+cross-process WRITE. Commit acknowledgement still requires a covering sync when
+durable commits are enabled: linger changes no durability promise.
 
-Expose `SharedLinger` in milliseconds on `EngineSettings` and `ConnectionString`
-(`shared linger=0` disables it). Apply only to ABI-2 physical-file Shared;
-legacy/caller-stream/fallback paths stay unchanged. Read-only participates using
-its existing byte-preserving rules. Incompatible settings may evict an idle
-participant, but must still reject a mismatch against active facades/results.
-Capture settings before publishing the participant; never reuse facade callbacks.
+**Scope of the setting.** `SharedLinger` applies only to ABI-2 physical-file
+Shared; legacy, caller-stream and fallback paths are unchanged. Read-only
+participants linger under their existing byte-preserving rules. Settings are
+captured before the participant is published; facade callbacks are never reused.
+Incompatible settings evict an idle participant and are still refused against
+active facades and results.
 
-`LiteDatabase.ReleaseIdle(filename)` and `ReleaseAllIdle()` synchronously release
-idle participants. Process exit performs the same best-effort cleanup. A release
+**Release.** `LiteDatabase.ReleaseIdle(filename)` and `ReleaseAllIdle()` release
+idle participants synchronously; process exit does the same best effort. A release
 after a coordinated mismatch runs the existing final-close checkpoint, including
-pending WAL work, before closing mapping and admission; a clean one has nothing
-to checkpoint. Preserve uncertain fences and recoverable WAL on
-failure. Timer exceptions cannot escape to the runtime. Explicit release must
-not silently hide an unexpected teardown failure.
+pending WAL work, before closing mapping and admission; a clean one has nothing to
+checkpoint. Uncertain fences and recoverable WAL are preserved on failure. Timer
+exceptions cannot escape to the runtime, and an explicit release does not hide an
+unexpected teardown failure. A cross-process exclusive request ("Exclusive
+handoff") is only a hint to give up idle resources: it never grants native
+admission or storage access, and active owners and results remain authoritative.
 
-Cross-process exclusive requests are described in "Exclusive handoff (slice S4)"
-below: a request is only a hint to relinquish idle resources; it never grants
-native admission or storage access, and active owners and results remain
-authoritative.
-
-Phase4 handles retain the same ownership that they do today. Neither a live
-handle nor a cursor counts as idle. Completion/rollback must precede idle
-publication. Same-thread foreign-facade error 141 remains unchanged. Merge into
-phase4 only after handle/cursor/disposal interleavings are tested there.
-
-On Windows the file can remain open briefly after Dispose. Before immediate
-File.Delete, replacement or external offline work, call ReleaseIdle(filename)
-after disposing every owner, or use shared linger=0. Test helpers must do this
-explicitly; do not loosen deletion/recovery assertions.
-
-## Exclusive handoff (slice S4)
+### Exclusive handoff (slice S4)
 
 An operation that needs the database alone and is refused by another process
 asks the processes that only linger on it to leave, and waits for them at most
@@ -519,7 +679,7 @@ and the offline upgrade, with a requester child) and
 maintenance and native admission, the Direct registry). The same-process wait
 for a close that began from idle (X10) is covered by `SharedLingerContainment_Tests`.
 
-## Connection reuse (slice S6)
+### Connection reuse (slices S5, S6)
 
 A `LiteDatabase` opened from a Shared connection string holds its connection
 through a lease (S5). When that database is disposed with no call in flight, the
@@ -541,11 +701,16 @@ already captured and refused is not captured twice, and Dispose's one bound cove
 the tenure wait of the refused park.
 
 **Adoption** (design 6.3). `ConnectionString.CreateEngine` looks the opener's
-`Path.GetFullPath(filename)` up in the participant registry, compared ordinally
-with the canonical path; another spelling misses and the opener constructs a new
-connection. The opener's settings fingerprint (`EngineSettings.LingerFingerprint`)
+canonical path (symlinks resolved, the volume's own case: `DatabaseFileIdentity.CanonicalPath`)
+up in the participant registry, whose key is the same canonical path. So every spelling
+of one file adopts its parked connection: a linked directory (the macOS temp directory
+`/var` is a link to `/private/var`), a linked file, or another case on a
+case-insensitive volume. A path that cannot be canonicalized is not reused, and an
+alias with a WAL of its own is left to the cold open, which refuses it. Before S8 the
+lookup used `Path.GetFullPath`, and a path through a link re-attached on every open.
+The opener's settings fingerprint (`EngineSettings.LingerFingerprint`)
 must equal the parked connection's: every `EngineSettings` property is compared
-(the password in memory, the filename as its full path), refuses a fingerprint when
+(the password in memory, the filename as its canonical path), refuses a fingerprint when
 set (a delegate, stream or resource), or only exposes another compared property; a
 reflection test keeps that list complete. Then the files are validated as for any
 reuse of an idle participant (4.2), plus the identity of the file at the opener's
@@ -565,9 +730,11 @@ Tests: `SharedLingerParking_Tests` (engine identity for read-only and writable
 reopen, the settings matrix, the password, P1 forced and unforced, P4, eviction
 before the final close, X9 with a parked sibling, local and remote exclusive opens,
 an overwritten file, refusals) and `SharedLingerFingerprint_Tests` (the reflection
-test).
+test), and `SharedLingerCanonicalPath_Tests` (linked directory in
+both orders, linked file, a link retargeted to another file, an alias with its own
+WAL, case variants by volume).
 
-## Phase 4 transaction handles (slice S7)
+### Phase 4 transaction handles (slice S7)
 
 - **Begin through the lease.** `LiteDatabase.BeginTransaction` begins a Shared
   handle through `SharedConnectionLease.BeginHandle`, under the lease's ordering
@@ -592,46 +759,29 @@ test).
 Tests: `SharedLingerHandles_Tests` (the five tests of design section 8, an
 abandoned handle's tenure, and a begin through a released lease).
 
-## Qualification gate
+### Other guarantees
 
-Before enabling a nonzero default or merging into phase3: failing-first reuse
-(identity/counter), expiry, zero, mismatch, read-only and each release trigger;
-real-process Direct/Rebuild handoff, exit and crash/recovery; pending-WAL final
-checkpoint; live cursor/handle and 141 tests; request/expiry/reopen forced races.
-Run the request harness pinned at 93464f2c1 before/after on all three OSes with
-1/4 processes, then full CI, both P1 safety workflows and Shared stress on the
-exact phase3 head. Preserve both parents' safety-registry leaves on merges.
-Missing safety evidence blocks default enablement and upward integration.
+Final close verifies the physical file identity before it opens writable
+checkpoint storage, so a POSIX-unlinked file stays deleted and a replacement
+database stays byte-for-byte unchanged. An idle writable participant with
+unreadable read status or a remaining remote writer owner is released before a
+fresh protected bootstrap: retained bootstrap state cannot certify recovery after
+a peer died. No caller stream or `ReadTransform` target enters a shared cache.
 
-## WIP implementation status (P5-LINGER-CORE)
+## Qualification
 
-Retention and the public settings/release API now compile in production. Both
-ProcessExit and AssemblyLoadContext unloading release idle participants best
-effort. Local Direct and legacy-family opens synchronously release idle mapped
-participants before acquiring native admission. Active participants remain
-exclusive to their existing family.
+Default-on was gated on:
 
-Read engines reuse the participant cache, retaining its existing version/storage
-fence checks and generation leases during use. An idle writable participant with unavailable
-read status or a remaining remote writer owner is released before a fresh
-protected bootstrap; retained bootstrap state cannot certify recovery after a
-peer dies. Read-only-first bootstrap does
-not certify writable recovery: its buffered read engine can instead be retained
-under main and reused under main only if writer tenure, control sequence and
-structural/reuse/reset epochs are unchanged. No caller streams or ReadTransform
-targets enter either shared cache. Expiry closes caches before the existing
-final-close checkpoint and admission teardown. Final close verifies the physical
-file identity before opening writable checkpoint storage, so a POSIX-unlinked
-file stays deleted and a replacement database remains byte-for-byte unchanged.
+- the S8 read gate above, on all three OSes;
+- the writer criterion above (linger on within noise of linger off);
+- the focused linger suites (`SharedLinger*_Tests`, about 400 tests including
+  failing-first regressions for every slice) and the Shared suites with the default on;
+  tests that describe the linger-off path pin `shared linger=0` and have a default-on
+  twin (`SharedConnectionLease_Tests`, `SharedRequestAdmission_Tests`,
+  `SharedOneFileMixedAccessClose_Tests`);
+- hosted CI, Full CI with handle and macOS qualification, both P1 safety workflows
+  and the P3 Windows mapped stress workflow on the exact head of the switch.
 
-Writable cores still close before their writer tenure ends. They bind immutable
-tenure state and facade-owned storage handles; transferring those cores requires
-additional ownership work and is not claimed here. Engine reuse evidence covers
-read engines. Phase4 handles are absent from this phase3-based checkout; handle
-interaction remains unqualified until integration into Phase4.
-
-The focused tests and evolving results are recorded in
-`/tmp/litedb-proto/phases/p5-linger-core.md`. No complete-suite, cross-platform,
-performance or cross-process exclusive-handoff qualification is claimed before
-the corresponding evidence passes. Do not integrate this WIP while those gates
-remain open.
+Not qualified: a .NET Framework or netstandard2.0 process cannot ask a lingering
+process to leave (design Q8); physical-device power loss is bounded as for the rest
+of one-file Shared.

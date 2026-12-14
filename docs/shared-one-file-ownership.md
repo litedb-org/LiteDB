@@ -148,7 +148,7 @@ What the caller can rely on once the last `Dispose` returned:
   where they already wait for a dying holder (DMS, the first opener's WRITE, a
   slot's liveness byte for up to the 500 ms claim deadline). A Direct open does
   not wait and is refused.
-- Not covered: with Shared linger on (a later phase) the participant stays
+- Not covered: with Shared linger on (the default since S8) the participant stays
   attached while idle by design; the live-pin release wait (`WaitReleased`, a
   forced end of the connection's own live tenure) is not bounded.
 
