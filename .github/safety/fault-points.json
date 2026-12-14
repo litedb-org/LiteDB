@@ -2521,6 +2521,7 @@
     "CoordinationStage": "Observes in-process Shared admission stages (opening, pin-sampled, cached-pin, lease-published, admitted, expiring), including forced holder detachment between pin sampling and use; pin-sampled also forces peer commit/checkpoint in SharedWriterTenureCoordinatedAdmission_Tests; lease-file persistence is listed under unhookedTransitions.",
     "Contended": "Interleaving observer: reports that a blocking Shared lock-file acquisition found the flock held by another mutex domain, so a process test can prove real contention before checking exclusion; it never injects a fault.",
     "CopyingOpenCursors": "Interleaving hook inside a copy of a transaction's open-cursor list, between sizing and filling it; TransactionOpenCursors_Tests.Removal_during_the_owners_copy_waits_for_the_copy forces a concurrent removal there. In-memory only.",
+    "ExclusiveWaitBegun": "Interleaving signal raised when an exclusive caller (a waiting checkpoint attempt or rebuild) starts waiting for admitted readers; it only reports the wait and injects no fault. Issue2814Backoff_Tests uses it to release a reader a fixed time after the wait began.",
     "FinalizedInUse": "Detects page buffers finalized while in use (leak diagnostics), not a fault boundary.",
     "HandshakeStage": "Observes coordinator handshake stages to force interleavings; no persistent state changes.",
     "LevelRandomFactory": "Makes vector index level selection deterministic for tests; not a fault boundary.",
