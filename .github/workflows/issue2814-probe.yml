@@ -1,0 +1,56 @@
+name: Issue2814 macOS probe
+on:
+  workflow_dispatch:
+  push:
+    branches: ['v6/wip-f-issue2814-probe-dev', 'v6/wip-f-issue2814-probe-p5', 'v6/wip-f-issue2814-probe-esc']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Probe (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false
+      - name: Probe idle (40 iterations)
+        env:
+          LITEDB_2814_PROBE_COUNT: '40'
+          LITEDB_2814_PROBE_OUT: ${{ github.workspace }}/probe/idle.csv
+        run: |
+          mkdir -p probe
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build --filter "FullyQualifiedName~Issue2814Probe_Tests" || true
+          cat probe/idle.csv
+      - name: Probe loaded (40 iterations, one busy loop per core)
+        env:
+          LITEDB_2814_PROBE_COUNT: '40'
+          LITEDB_2814_PROBE_OUT: ${{ github.workspace }}/probe/loaded.csv
+        run: |
+          n=$(sysctl -n hw.ncpu)
+          pids=""
+          for i in $(seq $n); do (while :; do :; done) & pids="$pids $!"; done
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build --filter "FullyQualifiedName~Issue2814Probe_Tests" || true
+          kill $pids || true
+          cat probe/loaded.csv
+      - name: Run the real test 20 times (pass/fail count)
+        run: |
+          pass=0; fail=0
+          for i in $(seq 20); do
+            if dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build --filter "FullyQualifiedName=LiteDB.Tests.Issues.Issue2814_Tests.Finite_concurrent_readers_do_not_allow_WAL_growth_far_beyond_checkpoint_budget" > probe/real-$i.log 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); grep -h "Expected peak" probe/real-$i.log || true; fi
+          done
+          echo "real test: pass=$pass fail=$fail" | tee probe/real-summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue2814-probe-${{ matrix.runner }}
+          path: probe/
