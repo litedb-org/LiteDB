@@ -539,6 +539,21 @@
       "reason": "Split engine shared coordination and allocation families and shared mapped/upgrade process families into separate sessions using Windows TRX timing evidence. No tests, assertions, concurrency or failure injection are removed; the unchanged discovery verifier and per-leg evidence manifest account for every partition."
     },
     {
+      "id": "p5-intel-process-internals-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method runs in exactly one partition on every leg, each VSTest session keeps its 300-second limit with the runtime/architecture and test-hook guards, and the Windows shard boundary is unchanged.",
+      "reason": "macOS Intel aborted shared-process on .NET 9 and .NET 10 and internals on .NET 9 at 300 s with 0 failures (Full CI 49284012063 on 50137ff1a): about 292 s of work each, last result 0.07-3.4 s before the abort; the .NET 8 leg needed 290.4 s and 223.4 s. shared-process is split into SharedOneFileTruncate, SharedStorageProcess+SharedSlotGenerations+SharedOneFileLegacyConversionProcess, SharedLinger+SharedWriterTenure+SharedOneFileBootstrap and the complement; internals into TransactionHandle, WalCombined+EncryptedWal and the complement. Each slice is the old filter AND a prefix list, the complement the old filter AND NOT those prefixes. The verifier reports 3623 methods with 0 not in exactly one partition for the old 33 and new 38 sessions; old shared-process 90 == 11+7+33+39, old internals 294 == 40+14+240, no other method changes session, and VSTest's /TestCaseFilter selection matches each new filter. The capacity test fails on the old table and passes on the new one. No timeout, test or case changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_ci_partition_capacity.py",
+        ".github/scripts/fixtures/p5-intel-process-internals-capacity.json",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "p4-windows-x86-engine-split",
       "kind": "ci-test-config-changed",
       "subjects": [

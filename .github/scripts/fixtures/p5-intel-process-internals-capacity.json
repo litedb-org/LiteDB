@@ -1,0 +1,1774 @@
+{
+ "sha": "50137ff1afe7e2affd7cbdbfd25a632a066f52f3",
+ "run": 49284012063,
+ "partitions": [
+  "shared-process",
+  "internals"
+ ],
+ "note": "macOS Intel (macos-15-intel) Full CI handles_qualification legs; per-class test work from TRX, guards excluded. Incomplete samples were aborted at the 300 s session limit with 0 failures.",
+ "samples": [
+  {
+   "artifact": "p4-intel-full-8/shared-process",
+   "partition": "shared-process",
+   "runtime": 8,
+   "complete": true,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.SharedFileHandles_Tests",
+     "cases": 2,
+     "seconds": 0.0043
+    },
+    {
+     "name": "LiteDB.Internals.SharedFollowupProcess_Tests",
+     "cases": 3,
+     "seconds": 6.9018
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerCloseReport_Tests",
+     "cases": 8,
+     "seconds": 4.8394
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerContainment_Tests",
+     "cases": 1,
+     "seconds": 0.3193
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerCore_Tests",
+     "cases": 2,
+     "seconds": 1.1818
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerDrainRaces_Tests",
+     "cases": 1,
+     "seconds": 0.5765
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerExclusiveHandoff_Tests",
+     "cases": 9,
+     "seconds": 6.7476
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerExclusiveRaces_Tests",
+     "cases": 1,
+     "seconds": 0.9928
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerIdleCheckpointConditions_Tests",
+     "cases": 1,
+     "seconds": 0.4357
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests",
+     "cases": 1,
+     "seconds": 0.4882
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerRemoteCommit_Tests",
+     "cases": 4,
+     "seconds": 2.9055
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerReuseValidation_Tests",
+     "cases": 3,
+     "seconds": 1.7495
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerSweep_Tests",
+     "cases": 2,
+     "seconds": 2.0901
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerWritableLeaver_Tests",
+     "cases": 4,
+     "seconds": 3.0034
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexHandoff_Tests",
+     "cases": 1,
+     "seconds": 8.5953
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexStoreProcess_Tests",
+     "cases": 1,
+     "seconds": 2.1281
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileBootstrap_Tests",
+     "cases": 18,
+     "seconds": 10.5004
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileDefaultProcess_Tests",
+     "cases": 2,
+     "seconds": 1.2422
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEmptyLog_Tests",
+     "cases": 4,
+     "seconds": 4.2544
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests",
+     "cases": 4,
+     "seconds": 2.0765
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileFinalClose_Tests",
+     "cases": 1,
+     "seconds": 1.4756
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLegacyConversionProcess_Tests",
+     "cases": 22,
+     "seconds": 16.8941
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLock_Tests",
+     "cases": 1,
+     "seconds": 0.2333
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileMaintenance_Tests",
+     "cases": 4,
+     "seconds": 6.9499
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileMutexStoreProcess_Tests",
+     "cases": 2,
+     "seconds": 4.1272
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileNotReadyProcess_Tests",
+     "cases": 5,
+     "seconds": 3.9937
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileOwnershipProcess_Tests",
+     "cases": 12,
+     "seconds": 10.5745
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileRegistryProcess_Tests",
+     "cases": 3,
+     "seconds": 4.2714
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileReuse_Tests",
+     "cases": 3,
+     "seconds": 0.7937
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileSlotClaim_Tests",
+     "cases": 1,
+     "seconds": 0.5399
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateCrash_Tests",
+     "cases": 21,
+     "seconds": 42.9498
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateLeases_Tests",
+     "cases": 2,
+     "seconds": 3.9522
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateRestored_Tests",
+     "cases": 1,
+     "seconds": 0.56
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncate_Tests",
+     "cases": 12,
+     "seconds": 17.2953
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWalHeld_Tests",
+     "cases": 3,
+     "seconds": 2.8147
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmAmbient_Tests",
+     "cases": 3,
+     "seconds": 4.4731
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmFailures_Tests",
+     "cases": 1,
+     "seconds": 1.6019
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmReads_Tests",
+     "cases": 1,
+     "seconds": 0.0671
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmResources_Tests",
+     "cases": 1,
+     "seconds": 0.1569
+    },
+    {
+     "name": "LiteDB.Internals.SharedReaderCleanupMappedCycles_Tests",
+     "cases": 1,
+     "seconds": 0.0585
+    },
+    {
+     "name": "LiteDB.Internals.SharedRequestAdmission_Tests",
+     "cases": 3,
+     "seconds": 10.368
+    },
+    {
+     "name": "LiteDB.Internals.SharedSafetyProcess_Tests",
+     "cases": 4,
+     "seconds": 11.8975
+    },
+    {
+     "name": "LiteDB.Internals.SharedSlotGenerations_Tests",
+     "cases": 4,
+     "seconds": 23.6215
+    },
+    {
+     "name": "LiteDB.Internals.SharedStorageProcess_Tests",
+     "cases": 12,
+     "seconds": 41.5875
+    },
+    {
+     "name": "LiteDB.Internals.SharedWriterTenureProcess_Tests",
+     "cases": 5,
+     "seconds": 18.1435
+    }
+   ]
+  },
+  {
+   "artifact": "p4-intel-full-9/shared-process",
+   "partition": "shared-process",
+   "runtime": 9,
+   "complete": false,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.SharedFileHandles_Tests",
+     "cases": 2,
+     "seconds": 0.006
+    },
+    {
+     "name": "LiteDB.Internals.SharedFollowupProcess_Tests",
+     "cases": 3,
+     "seconds": 9.3271
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexHandoff_Tests",
+     "cases": 1,
+     "seconds": 9.5532
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexStoreProcess_Tests",
+     "cases": 1,
+     "seconds": 2.7286
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileBootstrap_Tests",
+     "cases": 18,
+     "seconds": 15.4685
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileDefaultProcess_Tests",
+     "cases": 2,
+     "seconds": 1.0178
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEmptyLog_Tests",
+     "cases": 4,
+     "seconds": 6.6412
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests",
+     "cases": 4,
+     "seconds": 3.4982
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileFinalClose_Tests",
+     "cases": 1,
+     "seconds": 4.5882
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLegacyConversionProcess_Tests",
+     "cases": 22,
+     "seconds": 24.9175
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLock_Tests",
+     "cases": 1,
+     "seconds": 0.3645
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileMaintenance_Tests",
+     "cases": 4,
+     "seconds": 11.0227
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileMutexStoreProcess_Tests",
+     "cases": 2,
+     "seconds": 5.7036
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileNotReadyProcess_Tests",
+     "cases": 5,
+     "seconds": 6.1016
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileReuse_Tests",
+     "cases": 3,
+     "seconds": 1.3034
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileSlotClaim_Tests",
+     "cases": 1,
+     "seconds": 0.5637
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateCrash_Tests",
+     "cases": 21,
+     "seconds": 67.4378
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateLeases_Tests",
+     "cases": 2,
+     "seconds": 5.3593
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateRestored_Tests",
+     "cases": 1,
+     "seconds": 1.2312
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncate_Tests",
+     "cases": 12,
+     "seconds": 24.6535
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWalHeld_Tests",
+     "cases": 3,
+     "seconds": 3.885
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmAmbient_Tests",
+     "cases": 3,
+     "seconds": 4.9997
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmFailures_Tests",
+     "cases": 1,
+     "seconds": 1.5915
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmReads_Tests",
+     "cases": 1,
+     "seconds": 0.0645
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmResources_Tests",
+     "cases": 1,
+     "seconds": 0.0709
+    },
+    {
+     "name": "LiteDB.Internals.SharedReaderCleanupMappedCycles_Tests",
+     "cases": 1,
+     "seconds": 0.0825
+    },
+    {
+     "name": "LiteDB.Internals.SharedRequestAdmission_Tests",
+     "cases": 2,
+     "seconds": 6.669
+    },
+    {
+     "name": "LiteDB.Internals.SharedSafetyProcess_Tests",
+     "cases": 4,
+     "seconds": 15.7373
+    },
+    {
+     "name": "LiteDB.Internals.SharedSlotGenerations_Tests",
+     "cases": 4,
+     "seconds": 36.9838
+    },
+    {
+     "name": "LiteDB.Internals.SharedWriterTenureProcess_Tests",
+     "cases": 5,
+     "seconds": 20.4546
+    }
+   ]
+  },
+  {
+   "artifact": "p4-intel-full-10/shared-process",
+   "partition": "shared-process",
+   "runtime": 10,
+   "complete": false,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.SharedFileHandles_Tests",
+     "cases": 2,
+     "seconds": 0.0063
+    },
+    {
+     "name": "LiteDB.Internals.SharedFollowupProcess_Tests",
+     "cases": 3,
+     "seconds": 8.4695
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerCloseReport_Tests",
+     "cases": 8,
+     "seconds": 6.5895
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerContainment_Tests",
+     "cases": 1,
+     "seconds": 0.3475
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerCore_Tests",
+     "cases": 2,
+     "seconds": 1.5707
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerDrainRaces_Tests",
+     "cases": 1,
+     "seconds": 0.7158
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerExclusiveHandoff_Tests",
+     "cases": 9,
+     "seconds": 6.2656
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerExclusiveRaces_Tests",
+     "cases": 1,
+     "seconds": 1.1179
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerIdleCheckpointConditions_Tests",
+     "cases": 1,
+     "seconds": 0.4589
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests",
+     "cases": 1,
+     "seconds": 0.4975
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerRemoteCommit_Tests",
+     "cases": 4,
+     "seconds": 2.7887
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerReuseValidation_Tests",
+     "cases": 3,
+     "seconds": 1.7071
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerSweep_Tests",
+     "cases": 2,
+     "seconds": 1.9783
+    },
+    {
+     "name": "LiteDB.Internals.SharedLingerWritableLeaver_Tests",
+     "cases": 4,
+     "seconds": 2.9964
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexHandoff_Tests",
+     "cases": 1,
+     "seconds": 9.7838
+    },
+    {
+     "name": "LiteDB.Internals.SharedMutexStoreProcess_Tests",
+     "cases": 1,
+     "seconds": 2.4734
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEmptyLog_Tests",
+     "cases": 4,
+     "seconds": 7.694
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests",
+     "cases": 4,
+     "seconds": 3.1279
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileFinalClose_Tests",
+     "cases": 1,
+     "seconds": 1.836
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLegacyConversionProcess_Tests",
+     "cases": 22,
+     "seconds": 19.6392
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileLock_Tests",
+     "cases": 1,
+     "seconds": 0.1791
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileMaintenance_Tests",
+     "cases": 4,
+     "seconds": 5.8351
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileNotReadyProcess_Tests",
+     "cases": 5,
+     "seconds": 4.0306
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileOwnershipProcess_Tests",
+     "cases": 12,
+     "seconds": 14.6371
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileRegistryProcess_Tests",
+     "cases": 3,
+     "seconds": 4.4702
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileReuse_Tests",
+     "cases": 3,
+     "seconds": 0.8255
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileSlotClaim_Tests",
+     "cases": 1,
+     "seconds": 0.5597
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateCrash_Tests",
+     "cases": 21,
+     "seconds": 53.7053
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateLeases_Tests",
+     "cases": 2,
+     "seconds": 4.5649
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncateRestored_Tests",
+     "cases": 1,
+     "seconds": 0.9581
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileTruncate_Tests",
+     "cases": 12,
+     "seconds": 16.8078
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWalHeld_Tests",
+     "cases": 3,
+     "seconds": 3.4367
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmAmbient_Tests",
+     "cases": 3,
+     "seconds": 4.6695
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmFailures_Tests",
+     "cases": 1,
+     "seconds": 1.4235
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmReads_Tests",
+     "cases": 1,
+     "seconds": 0.0652
+    },
+    {
+     "name": "LiteDB.Internals.SharedOneFileWarmResources_Tests",
+     "cases": 1,
+     "seconds": 0.127
+    },
+    {
+     "name": "LiteDB.Internals.SharedReaderCleanupMappedCycles_Tests",
+     "cases": 1,
+     "seconds": 0.0699
+    },
+    {
+     "name": "LiteDB.Internals.SharedRequestAdmission_Tests",
+     "cases": 3,
+     "seconds": 13.2368
+    },
+    {
+     "name": "LiteDB.Internals.SharedSlotGenerations_Tests",
+     "cases": 4,
+     "seconds": 31.8238
+    },
+    {
+     "name": "LiteDB.Internals.SharedStorageProcess_Tests",
+     "cases": 5,
+     "seconds": 32.4398
+    },
+    {
+     "name": "LiteDB.Internals.SharedWriterTenureProcess_Tests",
+     "cases": 5,
+     "seconds": 18.7306
+    }
+   ]
+  },
+  {
+   "artifact": "p4-intel-full-8/internals",
+   "partition": "internals",
+   "runtime": 8,
+   "complete": true,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.AesLifecycle_Tests",
+     "cases": 3,
+     "seconds": 0.0119
+    },
+    {
+     "name": "LiteDB.Internals.Aes_Tests",
+     "cases": 3,
+     "seconds": 0.0138
+    },
+    {
+     "name": "LiteDB.Internals.BasePage_Tests",
+     "cases": 8,
+     "seconds": 0.0095
+    },
+    {
+     "name": "LiteDB.Internals.BufferLease_Tests",
+     "cases": 12,
+     "seconds": 0.012
+    },
+    {
+     "name": "LiteDB.Internals.BufferSliceExtensions_Tests",
+     "cases": 2,
+     "seconds": 0.0029
+    },
+    {
+     "name": "LiteDB.Internals.BufferWriter_Tests",
+     "cases": 11,
+     "seconds": 0.038
+    },
+    {
+     "name": "LiteDB.Internals.CacheAsync_Tests",
+     "cases": 1,
+     "seconds": 0.0017
+    },
+    {
+     "name": "LiteDB.Internals.CacheLifecycle_Tests",
+     "cases": 4,
+     "seconds": 0.0122
+    },
+    {
+     "name": "LiteDB.Internals.Cache_Tests",
+     "cases": 28,
+     "seconds": 0.717
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointDurability_Tests",
+     "cases": 18,
+     "seconds": 1.1533
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointWalBinding_Tests",
+     "cases": 8,
+     "seconds": 0.1681
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumCheckpointCrash_Tests",
+     "cases": 20,
+     "seconds": 6.4563
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumCheckpointValidation_Tests",
+     "cases": 14,
+     "seconds": 0.3265
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumIntegrityBoundary_Tests",
+     "cases": 3,
+     "seconds": 0.3426
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumStorageModel_Tests",
+     "cases": 2,
+     "seconds": 3.3608
+    },
+    {
+     "name": "LiteDB.Internals.ConversionIntentRecovery_Tests",
+     "cases": 4,
+     "seconds": 1.2919
+    },
+    {
+     "name": "LiteDB.Internals.ConversionJournalCrash_Tests",
+     "cases": 2,
+     "seconds": 3.9695
+    },
+    {
+     "name": "LiteDB.Internals.CoordinatorProcess_Tests",
+     "cases": 2,
+     "seconds": 12.483
+    },
+    {
+     "name": "LiteDB.Internals.DirectColdReplacementProcess_Tests",
+     "cases": 3,
+     "seconds": 1.2394
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostAdmission_Tests",
+     "cases": 11,
+     "seconds": 4.9524
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostProcess_Tests",
+     "cases": 8,
+     "seconds": 7.589
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyAdmission_Tests",
+     "cases": 10,
+     "seconds": 3.4258
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyRace_Tests",
+     "cases": 1,
+     "seconds": 0.0384
+    },
+    {
+     "name": "LiteDB.Internals.Disk_Tests",
+     "cases": 11,
+     "seconds": 0.0409
+    },
+    {
+     "name": "LiteDB.Internals.DocumentCacheEnumerable_Tests",
+     "cases": 2,
+     "seconds": 0.0049
+    },
+    {
+     "name": "LiteDB.Internals.Document_Test",
+     "cases": 2,
+     "seconds": 0.0011
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreationFailure_Tests",
+     "cases": 6,
+     "seconds": 0.622
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreation_Tests",
+     "cases": 17,
+     "seconds": 23.2077
+    },
+    {
+     "name": "LiteDB.Internals.ExtendedLength_Tests",
+     "cases": 2,
+     "seconds": 0.0138
+    },
+    {
+     "name": "LiteDB.Internals.FrameFailure_Tests",
+     "cases": 7,
+     "seconds": 0.0515
+    },
+    {
+     "name": "LiteDB.Internals.FreePage_Tests",
+     "cases": 3,
+     "seconds": 0.0699
+    },
+    {
+     "name": "LiteDB.Internals.FreeSlots_Tests",
+     "cases": 2,
+     "seconds": 0.0025
+    },
+    {
+     "name": "LiteDB.Internals.HeaderJournalFailure_Tests",
+     "cases": 26,
+     "seconds": 0.5797
+    },
+    {
+     "name": "LiteDB.Internals.HeaderPage_Tests",
+     "cases": 3,
+     "seconds": 0.0025
+    },
+    {
+     "name": "LiteDB.Internals.InterruptedConversionLegacyTail_Tests",
+     "cases": 33,
+     "seconds": 1.0134
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCheckpoint_Tests",
+     "cases": 4,
+     "seconds": 2.3685
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCutover_Tests",
+     "cases": 2,
+     "seconds": 0.0412
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMarker_Tests",
+     "cases": 9,
+     "seconds": 0.0855
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMigration_Tests",
+     "cases": 6,
+     "seconds": 0.4258
+    },
+    {
+     "name": "LiteDB.Internals.LegacyJournalTail_Tests",
+     "cases": 2,
+     "seconds": 0.0639
+    },
+    {
+     "name": "LiteDB.Internals.MemoryCacheWritableOwnership_Tests",
+     "cases": 3,
+     "seconds": 0.0055
+    },
+    {
+     "name": "LiteDB.Internals.PageChecksum_Tests",
+     "cases": 14,
+     "seconds": 0.2986
+    },
+    {
+     "name": "LiteDB.Internals.Pragma_Tests",
+     "cases": 1,
+     "seconds": 0.0072
+    },
+    {
+     "name": "LiteDB.Internals.QueryTraversalGuard_Tests",
+     "cases": 9,
+     "seconds": 0.0154
+    },
+    {
+     "name": "LiteDB.Internals.RecoveryMarker_Tests",
+     "cases": 5,
+     "seconds": 0.1297
+    },
+    {
+     "name": "LiteDB.Internals.RetryWriteWatchdog_Tests",
+     "cases": 7,
+     "seconds": 7.3002
+    },
+    {
+     "name": "LiteDB.Internals.SafepointOwnership_Tests",
+     "cases": 1,
+     "seconds": 0.0016
+    },
+    {
+     "name": "LiteDB.Internals.SortMerge_Tests",
+     "cases": 11,
+     "seconds": 0.6959
+    },
+    {
+     "name": "LiteDB.Internals.Sort_Tests",
+     "cases": 3,
+     "seconds": 0.4914
+    },
+    {
+     "name": "LiteDB.Internals.StreamOwnership_Tests",
+     "cases": 15,
+     "seconds": 0.0416
+    },
+    {
+     "name": "LiteDB.Internals.StreamPoolLifecycle_Tests",
+     "cases": 6,
+     "seconds": 0.0068
+    },
+    {
+     "name": "LiteDB.Internals.StreamSynchronization_Tests",
+     "cases": 2,
+     "seconds": 0.0084
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanupBoundary_Tests",
+     "cases": 10,
+     "seconds": 0.4447
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanup_Tests",
+     "cases": 5,
+     "seconds": 0.1408
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleAbandonedResult_Tests",
+     "cases": 17,
+     "seconds": 6.383
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleCrashSafety_Tests",
+     "cases": 2,
+     "seconds": 1.0777
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleMappedLifetime_Tests",
+     "cases": 4,
+     "seconds": 0.4054
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleReviewSafety_Tests",
+     "cases": 44,
+     "seconds": 51.727
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedAbandonment_Tests",
+     "cases": 4,
+     "seconds": 0.6643
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedIdentity_Tests",
+     "cases": 2,
+     "seconds": 0.0641
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedProcess_Tests",
+     "cases": 14,
+     "seconds": 16.2318
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedTenure_Tests",
+     "cases": 10,
+     "seconds": 3.5482
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedWaitGuards_Tests",
+     "cases": 6,
+     "seconds": 4.4709
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksumFailure_Tests",
+     "cases": 8,
+     "seconds": 0.1244
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksum_Tests",
+     "cases": 10,
+     "seconds": 0.3022
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedAlignment_Tests",
+     "cases": 2,
+     "seconds": 0.7499
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFailure_Tests",
+     "cases": 8,
+     "seconds": 0.8391
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFallback_Tests",
+     "cases": 5,
+     "seconds": 0.1259
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedPowerLoss_Tests",
+     "cases": 6,
+     "seconds": 36.4231
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedRecovery_Tests",
+     "cases": 1,
+     "seconds": 0.2098
+    },
+    {
+     "name": "LiteDB.Internals.WalCommitBytes_Tests",
+     "cases": 6,
+     "seconds": 2.9811
+    },
+    {
+     "name": "LiteDB.Internals.WalFailureCleanup_Tests",
+     "cases": 13,
+     "seconds": 0.4563
+    },
+    {
+     "name": "LiteDB.Internals.WalPaddingJournal_Tests",
+     "cases": 2,
+     "seconds": 0.0569
+    },
+    {
+     "name": "LiteDB.Internals.WalPadding_Tests",
+     "cases": 6,
+     "seconds": 3.8667
+    },
+    {
+     "name": "LiteDB.Internals.WalPowerLoss_Tests",
+     "cases": 8,
+     "seconds": 0.482
+    },
+    {
+     "name": "LiteDB.Internals.WalRecoveryReport_Tests",
+     "cases": 4,
+     "seconds": 0.5001
+    },
+    {
+     "name": "LiteDB.Internals.WalSlotReuse_Tests",
+     "cases": 8,
+     "seconds": 5.3952
+    },
+    {
+     "name": "LiteDB.Internals.WalTransactionBoundary_Tests",
+     "cases": 16,
+     "seconds": 0.4879
+    }
+   ]
+  },
+  {
+   "artifact": "p4-intel-full-9/internals",
+   "partition": "internals",
+   "runtime": 9,
+   "complete": false,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.AesLifecycle_Tests",
+     "cases": 3,
+     "seconds": 0.0178
+    },
+    {
+     "name": "LiteDB.Internals.Aes_Tests",
+     "cases": 3,
+     "seconds": 0.0351
+    },
+    {
+     "name": "LiteDB.Internals.BasePage_Tests",
+     "cases": 8,
+     "seconds": 0.019
+    },
+    {
+     "name": "LiteDB.Internals.BufferLease_Tests",
+     "cases": 12,
+     "seconds": 0.0187
+    },
+    {
+     "name": "LiteDB.Internals.BufferSliceExtensions_Tests",
+     "cases": 2,
+     "seconds": 0.0047
+    },
+    {
+     "name": "LiteDB.Internals.BufferWriter_Tests",
+     "cases": 11,
+     "seconds": 0.0357
+    },
+    {
+     "name": "LiteDB.Internals.CacheAsync_Tests",
+     "cases": 1,
+     "seconds": 0.0028
+    },
+    {
+     "name": "LiteDB.Internals.CacheLifecycle_Tests",
+     "cases": 4,
+     "seconds": 0.0158
+    },
+    {
+     "name": "LiteDB.Internals.Cache_Tests",
+     "cases": 28,
+     "seconds": 1.0192
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointDurability_Tests",
+     "cases": 18,
+     "seconds": 2.0293
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointWalBinding_Tests",
+     "cases": 8,
+     "seconds": 0.2514
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumCheckpointCrash_Tests",
+     "cases": 20,
+     "seconds": 10.5146
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumIntegrityBoundary_Tests",
+     "cases": 3,
+     "seconds": 0.4777
+    },
+    {
+     "name": "LiteDB.Internals.ConversionIntentRecovery_Tests",
+     "cases": 4,
+     "seconds": 1.2224
+    },
+    {
+     "name": "LiteDB.Internals.ConversionJournalCrash_Tests",
+     "cases": 2,
+     "seconds": 7.1964
+    },
+    {
+     "name": "LiteDB.Internals.DirectColdReplacementProcess_Tests",
+     "cases": 3,
+     "seconds": 1.806
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostAdmission_Tests",
+     "cases": 11,
+     "seconds": 7.2253
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostProcess_Tests",
+     "cases": 8,
+     "seconds": 13.5094
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyAdmission_Tests",
+     "cases": 10,
+     "seconds": 6.6827
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyRace_Tests",
+     "cases": 1,
+     "seconds": 0.0433
+    },
+    {
+     "name": "LiteDB.Internals.Disk_Tests",
+     "cases": 11,
+     "seconds": 0.2786
+    },
+    {
+     "name": "LiteDB.Internals.DocumentCacheEnumerable_Tests",
+     "cases": 2,
+     "seconds": 0.0122
+    },
+    {
+     "name": "LiteDB.Internals.Document_Test",
+     "cases": 2,
+     "seconds": 0.005
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreationFailure_Tests",
+     "cases": 6,
+     "seconds": 1.1429
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreation_Tests",
+     "cases": 17,
+     "seconds": 41.9076
+    },
+    {
+     "name": "LiteDB.Internals.ExtendedLength_Tests",
+     "cases": 2,
+     "seconds": 0.1732
+    },
+    {
+     "name": "LiteDB.Internals.FrameFailure_Tests",
+     "cases": 7,
+     "seconds": 0.0619
+    },
+    {
+     "name": "LiteDB.Internals.FreePage_Tests",
+     "cases": 3,
+     "seconds": 0.0976
+    },
+    {
+     "name": "LiteDB.Internals.HeaderJournalFailure_Tests",
+     "cases": 26,
+     "seconds": 0.9755
+    },
+    {
+     "name": "LiteDB.Internals.HeaderPage_Tests",
+     "cases": 3,
+     "seconds": 0.003
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCheckpoint_Tests",
+     "cases": 4,
+     "seconds": 4.8856
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCutover_Tests",
+     "cases": 2,
+     "seconds": 0.1116
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMarker_Tests",
+     "cases": 9,
+     "seconds": 0.1188
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMigration_Tests",
+     "cases": 6,
+     "seconds": 0.6478
+    },
+    {
+     "name": "LiteDB.Internals.LegacyJournalTail_Tests",
+     "cases": 2,
+     "seconds": 0.1251
+    },
+    {
+     "name": "LiteDB.Internals.MemoryCacheWritableOwnership_Tests",
+     "cases": 3,
+     "seconds": 0.0103
+    },
+    {
+     "name": "LiteDB.Internals.PageChecksum_Tests",
+     "cases": 14,
+     "seconds": 0.4356
+    },
+    {
+     "name": "LiteDB.Internals.Pragma_Tests",
+     "cases": 1,
+     "seconds": 0.0145
+    },
+    {
+     "name": "LiteDB.Internals.QueryTraversalGuard_Tests",
+     "cases": 9,
+     "seconds": 0.0239
+    },
+    {
+     "name": "LiteDB.Internals.RecoveryMarker_Tests",
+     "cases": 5,
+     "seconds": 0.1942
+    },
+    {
+     "name": "LiteDB.Internals.RetryWriteWatchdog_Tests",
+     "cases": 7,
+     "seconds": 8.3059
+    },
+    {
+     "name": "LiteDB.Internals.SafepointOwnership_Tests",
+     "cases": 1,
+     "seconds": 0.2341
+    },
+    {
+     "name": "LiteDB.Internals.SortMerge_Tests",
+     "cases": 11,
+     "seconds": 1.4437
+    },
+    {
+     "name": "LiteDB.Internals.Sort_Tests",
+     "cases": 3,
+     "seconds": 0.5543
+    },
+    {
+     "name": "LiteDB.Internals.StreamOwnership_Tests",
+     "cases": 15,
+     "seconds": 0.1323
+    },
+    {
+     "name": "LiteDB.Internals.StreamPoolLifecycle_Tests",
+     "cases": 6,
+     "seconds": 0.0218
+    },
+    {
+     "name": "LiteDB.Internals.StreamSynchronization_Tests",
+     "cases": 2,
+     "seconds": 0.0142
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanupBoundary_Tests",
+     "cases": 10,
+     "seconds": 0.4156
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanup_Tests",
+     "cases": 5,
+     "seconds": 0.1919
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleAbandonedResult_Tests",
+     "cases": 17,
+     "seconds": 7.8348
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleCrashSafety_Tests",
+     "cases": 2,
+     "seconds": 1.6466
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleMappedLifetime_Tests",
+     "cases": 4,
+     "seconds": 0.5389
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleReviewSafety_Tests",
+     "cases": 44,
+     "seconds": 75.9142
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedAbandonment_Tests",
+     "cases": 4,
+     "seconds": 0.8038
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedIdentity_Tests",
+     "cases": 2,
+     "seconds": 0.0777
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedProcess_Tests",
+     "cases": 5,
+     "seconds": 8.5308
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksumFailure_Tests",
+     "cases": 8,
+     "seconds": 0.3813
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksum_Tests",
+     "cases": 10,
+     "seconds": 0.5901
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedAlignment_Tests",
+     "cases": 2,
+     "seconds": 1.3092
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFailure_Tests",
+     "cases": 8,
+     "seconds": 1.3817
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFallback_Tests",
+     "cases": 5,
+     "seconds": 0.2309
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedPowerLoss_Tests",
+     "cases": 6,
+     "seconds": 52.7408
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedRecovery_Tests",
+     "cases": 1,
+     "seconds": 1.9453
+    },
+    {
+     "name": "LiteDB.Internals.WalCommitBytes_Tests",
+     "cases": 6,
+     "seconds": 4.1543
+    },
+    {
+     "name": "LiteDB.Internals.WalFailureCleanup_Tests",
+     "cases": 13,
+     "seconds": 0.9812
+    },
+    {
+     "name": "LiteDB.Internals.WalPaddingJournal_Tests",
+     "cases": 2,
+     "seconds": 0.1624
+    },
+    {
+     "name": "LiteDB.Internals.WalPadding_Tests",
+     "cases": 6,
+     "seconds": 4.7134
+    },
+    {
+     "name": "LiteDB.Internals.WalPowerLoss_Tests",
+     "cases": 8,
+     "seconds": 0.4776
+    },
+    {
+     "name": "LiteDB.Internals.WalRecoveryReport_Tests",
+     "cases": 4,
+     "seconds": 1.18
+    },
+    {
+     "name": "LiteDB.Internals.WalSlotReuse_Tests",
+     "cases": 8,
+     "seconds": 12.0651
+    },
+    {
+     "name": "LiteDB.Internals.WalTransactionBoundary_Tests",
+     "cases": 16,
+     "seconds": 0.8861
+    }
+   ]
+  },
+  {
+   "artifact": "p4-intel-full-10/internals",
+   "partition": "internals",
+   "runtime": 10,
+   "complete": true,
+   "classes": [
+    {
+     "name": "LiteDB.Internals.AesLifecycle_Tests",
+     "cases": 3,
+     "seconds": 0.0095
+    },
+    {
+     "name": "LiteDB.Internals.Aes_Tests",
+     "cases": 3,
+     "seconds": 0.0221
+    },
+    {
+     "name": "LiteDB.Internals.BasePage_Tests",
+     "cases": 8,
+     "seconds": 0.0138
+    },
+    {
+     "name": "LiteDB.Internals.BufferLease_Tests",
+     "cases": 12,
+     "seconds": 0.0104
+    },
+    {
+     "name": "LiteDB.Internals.BufferSliceExtensions_Tests",
+     "cases": 2,
+     "seconds": 0.0032
+    },
+    {
+     "name": "LiteDB.Internals.BufferWriter_Tests",
+     "cases": 11,
+     "seconds": 0.0162
+    },
+    {
+     "name": "LiteDB.Internals.CacheAsync_Tests",
+     "cases": 1,
+     "seconds": 0.0012
+    },
+    {
+     "name": "LiteDB.Internals.CacheLifecycle_Tests",
+     "cases": 4,
+     "seconds": 0.0119
+    },
+    {
+     "name": "LiteDB.Internals.Cache_Tests",
+     "cases": 28,
+     "seconds": 0.5341
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointDurability_Tests",
+     "cases": 18,
+     "seconds": 0.9368
+    },
+    {
+     "name": "LiteDB.Internals.CheckpointWalBinding_Tests",
+     "cases": 8,
+     "seconds": 0.1563
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumCheckpointCrash_Tests",
+     "cases": 20,
+     "seconds": 5.7109
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumCheckpointValidation_Tests",
+     "cases": 14,
+     "seconds": 0.352
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumIntegrityBoundary_Tests",
+     "cases": 3,
+     "seconds": 0.0916
+    },
+    {
+     "name": "LiteDB.Internals.ChecksumStorageModel_Tests",
+     "cases": 2,
+     "seconds": 3.1298
+    },
+    {
+     "name": "LiteDB.Internals.ConversionIntentRecovery_Tests",
+     "cases": 4,
+     "seconds": 0.7213
+    },
+    {
+     "name": "LiteDB.Internals.ConversionJournalCrash_Tests",
+     "cases": 2,
+     "seconds": 3.7504
+    },
+    {
+     "name": "LiteDB.Internals.CoordinatorProcess_Tests",
+     "cases": 2,
+     "seconds": 11.7583
+    },
+    {
+     "name": "LiteDB.Internals.DirectColdReplacementProcess_Tests",
+     "cases": 3,
+     "seconds": 1.1368
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostAdmission_Tests",
+     "cases": 11,
+     "seconds": 4.5359
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostProcess_Tests",
+     "cases": 8,
+     "seconds": 7.2504
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyAdmission_Tests",
+     "cases": 10,
+     "seconds": 3.2636
+    },
+    {
+     "name": "LiteDB.Internals.DirectHostReadOnlyRace_Tests",
+     "cases": 1,
+     "seconds": 0.0287
+    },
+    {
+     "name": "LiteDB.Internals.Disk_Tests",
+     "cases": 11,
+     "seconds": 0.0518
+    },
+    {
+     "name": "LiteDB.Internals.DocumentCacheEnumerable_Tests",
+     "cases": 2,
+     "seconds": 0.0043
+    },
+    {
+     "name": "LiteDB.Internals.Document_Test",
+     "cases": 2,
+     "seconds": 0.0029
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreationFailure_Tests",
+     "cases": 6,
+     "seconds": 0.6547
+    },
+    {
+     "name": "LiteDB.Internals.EncryptedWalCreation_Tests",
+     "cases": 17,
+     "seconds": 22.6264
+    },
+    {
+     "name": "LiteDB.Internals.ExtendedLength_Tests",
+     "cases": 2,
+     "seconds": 0.0201
+    },
+    {
+     "name": "LiteDB.Internals.FrameFailure_Tests",
+     "cases": 7,
+     "seconds": 0.0276
+    },
+    {
+     "name": "LiteDB.Internals.FreePage_Tests",
+     "cases": 3,
+     "seconds": 0.0537
+    },
+    {
+     "name": "LiteDB.Internals.FreeSlots_Tests",
+     "cases": 2,
+     "seconds": 0.0008
+    },
+    {
+     "name": "LiteDB.Internals.HeaderJournalFailure_Tests",
+     "cases": 26,
+     "seconds": 0.5429
+    },
+    {
+     "name": "LiteDB.Internals.HeaderPage_Tests",
+     "cases": 3,
+     "seconds": 0.0022
+    },
+    {
+     "name": "LiteDB.Internals.InterruptedConversionLegacyTail_Tests",
+     "cases": 33,
+     "seconds": 1.2214
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCheckpoint_Tests",
+     "cases": 4,
+     "seconds": 3.422
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumCutover_Tests",
+     "cases": 2,
+     "seconds": 0.0328
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMarker_Tests",
+     "cases": 9,
+     "seconds": 0.127
+    },
+    {
+     "name": "LiteDB.Internals.LazyChecksumMigration_Tests",
+     "cases": 6,
+     "seconds": 0.3699
+    },
+    {
+     "name": "LiteDB.Internals.LegacyJournalTail_Tests",
+     "cases": 2,
+     "seconds": 0.0762
+    },
+    {
+     "name": "LiteDB.Internals.MemoryCacheWritableOwnership_Tests",
+     "cases": 3,
+     "seconds": 0.0071
+    },
+    {
+     "name": "LiteDB.Internals.PageChecksum_Tests",
+     "cases": 14,
+     "seconds": 0.2097
+    },
+    {
+     "name": "LiteDB.Internals.Pragma_Tests",
+     "cases": 1,
+     "seconds": 0.0092
+    },
+    {
+     "name": "LiteDB.Internals.QueryTraversalGuard_Tests",
+     "cases": 9,
+     "seconds": 0.0191
+    },
+    {
+     "name": "LiteDB.Internals.RecoveryMarker_Tests",
+     "cases": 5,
+     "seconds": 0.1152
+    },
+    {
+     "name": "LiteDB.Internals.RetryWriteWatchdog_Tests",
+     "cases": 7,
+     "seconds": 7.3585
+    },
+    {
+     "name": "LiteDB.Internals.SafepointOwnership_Tests",
+     "cases": 1,
+     "seconds": 0.0014
+    },
+    {
+     "name": "LiteDB.Internals.SortMerge_Tests",
+     "cases": 11,
+     "seconds": 0.88
+    },
+    {
+     "name": "LiteDB.Internals.Sort_Tests",
+     "cases": 3,
+     "seconds": 0.331
+    },
+    {
+     "name": "LiteDB.Internals.StreamOwnership_Tests",
+     "cases": 15,
+     "seconds": 0.0322
+    },
+    {
+     "name": "LiteDB.Internals.StreamPoolLifecycle_Tests",
+     "cases": 6,
+     "seconds": 0.0112
+    },
+    {
+     "name": "LiteDB.Internals.StreamSynchronization_Tests",
+     "cases": 2,
+     "seconds": 0.0066
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanupBoundary_Tests",
+     "cases": 10,
+     "seconds": 0.1063
+    },
+    {
+     "name": "LiteDB.Internals.TransactionCleanup_Tests",
+     "cases": 5,
+     "seconds": 0.1607
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleAbandonedResult_Tests",
+     "cases": 17,
+     "seconds": 5.4387
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleCrashSafety_Tests",
+     "cases": 2,
+     "seconds": 0.9551
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleMappedLifetime_Tests",
+     "cases": 4,
+     "seconds": 0.4738
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleReviewSafety_Tests",
+     "cases": 44,
+     "seconds": 51.018
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedAbandonment_Tests",
+     "cases": 4,
+     "seconds": 0.8162
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedIdentity_Tests",
+     "cases": 2,
+     "seconds": 0.0592
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedProcess_Tests",
+     "cases": 14,
+     "seconds": 15.75
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedTenure_Tests",
+     "cases": 10,
+     "seconds": 3.5838
+    },
+    {
+     "name": "LiteDB.Internals.TransactionHandleSharedWaitGuards_Tests",
+     "cases": 6,
+     "seconds": 4.5344
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksumFailure_Tests",
+     "cases": 8,
+     "seconds": 0.1077
+    },
+    {
+     "name": "LiteDB.Internals.WalChecksum_Tests",
+     "cases": 10,
+     "seconds": 0.29
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedAlignment_Tests",
+     "cases": 2,
+     "seconds": 0.8149
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFailure_Tests",
+     "cases": 8,
+     "seconds": 1.6889
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedFallback_Tests",
+     "cases": 5,
+     "seconds": 0.1662
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedPowerLoss_Tests",
+     "cases": 6,
+     "seconds": 32.1162
+    },
+    {
+     "name": "LiteDB.Internals.WalCombinedRecovery_Tests",
+     "cases": 1,
+     "seconds": 0.5526
+    },
+    {
+     "name": "LiteDB.Internals.WalCommitBytes_Tests",
+     "cases": 6,
+     "seconds": 2.2285
+    },
+    {
+     "name": "LiteDB.Internals.WalFailureCleanup_Tests",
+     "cases": 13,
+     "seconds": 0.4755
+    },
+    {
+     "name": "LiteDB.Internals.WalPaddingJournal_Tests",
+     "cases": 2,
+     "seconds": 0.1633
+    },
+    {
+     "name": "LiteDB.Internals.WalPadding_Tests",
+     "cases": 6,
+     "seconds": 2.6227
+    },
+    {
+     "name": "LiteDB.Internals.WalPowerLoss_Tests",
+     "cases": 8,
+     "seconds": 0.2645
+    },
+    {
+     "name": "LiteDB.Internals.WalRecoveryReport_Tests",
+     "cases": 4,
+     "seconds": 0.4114
+    },
+    {
+     "name": "LiteDB.Internals.WalSlotReuse_Tests",
+     "cases": 8,
+     "seconds": 5.933
+    },
+    {
+     "name": "LiteDB.Internals.WalTransactionBoundary_Tests",
+     "cases": 16,
+     "seconds": 0.5028
+    }
+   ]
+  }
+ ]
+}
