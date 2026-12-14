@@ -111,37 +111,42 @@ namespace LiteDB.Tests.Issues
             var id = 0;
             void Commit() => engine.Insert("rows", new[] { new BsonDocument { ["_id"] = ++id, ["payload"] = new string('x', 4000) } }, BsonAutoId.Int32);
 
+            // The gate retains the signal, so a reader thread scheduled late still leaves relative to
+            // the start of the wait; it never waits for a transient waiter count to be visible.
+            var gate = Gate(engine);
             var emptied = false;
             for (var attempt = 0; attempt < 8 && !emptied; attempt++)
             {
-                using var reader = HeldReader.Open(engine);
-                var leave = Task.Run(async () =>
+                using var waitBegun = new ManualResetEventSlim();
+                gate.ExclusiveWaitBegun = waitBegun.Set;
+                using var admitted = new ManualResetEventSlim();
+                var reader = Task.Factory.StartNew(() =>
                 {
-                    await WaitForWaitingWriter(engine);
-                    await Task.Delay(OverstayMilliseconds);
-                    await reader.CloseAsync();
-                });
-                // Every commit is due a waiting attempt: no delay exceeds MaxDelayMilliseconds.
+                    engine.BeginTrans().Should().BeTrue();
+                    try
+                    {
+                        admitted.Set();
+                        waitBegun.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("every commit is due a waiting attempt");
+                        Thread.Sleep(OverstayMilliseconds);
+                    }
+                    finally { engine.Rollback(); }
+                }, TaskCreationOptions.LongRunning);
+                admitted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                // No delay exceeds MaxDelayMilliseconds, so this commit claims a waiting attempt.
                 clock.Advance(MaxDelayMilliseconds);
                 Commit();
-                await leave;
+                await reader;
+                gate.ExclusiveWaitBegun = null;
                 emptied = new FileInfo(LogFile(file)).Length == 0;
             }
 
             emptied.Should().BeTrue("a later waiting attempt must outwait the overstaying reader");
         }
 
-        private static async Task WaitForWaitingWriter(LiteEngine engine)
+        private static TransactionGate Gate(LiteEngine engine)
         {
             var locker = typeof(LiteEngine).GetField("_locker", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(engine);
-            var gate = typeof(LockService).GetField("_transaction", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(locker);
-            var waiting = typeof(TransactionGate).GetField("_waitingWriters", BindingFlags.NonPublic | BindingFlags.Instance);
-            var deadline = Stopwatch.StartNew();
-            while ((int)waiting.GetValue(gate) == 0)
-            {
-                deadline.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), "the commit must start a waiting attempt");
-                await Task.Yield();
-            }
+            return (TransactionGate)typeof(LockService).GetField("_transaction", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(locker);
         }
 
         private static string LogFile(TempFile file) => Path.ChangeExtension(file.Filename, null) + "-log.db";
