@@ -30,7 +30,14 @@ namespace LiteDB.Internals
         }
 
         // Before the release: does the connection have a mapped (one-file) participant, which can linger?
-        private static bool OneFile(SharedConnectionLease lease) => lease.Engine.MappedReaderTable != null;
+        private static bool OneFile(SharedConnectionLease lease)
+        {
+#if NET8_0_OR_GREATER
+            return lease.Engine.MappedReaderTable != null;
+#else
+            return false; // the mapped (one-file) stack exists only on .NET 8 and later
+#endif
+        }
 
         // How a release ended the connection. Linger 0: it is disposed. The default (linger on): an idle
         // release of a one-file connection parks it (not disposed); any other release disposes it.
