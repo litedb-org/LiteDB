@@ -32,7 +32,21 @@ namespace LiteDB.Engine
             string path;
             try { path = Path.GetFullPath(this.Filename); }
             catch (Exception) { return null; }
-            return new EngineSettingsFingerprint(new object[]
+            return new EngineSettingsFingerprint(this.LingerValues(path, engineManaged: true));
+        }
+
+        /// <summary>
+        /// The fingerprinted values of a connection's own settings as they are now, without the fields its
+        /// engine manages itself (writer tenure, Shared mode). A Shared connection records them when it is
+        /// constructed and parks only while they are unchanged: a rebuild that rekeys the file or changes its
+        /// collation updates the connection's settings in place, after the lease's fingerprint was taken.
+        /// </summary>
+        internal EngineSettingsFingerprint ConnectionValues() =>
+            new EngineSettingsFingerprint(this.LingerValues(this.Filename, engineManaged: false));
+
+        private object[] LingerValues(string path, bool engineManaged)
+        {
+            return new object[]
             {
                 path,
                 this.Password,
@@ -66,13 +80,13 @@ namespace LiteDB.Engine
                 this.SharedReadSnapshot,
                 this.CloseCheckpointPages,
                 this.CheckpointEachCommit,
-                this.SharedWriterTenure,
+                engineManaged ? (object)this.SharedWriterTenure : null,
                 this.BypassDirectHost,
-                this.SharedMode,
+                engineManaged ? (object)this.SharedMode : null,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
 #endif
-            });
+            };
         }
 
         /// <summary>Properties whose values the fingerprint compares (Filename as its full path).</summary>

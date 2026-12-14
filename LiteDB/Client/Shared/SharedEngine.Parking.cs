@@ -19,6 +19,10 @@ namespace LiteDB
     {
         // Parked in its idle participant: every admission is refused until an opener adopts it.
         private volatile bool _parked;
+        // The fingerprinted values of _settings at construction. A connection whose settings changed in place
+        // since (Rebuild to another password or collation) no longer matches the fingerprint its lease took at
+        // open, so an opener with the old settings must never adopt it (review r-linger-s6 F1).
+        private EngineSettingsFingerprint _constructedValues;
         // How long a refused park of the current release waited for the tenure it ended.
         private TimeSpan _parkWaited;
 
@@ -51,6 +55,7 @@ namespace LiteDB
             {
                 // 6.2 rules 1 and 2: one-file mapped Shared with linger on, no caller stream or callback.
                 if (_settings.SharedLinger <= 0 || !_settings.SharedOneFile || !this.CanScope) return Refused("settings");
+                if (_constructedValues == null || !_constructedValues.Equals(_settings.ConnectionValues())) return Refused("settings-changed");
                 if (!(_readers is SharedMemoryReaders mapped) || mapped.Table == null) return Refused("no-participant");
                 SharedMutexPin pin;
                 lock (_useLock)
@@ -126,6 +131,8 @@ namespace LiteDB
         {
             // The WAL recovery a previous LiteDatabase saw is not the new one's ($database reports it).
             _recoveryReport = null;
+            // A transaction the previous database lost on some thread is not the adopter's to report (r-linger-s6 F2).
+            lock (_transactionEnd) _lost = null;
             this.ResetConnectionCounters();
             lock (_useLock) _parked = false;
         }

@@ -113,6 +113,8 @@ namespace LiteDB
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
+                // Shared linger parking: the settings this connection was constructed with.
+                _constructedValues = _settings.ConnectionValues();
 #if NET8_0_OR_GREATER
                 if (_readers is SharedMemoryReaders mapped)
                 {
