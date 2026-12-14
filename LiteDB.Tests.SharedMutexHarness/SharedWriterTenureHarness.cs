@@ -1,9 +1,27 @@
 using LiteDB;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using System.Reflection;
 
 internal static class SharedWriterTenureHarness
 {
+    // scripts/verify-shared-request-expiry.ps1 compiles this file unchanged against the real
+    // known-bad revision, which predates SharedWriterRequests.StallRenewal. Reach the hook by
+    // reflection so both revisions build from identical source; on a revision without it a mode
+    // that asks for a stall fails at once instead of silently renewing.
+    private static readonly FieldInfo StallRenewalHook =
+        typeof(SharedWriterRequests).GetField("StallRenewal", BindingFlags.Static | BindingFlags.NonPublic);
+
+    private static void StallRenewal(bool stall)
+    {
+        if (StallRenewalHook == null)
+        {
+            if (!stall) return; // Nothing to undo: such a revision always renews.
+            throw new InvalidOperationException("This revision has no SharedWriterRequests.StallRenewal hook.");
+        }
+        StallRenewalHook.SetValue(null, stall ? (Func<bool>)(() => true) : null);
+    }
+
     internal static bool TryRun(string mode, string filename, string[] args)
     {
         if (mode == "hold-turnstile")
@@ -50,7 +68,7 @@ internal static class SharedWriterTenureHarness
             SharedWriterRequests.RequestStage = stage =>
             {
                 if (stage != "request-admitted") return;
-                SharedWriterRequests.StallRenewal = () => true;
+                StallRenewal(true);
                 Console.WriteLine("stalled");
             };
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -68,7 +86,7 @@ internal static class SharedWriterTenureHarness
             {
                 SharedWriterRequests.RequestStage = null;
                 SharedMemoryAuthority.BootstrapStage = null;
-                SharedWriterRequests.StallRenewal = null;
+                StallRenewal(false);
             }
             // Attached and idle until told to close: it asks for nothing more.
             Console.ReadLine();
@@ -98,7 +116,7 @@ internal static class SharedWriterTenureHarness
                 string line;
                 while ((line = Console.ReadLine()) == "stall" || line == "renew")
                 {
-                    SharedWriterRequests.StallRenewal = line == "stall" ? () => true : null;
+                    StallRenewal(line == "stall");
                     Console.WriteLine(line == "stall" ? "stalled" : "renewing");
                 }
             }
