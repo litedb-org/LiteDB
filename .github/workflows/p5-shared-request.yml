@@ -15,14 +15,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # S8 macOS repeat with a phase breakdown of the per-request cells (one process).
-        os: [macos-15]
+        # S8 round 2: one-process cells on the canonical-path fix, every OS, phase breakdown.
+        os: [ubuntu-24.04, windows-2025, macos-15]
         framework: [net8.0]
         round: [1, 2, 3]
     env:
       DOTNET_TieredCompilation: '0'
-      # Head of v6/wip-p5-linger-s7 = v6/wip-p5-shared-linger (S1-S7; SharedLinger default 0, set per config).
-      BENCHMARK_CANDIDATE_SHA: 'ac50e481fe90dd8662b332b66d60967ccfc0c33c'
+      # v6/wip-p5-linger-s8 @ 83937fe2c: S7 + canonical-path connection reuse (SharedLinger default 0, set per config).
+      BENCHMARK_CANDIDATE_SHA: '83937fe2c33efa2786f5f811e97ef7313fcd7ac2'
       BENCHMARK_DEFAULT_LINGER: '0'
       BENCHMARK_ROUND: ${{ matrix.round }}
       BENCHMARK_KINDS: 'one'
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
-          ref: 'ac50e481fe90dd8662b332b66d60967ccfc0c33c'
+          ref: '83937fe2c33efa2786f5f811e97ef7313fcd7ac2'
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -59,6 +59,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linger-s8-repeat-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
+          name: linger-s8-canonical-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
           path: artifacts/request/
           if-no-files-found: error
