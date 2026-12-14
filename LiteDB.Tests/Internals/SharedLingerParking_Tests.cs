@@ -188,7 +188,7 @@ namespace LiteDB.Internals
             Seed();
             var lease = (SharedConnectionLease)Connection(Lingering).CreateEngine(settings => settings.ReadTransform = (_, value) => value);
             var engine = lease.Engine;
-            lease.Query("docs", new Query()).Read().Should().BeTrue();
+            using (var reader = lease.Query("docs", new Query())) reader.Read().Should().BeTrue();
             lease.Dispose();
             lease.Parked.Should().BeFalse();
             engine.Disposed.Should().BeTrue();
@@ -386,7 +386,8 @@ namespace LiteDB.Internals
         public static IEnumerable<object[]> Changes => new (string Name, Action<ConnectionString> Change)[]
         {
             ("read-only", c => c.ReadOnly = true),
-            ("collation", c => c.Collation = new Collation("en-US/IgnoreCase")),
+            // The file's own collation spelled out (an explicit value differs from none): a cold open accepts it on any culture.
+            ("collation", c => c.Collation = Collation.Default),
             ("cache size", c => c.CacheSize = 4L * 1024 * 1024),
             ("initial size", c => c.InitialSize = 64 * 1024),
             ("durable commits", c => c.DurableCommits = false),

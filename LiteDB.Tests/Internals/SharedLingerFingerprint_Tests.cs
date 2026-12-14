@@ -120,7 +120,7 @@ namespace LiteDB.Internals
                 var values = Enum.GetValues(type).Cast<object>().ToArray();
                 return values.First(value => !value.Equals(current));
             }
-            if (type == typeof(Collation)) return new Collation("en-US/IgnoreCase");
+            if (type == typeof(Collation)) return Collation.Default; // any explicit value differs from none, on any culture
             if (type == typeof(TimeZoneInfo)) return TimeZoneInfo.Utc;
             throw new NotSupportedException("No changed value for " + type + "; extend the test with the new property type.");
         }
