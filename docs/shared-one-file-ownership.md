@@ -97,10 +97,19 @@ before teardown starts. Stale results fail their native generation/pin check and
 cannot enter a successor core. Holder teardown waits only for retained reads;
 unrelated facade calls may already be waiting for that holder to release main.
 
-**What `Dispose` guarantees.** When the last connection's `Dispose` returns,
-within its bound, the participant's final close has finished on the calling
-thread: checkpoint and retirement as the final-close rules allow, then slot,
-DMS, mapping, native admission and every handle released. Dispose gets there by
+**What `Dispose` guarantees.** With Shared linger on (the default, 1000 ms) the
+last connection's `Dispose` parks the participant instead of closing it: it
+returns after the writable leaver's checkpoint, with no writer tenure, main
+mutex or WRITE lock held, and the final close below runs when the participant is
+released (end of the interval, `LiteDatabase.ReleaseIdle`/`ReleaseAllIdle`,
+process exit, or another process's request; see
+[Shared linger](shared-one-file-linger.md)). The rest of this section describes
+the final close itself; it is what `Dispose` waits for with `shared linger=0`,
+and what `ReleaseIdle` waits for otherwise. When the last connection's
+`Dispose` returns with linger off, within its bound, the participant's final
+close has finished on the calling thread: checkpoint and retirement as the
+final-close rules allow, then slot, DMS, mapping, native admission and every
+handle released. Dispose gets there by
 waiting, under one bound (`DisposeCallWait`, 10 s), for the connection's own
 writer work on other threads:
 
@@ -136,7 +145,8 @@ participant then stays attached until that work ends, and the final close runs
 on its thread. Meanwhile a Shared open attaches to the participant and an
 in-process Direct open is refused with a message that names this process.
 
-What the caller can rely on once the last `Dispose` returned:
+What the caller can rely on once the last `Dispose` returned with `shared linger=0`,
+or once `ReleaseIdle(filename)` returned after it:
 
 - Linux and macOS: this process holds no descriptor, mapping or OFD lock of the
   database files. An in-process or cross-process Direct open, a copy, move or
@@ -148,8 +158,8 @@ What the caller can rely on once the last `Dispose` returned:
   where they already wait for a dying holder (DMS, the first opener's WRITE, a
   slot's liveness byte for up to the 500 ms claim deadline). A Direct open does
   not wait and is refused.
-- Not covered: with Shared linger on (the default since S8) the participant stays
-  attached while idle by design; the live-pin release wait (`WaitReleased`, a
+- Not covered: with Shared linger on (the default) and no `ReleaseIdle`, the
+  participant stays attached while idle by design; the live-pin release wait (`WaitReleased`, a
   forced end of the connection's own live tenure) is not bounded.
 
 Dead-owner handoff can overlap a new reserved call. Cleanup only sees the old

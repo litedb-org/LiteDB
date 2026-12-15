@@ -95,6 +95,54 @@ event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
 the writer instead. See
 [WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
 
+## Shared `Dispose` waits for the final close (v6 migration note)
+
+In one-file Shared mode the last connection's `Dispose` of a process now returns
+only after the participant's final close has finished: checkpoint, then the slot,
+mapping, native admission and every file handle released. It waits for the
+connection's own work on other threads (a writer tenure still releasing, calls
+admitted before `Dispose`), bounded by 10 s. Past the bound it returns without an
+error and raises the `LiteDB.Shared` warning event 3 `DisposeCloseOverdue`
+(file name, milliseconds waited); the close then finishes on the thread that held
+the work, and until it does an in-process Direct open is refused with a message
+that names this process.
+
+**Linger.** With Shared linger on (the default) the last `Dispose` parks the
+participant instead, as described in the next section; the final close, and the
+guarantee above, apply when it is released. Call `LiteDatabase.ReleaseIdle(filename)`
+(it returns after the files are closed) or set `shared linger=0` where the
+application needs the files closed when `Dispose` returns.
+
+- A call blocked waiting for the writer on another thread when its connection is
+  disposed now fails within about 20 ms with `ObjectDisposedException`, like any
+  call after `Dispose`. 5.0.21 let it run on the disposed connection once the
+  writer was free.
+- A `Dispose` made inside one of the connection's own calls or callbacks returns at
+  once; the outermost call completes the close before it returns.
+- Processes running different v6 pre-release builds of the one-file protocol
+  refuse to share a database; the message names the older or newer build. A map
+  left by another build is reset by its first opener when no process uses it.
+- On Windows a killed process's file locks are released by the OS after its exit,
+  asynchronously: a Direct open right after killing a process can still be refused
+  for a few milliseconds. Shared opens wait it out.
+
+See [what `Dispose` guarantees](shared-one-file-ownership.md#mapped-shared-ownership-transitions).
+
+## `LiteDB.Shared` diagnostic events
+
+Shared mode reports conditions that do not fail a call on the `EventSource` named
+`LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
+stable.
+
+| Id | Name | Level | Payload | Raised when | Builds |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `IdleCheckpointFailed` | Warning | file name, exception type, message | an exception ended a lingering participant's idle checkpoint, its final close or the sweep | .NET 8+, `SharedLinger > 0` |
+| 2 | `IdleCheckpointSkipped` | Informational | file name, reason | a close ended with `-log` still holding content this participant had to finish (for example another writable process attached, a read-only last leaver, `CHECKPOINT = 0`) | .NET 8+, `SharedLinger > 0` |
+| 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
+| 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
+
+The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
+
 ## Shared linger on by default (v6 migration note)
 
 One-file Shared connections now **linger**: when the last `LiteDatabase` of a
@@ -322,6 +370,11 @@ with `LOCK_TIMEOUT` before any document is validated, changing neither file; an 
 registry keeps refusing until it can be read, and the file converts once the reader is gone.
 Before, the conversion checkpointed only what the readers allowed and then emptied the WAL
 anyway, losing the transactions 5.0.21 had committed there.
+
+A stopped 5.x database whose WAL is not empty also converts on the first writable default
+(one-file) Shared open: that open proves it is the only participant (bootstrap mutex and
+exclusive DMS) before it drains the WAL. Earlier v6 builds refused it with `LOCK_TIMEOUT`
+although no other process was running.
 
 Legacy WAL pages carry no checksum, so their replay is validated. A committed legacy WAL page
 that is not a page of its type (an unknown type, or page 0 that is not the header) or that
@@ -584,3 +637,54 @@ This limitation does not apply to v5.0.21 callers of `ILiteDatabase`,
 `ILiteEngine`. Hosted compatibility tests execute those unchanged binaries,
 current-dev-compiled engine decorators, and a separate assertion of the documented
 old-implementer limitation on dev, Phase 3 and Phase 4.
+
+The released-caller tests do not cover the query, mapper and packaging changes in
+the next section; some of them break 5.0.21-compiled callers as well.
+
+## API, mapper and package changes since 5.0.21 (v6 migration note)
+
+These changes come from the dev line, not from the v6 phases, and were not
+listed before. Recompile every assembly that references LiteDB; binaries compiled
+against 5.0.21 can fail with `MissingMethodException` at the first call below.
+
+- **`ILiteQueryable.Select` returns `ILiteQueryable<K>`** instead of
+  `ILiteQueryableResult<K>` (both overloads). Source compiles unchanged; a
+  compiled 5.0.21 caller of `Query().Select(...)` fails to bind. Custom
+  `ILiteQueryable` implementations must change the return type.
+- **`Query.OrderBy` is a list of `QueryOrder`, and `Query.Order` is gone.** Replace
+  `new Query { OrderBy = "$.Name", Order = Query.Descending }` with
+  `query.OrderBy.Add(new QueryOrder("$.Name", Query.Descending))`.
+- **`new EntityMapper(Type)`** is now `EntityMapper(Type, CancellationToken = default)`:
+  source compiles, compiled callers must be rebuilt.
+- **`BsonMapper.BuildAddEntityMapper(Type)` was removed.** Subclasses that override
+  it no longer compile. Customise members with the retained hooks
+  (`GetIdMember`, `ResolveMember`, `Entity<T>()` and the `SerializeObject` /
+  `DeserializeObject` overrides) instead.
+- **A `BsonMapper` subclass assigned to `BsonMapper.Global` is cloned into a plain
+  `BsonMapper`** by every database opened without its own mapper, silently losing
+  the subclass's overrides (for example `GetIdMember`): ids and `FindById` then
+  differ from 5.0.21. Pass the mapper to `new LiteDatabase(connection, mapper)`, or
+  override `CreateCloneInstance()` to return a new instance of the subclass.
+- **Typed dictionary keys are read and written with the invariant culture.**
+  5.0.21 wrote them with the current culture: a `Dictionary<double, T>` written
+  under a culture with a decimal comma stored `"9,9"`, which v6 refuses with
+  `LiteException` 221 (`MAPPING_ERROR`). Before upgrading, rewrite such documents
+  (read them as `BsonDocument` and rename the keys to the invariant spelling, for
+  example `"9.9"`).
+- **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
+  where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
+  and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
+  wrote no longer read back correctly. Mark the intended id with `[BsonId]` (or
+  `Entity<T>().Id(...)`) before upgrading such types.
+- **Constructor-bound members are not set again when equal.** After a `[BsonCtor]`
+  constructor runs, a member whose getter returns a value `Equals` to the stored
+  one keeps the constructor's object (#2303). A type whose `Equals` compares only
+  a key and whose constructor substitutes another object keeps that object, and
+  re-saving persists it. Make `Equals` compare the full state, or have the
+  constructor keep the argument.
+- **The assembly is no longer strong-name signed.** .NET Framework applications
+  and signed plugins that reference the 5.0.21 identity (public key token) cannot
+  bind to v6, even with a binding redirect: recompile them against v6.
+- **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
+  `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
+  later (through `netstandard2.0`).
