@@ -292,10 +292,21 @@ namespace LiteDB.Internals
             Verify(db, 2);
             peer.Send("exit");
             await peer.Finish();
-            SharedOneFilePublicationFixture.Core(engine).Should().BeSameAs(core);
+            // Alone, the same request succeeds. The tenure that ran the refused drain is not
+            // guaranteed to outlast the peer's exit: any pressure the holder observes meanwhile
+            // hands it over and closes that core (seen on Windows x64 and Linux ARM64 CI). A write
+            // puts the writer back in tenure with WAL content to drain; with no other process
+            // attached, no peer's pressure can end that tenure before the drain below.
+            db.GetCollection("docs").Update(Row(1, 3));
+            core = SharedOneFilePublicationFixture.Core(engine);
+            core.Should().NotBeNull("the writer keeps its engine and its tenure between operations");
+            wal = SharedOneFilePublicationFixture.Field<WalIndexService>(core, "_walIndex");
+            fixture.LogLength.Should().BeGreaterThan(fixture.EmptyLength);
+            lock (fixture.Outcomes) fixture.Outcomes.Clear();
             wal.TryDrain().Should().BeTrue("alone, the drain empties the WAL");
+            lock (fixture.Outcomes) fixture.Outcomes.Should().Equal("truncated");
             fixture.LogLength.Should().Be(fixture.EmptyLength);
-            Verify(db, 2);
+            Verify(db, 3);
         }
 
         [OneFileTheory]
