@@ -1,60 +1,68 @@
-name: Release-evidence shared held-lease A/B (phase4 vs phase5)
+name: f-held-lease replay (re-HL71 / re-HL94 seeds on the fixed oracle)
 'on':
   workflow_dispatch: {}
 permissions:
   contents: read
 jobs:
-  ab:
+  replay:
     name: ${{ matrix.id }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
         include:
-        - id: linux-L71
+        - id: linux-HL71
           os: ubuntu-latest
-          seeds: '529477 529476 529471'
-          repeats: '1'
+          # p5 = fixed phase5 merge, p3 = fix on phase3 (lowest failing phase)
+          runs: 'p5:529477 p5:529476 p5:529471 p3:529477 p3:529476 p3:529471'
+        - id: windows-HL94
+          os: windows-latest
+          runs: 'p5:529478 p5:529478 p5:529478 p5:529478 p5:529477 p5:529476 p5:529471'
     steps:
     - uses: actions/checkout@v4
-      with: { ref: d232ed6d8c13e0fcf122b17850cace3c47b6fb37, path: phase5 }
+      with: { ref: 340c5aedf57eb4030e03ae8bdb98f9c2d43b5d8a, path: p5 }
     - uses: actions/checkout@v4
-      with: { ref: 5b5e2eecc4ce646b7387bfad3b1999688adf14e2, path: phase4 }
+      if: runner.os == 'Linux'
+      with: { ref: 62b279d438dc8b14a10f3e4172f9abff1414b757, path: p3 }
     - uses: actions/setup-dotnet@v4
       with:
         dotnet-version: |
           8.0.x
           10.0.x
-    - name: Build both candidates
+    - name: Build candidates
       shell: bash
       run: |
-        for c in phase4 phase5; do (cd $c && dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false); done
-    - name: Same seeds, same steps, both candidates, interleaved
+        for c in p5 p3; do [ -d $c ] || continue; (cd $c && dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false); done
+    - name: Replay seeds x400
       shell: bash
       env:
         LITEDB_HANDLE_CLOSE_ROUNDS: '120'
       run: |
-        set +e  # a failing seed is an expected outcome here; record it and continue
+        set +e  # record every run's result, then fail the job if any failed
         mkdir -p evidence
-        for r in $(seq 1 ${{ matrix.repeats }}); do for s in ${{ matrix.seeds }}; do for c in phase5 phase4; do
+        i=0; bad=0
+        for r in ${{ matrix.runs }}; do
+          i=$((i+1)); c=${r%%:*}; s=${r##*:}
           (cd $c && git rev-parse HEAD > ../evidence/$c.sha
-           timeout 2400 dotnet LiteDB.Fuzz/bin/Release/net8.0/LiteDB.Fuzz.dll --target shared --seed $s --count 400 \
-             --artifact-dir ../evidence/$c/$s/r$r --max-artifact-mb 0 > ../evidence/$c-$s-r$r.log 2>&1; echo "$c $s r$r exit=$?" | tee -a ../evidence/results.txt)
-        done; done; done
-        python3 - <<'PY' || python - <<'PY2'
+           timeout 3000 dotnet LiteDB.Fuzz/bin/Release/net8.0/LiteDB.Fuzz.dll --target shared --seed $s --count 400 \
+             --artifact-dir ../evidence/$c/$s/r$i --max-artifact-mb 0 > ../evidence/$c-$s-r$i.log 2>&1)
+          e=$?; [ $e -ne 0 ] && bad=1
+          echo "$c $s r$i exit=$e" | tee -a evidence/results.txt
+        done
+        if python3 -c '' 2>/dev/null; then PY=python3; else PY=python; fi
+        $PY - <<'PY'
         import json, pathlib
+        keys = ('heldLeaseReleases', 'heldLeaseDeaths', 'heldLeaseOverData', 'heldLeaseDelayedRelease', 'heldLeaseDelayedReleaseMs')
         for f in sorted(pathlib.Path('evidence').rglob('run.json')):
-            d = json.loads(f.read_text()); print(f, d.get('status'), d.get('failureId'), d.get('steps'), d.get('gitSha'))
+            d = json.loads(f.read_text()); m = d.get('metrics') or {}
+            print(f, d.get('status'), d.get('failureId'), d.get('steps'), d.get('gitSha'), {k: m.get(k) for k in keys})
         PY
-        import json, pathlib
-        for f in sorted(pathlib.Path('evidence').rglob('run.json')):
-            d = json.loads(f.read_text()); print(f, d.get('status'), d.get('failureId'), d.get('steps'), d.get('gitSha'))
-        PY2
+        exit $bad
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: ab-${{ matrix.id }}
+        name: replay-${{ matrix.id }}
         path: |
           evidence/**/*.json
           evidence/**/*.jsonl
