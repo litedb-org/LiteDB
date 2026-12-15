@@ -13,6 +13,12 @@ namespace LiteDB.Fuzz.Targets;
 /// checkpoint truncates, since a dead holder's lease protects no reader. Oracle: the held snapshot reads, after
 /// the checkpoint, exactly the rows it showed when it was taken, although this process committed
 /// a newer version in between.
+/// The holder's attach may empty the WAL first: its validation open closes with a checkpoint when
+/// the WAL is at the close threshold (<see cref="SharedEngine.CLOSE_CHECKPOINT_PAGES"/>), and no
+/// lease exists yet. That happens when a round's workers left a large WAL (a writer that would have
+/// emptied it on leaving died, or another was still in use when the last one left). The snapshot
+/// then reads the data file only, and the checkpoint next to it has nothing it may copy: every WAL
+/// version is newer than the lease. It keeps the WAL; the checkpoint after the lease empties it.
 /// </summary>
 internal static class SharedHeldLeaseCheckpoint
 {
@@ -20,6 +26,8 @@ internal static class SharedHeldLeaseCheckpoint
     private const int ExtraRowId = 2; // Workers use ids from 10 000; the control row is 1.
     // More rows than a Shared query buffers (100 values): the holder streams under its lease.
     private const int FillerRows = 120;
+    // How long Windows may keep a killed holder's liveness byte locked after the process exited.
+    private static readonly TimeSpan DeadLockRelease = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Probe slot liveness on this thread as Windows must, by taking the tested range, and count each
@@ -63,13 +71,18 @@ internal static class SharedHeldLeaseCheckpoint
         {
             var holding = await ReadLine(holder);
             context.Check(holding == "holding", "Lease holder did not take its snapshot: " + holding + " " + Error(holder));
+            // Nothing writes between the holder's attach and its snapshot: an empty WAL now is the
+            // WAL its snapshot was taken over.
+            var overData = WalLength(database) == 0;
             // A newer version than the held snapshot, so the checkpoint has WAL to give up or keep.
             var value = held[0]["value"].AsInt32 + 1;
             rows.Upsert(new BsonDocument { ["_id"] = ExtraRowId, ["value"] = value });
             var outcome = Checkpoint(context, db, outcomes);
             context.Trace("held-lease-checkpoint", new { round, outcome });
-            context.Check(outcome == "partial:lease",
-                "A checkpoint next to a reader lease held past its drain did not keep the WAL for it: " + outcome);
+            context.Check(outcome == (overData ? "nothing:lease" : "partial:lease"),
+                "A checkpoint next to a reader lease held past its drain did not keep the WAL for it: " + outcome +
+                (overData ? " (the holder's snapshot reads the data file only)" : ""));
+            if (overData) context.Metrics["heldLeaseOverData"] = (context.Metrics.TryGetValue("heldLeaseOverData", out var over) ? (int)over : 0) + 1;
             // Every other round the holder dies with its lease published: its slot keeps the lease
             // and the ready mark, but nothing holds its liveness byte any more.
             var dies = round % 2 == 0;
@@ -90,7 +103,24 @@ internal static class SharedHeldLeaseCheckpoint
             }
             // Alone again (the workers and the holder have exited): the WAL goes with the lease. A dead
             // holder's lease is no reader: the scan's liveness probe takes its byte and finds it free.
+            // Also the progress a lease over the data file only delayed ("nothing:lease" above).
             outcome = Checkpoint(context, db, outcomes);
+            // Windows unlocks a terminated process's byte ranges some time after the process has
+            // exited ("the time it takes for the operating system to unlock these locks depends
+            // upon available system resources", LockFileEx). Until then the probe finds the dead
+            // holder's liveness byte held and its lease keeps the WAL, the safe reading; a drain
+            // outwaits it for milliseconds only. The WAL must still go once the byte is free.
+            if (dies && OperatingSystem.IsWindows() && outcome.EndsWith(":lease", StringComparison.Ordinal))
+            {
+                var waited = Stopwatch.StartNew();
+                while (outcome.EndsWith(":lease", StringComparison.Ordinal) && waited.Elapsed < DeadLockRelease)
+                {
+                    await Task.Delay(100);
+                    outcome = Checkpoint(context, db, outcomes);
+                }
+                context.Metrics["heldLeaseDelayedRelease"] = (context.Metrics.TryGetValue("heldLeaseDelayedRelease", out var delayed) ? (int)delayed : 0) + 1;
+                context.Metrics["heldLeaseDelayedReleaseMs"] = Math.Max(context.Metrics.TryGetValue("heldLeaseDelayedReleaseMs", out var longest) ? (int)longest : 0, (int)waited.ElapsedMilliseconds);
+            }
             context.Check(outcome == "truncated",
                 $"The checkpoint after the lease {(dies ? "holder died" : "ended")} kept the WAL: {outcome}");
             var row = rows.FindById(ExtraRowId);
@@ -130,6 +160,13 @@ internal static class SharedHeldLeaseCheckpoint
         Console.WriteLine("released:" + Digest(rows));
         Console.Out.Flush();
         return 0;
+    }
+
+    /// <summary>Physical length of the database's WAL file; 0 when it is empty or absent (no encryption here).</summary>
+    private static long WalLength(string database)
+    {
+        var log = Path.ChangeExtension(database, null) + "-log.db";
+        return File.Exists(log) ? new FileInfo(log).Length : 0;
     }
 
     private static string Digest(IEnumerable<BsonDocument> rows) => string.Join(",",
