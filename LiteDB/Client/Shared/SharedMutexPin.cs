@@ -78,6 +78,9 @@ namespace LiteDB.Client.Shared
 
         internal bool IsIdle { get { lock (_sync) return _accepting && _operations == 0 && _holds == 0; } }
 
+        /// <summary>The holder's probe saw another process queued at the turnstile; it probes no more.</summary>
+        internal bool WaiterSeen { get { lock (_sync) return _waiterSeen; } }
+
         public bool RecoveredAbandonedOwner { get; private set; }
 
         /// <summary>Set once the owner counted this pin as an engine user.</summary>
