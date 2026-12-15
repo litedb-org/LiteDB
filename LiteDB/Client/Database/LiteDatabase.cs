@@ -158,6 +158,8 @@ namespace LiteDB
         /// </summary>
         public bool BeginTrans() => _engine.BeginTrans();
 
+        internal IDisposable EnterOwnershipFrame() => (_engine as SharedEngine)?.EnterOwnershipFrame();
+
         /// <summary>
         /// Commit the current thread transaction; throws if only other threads have explicit transactions.
         /// </summary>

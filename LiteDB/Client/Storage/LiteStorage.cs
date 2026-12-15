@@ -174,9 +174,12 @@ namespace LiteDB
                 // Whole chunks per write keep the stored chunk layout independent of how the source delivers.
                 var buffer = new byte[LiteFileStream<TFileId>.MAX_CHUNK_SIZE];
                 int buffered;
-                while ((buffered = ReadSource(stream, buffer, writer, ownsTransaction)) > 0)
+                using ((_db as LiteDatabase)?.EnterOwnershipFrame())
                 {
-                    writer.Write(buffer, 0, buffered);
+                    while ((buffered = ReadSource(stream, buffer, writer, ownsTransaction)) > 0)
+                    {
+                        writer.Write(buffer, 0, buffered);
+                    }
                 }
                 writer.Dispose();
                 if (ownsTransaction) _db.Commit();
