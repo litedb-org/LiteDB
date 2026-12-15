@@ -191,6 +191,34 @@ namespace LiteDB.Tests.Engine
                 db.Pragma(Pragmas.COLLATION).AsString.Should().Be("en-US/None");
             }
         }
+
+        [Fact]
+        public void Rebuild_Surfaces_Close_Failure()
+        {
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                engine.Insert("items", new[] { new BsonDocument { ["_id"] = 1, ["name"] = "kept" } }, BsonAutoId.ObjectId);
+                engine.Checkpoint();
+
+                engine.SimulateBeforeEmptyLogDelete = () => throw new IOException("simulated close failure");
+
+                Action act = () => engine.Rebuild();
+                act.Should().Throw<AggregateException>()
+                    .WithInnerException<IOException>()
+                    .WithMessage("simulated close failure");
+            }
+
+            // Rebuild must abort before moving either the database or its log to a backup.
+            File.Exists(FileHelper.GetSuffixFile(file.Filename, "-backup", false)).Should().BeFalse();
+            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(file.Filename), "-backup", false))
+                .Should().BeFalse();
+
+            using (var reopened = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                reopened.Query("items", new Query()).ToList().Should().HaveCount(1);
+            }
+        }
     }
 }
 
