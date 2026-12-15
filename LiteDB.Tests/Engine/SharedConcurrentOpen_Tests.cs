@@ -23,6 +23,13 @@ namespace LiteDB.Tests.Engine
     public class SharedConcurrentOpen_Tests
     {
         private const string Shape = "16:750"; // threads : milliseconds of repeated connections
+        // Per round, for "done" and again for the exit. A round takes about 2 s. Hosted Windows
+        // runners freeze a child's file I/O for tens of seconds at times: a single-threaded
+        // Direct seed with no Shared code stalled past 20 s on x64 and x86 within the same
+        // minute on separate runners, and one phase-3 round took 39.9 s and completed.
+        // This test asserts that no child crashes; a stall beyond this budget still fails it,
+        // and one round stalling in either wait keeps the test within the 120 s blame hang limit.
+        private static readonly TimeSpan RoundBudget = TimeSpan.FromSeconds(60);
         private readonly ITestOutputHelper _output;
 
         public SharedConcurrentOpen_Tests(ITestOutputHelper output) => _output = output;
@@ -31,16 +38,21 @@ namespace LiteDB.Tests.Engine
         public async Task Concurrent_shared_connections_in_fresh_processes_never_crash()
         {
             var directory = Path.Combine(Path.GetTempPath(), "litedb-concurrent-open-" + Guid.NewGuid().ToString("N"));
+            var rounds = new System.Collections.Generic.List<long>();
             try
             {
                 var clock = Stopwatch.StartNew();
                 var children = 0;
                 while (children < 8 || (children < 30 && clock.Elapsed < TimeSpan.FromSeconds(15)))
                 {
-                    // Expect reports the child's stderr (the fatal stack) when it dies before "done".
+                    // Expect reports the child's stderr when it dies before "done" (the fatal
+                    // stack) or stalls past its budget (the child's watchdog: each thread's stage).
+                    var round = Stopwatch.StartNew();
                     using var child = new MvccProcess("concurrent-open", Path.Combine(directory, "round-" + children), null, Shape);
-                    await child.Expect("done");
-                    await child.Finish();
+                    try { await child.Expect("done", RoundBudget); }
+                    catch (TimeoutException error) { throw Stalled(child, children, error); }
+                    await child.Finish(timeout: RoundBudget);
+                    rounds.Add(round.ElapsedMilliseconds);
                     children++;
                 }
                 _output.WriteLine($"{children} fresh processes x {Shape} survived on {RuntimeInformation.OSDescription} " +
@@ -49,8 +61,21 @@ namespace LiteDB.Tests.Engine
             }
             finally
             {
+                // Round times tell a uniformly slow runner from one stalled round.
+                _output.WriteLine("completed rounds (ms): " + string.Join(", ", rounds));
                 if (Directory.Exists(directory)) WindowsFileRelease.DeleteDirectory(directory);
             }
+        }
+
+        // A stalled child is still alive here: dump it where CI configures ProcDump
+        // (the diagnostics directory is uploaded as an artifact) before Dispose kills it.
+        private static Exception Stalled(MvccProcess child, int round, TimeoutException error)
+        {
+            var diagnostics = Environment.GetEnvironmentVariable("LITEDB_SHARED_DIAGNOSTICS");
+            var dump = diagnostics == null ? null : SharedWorkerProcessDump.CaptureProcess(child.ProcessId,
+                Path.Combine(diagnostics, "concurrent-open-" + Guid.NewGuid().ToString("N")));
+            return new TimeoutException($"round {round} stalled. {error.Message}" +
+                (dump == null ? "" : Environment.NewLine + "Child dump:" + Environment.NewLine + dump), error);
         }
 
         // Report-only evidence that this runner reproduces the hazard the guard above
