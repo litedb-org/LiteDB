@@ -95,6 +95,59 @@ event source, event 4 `WalHeldByReader` (level Warning; `fileName`, `walBytes`,
 the writer instead. See
 [WAL truncation next to attached processes](shared-one-file-ownership.md#wal-truncation-next-to-attached-processes).
 
+## Shared `Dispose` waits for the final close (v6 migration note)
+
+In one-file Shared mode with `shared linger=0`, the last connection's `Dispose` of
+a process now returns only after the participant's final close has finished
+(with linger on, the default, the same final close runs when the lingering
+participant is released; see **Linger** below): checkpoint, then the slot,
+mapping, native admission and every file handle released. It waits for the
+connection's own work on other threads (a writer tenure still releasing, calls
+admitted before `Dispose`), bounded by 10 s. Past the bound it returns without an
+error and raises the `LiteDB.Shared` warning event 3 `DisposeCloseOverdue`
+(file name, milliseconds waited); the close then finishes on the thread that held
+the work, and until it does an in-process Direct open is refused with a message
+that names this process.
+
+**Linger.** With Shared linger on (the default) the last `Dispose` parks the
+participant instead, as described in the next section; the final close, and the
+guarantee above, apply when it is released. Call `LiteDatabase.ReleaseIdle(filename)`
+(it returns after the files are closed) or set `shared linger=0` where the
+application needs the files closed when `Dispose` returns. `ReleaseIdle` closes
+only an idle participant: while a connection or result to the file is still open
+in the process, or while an overdue close (event 3) is still running on its
+holder thread, it returns at once and the files stay open.
+
+- A call blocked waiting for the writer on another thread when its connection is
+  disposed now fails within about 20 ms with `ObjectDisposedException`, like any
+  call after `Dispose`. 5.0.21 let it run on the disposed connection once the
+  writer was free.
+- A `Dispose` made inside one of the connection's own calls or callbacks returns at
+  once; the outermost call completes the close before it returns.
+- Processes running different v6 pre-release builds of the one-file protocol
+  refuse to share a database; the message names the older or newer build. A map
+  left by another build is reset by its first opener when no process uses it.
+- On Windows a killed process's file locks are released by the OS after its exit,
+  asynchronously: a Direct open right after killing a process can still be refused
+  for a few milliseconds. Shared opens wait it out.
+
+See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guarantees).
+
+## `LiteDB.Shared` diagnostic events
+
+Shared mode reports conditions that do not fail a call on the `EventSource` named
+`LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
+stable.
+
+| Id | Name | Level | Payload | Raised when | Builds |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `IdleCheckpointFailed` | Warning | file name, exception type, message | an exception ended a lingering participant's idle checkpoint, its final close or the sweep | .NET 8+, `SharedLinger > 0` |
+| 2 | `IdleCheckpointSkipped` | Informational | file name, reason | a close ended with `-log` still holding content this participant had to finish (for example another writable process attached, a read-only last leaver, `CHECKPOINT = 0`) | .NET 8+, `SharedLinger > 0` |
+| 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
+| 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
+
+The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
+
 ## Shared linger on by default (v6 migration note)
 
 One-file Shared connections now **linger**: when the last `LiteDatabase` of a
@@ -127,7 +180,8 @@ another process ends the idle state at the next 20 ms tick.
 - at process exit (`ProcessExit`, and `AssemblyLoadContext` unloading);
 - by `LiteDatabase.ReleaseIdle(filename)` (one database) or
   `LiteDatabase.ReleaseAllIdle()` (every idle participant of the process); both
-  return after the files are closed;
+  return after the files are closed, but leave a participant that is not idle
+  (a connection or result still open, or an overdue close still running) open;
 - when another process commits to the database (at the next tick);
 - when another .NET 8+ process needs the database alone: a Direct open, a
   legacy-family Shared open, `Rebuild` or upgrade maintenance, or the offline
@@ -135,6 +189,13 @@ another process ends the idle state at the next 20 ms tick.
   and waits for them up to 5 s; a process that is in use is never asked;
 - by a Direct or legacy-family open of the same file in the same process, which
   releases this process's idle participant first.
+
+The read-only legacy fallback does not ask: a default read-only open that falls
+back to legacy reads because it cannot create or open the one-file coordination
+files (no permission, or a read-only file system) is refused with an
+`IOException` while another process's participant lingers, that is for up to
+that process's interval (1 s by default). Retry after the interval, or set
+`shared linger=0` in the other process.
 
 **Windows: `File.Delete` and other exclusive file operations.** A lingering
 process keeps the database files open. On Windows, `File.Delete`, `File.Move`,
@@ -322,6 +383,11 @@ with `LOCK_TIMEOUT` before any document is validated, changing neither file; an 
 registry keeps refusing until it can be read, and the file converts once the reader is gone.
 Before, the conversion checkpointed only what the readers allowed and then emptied the WAL
 anyway, losing the transactions 5.0.21 had committed there.
+
+A stopped 5.x database whose WAL is not empty also converts on the first writable default
+(one-file) Shared open: that open proves it is the only participant (bootstrap mutex and
+exclusive DMS) before it drains the WAL. Earlier v6 builds refused it with `LOCK_TIMEOUT`
+although no other process was running.
 
 Legacy WAL pages carry no checksum, so their replay is validated. A committed legacy WAL page
 that is not a page of its type (an unknown type, or page 0 that is not the header) or that
@@ -584,3 +650,72 @@ This limitation does not apply to v5.0.21 callers of `ILiteDatabase`,
 `ILiteEngine`. Hosted compatibility tests execute those unchanged binaries,
 current-dev-compiled engine decorators, and a separate assertion of the documented
 old-implementer limitation on dev, Phase 3 and Phase 4.
+
+The released-caller tests do not cover the query, mapper and packaging changes in
+the next section; some of them break 5.0.21-compiled callers as well.
+
+## API, mapper and package changes since 5.0.21 (v6 migration note)
+
+These changes come from the dev line, not from the v6 phases, and were not
+listed before. Recompile every assembly that references LiteDB; binaries compiled
+against 5.0.21 can fail with `MissingMethodException` at the first call below.
+
+- **`ILiteQueryable.Select` returns `ILiteQueryable<K>`** instead of
+  `ILiteQueryableResult<K>` (both overloads). Source compiles unchanged; a
+  compiled 5.0.21 caller of `Query().Select(...)` fails to bind. Custom
+  `ILiteQueryable` implementations must change the return type.
+- **`Query.OrderBy` is a list of `QueryOrder`, and `Query.Order` is gone.** Replace
+  `new Query { OrderBy = "$.Name", Order = Query.Descending }` with
+  `query.OrderBy.Add(new QueryOrder("$.Name", Query.Descending))`.
+- **`new EntityMapper(Type)`** is now `EntityMapper(Type, CancellationToken = default)`:
+  source compiles, compiled callers must be rebuilt.
+- **`BsonMapper.BuildAddEntityMapper(Type)` was removed.** Subclasses that override
+  it no longer compile. A subclass compiled against 5.0.21 still loads, but nothing
+  calls its override any more, so its customisation is silently lost. Customise
+  members with `GetIdMember`, `ResolveMember` or `Entity<T>()` (all in 5.0.21), or
+  with the `SerializeObject` / `DeserializeObject` overrides (new overridable
+  members in v6; private in 5.0.21), instead.
+- **Every database opened without its own mapper uses a copy of `BsonMapper.Global`**
+  taken when it opens (litedb-org/LiteDB#2949). In 5.0.21 `db.Mapper` was
+  `BsonMapper.Global` itself, so `Entity<T>()`, `RegisterType`, `IncludeFields` and
+  other settings applied to Global after `new LiteDatabase(...)`, or applied through
+  `db.Mapper`, reached every database. Now a change to Global after the open
+  reaches only databases opened later, and a change through `db.Mapper` reaches
+  only that database. Configure `BsonMapper.Global` before opening any database,
+  or pass the same mapper to `new LiteDatabase(connection, mapper)` wherever it
+  must be shared.
+- **A `BsonMapper` subclass assigned to `BsonMapper.Global` is cloned into a plain
+  `BsonMapper`** by every database opened without its own mapper, silently losing
+  the subclass's overrides (for example `GetIdMember`): ids and `FindById` then
+  differ from 5.0.21. Pass the mapper to `new LiteDatabase(connection, mapper)`, or
+  override `CreateCloneInstance()` to return a new instance of the subclass.
+- **Typed dictionary keys are read and written with the invariant culture**
+  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+  culture: a `Dictionary<double, T>` written under a culture with a decimal comma
+  stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
+  the dictionary is a member of a mapped entity, and with the key converter's
+  `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
+  rewrite such documents (read them as `BsonDocument` and rename the keys to the
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
+  with the current culture but read with the invariant culture, so under a culture
+  such as de-DE they read back as a different date or fail (a known open bug of
+  the dev line).
+- **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
+  where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
+  and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
+  wrote no longer read back correctly. Mark the intended id with `[BsonId]` (or
+  `Entity<T>().Id(...)`) before upgrading such types.
+- **Constructor-bound members are not set again when equal.** After a mapped
+  constructor runs (a `[BsonCtor]` constructor, or the parameterized constructor
+  the mapper picks for a type without a parameterless one, such as a record), a
+  member whose getter returns a value `Equals` to the stored one keeps the
+  constructor's object (#2303). A type whose `Equals` compares only a key and
+  whose constructor substitutes another object keeps that object, and re-saving
+  persists it. Make `Equals` compare the full state, or have the
+  constructor keep the argument.
+- **The assembly is no longer strong-name signed.** .NET Framework applications
+  and signed plugins that reference the 5.0.21 identity (public key token) cannot
+  bind to v6, even with a binding redirect: recompile them against v6.
+- **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
+  `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
+  later (through `netstandard2.0`).

@@ -8,6 +8,8 @@ internal static class SharedOneFileMaintenanceHarness
     internal static bool TryRun(string mode, string filename, string[] args)
     {
         if (!mode.StartsWith("one-file-maintenance-") && mode != "one-file-final-cut" && mode != "one-file-recovery-cut") return false;
+        // Linger 0: the final-close and recovery cuts stop this process inside the close that Dispose runs; linger would
+        // move that close off Dispose. Kills on the linger drain path are covered by the SharedLinger* suites.
         var settings = new EngineSettings { Filename = filename, SharedOneFile = true, SharedLinger = 0, Password = args[3] == "-" ? null : args[3] };
         if (mode == "one-file-maintenance-legacy-reader") { settings.ReadOnly = true; settings.LegacyIndexScan = true; }
         void Cut(string family, string stage)

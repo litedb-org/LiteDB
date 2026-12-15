@@ -65,8 +65,14 @@ nor meet the dropped engine's file handles. An exited transaction owner is
 reported to the connection's next call. Explicit transactions must still be
 completed on the thread that began them. An operation's release is posted to the
 holder. A connection's own checkpoint attempts wait for that release before trying
-the mutex, and `Dispose` returns only after it: a disposed connection holds no
-mutex, so the next connection's final close finds it free.
+the mutex, and a `Dispose` called from outside the connection's own calls returns
+only after it: a disposed connection holds no mutex, so the next connection's
+final close finds it free. A `Dispose` called from inside one of the connection's
+callbacks (a lazy insert input, a `ReadTransform`, a caller stream) returns at once
+and the outermost call completes the close when it returns: keep caller streams
+and peer opens until that call or read has returned. A second `Dispose` does not
+wait in every case either; see [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guarantees)
+for the bound, the cases and the effect of Shared linger.
 
 User code can run while a connection holds the mutex: a lazy input sequence of a
 write, a `ReadTransform`, a custom stream. On the same thread, such code may call
@@ -84,7 +90,13 @@ Only executing work is refused. A same-thread wait on an idle reader or pin of
 another connection still waits: it can end for the waiter, and a result left open
 can be disposed on any thread. An open explicit transaction is different: a write
 through another connection on its owning thread throws
-`LiteException.SAME_THREAD_TRANSACTION` immediately. Reads retain their existing semantics. Waits that cross threads (a callback
+`LiteException.SAME_THREAD_TRANSACTION` immediately. A read through another
+connection on that thread works when it can use a snapshot that connection
+already holds. With default one-file coordination, a read that would have to
+acquire the database first (a cold query, `FindById`, `Count`, a streaming
+result) throws `InvalidOperationException` ("Another connection ... owns the
+writable transaction on this thread") instead; this refusal is new in v6.
+Complete the transaction before such reads. Waits that cross threads (a callback
 waiting for another thread's call) are not detected. Legacy transactions remain
 thread-bound; do not use `await` between `BeginTrans` and `Commit`/`Rollback`.
 
