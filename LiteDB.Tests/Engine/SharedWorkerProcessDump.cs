@@ -34,14 +34,27 @@ internal sealed class SharedWorkerProcessDump
     internal string Capture()
     {
         using var current = Process.GetCurrentProcess();
-        var name = "dump-" + current.Id + "-" + Guid.NewGuid().ToString("N");
+        return this.Capture(current.Id);
+    }
+
+    /// <summary>Dump another process of the same bitness, e.g. a stalled test child.</summary>
+    internal static string CaptureProcess(int pid, string directory)
+    {
+        var executable = Environment.GetEnvironmentVariable("LITEDB_SHARED_PROCDUMP");
+        if (string.IsNullOrWhiteSpace(executable) || Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+        return new SharedWorkerProcessDump(executable, directory).Capture(pid);
+    }
+
+    private string Capture(int pid)
+    {
+        var name = "dump-" + pid + "-" + Guid.NewGuid().ToString("N");
         var dump = Path.Combine(_directory, name + ".dmp");
         // ProcDump defaults to an x86 dump for an x86 process. -64 would instead
         // select WOW64 subsystem diagnostics and must not be used here.
         // A snapshot clone (-r) lets this timeout coordinator continue during I/O.
-        var arguments = $"-accepteula -ma -r -at 5 {current.Id} \"{dump}\"";
+        var arguments = $"-accepteula -ma -r -at 5 {pid} \"{dump}\"";
         var report = new StringBuilder()
-            .AppendLine($"Dump requested UTC: {DateTime.UtcNow:O}; PID={current.Id}; processBits={IntPtr.Size * 8}")
+            .AppendLine($"Dump requested UTC: {DateTime.UtcNow:O}; PID={pid}; processBits={IntPtr.Size * 8}")
             .AppendLine("Worker deadline has already failed; cancellation follows this diagnostic attempt (10-second process-wait budget; OS start and file I/O may add delay).")
             .AppendLine($"Command: {_executable} {arguments}");
         var output = new StringBuilder();
@@ -61,7 +74,7 @@ internal sealed class SharedWorkerProcessDump
             if (!process.WaitForExit(Math.Max(1, _timeoutMilliseconds * 7 / 10)))
             {
                 report.AppendLine("Dump process timed out; requesting graceful ProcDump cancellation.");
-                Cancel(process, current.Id, dump, elapsed, report);
+                Cancel(process, pid, dump, elapsed, report);
             }
             if (process.HasExited) report.AppendLine($"Dump exit code: {process.ExitCode}");
             else report.AppendLine("Dump process did not exit within the diagnostic process-wait budget.");
@@ -70,7 +83,7 @@ internal sealed class SharedWorkerProcessDump
             // Windows smoke. This is an observed tool contract, not a generic
             // nonzero-success assumption: require complete matching dump data.
             var valid = process.HasExited && (process.ExitCode == 0 || process.ExitCode == 1) &&
-                SharedWorkerDumpFormat.Validate(dump, current.Id, IntPtr.Size * 8);
+                SharedWorkerDumpFormat.Validate(dump, pid, IntPtr.Size * 8);
             report.AppendLine($"Dump validated full process structure: {valid}; path={dump}");
             if (File.Exists(dump)) report.AppendLine($"Dump bytes: {new FileInfo(dump).Length}");
         }
