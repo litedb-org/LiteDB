@@ -97,6 +97,7 @@ before teardown starts. Stale results fail their native generation/pin check and
 cannot enter a successor core. Holder teardown waits only for retained reads;
 unrelated facade calls may already be waiting for that holder to release main.
 
+<a id="what-dispose-guarantees"></a>
 **What `Dispose` guarantees.** With Shared linger on (the default, 1000 ms) the
 last connection's `Dispose` parks the participant instead of closing it: it
 returns after the writable leaver's checkpoint, with no writer tenure, main

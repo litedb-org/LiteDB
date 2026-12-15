@@ -71,7 +71,7 @@ final close finds it free. A `Dispose` called from inside one of the connection'
 callbacks (a lazy insert input, a `ReadTransform`, a caller stream) returns at once
 and the outermost call completes the close when it returns: keep caller streams
 and peer opens until that call or read has returned. A second `Dispose` does not
-wait in every case either; see [what `Dispose` guarantees](shared-one-file-ownership.md#mapped-shared-ownership-transitions)
+wait in every case either; see [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guarantees)
 for the bound, the cases and the effect of Shared linger.
 
 User code can run while a connection holds the mutex: a lazy input sequence of a

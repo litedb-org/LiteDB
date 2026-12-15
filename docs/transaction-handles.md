@@ -161,7 +161,8 @@ handle usable after reverting identity. Typed/BSON CRUD, indexes, vector queries
 Include, deferred readers and collection metadata are bound. SQL, file storage,
 drop/rename, maintenance and pragma mutation remain outside the handle surface.
 Only `$cols` and `$indexes` are supported system collection inputs. Statement
-errors terminate the handle; they cannot fall back to an automatic transaction.
+errors other than the refusals below terminate the handle; they cannot fall back
+to an automatic transaction.
 Refusals made before a statement changes anything leave the handle `Active` with
 its earlier writes, and a later `Commit` commits them: an unsupported capability
 (`TransactionCapabilityException`, for example `Into` an external `$file`), a

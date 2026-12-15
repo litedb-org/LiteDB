@@ -97,8 +97,10 @@ the writer instead. See
 
 ## Shared `Dispose` waits for the final close (v6 migration note)
 
-In one-file Shared mode the last connection's `Dispose` of a process now returns
-only after the participant's final close has finished: checkpoint, then the slot,
+In one-file Shared mode with `shared linger=0`, the last connection's `Dispose` of
+a process now returns only after the participant's final close has finished
+(with linger on, the default, the same final close runs when the lingering
+participant is released; see **Linger** below): checkpoint, then the slot,
 mapping, native admission and every file handle released. It waits for the
 connection's own work on other threads (a writer tenure still releasing, calls
 admitted before `Dispose`), bounded by 10 s. Past the bound it returns without an
@@ -111,7 +113,10 @@ that names this process.
 participant instead, as described in the next section; the final close, and the
 guarantee above, apply when it is released. Call `LiteDatabase.ReleaseIdle(filename)`
 (it returns after the files are closed) or set `shared linger=0` where the
-application needs the files closed when `Dispose` returns.
+application needs the files closed when `Dispose` returns. `ReleaseIdle` closes
+only an idle participant: while a connection or result to the file is still open
+in the process, or while an overdue close (event 3) is still running on its
+holder thread, it returns at once and the files stay open.
 
 - A call blocked waiting for the writer on another thread when its connection is
   disposed now fails within about 20 ms with `ObjectDisposedException`, like any
@@ -126,7 +131,7 @@ application needs the files closed when `Dispose` returns.
   asynchronously: a Direct open right after killing a process can still be refused
   for a few milliseconds. Shared opens wait it out.
 
-See [what `Dispose` guarantees](shared-one-file-ownership.md#mapped-shared-ownership-transitions).
+See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guarantees).
 
 ## `LiteDB.Shared` diagnostic events
 
@@ -175,7 +180,8 @@ another process ends the idle state at the next 20 ms tick.
 - at process exit (`ProcessExit`, and `AssemblyLoadContext` unloading);
 - by `LiteDatabase.ReleaseIdle(filename)` (one database) or
   `LiteDatabase.ReleaseAllIdle()` (every idle participant of the process); both
-  return after the files are closed;
+  return after the files are closed, but leave a participant that is not idle
+  (a connection or result still open, or an overdue close still running) open;
 - when another process commits to the database (at the next tick);
 - when another .NET 8+ process needs the database alone: a Direct open, a
   legacy-family Shared open, `Rebuild` or upgrade maintenance, or the offline
@@ -183,6 +189,13 @@ another process ends the idle state at the next 20 ms tick.
   and waits for them up to 5 s; a process that is in use is never asked;
 - by a Direct or legacy-family open of the same file in the same process, which
   releases this process's idle participant first.
+
+The read-only legacy fallback does not ask: a default read-only open that falls
+back to legacy reads because it cannot create or open the one-file coordination
+files (no permission, or a read-only file system) is refused with an
+`IOException` while another process's participant lingers, that is for up to
+that process's interval (1 s by default). Retry after the interval, or set
+`shared linger=0` in the other process.
 
 **Windows: `File.Delete` and other exclusive file operations.** A lingering
 process keeps the database files open. On Windows, `File.Delete`, `File.Move`,
@@ -657,30 +670,48 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **`new EntityMapper(Type)`** is now `EntityMapper(Type, CancellationToken = default)`:
   source compiles, compiled callers must be rebuilt.
 - **`BsonMapper.BuildAddEntityMapper(Type)` was removed.** Subclasses that override
-  it no longer compile. Customise members with the retained hooks
-  (`GetIdMember`, `ResolveMember`, `Entity<T>()` and the `SerializeObject` /
-  `DeserializeObject` overrides) instead.
+  it no longer compile. A subclass compiled against 5.0.21 still loads, but nothing
+  calls its override any more, so its customisation is silently lost. Customise
+  members with `GetIdMember`, `ResolveMember` or `Entity<T>()` (all in 5.0.21), or
+  with the `SerializeObject` / `DeserializeObject` overrides (new overridable
+  members in v6; private in 5.0.21), instead.
+- **Every database opened without its own mapper uses a copy of `BsonMapper.Global`**
+  taken when it opens (litedb-org/LiteDB#2949). In 5.0.21 `db.Mapper` was
+  `BsonMapper.Global` itself, so `Entity<T>()`, `RegisterType`, `IncludeFields` and
+  other settings applied to Global after `new LiteDatabase(...)`, or applied through
+  `db.Mapper`, reached every database. Now a change to Global after the open
+  reaches only databases opened later, and a change through `db.Mapper` reaches
+  only that database. Configure `BsonMapper.Global` before opening any database,
+  or pass the same mapper to `new LiteDatabase(connection, mapper)` wherever it
+  must be shared.
 - **A `BsonMapper` subclass assigned to `BsonMapper.Global` is cloned into a plain
   `BsonMapper`** by every database opened without its own mapper, silently losing
   the subclass's overrides (for example `GetIdMember`): ids and `FindById` then
   differ from 5.0.21. Pass the mapper to `new LiteDatabase(connection, mapper)`, or
   override `CreateCloneInstance()` to return a new instance of the subclass.
-- **Typed dictionary keys are read and written with the invariant culture.**
-  5.0.21 wrote them with the current culture: a `Dictionary<double, T>` written
-  under a culture with a decimal comma stored `"9,9"`, which v6 refuses with
-  `LiteException` 221 (`MAPPING_ERROR`). Before upgrading, rewrite such documents
-  (read them as `BsonDocument` and rename the keys to the invariant spelling, for
-  example `"9.9"`).
+- **Typed dictionary keys are read and written with the invariant culture**
+  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+  culture: a `Dictionary<double, T>` written under a culture with a decimal comma
+  stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
+  the dictionary is a member of a mapped entity, and with the key converter's
+  `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
+  rewrite such documents (read them as `BsonDocument` and rename the keys to the
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
+  with the current culture but read with the invariant culture, so under a culture
+  such as de-DE they read back as a different date or fail (a known open bug of
+  the dev line).
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
   wrote no longer read back correctly. Mark the intended id with `[BsonId]` (or
   `Entity<T>().Id(...)`) before upgrading such types.
-- **Constructor-bound members are not set again when equal.** After a `[BsonCtor]`
-  constructor runs, a member whose getter returns a value `Equals` to the stored
-  one keeps the constructor's object (#2303). A type whose `Equals` compares only
-  a key and whose constructor substitutes another object keeps that object, and
-  re-saving persists it. Make `Equals` compare the full state, or have the
+- **Constructor-bound members are not set again when equal.** After a mapped
+  constructor runs (a `[BsonCtor]` constructor, or the parameterized constructor
+  the mapper picks for a type without a parameterless one, such as a record), a
+  member whose getter returns a value `Equals` to the stored one keeps the
+  constructor's object (#2303). A type whose `Equals` compares only a key and
+  whose constructor substitutes another object keeps that object, and re-saving
+  persists it. Make `Equals` compare the full state, or have the
   constructor keep the argument.
 - **The assembly is no longer strong-name signed.** .NET Framework applications
   and signed plugins that reference the 5.0.21 identity (public key token) cannot
