@@ -17,6 +17,8 @@ namespace LiteDB.Internals
         internal string Log => FileHelper.GetLogFile(Filename);
         private readonly string _password;
         private readonly CompactStorageMode _compact;
+        // Linger 0: these tests observe the final close (checkpoint, retirement, map reuse) when the last Dispose
+        // returns, which linger would defer; the SharedLinger* suites cover the default, lingering close.
         internal EngineSettings Settings => new EngineSettings { Filename = Filename, SharedOneFile = true, SharedLinger = 0, Password = _password, CompactStorage = _compact };
         internal SharedOneFilePublicationFixture(string password = null, bool legacy = false)
         {

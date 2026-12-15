@@ -23,6 +23,8 @@ namespace LiteDB.Internals
         private readonly string _directory = Path.Combine(SharedMappedDirectory.Root, "litedb-shm-registry-" + Guid.NewGuid().ToString("N"));
         private string Filename => Path.Combine(_directory, "test.db");
         public SharedOneFileRegistry_Tests() => Directory.CreateDirectory(_directory);
+        // Linger 0: these tests assert that the participant closes when its last facade disposes (Closed, cold reopen);
+        // linger would keep it attached. The SharedLinger* suites cover the lingering participant.
         private EngineSettings Settings(string path = null) => new EngineSettings { Filename = path ?? Filename, SharedOneFile = true, SharedLinger = 0 };
 
         [OneFileTheory]
