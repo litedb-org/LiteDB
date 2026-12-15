@@ -31,16 +31,21 @@ namespace LiteDB.Tests.Engine
         public async Task Concurrent_shared_connections_in_fresh_processes_never_crash()
         {
             var directory = Path.Combine(Path.GetTempPath(), "litedb-concurrent-open-" + Guid.NewGuid().ToString("N"));
+            var rounds = new System.Collections.Generic.List<long>();
             try
             {
                 var clock = Stopwatch.StartNew();
                 var children = 0;
                 while (children < 8 || (children < 30 && clock.Elapsed < TimeSpan.FromSeconds(15)))
                 {
-                    // Expect reports the child's stderr (the fatal stack) when it dies before "done".
+                    // Expect reports the child's stderr when it dies before "done" (the fatal
+                    // stack) or stalls past its budget (the child's watchdog: each thread's stage).
+                    var round = Stopwatch.StartNew();
                     using var child = new MvccProcess("concurrent-open", Path.Combine(directory, "round-" + children), null, Shape);
-                    await child.Expect("done");
+                    try { await child.Expect("done"); }
+                    catch (TimeoutException error) { throw Stalled(child, children, error); }
                     await child.Finish();
+                    rounds.Add(round.ElapsedMilliseconds);
                     children++;
                 }
                 _output.WriteLine($"{children} fresh processes x {Shape} survived on {RuntimeInformation.OSDescription} " +
@@ -49,8 +54,21 @@ namespace LiteDB.Tests.Engine
             }
             finally
             {
+                // Round times tell a uniformly slow runner from one stalled round.
+                _output.WriteLine("completed rounds (ms): " + string.Join(", ", rounds));
                 if (Directory.Exists(directory)) WindowsFileRelease.DeleteDirectory(directory);
             }
+        }
+
+        // A stalled child is still alive here: dump it where CI configures ProcDump
+        // (the diagnostics directory is uploaded as an artifact) before Dispose kills it.
+        private static Exception Stalled(MvccProcess child, int round, TimeoutException error)
+        {
+            var diagnostics = Environment.GetEnvironmentVariable("LITEDB_SHARED_DIAGNOSTICS");
+            var dump = diagnostics == null ? null : SharedWorkerProcessDump.CaptureProcess(child.ProcessId,
+                Path.Combine(diagnostics, "concurrent-open-" + Guid.NewGuid().ToString("N")));
+            return new TimeoutException($"round {round} stalled. {error.Message}" +
+                (dump == null ? "" : Environment.NewLine + "Child dump:" + Environment.NewLine + dump), error);
         }
 
         // Report-only evidence that this runner reproduces the hazard the guard above
