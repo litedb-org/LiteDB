@@ -129,7 +129,8 @@ namespace LiteDB.Engine
             var peers = !drain && mapped != null && mapped.TruncateWithPeers;
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
-            var wait = !rationed || _backoff.TryClaimWaitingAttempt();
+            var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
+            var wait = readerWait != 0;
             // A non-waiting attempt next to attached processes can only truncate where no lease is
             // visible. Look first, without the fence or a lock: a lease seen here means the attempt
             // would change nothing, and skipping is always safe. An empty or unknown scan goes on
@@ -147,8 +148,7 @@ namespace LiteDB.Engine
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
-            var timeout = wait ? READER_WAIT_MILLISECONDS : NO_WAIT_MILLISECONDS;
-            var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: timeout);
+            var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: wait ? readerWait : NO_WAIT_MILLISECONDS);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
             if (!exclusive && !wait)
