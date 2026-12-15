@@ -91,9 +91,9 @@ namespace LiteDB.Internals
 
         internal int ProcessId => _process.Id;
 
-        internal async Task Expect(string expected)
+        internal async Task Expect(string expected, TimeSpan? timeout = null)
         {
-            var line = await this.ReadLineWithin(TimeSpan.FromSeconds(20), "\"" + expected + "\"");
+            var line = await this.ReadLineWithin(timeout ?? TimeSpan.FromSeconds(20), "\"" + expected + "\"");
             if (line == null) throw new Exception(await _errors);
             line.Should().Be(expected);
             // These barriers precede starting a peer. Remember newly created child-private
@@ -112,10 +112,10 @@ namespace LiteDB.Internals
 
         internal void Send(string command) => _process.StandardInput.WriteLine(command);
 
-        internal async Task Finish(bool release = false)
+        internal async Task Finish(bool release = false, TimeSpan? timeout = null)
         {
             if (release) _process.StandardInput.WriteLine("continue");
-            await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            await _process.WaitForExitAsync().WaitAsync(timeout ?? TimeSpan.FromSeconds(20));
             _process.ExitCode.Should().Be(0, await _errors);
         }
 
