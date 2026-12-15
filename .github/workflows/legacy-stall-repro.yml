@@ -1,0 +1,113 @@
+# Scratch only (f-legacy-stall): loop SharedConcurrentOpen_Tests on hosted Windows to catch the
+# legacy-protocol stall seen on Windows x86 (phases 4/5). Never merge.
+name: Legacy stall repro
+on:
+  # workflow_dispatch needs the file on the default branch; the push trigger is the one run.
+  push:
+    branches: ['v6/wip-legacy-stall-repro']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loop:
+    name: Loop ${{ matrix.leg.name }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      LITEDB_SHARED_EXPECT_TEMP_VOLUME: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        leg:
+          - { name: p5-x64-legacy, ref: v6/wip-legacy-stall-repro, arch: x64, legacy: '1' }
+          - { name: p5-x86-default, ref: v6/wip-legacy-stall-repro, arch: x86, legacy: '0' }
+          - { name: p3-x64-legacy, ref: v6/wip-legacy-stall-repro-p3, arch: x64, legacy: '1' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.leg.ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            9.0.x
+            8.0.x
+      - name: Build
+        run: dotnet build LiteDB.sln --configuration Release /p:TestingEnabled=true
+      - name: Install ProcDump and dotnet-stack
+        shell: pwsh
+        run: |
+          $diagnostics = Join-Path $env:RUNNER_TEMP 'litedb-shared-diagnostics'
+          New-Item -ItemType Directory -Force $diagnostics | Out-Null
+          "LITEDB_SHARED_DIAGNOSTICS=$diagnostics" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $archive = Join-Path $env:RUNNER_TEMP 'Procdump.zip'
+          $directory = Join-Path $env:RUNNER_TEMP 'litedb-procdump'
+          Invoke-WebRequest 'https://download.sysinternals.com/files/Procdump.zip' -OutFile $archive
+          Expand-Archive $archive $directory
+          $executable = Join-Path $directory 'procdump.exe'
+          $signature = Get-AuthenticodeSignature $executable
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "Untrusted ProcDump signature: $($signature.Status) $($signature.SignerCertificate.Subject)"
+          }
+          "LITEDB_SHARED_PROCDUMP=$executable" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $tools = Join-Path $env:RUNNER_TEMP 'dstack'
+          dotnet tool install dotnet-stack --tool-path $tools
+          "LITEDB_REPRO_DOTNET_STACK=$(Join-Path $tools 'dotnet-stack.exe')" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "LITEDB_REPRO_DOTNET_ROOT=$env:DOTNET_ROOT" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "LITEDB_REPRO_FORCE_LEGACY=${{ matrix.leg.legacy }}" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Loop SharedConcurrentOpen_Tests 50 times (.NET 9 ${{ matrix.leg.arch }})
+        shell: pwsh
+        timeout-minutes: 90
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP "litedb-runtime-9-${{ matrix.leg.arch }}"
+          $failed = 0
+          for ($i = 1; $i -le 50; $i++) {
+            $extra = @{}
+            if (Test-Path (Join-Path $runtime 'dotnet.exe')) { $extra.RuntimeDirectory = $runtime }
+            try {
+              ./scripts/run-ci-tests.ps1 -RuntimeMajor 9 -Framework net8.0 -Architecture ${{ matrix.leg.arch }} `
+                -Filter 'FullyQualifiedName~SharedConcurrentOpen_Tests' -ResultFile "loop-$i.trx" @extra
+              if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::warning::iteration $i exited $LASTEXITCODE" }
+            } catch { $failed++; Write-Host "::warning::iteration $i threw: $_" }
+          }
+          Write-Host "failed iterations: $failed / 50"
+      - name: Summarize rounds, stalls and stacks
+        if: always()
+        shell: pwsh
+        run: |
+          $results = 'LiteDB.Tests/TestResults'
+          $lines = @("## ${{ matrix.leg.name }} @ $(git rev-parse HEAD)", '')
+          $rounds = 0; $stalls = 0; $max = 0
+          foreach ($trx in Get-ChildItem $results -Filter 'loop-*.trx' | Sort-Object { [int]($_.BaseName -replace 'loop-','') }) {
+            [xml]$report = Get-Content $trx.FullName
+            foreach ($result in @($report.TestRun.Results.UnitTestResult | Where-Object { $_.testName -like '*Concurrent_shared_connections*' })) {
+              $out = [string]$result.Output.StdOut
+              $list = ([regex]::Match($out, 'completed rounds \(ms\): ([0-9, ]*)')).Groups[1].Value
+              $times = @($list -split ',\s*' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+              $rounds += $times.Count
+              if ($times.Count) { $max = [Math]::Max($max, ($times | Measure-Object -Maximum).Maximum) }
+              $lines += "$($trx.BaseName) $($result.outcome) $($result.duration) rounds=$($times.Count) max=$(if ($times.Count) { ($times | Measure-Object -Maximum).Maximum } else { '-' })"
+              if ($result.outcome -ne 'Passed') {
+                $stalls++
+                $message = [string]$result.Output.ErrorInfo.Message
+                Write-Host "===== $($trx.BaseName) FAILED"
+                Write-Host $message
+              }
+            }
+          }
+          $lines += '', "completed rounds=$rounds failed tests=$stalls max completed round ms=$max"
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          foreach ($stack in Get-ChildItem $env:LITEDB_SHARED_DIAGNOSTICS -Recurse -Filter 'stacks-*.txt' -ErrorAction SilentlyContinue) {
+            Write-Host "===== $($stack.Name)"
+            Get-Content $stack.FullName -TotalCount 1500 | ForEach-Object { Write-Host $_ }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-stall-${{ matrix.leg.name }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            LiteDB.Tests/TestResults/*.trx
+            ${{ env.LITEDB_SHARED_DIAGNOSTICS }}/
