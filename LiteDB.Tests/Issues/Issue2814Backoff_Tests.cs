@@ -143,6 +143,79 @@ namespace LiteDB.Tests.Issues
             emptied.Should().BeTrue("a later waiting attempt must outwait the overstaying reader");
         }
 
+        [Fact]
+        public async Task Waiting_attempts_next_to_attached_processes_outwait_a_descheduled_reader()
+        {
+            // The same overstaying reader, on the checkpoint path of a one-file Shared writer whose
+            // WAL may be emptied next to attached processes (TruncateWithPeers). The signals stand in
+            // for that participant: no other process holds a reader lease, so only the local reader
+            // keeps the WAL, and the ladder must outwait it there too (#3173).
+            const int OverstayMilliseconds = 40;
+            using var file = new TempFile();
+            var signals = new AttachedPeersSignals();
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, CoordinationSignals = signals });
+            engine.Pragma(Pragmas.CHECKPOINT, 1);
+            var clock = new FakeClock();
+            GetBackoff(engine).Timestamp = clock.Read;
+            var id = 0;
+            void Commit() => engine.Insert("rows", new[] { new BsonDocument { ["_id"] = ++id, ["payload"] = new string('x', 4000) } }, BsonAutoId.Int32);
+
+            var gate = Gate(engine);
+            var emptied = false;
+            for (var attempt = 0; attempt < 8 && !emptied; attempt++)
+            {
+                using var waitBegun = new ManualResetEventSlim();
+                gate.ExclusiveWaitBegun = waitBegun.Set;
+                using var admitted = new ManualResetEventSlim();
+                var reader = Task.Factory.StartNew(() =>
+                {
+                    engine.BeginTrans().Should().BeTrue();
+                    try
+                    {
+                        admitted.Set();
+                        waitBegun.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("every commit is due a waiting attempt");
+                        Thread.Sleep(OverstayMilliseconds);
+                    }
+                    finally { engine.Rollback(); }
+                }, TaskCreationOptions.LongRunning);
+                admitted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                clock.Advance(MaxDelayMilliseconds);
+                Commit();
+                await reader;
+                gate.ExclusiveWaitBegun = null;
+                emptied = new FileInfo(LogFile(file)).Length == 0;
+            }
+
+            signals.FencedScans.Should().BeGreaterThan(0, "the attempts took the path next to attached processes");
+            emptied.Should().BeTrue("a later waiting attempt must outwait the overstaying reader next to attached processes");
+        }
+
+        /// <summary>A one-file participant with other processes attached and none of them reading.</summary>
+        private sealed class AttachedPeersSignals : IWriteAdmissionSignals
+        {
+            private int _fencedScans;
+            public int FencedScans => Volatile.Read(ref _fencedScans);
+            public void ValidateWrite() { }
+            public void FenceUncertain() { }
+            public void Stopped(long tenure) { }
+            public void BindState(EngineState state, long tenure) { }
+            // Other processes are attached: the WAL is never emptied with every process excluded.
+            public IDisposable TryEnterTruncate() => null;
+            public bool TruncateWithPeers => true;
+            public IDisposable TryEnterReset() => new Lease();
+            public int[] FencedReaders()
+            {
+                Interlocked.Increment(ref _fencedScans);
+                return new int[0];
+            }
+            public void WalHeld(long walBytes, long checkpointBytes, int oldestVersion) { }
+            public void StructuralBegin() { }
+            public void StructuralEnd(int version) { }
+            public void SlotReused() { }
+            public void Committed(int version) { }
+            private sealed class Lease : IDisposable { public void Dispose() { } }
+        }
+
         private static TransactionGate Gate(LiteEngine engine)
         {
             var locker = typeof(LiteEngine).GetField("_locker", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(engine);
