@@ -118,6 +118,7 @@ namespace LiteDB.Internals
                 var turnstile = new SharedMutexTurnstile(turn);
                 holder.BeginTrans().Should().BeTrue();
                 holder.Update("docs", new[] { Row(1, 2) }).Should().Be(1);
+                var pin = holder.Pin;
                 long block;
                 using (var child = new MvccProcess("one-file-tenure-request", files.Filename, null))
                 {
@@ -127,6 +128,11 @@ namespace LiteDB.Internals
                     child.Expect("waiting-main").GetAwaiter().GetResult();
                     block = Block(authority, SlotOf(authority, child.ProcessId));
                     SpinWait.SpinUntil(turnstile.HasWaiter, Generous).Should().BeTrue("the attacher waits at the turnstile");
+                    // The holder's probe takes the turnstile for a moment every poll until it has seen a waiter;
+                    // a probe from this thread that meets it reads "held". Once it has counted the waiter it
+                    // probes no more, and every probe below reads only the attacher.
+                    SpinWait.SpinUntil(() => pin.WaiterSeen, Generous).Should().BeTrue("the holder's probe counts the waiting attacher");
+                    turnstile.HasWaiter().Should().BeTrue("the attacher still waits at the turnstile");
                     child.Kill(sharedFilesRemainOpen: true).GetAwaiter().GetResult();
                 }
                 var killed = Environment.TickCount64;
@@ -138,6 +144,7 @@ namespace LiteDB.Internals
                 authority.Requests.HasPressure(Environment.TickCount64).Should().BeFalse("the dead record expired");
                 turnstile.HasWaiter().Should().BeFalse("the dead waiter's turnstile is abandoned, not held");
                 // The tenure may still end once at this boundary (it saw the waiter while it was alive).
+                holder.Pin.Should().BeSameAs(pin, "the transaction keeps the tenure");
                 holder.Commit().Should().BeTrue();
                 holder.Update("docs", new[] { Row(1, 3) }).Should().Be(1);
                 KeepsOneTenure(holder, 4);
