@@ -34,6 +34,8 @@ namespace LiteDB
                 Reachability.Sometimes("refusal:shared-call-after-dispose");
                 throw new ObjectDisposedException(nameof(SharedEngine));
             }
+            // Parked (Shared linger): nothing reaches the connection until an opener adopts it.
+            if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             var thread = Environment.CurrentManagedThreadId;
             _admitted.TryGetValue(thread, out var depth);
             _admitted[thread] = depth + 1;
@@ -70,6 +72,8 @@ namespace LiteDB
         {
             using var budget = new TransactionWaitBudget(SharedHandleTimeout);
             this.ThrowIfTeardownReentry();
+            // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+            if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
             var depth = this.AdmittedDepth();
             var frame = this.OwnershipFrame(this.CallRetains);

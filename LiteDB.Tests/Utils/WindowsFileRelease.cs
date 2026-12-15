@@ -57,6 +57,19 @@ namespace LiteDB.Tests
             }, timeoutMilliseconds);
         }
 
+        internal static void ReleaseIdleInDirectory(string path)
+        {
+#if NET8_0_OR_GREATER
+            if (Directory.Exists(path)) LiteDB.Client.Shared.SharedParticipantRegistry.ReleaseIdleInDirectory(path);
+#endif
+        }
+
+        internal static void DeleteDirectory(string path)
+        {
+            ReleaseIdleInDirectory(path);
+            Retry(() => Directory.Delete(path, true));
+        }
+
         // Call only after every intentional participant has closed. Process exit and
         // SafeHandle.Close do not guarantee synchronous Windows byte-range release.
         // Probe the actual range without opening/recovering/mutating database storage.
@@ -112,7 +125,5 @@ namespace LiteDB.Tests
                 Thread.Sleep((int)Math.Min(1, remaining));
             }
         }
-
-        internal static void DeleteDirectory(string path) => Retry(() => Directory.Delete(path, true));
     }
 }

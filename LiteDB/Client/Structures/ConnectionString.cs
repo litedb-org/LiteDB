@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
 namespace LiteDB
@@ -21,6 +22,16 @@ namespace LiteDB
         {
             get => SharedOneFileOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.OneFile;
             set => SharedOneFileOverride = value;
+        }
+        private int _sharedLinger = LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds;
+        /// <summary>Idle retention in milliseconds for qualified one-file Shared; default 1000 (on).
+        /// Only a participant whose database is clean (empty WAL, no writer) lingers.
+        /// The connection-string key is "shared linger". Zero disables retention.
+        /// Legacy Shared ignores it. Call LiteDatabase.ReleaseIdle before immediate file deletion.</summary>
+        public int SharedLinger
+        {
+            get => _sharedLinger;
+            set => _sharedLinger = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
         }
         internal bool? SharedOneFileOverride { get; set; }
         /// <summary>Coordination bytes at first initialization; zero derives size from capacities. No live resize.</summary>
@@ -198,6 +209,7 @@ namespace LiteDB
             this.Upgrade = _values.GetValue("upgrade", this.Upgrade);
             this.AutoRebuild = _values.GetValue("auto-rebuild", this.AutoRebuild);
             this.RejectInvalidLocalTime = _values.GetValue("reject invalid local time", this.RejectInvalidLocalTime);
+            this.SharedLinger = _values.GetValue("shared linger", this.SharedLinger);
             if (_values.ContainsKey("shared one file")) this.SharedOneFile = _values.GetValue("shared one file", this.SharedOneFile);
             this.SharedMemorySize = _values.GetFileSize("shared memory size", this.SharedMemorySize);
             this.SharedProcessCapacity = _values.GetValue("shared process capacity", this.SharedProcessCapacity);
@@ -233,6 +245,7 @@ namespace LiteDB
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("transaction pages", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("shared linger", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared one file", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared memory size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared process capacity", StringComparison.OrdinalIgnoreCase) ||
@@ -313,6 +326,7 @@ namespace LiteDB
                 RejectInvalidLocalTime = this.RejectInvalidLocalTime,
                 DurableCommits = this.DurableCommits,
                 SharedOneFileOverride = this.SharedOneFileOverride,
+                SharedLinger = this.SharedLinger,
                 SharedMemorySize = this.SharedMemorySize,
                 SharedProcessCapacity = this.SharedProcessCapacity,
                 SharedGenerationCapacity = this.SharedGenerationCapacity,
@@ -327,7 +341,9 @@ namespace LiteDB
             }
             else if (this.Connection == ConnectionType.Shared)
             {
-                return new SharedEngine(settings);
+                // Objects created from the database reach the connection only through the lease.
+                // A connection parked by an earlier lease is adopted when its settings are equal (linger).
+                return SharedConnectionLease.Open(settings);
             }
             else
             {

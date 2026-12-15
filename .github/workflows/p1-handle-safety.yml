@@ -8,7 +8,10 @@ permissions:
 jobs:
   safety:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # 90 ownership sessions (every SharedOneFile suite on its own) outgrew 30 minutes on Windows:
+    # S8 run 49386190029 reached session 81 of 90 at 30 minutes with per-test time unchanged
+    # since the last green run (0.71 s against 0.76 s).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

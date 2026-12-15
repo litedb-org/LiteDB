@@ -15,6 +15,8 @@ internal static class SharedOneFileHarness
         if (SharedOneFileWarmHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileOwnershipHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileReuseHarness.TryRun(mode, filename, args)) return true;
+        if (SharedOneFileLingerHarness.TryRun(mode, filename, args)) return true;
+        if (SharedExclusiveRequestHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileSplitHarness.TryRun(mode, filename, args)) return true;
         if (mode == "one-file-mutation-cut")
         {
@@ -107,6 +109,81 @@ internal static class SharedOneFileHarness
                 SharedMemoryAuthority.BootstrapStage = null;
                 LiteDB.Engine.EngineState.SimulateProcessCrash = null;
             }
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-linger-rebuild")
+        {
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
+            {
+                db.GetCollection("docs").FindById(1);
+                var shared = LiteDB.Tests.DatabaseEngine.Shared(db);
+                var parked = typeof(SharedProtectedSnapshot).GetField("_engine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (parked.GetValue(shared.MappedReaderTable.ProtectedSnapshot) == null) throw new Exception("No protected engine was retained");
+                db.Rebuild();
+                if (parked.GetValue(shared.MappedReaderTable.ProtectedSnapshot) != null) throw new Exception("Rebuild retained old snapshot storage");
+            }
+            LiteDatabase.ReleaseIdle(filename);
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-linger-change")
+        {
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 0 }))
+                db.GetCollection("docs").Update(new BsonDocument { ["_id"] = 1, ["value"] = "changed" });
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-linger-read")
+        {
+            // A cold writable attach that only reads: content words stay unchanged.
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 0 }))
+                Console.WriteLine(db.GetCollection("docs").FindById(1)?["value"].AsString ?? "missing");
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-linger-idle")
+        {
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
+            {
+                db.CheckpointSize = 1000;
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
+                db.GetCollection("docs").EnsureIndex("value");
+            }
+            // The write request checkpoints at Dispose and lingers (only a clean participant
+            // lingers); the read request reuses it and leaves it idle until exit.
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 60000 }))
+                db.GetCollection("docs").FindById(1);
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                // A clean idle participant opens no storage at exit; it only retires the authority.
+                if (stage == "write") File.WriteAllText(filename + ".exit-storage", "opened");
+                if (stage == "retired") File.WriteAllText(filename + ".exit-retired", "retired");
+            };
+            Console.WriteLine("idle");
+            Console.ReadLine();
+            Console.WriteLine("done");
+            return true;
+        }
+        if (mode == "one-file-linger-exit-stuck")
+        {
+            // Linger slice S3a, P10: the idle participant's drain is running on the drain worker
+            // and never finishes; exit must not wait for it longer than its bound.
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                if (stage != "begin") return;
+                Console.WriteLine("draining:" + System.Threading.Thread.CurrentThread.Name);
+                new System.Threading.ManualResetEventSlim().Wait();
+            };
+            using (var db = new LiteDatabase(new ConnectionString
+            { Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 100 }))
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "acknowledged" });
+            Console.ReadLine();
             Console.WriteLine("done");
             return true;
         }

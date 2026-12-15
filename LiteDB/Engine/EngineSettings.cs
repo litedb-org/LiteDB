@@ -15,7 +15,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// All engine settings used to starts new engine
     /// </summary>
-    public class EngineSettings
+    public partial class EngineSettings
     {
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
@@ -29,6 +29,16 @@ namespace LiteDB.Engine
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
+        private int _sharedLinger = LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds;
+        /// <summary>Idle retention in milliseconds for qualified one-file Shared connections.
+        /// Defaults to 1000; 0 closes synchronously; only a clean participant lingers. Legacy Shared ignores this setting.
+        /// Files can remain open after Dispose; use LiteDatabase.ReleaseIdle before deleting them.</summary>
+        public int SharedLinger
+        {
+            get => _sharedLinger;
+            set => _sharedLinger = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+        }
+        internal int SharedLingerMilliseconds { get => SharedLinger; set => SharedLinger = value; }
         internal Func<int[]> SharedReaderVersions { get; set; }
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
         // the caller holds the database exclusively; null allows the rebuild.

@@ -18,6 +18,21 @@ namespace LiteDB.Engine
         internal int BackfillVersion => _backfillVersion;
 #endif
 
+        /// <summary>
+        /// Every committed version is in the data file: the WAL index is empty (truncated or never
+        /// written) or the last checkpoint backfilled up to the current read version. False after a
+        /// checkpoint that a reader lease held at an older version.
+        /// </summary>
+        internal bool DataFileComplete
+        {
+            get
+            {
+                _indexLock.TryEnterReadLock(-1);
+                try { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
+                finally { _indexLock.ExitReadLock(); }
+            }
+        }
+
         internal int PinSnapshot(TransactionPages write = null)
         {
             _indexLock.EnterWriteLock();
