@@ -1680,6 +1680,16 @@
         "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first",
         "LiteDB.Tests/Internals/SharedWriterTenureQueueSafety_Tests.cs#Late_renewal_revives_only_its_own_ticket_and_never_a_reused_one"
       ]
+    },
+    {
+      "id": "p5-linger-ownership-sessions-job-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every WAL and ownership partition of P1 WAL handle safety keeps its filters, assertions, matrix legs and the unchanged 300-second per-session limit; only the enclosing job limit grows.",
+      "reason": "Shared linger made the ownership partition run 90 sessions (every SharedOneFile suite on its own); on Windows S8 run 49386190029 reached session 81 of 90 at the 30-minute job limit with per-test time unchanged since the last green run (0.71 s against 0.76 s). The job limit is raised from 30 to 60 minutes; no test, filter, session timeout or leg is removed or narrowed."
     }
   ]
 }
