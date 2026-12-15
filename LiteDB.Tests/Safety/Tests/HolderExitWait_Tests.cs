@@ -139,11 +139,17 @@ namespace LiteDB.Tests.Safety.Tests
             return sender;
         }
 
+        /// <summary>
+        /// A disposed connection's holder, idle from a command sent after Dispose. The holder's idle clock otherwise runs from the
+        /// test's Commit, so a Dispose slower than HolderIdle lets it exit before the caller sees it; the command restarts such a
+        /// holder. It runs before any wait, which counts only the commands sent after it began.
+        /// </summary>
         private static SharedMutexOwner DisposedOwner(string path)
         {
             var db = new LiteDatabase($"Filename={path};Connection=shared;Shared One File=false");
             var owner = UseHolder(db);
             db.Dispose();
+            Send(owner, "Release");
             return owner;
         }
 
