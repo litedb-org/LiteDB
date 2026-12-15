@@ -13,6 +13,12 @@ namespace LiteDB.Engine
         private const int INITIAL_DELAY_MILLISECONDS = 50;
         private const int MAX_DELAY_MILLISECONDS = 1000;
         private const int MILLISECONDS_PER_SECOND = 1000;
+        // A waiting attempt outwaits the readers already admitted for one part in WAIT_DIVISOR of its
+        // delay, within these bounds. A fixed 10 ms window can fail every time on an oversubscribed
+        // host: a short reader descheduled inside its lease stays there for a whole time slice.
+        private const int MIN_WAIT_MILLISECONDS = 10;
+        private const int MAX_WAIT_MILLISECONDS = 100;
+        private const int WAIT_DIVISOR = 5;
         // A waiting attempt that changed nothing costs the committer its whole duration, which
         // grows with the WAL. Attempts then take at most one part in COST_FACTOR + 1 of its time.
         internal const int COST_FACTOR = 9;
@@ -32,24 +38,29 @@ namespace LiteDB.Engine
         private static long Timestamp() => Stopwatch.GetTimestamp();
 #endif
 
+        public bool TryClaimWaitingAttempt() => this.ClaimWaitingAttempt() != 0;
+
         /// <summary>
-        /// Claim the next waiting attempt. The following one is scheduled up front, as if this one had
-        /// failed, so concurrent committers cannot all wait at once; Reset() undoes it on success.
+        /// Claim the next waiting attempt: how long it may wait for admitted readers, or 0 when it is
+        /// not due. The following one is scheduled up front, as if this one had failed, so concurrent
+        /// committers cannot all wait at once; Reset() undoes it on success. The wait grows with the
+        /// delay, so attempts that keep failing wait longer, yet never longer than a fifth of the delay.
         /// </summary>
-        public bool TryClaimWaitingAttempt()
+        public int ClaimWaitingAttempt()
         {
             lock (_sync)
             {
                 var now = Timestamp();
 
-                if (now < _retryAt) return false;
+                if (now < _retryAt) return 0;
 
                 _delay = _delay == 0 ? _initialDelay : Math.Min(_delay * 2, _maxDelay);
                 _retryAt = now + _delay;
 #if TESTING
                 this.WaitingAttempts++;
 #endif
-                return true;
+                var wait = _delay * MILLISECONDS_PER_SECOND / Stopwatch.Frequency / WAIT_DIVISOR;
+                return (int)Math.Min(MAX_WAIT_MILLISECONDS, Math.Max(MIN_WAIT_MILLISECONDS, wait));
             }
         }
 
