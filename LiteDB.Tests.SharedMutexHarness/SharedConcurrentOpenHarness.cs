@@ -30,7 +30,13 @@ internal static class SharedConcurrentOpenHarness
         new Thread(() =>
         {
             if (stop.Wait(WatchdogFirst)) return;
-            do progress.Report(); while (!stop.Wait(WatchdogEvery));
+            var captures = 0;
+            do
+            {
+                progress.Report();
+                // Repro scratch only (v6/wip-legacy-stall-repro): managed stacks of every thread while stalled.
+                if (captures++ < 2) ReproStacks.Capture(directory);
+            } while (!stop.Wait(WatchdogEvery));
         }) { IsBackground = true, Name = "concurrent-open watchdog" }.Start();
         progress.Phase("seed");
         // Seed through Direct mode: it never runs the Shared volume policy, so the
@@ -54,8 +60,9 @@ internal static class SharedConcurrentOpenHarness
                     if (mode == "concurrent-open")
                     {
                         progress.Stage(index, "open");
-                        var database = new LiteDatabase(new ConnectionString
-                            { Filename = files[index], Connection = ConnectionType.Shared });
+                        var connection = new ConnectionString { Filename = files[index], Connection = ConnectionType.Shared };
+                        if (ReproStacks.ForceLegacy) connection.SharedOneFile = false;
+                        var database = new LiteDatabase(connection);
                         try
                         {
                             var docs = database.GetCollection("docs");
@@ -94,7 +101,9 @@ internal static class SharedConcurrentOpenHarness
         progress.Phase("joined");
         stop.Set();
         if (!failures.IsEmpty) throw new AggregateException(failures);
-        Console.Error.WriteLine($"operations={operations} runtime={Environment.Version}");
+        var mapped = Directory.GetFiles(directory, "*-shm").Length;
+        if (ReproStacks.ForceLegacy && mapped > 0) throw new InvalidOperationException($"legacy forced but {mapped} -shm files exist");
+        Console.Error.WriteLine($"operations={operations} runtime={Environment.Version} forceLegacy={ReproStacks.ForceLegacy} shm={mapped}");
         Console.WriteLine("done");
         return true;
     }
@@ -168,5 +177,49 @@ internal static class SharedConcurrentOpenHarness
             d.RootDirectory.FullName.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .OrderByDescending(d => d.RootDirectory.FullName.Length).FirstOrDefault();
         _ = drive != null && drive.DriveType == DriveType.Fixed && drive.DriveFormat.Length > 0;
+    }
+}
+
+// Repro scratch only (v6/wip-legacy-stall-repro). LITEDB_REPRO_FORCE_LEGACY=1 forces the legacy
+// Shared protocol (SharedOneFile=false) on qualified platforms. LITEDB_REPRO_DOTNET_STACK names a
+// dotnet-stack executable: the watchdog runs it against this process and writes the report to
+// LITEDB_SHARED_DIAGNOSTICS (uploaded) and a short pointer to stderr.
+internal static class ReproStacks
+{
+    internal static readonly bool ForceLegacy = Environment.GetEnvironmentVariable("LITEDB_REPRO_FORCE_LEGACY") == "1";
+
+    internal static void Capture(string directory)
+    {
+        var tool = Environment.GetEnvironmentVariable("LITEDB_REPRO_DOTNET_STACK");
+        if (string.IsNullOrWhiteSpace(tool)) return;
+        try
+        {
+            var start = new ProcessStartInfo(tool)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            start.ArgumentList.Add("report");
+            start.ArgumentList.Add("-p");
+            start.ArgumentList.Add(Environment.ProcessId.ToString());
+            // The tool is an x64 apphost: never let this (possibly x86) child's runtime settings leak in.
+            start.Environment.Remove("DOTNET_ROLL_FORWARD");
+            start.Environment["DOTNET_ROLL_FORWARD"] = "Major";
+            var root = Environment.GetEnvironmentVariable("LITEDB_REPRO_DOTNET_ROOT");
+            if (!string.IsNullOrEmpty(root)) { start.Environment["DOTNET_ROOT"] = root; start.Environment["DOTNET_ROOT_X64"] = root; }
+            var clock = Stopwatch.StartNew();
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(30000)) { try { process.Kill(); } catch { } }
+            var text = (output.Wait(5000) ? output.Result : "") + (errors.Wait(5000) ? errors.Result : "");
+            var diagnostics = Environment.GetEnvironmentVariable("LITEDB_SHARED_DIAGNOSTICS") ?? directory;
+            Directory.CreateDirectory(diagnostics);
+            var file = Path.Combine(diagnostics, $"stacks-{Environment.ProcessId}-{DateTime.UtcNow:HHmmssfff}.txt");
+            File.WriteAllText(file, $"dir={directory}{Environment.NewLine}{text}");
+            Console.Error.WriteLine($"[repro-stacks] {clock.ElapsedMilliseconds} ms, {text.Length} chars -> {file}");
+        }
+        catch (Exception error) { Console.Error.WriteLine("[repro-stacks] failed: " + error.Message); }
     }
 }
