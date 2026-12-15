@@ -380,8 +380,9 @@ namespace LiteDB.Internals
             Ids(file.Filename).Should().Equal(1);
         }
 
-        // P2 unforced: a call that observes the release after it was admitted always made the
-        // release real. Kills an ordering that reads the flag before counting the call.
+        // P2 unforced: a call that observes the release after it was admitted, and is still in flight
+        // when the release decides, always made the release real. Kills an ordering that reads the flag
+        // before counting the call.
         [Theory]
         [InlineData(0)]
         [InlineData(null)]
@@ -394,10 +395,15 @@ namespace LiteDB.Internals
             SharedConnectionLease current = null;
             // Only this round's lease counts: the hook is process-wide, and a lease of another test released
             // while its own call is in flight (an InFlight release, correct) would otherwise be counted here.
+            // A flag seen here does not alone mean the release saw the call: the release may read the count
+            // only after the call has finished (Idle, correct). So a late-admitted call is held in flight
+            // until the release has decided; only then must the release have seen it.
             SharedConnectionLease.LeaseStage = (stage, instance) =>
             {
-                if (stage == "call-admitted" && ReferenceEquals(instance, Volatile.Read(ref current)) && instance.Released)
-                    Interlocked.Increment(ref lateAdmissions);
+                if (stage != "call-admitted" || !ReferenceEquals(instance, Volatile.Read(ref current)) || !instance.Released) return;
+                Interlocked.Increment(ref lateAdmissions);
+                var held = System.Diagnostics.Stopwatch.StartNew();
+                while (instance.Release == SharedLeaseRelease.None && held.Elapsed < Wait) Thread.Yield();
             };
             try
             {
