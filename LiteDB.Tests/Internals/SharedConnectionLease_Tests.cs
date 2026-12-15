@@ -391,15 +391,20 @@ namespace LiteDB.Internals
             using (var seed = new LiteDatabase(Shared(file.Filename, linger))) seed.GetCollection("docs").Insert(Row(1));
             var lateAdmissions = 0;
             var violations = new List<string>();
+            SharedConnectionLease current = null;
+            // Only this round's lease counts: the hook is process-wide, and a lease of another test released
+            // while its own call is in flight (an InFlight release, correct) would otherwise be counted here.
             SharedConnectionLease.LeaseStage = (stage, instance) =>
             {
-                if (stage == "call-admitted" && instance.Released) Interlocked.Increment(ref lateAdmissions);
+                if (stage == "call-admitted" && ReferenceEquals(instance, Volatile.Read(ref current)) && instance.Released)
+                    Interlocked.Increment(ref lateAdmissions);
             };
             try
             {
                 for (var round = 0; round < 40; round++)
                 {
                     var lease = (SharedConnectionLease)Shared(file.Filename, linger).CreateEngine();
+                    Volatile.Write(ref current, lease);
                     lease.Pragma(Pragmas.USER_VERSION);
                     var oneFile = OneFile(lease);
                     var before = Volatile.Read(ref lateAdmissions);
