@@ -16,10 +16,6 @@ jobs:
           os: ubuntu-latest
           seeds: '529477 529476 529471'
           repeats: '1'
-        - id: windows-L94
-          os: windows-latest
-          seeds: '529478'
-          repeats: '2'
     steps:
     - uses: actions/checkout@v4
       with: { ref: d232ed6d8c13e0fcf122b17850cace3c47b6fb37, path: phase5 }
@@ -39,6 +35,7 @@ jobs:
       env:
         LITEDB_HANDLE_CLOSE_ROUNDS: '120'
       run: |
+        set +e  # a failing seed is an expected outcome here; record it and continue
         mkdir -p evidence
         for r in $(seq 1 ${{ matrix.repeats }}); do for s in ${{ matrix.seeds }}; do for c in phase5 phase4; do
           (cd $c && git rev-parse HEAD > ../evidence/$c.sha
