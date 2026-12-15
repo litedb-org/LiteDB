@@ -251,6 +251,42 @@ namespace LiteDB.Internals
             Verify(db, 4);
         }
 
+        [OneFileTheory]
+        // Below the threshold the attach leaves the WAL and the snapshot reads through it. At the
+        // threshold the attach's validation open closes with a checkpoint before any lease exists:
+        // the WAL is emptied next to this process and the snapshot reads the data file only, so
+        // a checkpoint next to its lease has nothing it may copy (every WAL version is newer).
+        [InlineData(false, "partial:lease")]
+        [InlineData(true, "nothing:lease")]
+        public async Task Reader_attaching_at_the_close_threshold_empties_the_WAL_and_its_lease_keeps_only_later_commits(
+            bool atThreshold, string outcome)
+        {
+            using var fixture = new SharedOneFileTruncateFixture();
+            var engine = fixture.Open();
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            // The default checkpoint size (1000 pages) keeps every commit here out of the data file.
+            var threshold = (long)SharedEngine.CLOSE_CHECKPOINT_PAGES * Constants.PAGE_SIZE;
+            var value = 0;
+            do db.GetCollection("docs").Update(Row(1, ++value));
+            while (value < 500 && (atThreshold ? fixture.LogLength < threshold : value < 2));
+            if (atThreshold) fixture.LogLength.Should().BeGreaterOrEqualTo(threshold);
+            else fixture.LogLength.Should().BeInRange(fixture.EmptyLength + 1, threshold - 1);
+
+            var holder = await fixture.Child();
+            if (atThreshold) fixture.LogLength.Should().Be(fixture.EmptyLength, "the attach's close checkpoint found no lease and emptied the WAL");
+            else fixture.LogLength.Should().BeGreaterThan(fixture.EmptyLength, "below the threshold the attach's close does not checkpoint");
+            (await Ask(holder, "hold", "holding:")).Should().Be(value.ToString());
+            db.GetCollection("docs").Update(Row(1, value + 1));
+            fixture.Checkpoint(db).Should().Be(outcome);
+            fixture.LogLength.Should().BeGreaterThan(fixture.EmptyLength, "the commit after the snapshot stays in the WAL while the lease lives");
+            Verify(db, value + 1);
+            (await Ask(holder, "release", "released:")).Should().Be("160", "the snapshot read on unchanged");
+            // Progress the lease only delayed: once it ends, the WAL is emptied.
+            fixture.Checkpoint(db).Should().Be("truncated");
+            fixture.LogLength.Should().Be(fixture.EmptyLength);
+            Verify(db, value + 1);
+        }
+
         [OneFileFact]
         public async Task Stopped_reader_keeps_the_WAL_while_it_holds_a_lease_and_reads_on_after_it_resumes()
         {
