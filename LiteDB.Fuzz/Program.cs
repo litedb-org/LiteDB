@@ -108,7 +108,7 @@ internal static class Program
             // --duration is the whole campaign's wall-clock budget, and the nightly sizes its job limit by it,
             // so the corpus replay is part of it. Replayed after the shards, outside the budget, it took
             // 24-30+ minutes and pushed the 150-minute nightly past its 180-minute job limit.
-            await Task.WhenAll(corpusRuns);
+            FuzzProcessRunner.KeepOutOfArtifactBudget(options, (await Task.WhenAll(corpusRuns)).SelectMany(result => result));
             campaignDeadline = campaignStarted + options.Duration.Value;
             var left = campaignDeadline.Value - DateTimeOffset.UtcNow;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
