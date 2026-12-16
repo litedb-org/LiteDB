@@ -40,6 +40,10 @@ namespace LiteDB.Engine
             IntPtr written, ref Overlapped overlapped);
 
         [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern unsafe bool ReadFile(IntPtr file, byte* buffer, uint count,
+            IntPtr read, ref Overlapped overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetOverlappedResult(IntPtr file, ref Overlapped overlapped,
             out uint transferred, bool wait);
 
@@ -77,6 +81,55 @@ namespace LiteDB.Engine
                     if (written != count) throw new IOException("Incomplete WAL file write.");
                 }
                 _file.Position = checked(position + count);
+            }
+            finally
+            {
+                if (eventAdded) completion.DangerousRelease();
+                if (added) handle.DangerousRelease();
+            }
+        }
+
+        private const int ERROR_HANDLE_EOF = 38;
+
+        /// <summary>
+        /// Positional read on the same overlapped handle with the same completion event, without
+        /// FileStream's per-call event and threadpool completion. Returns 0 at end of file. The
+        /// WAL writer monitor owns this object, so reads never overlap its writes.
+        /// </summary>
+        internal unsafe int Read(byte[] buffer, int offset, int count, long position)
+        {
+            if (count == 0) return 0;
+            var handle = _handle;
+            var added = false;
+            var eventAdded = false;
+            var completion = _completion.SafeWaitHandle;
+            try
+            {
+                handle.DangerousAddRef(ref added);
+                completion.DangerousAddRef(ref eventAdded);
+                var overlapped = new Overlapped
+                {
+                    Offset = (uint)position,
+                    OffsetHigh = (uint)(position >> 32),
+                    Event = new IntPtr(completion.DangerousGetHandle().ToInt64() | 1)
+                };
+                fixed (byte* bytes = &buffer[offset])
+                {
+                    if (!ReadFile(handle.DangerousGetHandle(), bytes, (uint)count, IntPtr.Zero, ref overlapped))
+                    {
+                        var error = Marshal.GetLastWin32Error();
+                        if (error == ERROR_HANDLE_EOF) return 0;
+                        if (error != 997) throw Error(error);
+                    }
+                    // As for writes: never release the pin or OVERLAPPED before terminal completion.
+                    if (!GetOverlappedResult(handle.DangerousGetHandle(), ref overlapped, out var read, true))
+                    {
+                        var error = Marshal.GetLastWin32Error();
+                        if (error == ERROR_HANDLE_EOF) return 0;
+                        throw Error(error);
+                    }
+                    return checked((int)read);
+                }
             }
             finally
             {

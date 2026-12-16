@@ -177,8 +177,11 @@ Its default commit cannot serve as a durable A/B baseline.
 
 [`gate.json`](gate.json) records the interim Phase 1 limits chosen by the
 orchestrator. For `dev-os-cache`, median candidate / median 5.0.21 must be ≤1.10
-for bulk insert, full scan, update and delete; indexed point lookup must be
-≤1.05. Default durability, open/close and checkpoint are report-only; checkpoint
+for full scan, update and delete and ≤1.20 for bulk insert; indexed point lookup
+must be ≤1.05. The bulk insert limit is an owner decision 2026-12-16,
+litedb-org/LiteDB#3145: after the CPU and I/O work of that issue, the WAL
+barrier before checkpointed data (docs/header-publication.md, step 1) keeps
+bulk insert about 5–15% above 5.0.21 on hosted Windows and Linux runners. Default durability, open/close and checkpoint are report-only; checkpoint
 is deferred to Phase 5. Durable multi-thread scaling is also report-only.
 There is no combined score across scenarios, hosts or runtimes.
 
