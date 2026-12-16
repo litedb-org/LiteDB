@@ -12,7 +12,8 @@ namespace LiteDB.Internals
     /// <summary>
     /// f-linger-nd: requests on connections with DurableCommits=false. A read request is adopted like a durable one once the
     /// WAL a non-durable writer left behind is recovered and checkpointed, and no tenure leaves its writer-turn request
-    /// published after it ended: readers would yield, and sleep, to a writer that is gone (pacing window 100 ms).
+    /// published after it ended: readers would yield, and sleep, to a writer that is gone (pacing window 100 ms). The guard reads
+    /// the raw request word, so it does not depend on that expiry.
     /// </summary>
     [Collection("SharedOneFileRegistry")]
     public sealed class SharedLingerNonDurableReuse_Tests : SharedLingerExclusiveFixture
@@ -35,8 +36,10 @@ namespace LiteDB.Internals
             LogEmpty.Should().BeFalse("a non-durable last close leaves its fenced WAL to the next protected opener");
         }
 
+        // The active bit of this process's raw writer-turn word, not ShouldYieldToWriter: a stale request expires after
+        // 100 ms, so a check through the pacer would pass without the fix whenever the test runs late (review r-linger-nd).
         private static bool WriterTurnPublished(SharedMemoryReaderTable table) =>
-            table.Reads.ShouldYieldToWriter(Environment.TickCount64);
+            (table.Authority.Map.Load(table.Authority.Block + SharedMemoryLayout.RequestOffset) & 1) != 0;
 
         [OneFileFact]
         public void Non_durable_read_requests_are_adopted_after_the_first_request_completes_the_data_file()
