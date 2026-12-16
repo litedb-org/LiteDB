@@ -304,7 +304,7 @@ class BenchmarkGateTests(unittest.TestCase):
             self.evaluate()
 
     def test_every_remaining_absolute_gate_retains_its_threshold(self):
-        for scenario, limit in (("bulk_insert_100k", 1.10), ("full_scan_3x100k", 1.10),
+        for scenario, limit in (("bulk_insert_100k", 1.20), ("full_scan_3x100k", 1.10),
                                 ("update_10k_one_tx", 1.10), ("delete_10k_one_tx", 1.10),
                                 ("indexed_point_10k", 1.05)):
             with self.subTest(scenario=scenario):
@@ -315,7 +315,8 @@ class BenchmarkGateTests(unittest.TestCase):
                 self.times("dev-os-cache", scenario, [100] * 6)
 
     def test_checked_in_limits_match_owner_brief(self):
-        expected = {"bulk_insert_100k": 1.10,
+        # bulk_insert_100k: owner decision 2026-12-16, litedb-org/LiteDB#3145.
+        expected = {"bulk_insert_100k": 1.20,
                     "full_scan_3x100k": 1.10, "update_10k_one_tx": 1.10,
                     "delete_10k_one_tx": 1.10, "indexed_point_10k": 1.05}
         actual = {name: rule["maxRatio"] for name, rule in CONFIG["scenarios"].items() if rule["maxRatio"] is not None}
@@ -346,17 +347,17 @@ class BenchmarkGateTests(unittest.TestCase):
 
     def test_uses_median_not_minimum(self):
         self.config["maxSpreadPercent"] = 100
-        self.times("dev-os-cache", "bulk_insert_100k", [100, 112, 112, 112, 112, 112])
+        self.times("dev-os-cache", "bulk_insert_100k", [100, 122, 122, 122, 122, 122])
         row = self.row(self.evaluate())
         self.assertEqual("fail", row["verdict"])
         self.assertEqual(100, row["candidate"]["minMs"])
-        self.assertEqual(112, row["candidate"]["medianMs"])
+        self.assertEqual(122, row["candidate"]["medianMs"])
 
     def test_ambiguous_noise_in_either_side_requires_rerun(self):
         for config in ("v5", "dev-os-cache"):
             with self.subTest(config=config):
                 self.times("v5", "bulk_insert_100k", [100] * 6)
-                self.times("dev-os-cache", "bulk_insert_100k", [112] * 6)
+                self.times("dev-os-cache", "bulk_insert_100k", [122] * 6)
                 self.times(config, "bulk_insert_100k", [100, 100, 100, 100, 100, 200])
                 report = self.evaluate()
                 self.assertEqual("noisy", report["verdict"])
@@ -388,7 +389,7 @@ class BenchmarkGateTests(unittest.TestCase):
                 result["round"] = number
                 self.path(name, number).write_text(json.dumps(result))
         for values, expected in (([50] * 9 + [110], "pass"),
-                                 ([111] * 9 + [200], "fail"),
+                                 ([121] * 9 + [200], "fail"),
                                  ([100] * 9 + [200], "noisy"),
                                  ([110] * 9 + [200], "noisy")):
             self.times("dev-os-cache", "bulk_insert_100k", values)
