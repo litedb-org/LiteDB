@@ -22,11 +22,11 @@ jobs:
     env:
       DOTNET_SYSTEM_GLOBALIZATION_USENLS: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p artifacts_temp/index-fixtures
           dotnet run --project tools/IndexCompatibility/Legacy/Legacy.csproj -c Release -- create artifacts_temp/index-fixtures
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: legacy-indexes-${{ matrix.runtime }}
           path: artifacts_temp/index-fixtures
@@ -59,16 +59,16 @@ jobs:
     env:
       DOTNET_SYSTEM_GLOBALIZATION_USENLS: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
             8.0.x
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: legacy-indexes-${{ matrix.source }}
           path: artifacts_temp/index-fixtures

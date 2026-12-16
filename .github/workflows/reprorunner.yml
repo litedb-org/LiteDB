@@ -50,14 +50,14 @@ jobs:
       skipped: ${{ steps.compose.outputs.skipped }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref && inputs.ref || github.ref }}
           fetch-depth: 0
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: 8.0.x
 
@@ -100,7 +100,7 @@ jobs:
           tar -czf known-bad-feed.tar.gz -C "$feed" .
 
       - name: Upload known-bad package feed
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: known-bad-feed
           path: known-bad-feed.tar.gz
@@ -110,14 +110,14 @@ jobs:
         run: tar -czf reprorunner-cli.tar.gz -C LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/bin/Release/net8.0 .
 
       - name: Upload ReproRunner CLI
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: reprorunner-cli
           path: reprorunner-cli.tar.gz
 
       - name: Upload repro inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: repros-json
           path: repros.json
@@ -132,23 +132,23 @@ jobs:
       matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref && inputs.ref || github.ref }}
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: 8.0.x
 
       - name: Download ReproRunner CLI
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: reprorunner-cli
 
       - name: Download known-bad package feed
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: known-bad-feed
 
@@ -178,7 +178,7 @@ jobs:
 
       - name: Upload repro artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: logs-${{ matrix.repro }}-${{ matrix.os }}
           path: reprorunner-cli/runs

@@ -24,14 +24,14 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ inputs.ref }}
 
       - name: Set up .NET SDKs
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -87,7 +87,7 @@ jobs:
 
       - name: Retrieve secrets from Bitwarden
         if: ${{ inputs.publish_nuget }}
-        uses: bitwarden/sm-action@v2
+        uses: bitwarden/sm-action@v2.1.0
         with:
           access_token: ${{ secrets.BW_ACCESS_TOKEN }}
           base_url: https://vault.bitwarden.eu
@@ -104,7 +104,7 @@ jobs:
 
       - name: Publish GitHub release
         if: ${{ inputs.publish_github }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v2.6.2
         with:
           tag_name: v${{ steps.gitversion.outputs.releaseVersionPadded }}
           name: LiteDB ${{ steps.gitversion.outputs.releaseVersionPadded }}
