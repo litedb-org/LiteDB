@@ -92,6 +92,21 @@ internal static class FuzzProcessRunner
     private static RunResult BudgetStop(IFuzzTarget target, FuzzOptions options) =>
         new(target.Name, options.Seed, options.ArtifactDirectory, Passed: false, BudgetStopped: true);
 
+    /// <summary>
+    /// Finished corpus replays keep their exemption until the campaign ends: their bytes never make the
+    /// pre-epoch gate refuse a shard, as when they replayed after the shards. Replayed first, their output
+    /// (about 2 GB on a v6 nightly-equivalent run) otherwise counted as retained and budget-stopped every shard.
+    /// </summary>
+    internal static void KeepOutOfArtifactBudget(FuzzOptions options, IEnumerable<RunResult> corpusResults)
+    {
+        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
+        if (budget == null) return;
+        var root = Path.GetFullPath(options.ArtifactDirectory);
+        foreach (var result in corpusResults.Where(result => Directory.Exists(result.Directory) &&
+            !string.Equals(Path.GetFullPath(result.Directory).TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal)))
+            budget.Register(result.Directory, exempt: true);
+    }
+
     private static RunResult TimeStop(IFuzzTarget target, FuzzOptions options, int worker)
     {
         lock (ConsoleLock)
