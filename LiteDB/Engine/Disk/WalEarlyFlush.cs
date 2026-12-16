@@ -8,7 +8,7 @@ namespace LiteDB.Engine
 {
     /// <summary>
     /// Optional early device flush of a cache-only (DurableCommits=false) plain file WAL on an
-    /// overlapped Windows handle, after every <see cref="Interval"/> bytes of frames. It runs on
+    /// overlapped Windows handle, after a WAL batch of at least <see cref="Interval"/> bytes of frames. It runs on
     /// a pool thread while the writer keeps preparing pages, so the checkpoint's WAL barrier finds
     /// less to write. Like the Linux writeback start it is a hint: it claims no durability, removes
     /// no barrier and changes no write order or byte; it only makes bytes already written durable
@@ -48,14 +48,17 @@ namespace LiteDB.Engine
         internal void Written(long bytes) => _pending += bytes;
 
         /// <summary>
-        /// At the end of a WAL batch, queue a flush when enough bytes were written and none is
+        /// At the end of a WAL batch, queue a flush when this batch wrote enough bytes and none is
         /// pending. Caller holds the WAL writer monitor.
         /// </summary>
         internal void Start()
         {
-            if (_disabled || _failure != null || _pending < Interval) return;
-            if (Volatile.Read(ref _state) != Idle) return;
+            // Only a batch that itself brought an interval of frames (a safepoint or a large
+            // commit) starts a flush: a stream of small commits never writes beside a flush.
+            var batch = _pending;
             _pending = 0;
+            if (_disabled || _failure != null || batch < Interval) return;
+            if (Volatile.Read(ref _state) != Idle) return;
             _idle.Reset();
             Volatile.Write(ref _state, Queued);
             Started++;
