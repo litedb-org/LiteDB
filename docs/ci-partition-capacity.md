@@ -503,6 +503,13 @@ still land in the complement:
 Phase 4 adds `internals-handles` (`TransactionHandle*`, 90 s on the aborted host),
 with the same filters that phase 5 uses. Test work comes from the TRX files of all x86
 legs of the four runs above, guards excluded.
+On phase 4 the verifier reports 3,380 methods with 0 problems for the old and new tables,
+and old `internals` 293 = 40 + 14 + 239.
+[test_ci_partition_capacity.py](../.github/scripts/test_ci_partition_capacity.py) checks the
+retained phase 4 x86 timings
+([p4-x86-mvcc-internals-capacity.json](../.github/scripts/fixtures/p4-x86-mvcc-internals-capacity.json)):
+each class has exactly one owner, a slice of its old partition, and every new session
+stays at or below 180 s. The old table fails that check, with 189-293 s.
 
 Coverage disposition: the runner's exhaustive verifier and an independent matcher over
 `/ListFullyQualifiedTests` both report 0 methods not in exactly one partition, for both the

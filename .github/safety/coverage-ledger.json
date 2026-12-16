@@ -1516,6 +1516,21 @@
       "coveredBy": [
         "docs/ci-partition-capacity.md"
       ]
+    },
+    {
+      "id": "p4-internals-handles-session",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every leg with the runtime/hook guards; each VSTest session keeps its 300-second limit.",
+      "reason": "Phase 4's TransactionHandle internals classes made windows-2022 x86 .NET 10 abort internals at 300 s (PR CI 49684883528, job 153059606856; 431/453 cases, no failure). internals-handles takes them, with the same filter that phase 5 uses; the complement adds AND NOT TransactionHandle. Verifier and an independent matcher: 3380 methods, 0 not in exactly one partition for the old and new tables; old internals 293 == 40+14+239; VSTest's filter selection matches and includes TestHost_Tests. test_ci_partition_capacity.py checks retained x86 timings: every new session at most 180 s (old table: 189-293 s). No test, case, assertion or timeout changes.",
+      "coveredBy": [
+        ".github/scripts/test_ci_partition_capacity.py",
+        ".github/scripts/fixtures/p4-x86-mvcc-internals-capacity.json",
+        "docs/ci-partition-capacity.md"
+      ]
     }
   ]
 }
