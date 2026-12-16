@@ -2,9 +2,13 @@ using System.Text.Json;
 
 namespace LiteDB.Fuzz;
 
+/// <param name="GenerationContract">The generation contract (<see cref="FuzzCorpusRepin"/>) the case's trace was
+/// recorded or last re-pinned under; 0 for cases recorded before contracts were declared.</param>
+/// <param name="PreviousTraceHashes">Trace pins a declared generation-contract change replaced, oldest first.</param>
 internal sealed record FuzzCorpusCase(string Target, int Seed, int Count, string Reason,
     string InputHash = null, string TraceHash = null, bool DurationBound = false,
-    double? OriginalDurationSeconds = null, string InputFile = null, string Signature = null);
+    double? OriginalDurationSeconds = null, string InputFile = null, string Signature = null,
+    int GenerationContract = 0, string[] PreviousTraceHashes = null);
 
 internal sealed record FuzzCorpusFile(int SchemaVersion, FuzzCorpusCase[] Cases);
 
