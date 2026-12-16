@@ -24,8 +24,9 @@ def dll(version):
     return root / version / 'bin' / 'Release' / framework / f'{version}.dll'
 
 
+PARTS = set(os.environ.get('P3145_PARTS', 'probe,perf,strace').split(','))
 probe = root / 'FlushProbe' / 'bin' / 'Release' / 'net8.0' / 'FlushProbe.dll'
-for repeat in (1, 2):
+for repeat in ((1, 2) if 'probe' in PARTS else ()):
     with (out / f'flushprobe-{repeat}.log').open('w') as handle:
         subprocess.run(['dotnet', str(probe), str(out / f'flushprobe-{repeat}.json')], env=base_env,
                        stdout=handle, stderr=subprocess.STDOUT, check=True, timeout=1200)
@@ -33,8 +34,8 @@ if not linux:
     sys.exit(0)
 
 # perf: on-CPU cycles, only inside the selected scenario window (perf --control fifo, harness toggles it).
-SCENARIOS = ['bulk_insert_100k', 'single_insert_5k_tx', 'checkpoint_100k', 'aggregate_scan_3x100k', 'open_close_20x']
-for repeat in (1, 2):
+SCENARIOS = os.environ.get('P3145_SCENARIOS', 'bulk_insert_100k,single_insert_5k_tx,checkpoint_100k,aggregate_scan_3x100k,open_close_20x').split(',')
+for repeat in ((1, 2) if 'perf' in PARTS else ()):
     for scenario in SCENARIOS:
         for version, config in ([('V5', 'v5'), ('V6', 'dev-os-cache')] if repeat % 2 else [('V6', 'dev-os-cache'), ('V5', 'v5')]):
             label = f'perf-{config}-{scenario}-{repeat}'
@@ -44,7 +45,8 @@ for repeat in (1, 2):
                     fifo.unlink()
                 os.mkfifo(fifo)
             data = out / f'{label}.data'
-            env = dict(base_env, DOTNET_PerfMapEnabled='1', PERF_CTL=str(ctl), PERF_ACK=str(ack),
+            # W^X double mapping hides JIT code from perf maps; R2R code is not in the map either.
+            env = dict(base_env, DOTNET_PerfMapEnabled='1', DOTNET_EnableWriteXorExecute='0', DOTNET_ReadyToRun='0', PERF_CTL=str(ctl), PERF_ACK=str(ack),
                        PERF_SCENARIO=scenario)
             command = ['perf', 'record', '-F', '10000', '-g', '-D', '-1', '--control', f'fifo:{ctl},{ack}',
                        '-o', str(data), '--', 'dotnet', str(dll(version)), config, str(repeat), str(out / f'{label}.json')]
@@ -115,7 +117,7 @@ def parse(lines):
     return scenarios
 
 
-for version, config in [('V5', 'v5'), ('V6', 'dev-os-cache'), ('V6', 'dev-default')]:
+for version, config in ([('V5', 'v5'), ('V6', 'dev-os-cache'), ('V6', 'dev-default')] if 'strace' in PARTS else []):
     label = f'strace-{config}'
     trace = out / f'{label}.strace'
     command = ['strace', '-f', '-ttt', '-T', '-y', '-qq',

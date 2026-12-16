@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-24.04]
         framework: [net8.0]
     steps:
       - uses: actions/checkout@v4
@@ -50,11 +50,14 @@ jobs:
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           perf --version
       - name: Flush probe, perf scenario windows, strace syscalls
+        env:
+          P3145_PARTS: perf
+          P3145_SCENARIOS: bulk_insert_100k,single_insert_5k_tx,checkpoint_100k,aggregate_scan_3x100k,open_close_20x
         run: python tools/Ab5021Benchmarks/profile3145b.py '${{ matrix.framework }}' artifacts_temp/p3145
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p3145b-${{ matrix.os }}-${{ matrix.framework }}
+          name: p3145c-${{ matrix.os }}-${{ matrix.framework }}
           path: |
             artifacts_temp/p3145/*.json
             artifacts_temp/p3145/*.log
