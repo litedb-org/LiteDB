@@ -6,6 +6,7 @@ tests or runtime downloads run; each case copies the runner into a temp tree.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -176,6 +177,39 @@ class RunCiTestsTests(unittest.TestCase):
                 self.assertNotEqual(0, code, output)
                 self.assertIn("does not match", output)
                 self.assertEqual([], calls)
+
+    def test_sharded_workflow_jobs_run_every_shard_with_the_same_arguments(self):
+        # Splitting a job into shard steps must not lose partitions: each job that runs
+        # the partition suite runs it unsharded once, or every shard i/n exactly once with
+        # otherwise identical arguments, each step keeping the 40-minute limit, and every
+        # later shard still runs after an earlier one failed.
+        workflow = (SCRIPT.parents[1] / ".github/workflows/_reusable-ci.yml").read_text()
+        body = workflow.split("\njobs:\n", 1)[1]
+        jobs = dict(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n((?:(?!  [A-Za-z0-9_-]+:\n).*\n?)*)", body))
+        sharded = set()
+        for job, text in jobs.items():
+            steps = [step for step in re.split(r"(?m)^      - ", text)
+                     if "run-ci-tests.ps1" in step and "-PartitionSuite" in step]
+            if not steps:
+                continue
+            with self.subTest(job=job):
+                shards = []
+                for step in steps:
+                    self.assertLessEqual(int(re.search(r"timeout-minutes: (\d+)", step).group(1)), 40)
+                    run = re.search(r"run: >-\n((?:          .*\n?)+)", step).group(1)
+                    spec = re.search(r" -PartitionShard (\d+)/(\d+)", run)
+                    shards.append((spec and (int(spec.group(1)), int(spec.group(2))),
+                                   re.sub(r" -PartitionShard \d+/\d+", "", " ".join(run.split())),
+                                   "!cancelled()" in step))
+                if shards[0][0] is None:
+                    self.assertEqual(1, len(shards))
+                    continue
+                count = shards[0][0][1]
+                self.assertEqual([(i, count) for i in range(1, count + 1)], [shard for shard, _, _ in shards])
+                self.assertEqual(1, len({command for _, command, _ in shards}))
+                self.assertTrue(all(after_failure for _, _, after_failure in shards[1:]))
+                sharded.add(job)
+        self.assertLessEqual({"test-windows", "test-macos"}, sharded)
 
 
 if __name__ == "__main__":
