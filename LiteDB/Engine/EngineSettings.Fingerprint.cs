@@ -26,7 +26,8 @@ namespace LiteDB.Engine
                 this.SharedFileHandles != null || this.CoordinationSignals != null || this.DurableCommitPublication != null ||
                 this.TransactionOwner != null || this.OpenValidated != null || this.SharedAdmission != null) return null;
 #if DEBUG || TESTING
-            if (this.CheckpointStage != null || this.CheckpointOutcome != null || this.BeforeLogValidationOpen != null) return null;
+            if (this.CheckpointStage != null || this.CheckpointOutcome != null || this.BeforeLogValidationOpen != null ||
+                this.EarlyLogFlushFault != null) return null;
 #endif
             if (string.IsNullOrEmpty(this.Filename) || this.Filename == ":memory:" || this.Filename == ":temp:") return null;
             string path;
@@ -95,6 +96,7 @@ namespace LiteDB.Engine
                 engineManaged ? (object)this.SharedMode : null,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
+                this.ForceEarlyLogFlush,
 #endif
             };
         }
@@ -110,7 +112,7 @@ namespace LiteDB.Engine
             nameof(SharedMemorySize), nameof(SharedProcessCapacity), nameof(SharedGenerationCapacity), nameof(SharedReadSnapshot),
             nameof(CloseCheckpointPages), nameof(CheckpointEachCommit), nameof(SharedWriterTenure), nameof(BypassDirectHost), nameof(SharedMode),
 #if DEBUG || TESTING
-            nameof(CheckpointDrainMilliseconds),
+            nameof(CheckpointDrainMilliseconds), nameof(ForceEarlyLogFlush),
 #endif
         };
 
@@ -122,7 +124,7 @@ namespace LiteDB.Engine
             nameof(SharedDurability), nameof(SharedFileHandles), nameof(CoordinationSignals), nameof(DurableCommitPublication),
             nameof(TransactionOwner), nameof(OpenValidated), nameof(SharedAdmission),
 #if DEBUG || TESTING
-            nameof(CheckpointStage), nameof(CheckpointOutcome), nameof(BeforeLogValidationOpen),
+            nameof(CheckpointStage), nameof(CheckpointOutcome), nameof(BeforeLogValidationOpen), nameof(EarlyLogFlushFault),
 #endif
         };
 
@@ -131,6 +133,8 @@ namespace LiteDB.Engine
         {
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
+            // Computed from compared and refused properties (DurableCommits, ReadOnly, Password, SharedMode, ...).
+            nameof(EarlyLogFlush),
         };
     }
 
