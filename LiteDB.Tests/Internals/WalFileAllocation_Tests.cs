@@ -36,6 +36,31 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
+        public void Reserving_below_the_end_of_file_never_shortens_it()
+        {
+            // Windows FileAllocationInfo truncates when asked for less than EOF; a reused
+            // low slot after Reset must never request that (KEEP_SIZE never truncates).
+            using var temporary = new TempFile();
+            var length = WalFileAllocation.ChunkSize * 2L + 12345;
+            var bytes = new byte[length];
+            new Random(3145).NextBytes(bytes);
+            using (var stream = new FileStream(temporary.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
+            {
+                var allocation = new WalFileAllocation();
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush();
+                allocation.Reset();
+                allocation.Reserve(stream, 8256);
+                allocation.Reserve(stream, WalFileAllocation.ChunkSize + 1L);
+                stream.Length.Should().Be(length);
+                allocation.Reserve(stream, length + WalFileAllocation.ChunkSize);
+                stream.Length.Should().Be(length, "reserved capacity is never a logical WAL tail");
+                stream.Flush(true);
+            }
+            File.ReadAllBytes(temporary.Filename).Should().Equal(bytes);
+        }
+
+        [Fact]
         public void Caller_streams_keep_their_existing_length_and_write_contract()
         {
             using var stream = new MemoryStream(new byte[] { 1, 2, 3 });
