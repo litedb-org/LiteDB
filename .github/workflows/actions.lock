@@ -8,6 +8,9 @@ workflows:
         - 'actions/download-artifact@v4.3.0'
         - 'actions/setup-dotnet@v4.3.1'
         - 'actions/upload-artifact@v4.6.2'
+    '.github/workflows/actions-lockfile.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'github/gh-actions-lock@verify/v0.5.1'
     '.github/workflows/bugfix-sweep.yml':
         - 'actions/checkout@v7.0.0'
     '.github/workflows/ci.yml': []
@@ -115,6 +118,11 @@ dependencies:
         commit: 'sha1-f1de238fc00c738c56140796018be9084c2b5d21'
         owner_id: 15990069
         repo_id: 616653963
+    'github/gh-actions-lock@verify/v0.5.1':
+        ref: 'verify/v0.5.1'
+        commit: 'sha1-5fa07d19c267d19e29f4341f10fdf7f516375038'
+        owner_id: 9919
+        repo_id: 1217640442
     'softprops/action-gh-release@v2.6.2':
         ref: 'v2.6.2'
         commit: 'sha1-3bb12739c298aeb8a4eeaf626c5b8d85266b0e65'

@@ -1,0 +1,26 @@
+name: Actions lockfile
+
+# Fails a pull request whose .github/workflows/actions.lock no longer covers the workflows.
+# --verify-local reads only the checkout, so it needs no token beyond contents: read.
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify actions.lock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check lockfile coverage
+        uses: github/gh-actions-lock@verify/v0.5.1
+        with:
+          args: --verify-local
