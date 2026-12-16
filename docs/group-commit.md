@@ -116,16 +116,29 @@ verification path. `CheckpointVerification_Tests` covers plain-file preflight,
 padding fallback, corruption refusal without source mutation, indexes and reopen.
 
 On 64-bit Linux, ordinary file WAL streams also reserve extents in 4 MiB chunks
-with `fallocate(KEEP_SIZE)`. This is an optional allocation hint: it never changes
-EOF, frame addresses, padding or existing bytes. Unsupported/failed reservations
-disable the hint; subsequent ordinary writes retain their normal error handling.
+with `fallocate(KEEP_SIZE)`; on 64-bit Windows they set `FileAllocationInfo`.
+This is an optional allocation hint: it never changes EOF, frame addresses,
+padding or existing bytes. Unlike `KEEP_SIZE`, an allocation size below the end of
+file truncates on Windows, so the request never goes below the end of file read
+from the handle, and after a successful request the end of file is read again: if
+it moved (a filter mapping allocation onto EOF would leave a zero tail that
+recovery reads as frames), the hint turns off and the WAL write fails with an
+I/O error. Unsupported/failed reservations and a failed end-of-file probe before
+the request disable the hint; subsequent ordinary writes retain their normal
+error handling.
 Truncation resets the capacity hint. Journal retirement may release unused
 reserved extents; correctness never depends on the hint remaining accurate.
 The reservation can retain up to a chunk of unused disk allocation. Compatibility
 padding still extends the logical file at flush boundaries: replacing that with
 whole zero frames would change recovery semantics and is deliberately avoided.
+On Linux, the plain file WAL and checkpoint copies into the data file also call
+`sync_file_range(SYNC_FILE_RANGE_WRITE)` every 4 MiB written. It only starts
+writeback of pages a later barrier must write anyway: it waits for nothing, claims
+no durability, keeps every fsync, and a failure turns it off.
 `WalFileAllocation_Tests` checks unchanged EOF/payload, truncate/reserve/rewrite,
-reopen and caller-stream behavior; existing WAL fault tests cover actual writes.
+reopen and caller-stream behavior, and that refused reservations (read-only
+handle) and refused writeback starts (a FIFO) turn the hints off without failing;
+existing WAL fault tests cover actual writes.
 
 `GroupCommitStop_Tests` forces uncertain follower confirmation failures while a
 leader has captured its target, both before and during its device barrier. The

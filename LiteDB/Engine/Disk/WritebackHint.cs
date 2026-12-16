@@ -35,6 +35,9 @@ namespace LiteDB.Engine
         }
 #endif
 
+        /// <summary>Whether a failure turned the hint off.</summary>
+        internal bool Disabled => _disabled;
+
         /// <summary>Count bytes the caller just wrote through <paramref name="stream"/>.</summary>
         internal void Written(Stream stream, long bytes)
         {
