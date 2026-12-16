@@ -79,34 +79,48 @@ internal static class Program
             return identity == null ? 0 : 1;
         }
 
+        var campaignStarted = DateTimeOffset.UtcNow;
         var requestedRuns = selected.Length * options.Workers;
-        TimeSpan? allocatedDuration = null;
+        var parallel = Math.Min(FuzzProcessRunner.MaxParallelism, requestedRuns);
         if (options.Duration.HasValue)
-        {
-            var parallel = Math.Min(FuzzProcessRunner.MaxParallelism, requestedRuns);
-            allocatedDuration = TimeSpan.FromTicks(options.Duration.Value.Ticks * parallel / requestedRuns);
-            Console.WriteLine($"TOTAL BUDGET {options.Duration.Value:c}: {requestedRuns} runs, " +
-                $"{parallel} slots, {allocatedDuration.Value:c} per target/worker shard");
-        }
+            Console.WriteLine($"TOTAL BUDGET {options.Duration.Value:c}: {requestedRuns} runs, {parallel} slots; " +
+                "the retained corpus replays first, the shards share what is left");
         // Only a campaign that finishes its final corpus merge below marks the corpus complete (the nightly
         // saves its cache on that marker); a stale marker must not survive into this campaign.
         if (!replaying) FuzzArtifacts.ClearCorpusComplete(options.ArtifactDirectory);
         // Read every corpus before any worker starts: passed epochs rewrite the interesting and
         // coverage files as they finish, which these reads would otherwise race.
+        var interesting = replaying ? Array.Empty<FuzzCorpusCase>() : FuzzCorpus.LoadInteresting(options.ArtifactDirectory);
         var corpusCases = replaying ? new List<FuzzCorpusCase>() : FuzzCorpus.Load()
-            .Concat(FuzzCorpus.LoadInteresting(options.ArtifactDirectory))
+            .Concat(interesting)
             .Concat(FuzzCorpus.LoadCoverage(options.ArtifactDirectory))
             .Where(item => selected.Any(target => target.Name == item.Target))
             .ToList();
-        var runs = selected.SelectMany(target => Enumerable.Range(0, options.Workers)
-            .Select(worker => FuzzProcessRunner.RunEpochsAsync(target, options, worker, allocatedDuration))).ToList();
-        foreach (var corpusCase in corpusCases)
+        // Only retained interesting cases are re-pinned after a declared generation-contract change.
+        var stale = corpusCases.Select(item => interesting.Contains(item) ? FuzzCorpusRepin.StaleContract(item) : null).ToList();
+        var corpusRuns = corpusCases.Select((corpusCase, index) => FuzzProcessRunner.RunEpochsAsync(
+            selected.Single(item => item.Name == corpusCase.Target), FuzzOptions.FromCorpus(corpusCase,
+                options.ArtifactDirectory, options.MaxArtifactBytes, pinTrace: stale[index] == null), 0)).ToList();
+        (TimeSpan? allocatedDuration, DateTimeOffset? campaignDeadline) = (null, null);
+        if (options.Duration.HasValue)
         {
-            var target = selected.Single(item => item.Name == corpusCase.Target);
-            runs.Add(FuzzProcessRunner.RunEpochsAsync(target,
-                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0));
+            // --duration is the whole campaign's wall-clock budget, and the nightly sizes its job limit by it,
+            // so the corpus replay is part of it. Replayed after the shards, outside the budget, it took
+            // 24-30+ minutes and pushed the 150-minute nightly past its 180-minute job limit.
+            await Task.WhenAll(corpusRuns);
+            campaignDeadline = campaignStarted + options.Duration.Value;
+            var left = campaignDeadline.Value - DateTimeOffset.UtcNow;
+            if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+            allocatedDuration = TimeSpan.FromTicks(left.Ticks * parallel / requestedRuns);
+            Console.WriteLine($"CORPUS REPLAY {corpusCases.Count} case(s) in {DateTimeOffset.UtcNow - campaignStarted:c}; " +
+                $"{left:c} left, {allocatedDuration.Value:c} per target/worker shard");
         }
-        var results = (await Task.WhenAll(runs)).SelectMany(result => result).ToArray();
+        var shardRuns = selected.SelectMany(target => Enumerable.Range(0, options.Workers)
+            .Select(worker => FuzzProcessRunner.RunEpochsAsync(target, options, worker, allocatedDuration,
+                campaignDeadline))).ToList();
+        var results = (await Task.WhenAll(shardRuns.Concat(corpusRuns))).SelectMany(result => result).ToArray();
+        FuzzCorpusRepin.Apply(options.ArtifactDirectory,
+            corpusCases.Select((item, index) => (item, stale[index], corpusRuns[index].Result)));
         // Passed duration epochs were already merged and pruned as they finished.
         var pending = results.Where(result => !result.Compacted).ToArray();
         FuzzArtifacts.MergeInterestingCorpus(pending, options.ArtifactDirectory);

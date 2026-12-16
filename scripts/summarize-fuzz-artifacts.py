@@ -102,6 +102,7 @@ def summarize(root: Path, registry: dict[tuple[str, str], dict]) -> dict:
         "blockingFailures": sum(1 for item in failures if item["blocking"]),
         "failures": failures,
         "droppedCorpusCases": dropped_corpus_cases(root),
+        "repinnedCorpusCases": repinned_corpus_cases(root),
     }
 
 
@@ -128,6 +129,31 @@ def dropped_corpus_cases(root: Path) -> dict:
             reasons[str(entry.get("reason", "unknown"))] += 1
             targets[str(entry.get("Target", "unknown"))] += 1
     return {"count": sum(reasons.values()), "reasons": dict(sorted(reasons.items())),
+            "targets": dict(sorted(targets.items()))}
+
+
+REPINNED_CORPUS = "interesting-corpus-repinned.jsonl"
+
+
+def repinned_corpus_cases(root: Path) -> dict:
+    """Retained interesting cases re-pinned after a declared generation-contract change, by change and target.
+
+    A re-pin replaces a trace pin, so it must be as visible in the run summary as a dropped case.
+    """
+    contracts: dict[str, int] = defaultdict(int)
+    targets: dict[str, int] = defaultdict(int)
+    path = root / REPINNED_CORPUS
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                entry = {}
+            contracts[str(entry.get("contract", "unknown"))] += 1
+            targets[str(entry.get("Target", "unknown"))] += 1
+    return {"count": sum(contracts.values()), "contracts": dict(sorted(contracts.items())),
             "targets": dict(sorted(targets.items()))}
 
 
@@ -165,6 +191,12 @@ def write_github_summary(document: dict) -> None:
         targets = ", ".join(f"{target} ({count})" for target, count in dropped["targets"].items())
         lines.extend(["", f"**Corpus:** dropped {dropped['count']} retained interesting case(s): {reasons}; "
                           f"targets: {targets}. See `{DROPPED_CORPUS}`."])
+    repinned = document.get("repinnedCorpusCases", {})
+    if repinned.get("count"):
+        contracts = ", ".join(f"{contract} ({count})" for contract, count in repinned["contracts"].items())
+        targets = ", ".join(f"{target} ({count})" for target, count in repinned["targets"].items())
+        lines.extend(["", f"**Corpus:** re-pinned {repinned['count']} retained interesting case(s) after "
+                          f"generation-contract change(s) {contracts}; targets: {targets}. See `{REPINNED_CORPUS}`."])
     with open(summary_path, "a", encoding="utf-8") as summary_file:
         summary_file.write("\n".join(lines) + "\n")
 
@@ -186,6 +218,10 @@ def main() -> int:
     if dropped["count"]:
         print(f"::warning::Fuzz corpus dropped {dropped['count']} retained interesting case(s): "
               + ", ".join(f"{reason} ({count})" for reason, count in dropped["reasons"].items()))
+    repinned = document["repinnedCorpusCases"]
+    if repinned["count"]:
+        print(f"::warning::Fuzz corpus re-pinned {repinned['count']} retained interesting case(s) after "
+              + ", ".join(f"{contract} ({count})" for contract, count in repinned["contracts"].items()))
     return 0
 
 

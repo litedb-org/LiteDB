@@ -71,7 +71,9 @@ dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build -- \
 Common options are `--target`, `--seed`, `--count`, `--duration`, `--workers`,
 `--artifact-dir`, `--replay`, and `--coverage-guided`. A duration such as `20m`, `3h`, or `2d`
 is a total wall-clock budget shared across the selected target/worker shards; it
-does not multiply by the number of processes. Without it, count is the exact case/operation bound.
+does not multiply by the number of processes. It includes the corpus replay: with a duration,
+the permanent and retained corpus cases replay first, the shards share what is left, and every shard
+ends at the campaign deadline. Without it, count is the exact case/operation bound.
 Workers are deterministic seed shards (`seed + worker * 1,000,003`).
 Long shards are split into fresh-process epochs (30 seconds by default, configurable
 with `--epoch-duration`) whose seeds include the epoch. This bounds replay time and
@@ -90,6 +92,14 @@ is still read. Operation offsets make the stream usable by deletion/mutation red
 and external engines such as SharpFuzz.
 Permanent corpus entries pin both input and trace SHA-256 hashes, so generator
 changes cannot silently change a regression.
+Retained interesting cases pin both hashes too. A change that alters what a target traces for the
+same recorded input (an engine I/O event count, say) is declared in `Corpus/generation-contracts.json`
+with the targets it affects, its reason and its decision ([generation contracts](../docs/fuzz-generation-contracts.md)).
+A retained case of a listed target recorded under an older contract then replays once without its
+trace pin; its input pin and every oracle still apply, and only a passing replay is re-pinned to the
+trace it produced (the old hash stays in `PreviousTraceHashes`, every re-pin is listed in
+`interesting-corpus-repinned.jsonl` and the run summary). Any other drift still fails, and permanent
+`regressions.json` pins are only ever re-pinned by hand.
 Duration failures store their actual executed prefix and duration-mode metadata,
 so replay does not silently fall back to the default count. Invariant failures
 also carry stable call-site IDs; prefix minimization accepts only the same ID.
@@ -266,15 +276,16 @@ The `Fuzz` workflow shards PR smoke targets across Linux x64/Arm64, Windows,
 and macOS, runs both .NET 8 and .NET 10, and varies timezone/culture without duplicating the full seed range.
 Windows also runs persistence/crash targets. A small x86/x64 .NET Framework 4.8.1
 harness executes the `netstandard2.0` BSON/index/sort paths under NLS. Scheduled
-nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget under
-execution-coverage collection, bounded by the three-hour shard timeout; the v5
+nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget (retained-corpus replay
+included) under execution-coverage collection, inside a 170-minute step limit and the three-hour job limit; the v5
 differential also runs nightly. Failures are grouped by stable ID, summarized, and
 open or update one upstream issue while retaining raw artifacts. The retained corpus
 (`interesting-corpus.jsonl` with the `interesting-inputs/` its cases replay, and the coverage
 corpus) travels between nights through `actions/cache`: it is restored before the run under a
 versioned key (`fuzz-corpus-v2-...`) and saved whenever the campaign finished its final corpus
 merge without a budget stop (`corpus-complete.json`), also on a night that findings make red.
-A restored case whose input is missing is dropped and reported in the run summary. A manual `campaign` dispatch
+A restored case whose input is missing is dropped and reported in the run summary; a case re-pinned
+after a declared generation-contract change is reported there too. A manual `campaign` dispatch
 accepts hour/day durations and requires a self-hosted runner labeled
 `self-hosted`, `linux`, `x64`, and `litedb-fuzz`; it is intentionally never
 scheduled because GitHub-hosted jobs cannot complete 24–72 hour campaigns.
