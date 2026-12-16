@@ -21,6 +21,7 @@ namespace LiteDB.Engine
         private readonly bool _isLog;
         private readonly bool _durableCommits;
         private readonly bool _mappedShared;
+        private readonly bool _earlyLogFlush;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -38,7 +39,8 @@ namespace LiteDB.Engine
             bool isLog = false,
             SharedFileHandles handles = null,
             bool durableCommits = true,
-            bool mappedShared = false)
+            bool mappedShared = false,
+            bool earlyLogFlush = false)
         {
             _filename = filename;
             _password = password;
@@ -48,6 +50,7 @@ namespace LiteDB.Engine
             _isLog = isLog;
             _durableCommits = durableCommits;
             _mappedShared = mappedShared;
+            _earlyLogFlush = earlyLogFlush;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
         }
@@ -84,10 +87,10 @@ namespace LiteDB.Engine
             // the group's FlushFileBuffers and a follower's Write/Length. Overlapped
             // handles permit independent operations; FileStream still waits for each
             // synchronous Write before its ticket can be captured. Keep sharing unchanged.
-            // Cache-only commits have no concurrent device barrier to overlap and use
-            // the cheaper synchronous writes. Durability is fixed for this open.
+            // Cache-only Direct commits overlap the early WAL flush (WalEarlyFlush) the same way.
+            // Durability is fixed for this open.
             // Shared handle leases retain their existing synchronous-handle contract.
-            if (write && _isLog && _durableCommits && _handles == null && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+            if (write && _isLog && (_durableCommits || _earlyLogFlush) && _handles == null && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
                 System.Runtime.InteropServices.OSPlatform.Windows)) fileOptions |= FileOptions.Asynchronous;
 #endif
 
