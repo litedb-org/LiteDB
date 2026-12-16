@@ -26,10 +26,12 @@ namespace LiteDB.Tests.Internals
         public void A_failed_early_flush_stops_the_checkpoint_before_any_data_write_and_recovery_keeps_every_commit()
         {
             using var file = new TempFile();
+            using var ran = new ManualResetEventSlim();
             var calls = 0;
             var settings = Settings(file, () =>
             {
                 Interlocked.Increment(ref calls);
+                ran.Set();
                 return new IOException("injected early flush failure");
             });
             using (var engine = new LiteEngine(settings))
@@ -40,6 +42,8 @@ namespace LiteDB.Tests.Internals
                 var early = EarlyFlush(engine);
                 early.Should().NotBeNull();
                 early.Started.Should().BeGreaterThan(0);
+                // Close would withdraw a flush still queued on a busy pool; let it run first.
+                ran.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
                 early.Close();
                 Volatile.Read(ref calls).Should().BeGreaterThan(0);
                 var data = TempFile.ReadAllBytesShared(file.Filename);
@@ -60,13 +64,19 @@ namespace LiteDB.Tests.Internals
         public void A_sync_the_storage_cannot_do_only_turns_the_hint_off()
         {
             using var file = new TempFile();
-            var settings = Settings(file, () => new UnauthorizedAccessException("cannot sync"));
+            using var ran = new ManualResetEventSlim();
+            var settings = Settings(file, () =>
+            {
+                ran.Set();
+                return new UnauthorizedAccessException("cannot sync");
+            });
             using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 db.CheckpointSize = 0;
                 Insert(db, 0, Documents);
                 var early = EarlyFlush(engine);
+                ran.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
                 early.Close();
                 early.Disabled.Should().BeTrue();
                 db.Checkpoint();
