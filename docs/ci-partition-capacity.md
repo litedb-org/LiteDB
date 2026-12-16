@@ -369,10 +369,37 @@ is kept, so a slowdown in the tests stays visible.
   verifier and writes the complete `evidence-leg.json`, so the Safety evidence job
   requires a result for every partition. The Windows test job runs the shards as
   two steps, each with the unchanged 40-minute limit. The second step runs even
-  after the first fails. Linux, ARM64 and macOS still run all partitions in one step.
+  after the first fails. The macOS test job uses the same two steps (below); Linux
+  and ARM64 still run all partitions in one step.
 
 Wall times on windows-latest x64 .NET 8 in 48969665545 put shard 1 at about
 1,230 s and shard 2 at about 1,220 s, plus about one minute of verification
 each: roughly 21-22 of 40 minutes per step. The runner tests check that the two
 shards are disjoint, that their union is every declared partition, and that a
 shard spec not matching the configured count is refused.
+
+## macOS step shards
+
+On macos-latest the full-tier test jobs took 31-38 minutes once the Phase 3
+partitions were added (15-18 minutes on Phases 1 and 2), and slow hosts then exceeded the 40-minute
+step limit with no failed test: CI
+[49638137428](https://github.com/litedb-org/LiteDB/actions/runs/49638137428) (.NET 10)
+and [49638134342](https://github.com/litedb-org/LiteDB/actions/runs/49638134342)
+(.NET 8, .NET 10) timed out while partitions were still running, and the Safety
+evidence job failed only on the missing results. The limit is kept. The macOS test
+job now runs `-PartitionShard 1/2` and `2/2` as two steps with the same boundary
+and arguments as Windows, each limited to 40 minutes, and the second runs after a
+failure of the first. The upload, the artifact name and `evidence-leg.json` stay
+the same, so the Safety evidence job still requires one result for every partition.
+
+Per-partition wall times from the step logs of the 18 macOS legs in 49472674681,
+49472678100, 49507929699, 49638134342, 49638137428 and 49639271439, with verification
+counted in each shard, put shard 1 at 12-19 minutes and shard 2 at 14-20 minutes.
+The slowest host (49638134342 .NET 10) needed 24.7 minutes for shard 1. On the three
+timed-out legs, shard 2 had reached 16-22 minutes when the limit expired, with one to
+three of `internals`, `remaining-regressions` and `remaining` left (2-6 minutes on
+those hosts), so it would have needed at most about 29 minutes. A runner test checks
+that each workflow job running the partition suite runs it unsharded, or runs every
+shard exactly once with otherwise identical arguments, a limit of at most 40 minutes
+and the later shards set to run after a failure, and that the Windows and macOS
+jobs are sharded.
