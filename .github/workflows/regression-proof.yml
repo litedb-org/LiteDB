@@ -52,6 +52,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Select added or changed proofs
@@ -82,6 +83,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Fetch the pinned test fixtures
@@ -164,6 +166,7 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Download proof reports

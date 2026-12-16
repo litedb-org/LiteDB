@@ -20,6 +20,9 @@ on:
         options: [linux, platforms, full]
         default: full
 
+permissions:
+  contents: read
+
 concurrency:
   # GitHub replaces a pending group member even when cancel-in-progress is false.
   # Unrelated label events must never enter the validation run's group.
@@ -53,4 +56,3 @@ jobs:
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: full
-    secrets: inherit
