@@ -145,6 +145,8 @@ internal static class Program
         try
         {
             await Task.Run(() => target.RunAsync(context));
+            // Words a retained prefix lacked for draws after the step loop (#3172); see FuzzInputRandom.EndSteps.
+            if (context.Input.TailWords != 0) context.Metrics["inputTailWords"] = context.Input.TailWords;
             // Ownership violations latched at mutex releases after the last oracle call.
             context.ThrowLatchedOracleFailures();
             if (options.ExpectedInputHash != null &&
