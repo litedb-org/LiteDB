@@ -60,8 +60,13 @@ namespace LiteDB
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
                 pin.RequestRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread)) return;
+                if (!pin.CanWaitFrom(Thread.CurrentThread))
+                {
+                    this.NoteReaderCleanup("pin-left-to-holder");
+                    return;
+                }
                 pin.WaitReleased();
+                this.NoteReaderCleanup("pin-released");
             }
             this.CheckpointAfterLastReader();
         }
@@ -278,10 +283,19 @@ namespace LiteDB
         /// </summary>
         private void CheckpointAfterLastReader()
         {
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!this.TryEnterForCleanup(out var abandoned)) return;
+            if (_settings.ReadOnly || !LogHasContent(_settings.Filename))
+            {
+                this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
+                return;
+            }
+            if (!this.TryEnterForCleanup(out var abandoned))
+            {
+                this.NoteReaderCleanup("try-enter-failed");
+                return;
+            }
             if (abandoned)
             {
+                this.NoteReaderCleanup("abandoned-owner");
                 // Leave abandoned-owner recovery to the next ordinary open.
                 _owner.Exit();
                 return;
@@ -293,14 +307,24 @@ namespace LiteDB
                 lock (_useLock)
                 {
                     // A disposed connection's final close does this cleanup itself.
-                    if (Volatile.Read(ref _disposed) != 0) return;
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        this.NoteReaderCleanup("disposed");
+                        return;
+                    }
                     this.AdmitLocked();
                 }
-                if (_engine != null || _transactionRunning || _readers.OldestVersion().HasValue) return;
+                if (_engine != null || _transactionRunning || _readers.OldestVersion().HasValue)
+                {
+                    this.NoteReaderCleanup(_engine != null ? "engine-live" : _transactionRunning ? "transaction-running" : "live-versions");
+                    return;
+                }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
+                this.NoteReaderCleanup("io: " + ex.GetType().Name + ": " + ex.Message);
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
@@ -381,7 +405,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            this.CloseRetainedCore(engine, final: true);
+            var errors = this.CloseRetainedCore(engine, final: true);
+            this.NoteFinalCloseErrors(errors);
         }
 
         private static bool LogHasContent(string filename)
