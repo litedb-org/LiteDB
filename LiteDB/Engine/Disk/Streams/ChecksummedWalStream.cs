@@ -23,6 +23,18 @@ namespace LiteDB.Engine
         private WalEarlyFlush _earlyFlush;
         internal WalEarlyFlush EarlyFlush => _earlyFlush;
 #endif
+
+        /// <summary>
+        /// A reader over the raw WAL through the writer's overlapped handle when frames already go
+        /// through <see cref="WalFileWrite"/>, else the raw stream. Caller holds the writer monitor.
+        /// </summary>
+        internal Stream RawReader()
+        {
+#if NET8_0_OR_GREATER
+            if (_fileWrite != null) return new WalPositionalReader(_fileWrite, _stream.Length);
+#endif
+            return _stream;
+        }
         internal WalChecksum.Frame LastFrame { get; private set; }
         internal Stream RawStream => _stream;
         private long ContentLength => Math.Max(0, _stream.Length - _checksum.JournalBytes);
