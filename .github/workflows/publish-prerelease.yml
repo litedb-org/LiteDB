@@ -12,19 +12,20 @@ on:
         default: dev
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       tier: full
-    secrets: inherit
 
   reprorunner:
     uses: ./.github/workflows/reprorunner.yml
     needs: ci-checks
     with:
       tier: full
-    secrets: inherit
 
   publish:
     name: Pack & Publish
@@ -37,6 +38,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up .NET SDKs

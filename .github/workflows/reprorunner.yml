@@ -37,6 +37,9 @@ on:
         type: string
         default: full
 
+permissions:
+  contents: read
+
 jobs:
   generate-matrix:
     name: Generate matrix
@@ -49,6 +52,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref && inputs.ref || github.ref }}
           fetch-depth: 0
 
@@ -130,6 +134,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref && inputs.ref || github.ref }}
 
       - name: Set up .NET SDK

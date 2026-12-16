@@ -68,7 +68,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   smoke:
@@ -133,7 +132,7 @@ jobs:
       LANG: ${{ matrix.culture }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -184,7 +183,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/download-artifact@v4
         with:
           pattern: fuzz-markers-*
@@ -222,6 +221,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
       - uses: actions/setup-dotnet@v4
@@ -262,6 +262,9 @@ jobs:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == 'nightly')
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+      issues: write # files the nightly findings
     strategy:
       fail-fast: false
       matrix:
@@ -279,7 +282,7 @@ jobs:
       LANG: en_US.UTF-8
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -375,6 +378,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -397,6 +402,8 @@ jobs:
         platform: [x86, x64]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -412,6 +419,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -439,7 +448,7 @@ jobs:
       LANG: en_US.UTF-8
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |

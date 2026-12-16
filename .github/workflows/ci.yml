@@ -10,6 +10,9 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   # GitHub replaces a pending group member even when cancel-in-progress is false.
   # Unrelated label events must never enter the validation run's group.
@@ -28,4 +31,3 @@ jobs:
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
-    secrets: inherit

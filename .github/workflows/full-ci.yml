@@ -5,18 +5,19 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       tier: full
-    secrets: inherit
 
   reprorunner:
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: full
-    secrets: inherit
 
   notify-ci-failure:
     name: Report scheduled full CI failure

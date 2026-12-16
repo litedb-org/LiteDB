@@ -18,6 +18,9 @@ on:
             { "display": ".NET 10", "runtimeMajor": 10, "sdk": "10.0.x",          "framework": "net10.0", "includePrerelease": false, "msbuildProps": "" }
           ]
 
+permissions:
+  contents: read
+
 jobs:
   # docs/rules/safety-evidence.md: coverage may change, but never silently. Runs
   # beside the build so a missing disposition does not delay the test legs.
@@ -34,6 +37,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Check coverage regressions against the ledger
@@ -76,6 +80,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -95,6 +101,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up .NET SDK
@@ -179,6 +186,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -224,6 +233,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -265,6 +276,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -310,6 +323,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # The v9 compatibility probe builds a historical commit in a worktree.
           fetch-depth: 0
 
@@ -363,6 +377,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -488,6 +504,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -556,6 +574,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -604,6 +624,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -657,6 +679,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download test results
         uses: actions/download-artifact@v4
