@@ -1525,6 +1525,20 @@
       "coveredBy": [
         "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
       ]
+    },
+    {
+      "id": "v6-p3-retained-shared-repin",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "retained:shared"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every retained shared case keeps its recorded input and input pin and must pass every oracle on replay; any drift not covered by a declared generation-contract change still fails.",
+      "reason": "Phase 3 adds the held-lease checkpoint scenario to every shared round (traced held-lease-checkpoint) and changes the Shared engine stack in child FailFast output, so shared cases recorded before it drift although they pass every oracle (922047339, 923047342 in run 49718142507). Contract 2 in LiteDB.Fuzz/Corpus/generation-contracts.json re-pins such a case once from a passing replay; no case is dropped.",
+      "decision": "docs/fuzz-generation-contracts.md",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
+      ]
     }
   ]
 }
