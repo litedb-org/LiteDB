@@ -53,9 +53,12 @@ namespace LiteDB.Engine
         /// </summary>
         internal void Start()
         {
-            if (_disabled || _failure != null || _pending < Interval) return;
-            if (Volatile.Read(ref _state) != Idle) return;
+            // Only a batch that itself brought an interval of frames (a safepoint or a large commit)
+            // starts a flush: frequent small commits keep writing without a concurrent flush.
+            var batch = _pending;
             _pending = 0;
+            if (_disabled || _failure != null || batch < Interval) return;
+            if (Volatile.Read(ref _state) != Idle) return;
             _idle.Reset();
             Volatile.Write(ref _state, Queued);
             Started++;
