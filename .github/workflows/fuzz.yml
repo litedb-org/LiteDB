@@ -301,9 +301,14 @@ jobs:
             artifacts/fuzz/coverage-signatures.txt
           key: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-v2-${{ matrix.shard }}-${{ matrix.framework }}-
+      # --duration is the harness's whole wall-clock budget, retained-corpus replay included (it replays first;
+      # the shards share what is left). 150 minutes leave about 25 minutes of the job limit for setup, the last
+      # epoch's exit, triage, cache save and upload. The step limit below keeps those post steps inside the job
+      # limit if the harness ever overruns: the step then fails and the night is red, with its artifacts.
       - name: Run rotating nightly shard
         id: fuzz
         continue-on-error: true
+        timeout-minutes: 170
         env:
           FUZZ_TARGETS: ${{ matrix.targets }}
           SEED_OFFSET: ${{ matrix.seedOffset }}

@@ -1690,6 +1690,16 @@
       "disposition": "strengthened",
       "invariant": "Every WAL and ownership partition of P1 WAL handle safety keeps its filters, assertions, matrix legs and the unchanged 300-second per-session limit; only the enclosing job limit grows.",
       "reason": "Shared linger made the ownership partition run 90 sessions (every SharedOneFile suite on its own); on Windows S8 run 49386190029 reached session 81 of 90 at the 30-minute job limit with per-test time unchanged since the last green run (0.71 s against 0.76 s). The job limit is raised from 30 to 60 minutes; no test, filter, session timeout or leg is removed or narrowed."
+    },
+    {
+      "id": "nightly-fuzz-total-budget-step-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Both nightly shards run every target for the 150-minute budget with unchanged seeds, workers, epochs, coverage guidance, corpus replay, triage, issue filing and artifact upload; the job keeps its 180-minute limit.",
+      "reason": "Adds a 170-minute limit to the nightly fuzz step only (no limit is raised or removed). The harness now counts the retained-corpus replay inside --duration (it ran after the budget and took 24-30+ minutes, so the job limit cancelled both shards on dev nights 49447963987, 49199501773 and 49057092802 before triage, corpus save and a complete upload). If the harness still overruns, the step fails at 170 minutes, the night is red, and the post steps keep 10 minutes of the job limit to triage and upload."
     }
   ]
 }
