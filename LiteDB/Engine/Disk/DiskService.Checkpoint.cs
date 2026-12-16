@@ -24,6 +24,7 @@ namespace LiteDB.Engine
         internal void ReportCheckpoint(string outcome)
         {
 #if DEBUG || TESTING
+            LiteDB.SharedEngine.DiagTrace?.Invoke(_logFactory.Name + " ckpt:" + outcome);
             _state.CheckpointOutcome?.Invoke(outcome);
 #endif
         }

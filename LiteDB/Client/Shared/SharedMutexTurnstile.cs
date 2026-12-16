@@ -139,15 +139,15 @@ namespace LiteDB.Client.Shared
         /// <summary>Try both gates without barging ahead of an already queued waiter.</summary>
         public bool TryWait(Mutex mutex)
         {
-            try { if (!_turn.WaitOne(0)) return false; }
+            try { if (!_turn.WaitOne(0)) { LiteDB.SharedEngine.DiagTrace?.Invoke(_file?.Path + " trywait:turn-busy"); return false; } }
             catch (AbandonedMutexException) { }
             try
             {
                 var abandoned = false;
-                try { if (!mutex.WaitOne(0)) return false; }
+                try { if (!mutex.WaitOne(0)) { LiteDB.SharedEngine.DiagTrace?.Invoke(_file?.Path + " trywait:main-busy"); return false; } }
                 catch (AbandonedMutexException) { abandoned = true; }
                 // Held in another mutex domain: the mutex is not available after all.
-                if (!this.EnterFile(mutex, System.TimeSpan.Zero)) return false;
+                if (!this.EnterFile(mutex, System.TimeSpan.Zero)) { LiteDB.SharedEngine.DiagTrace?.Invoke(_file?.Path + " trywait:file-busy"); return false; }
 #if DEBUG || TESTING
                 MainAcquisitions++;
 #endif

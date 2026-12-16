@@ -60,9 +60,11 @@ namespace LiteDB
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
                 pin.RequestRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread)) return;
+                if (!pin.CanWaitFrom(Thread.CurrentThread)) { Diag("cannot-wait"); return; }
                 pin.WaitReleased();
+                Diag("pin-released");
             }
+            else Diag("no-pin:" + (pin == null ? "null" : "other-owner"));
             this.CheckpointAfterLastReader();
         }
 
@@ -280,10 +282,12 @@ namespace LiteDB
         /// was after the pre-v13 reader closed its engine. Best effort: it never
         /// waits for another owner of the mutex, whose own close checkpoints.
         /// </summary>
+        internal static Action<string> DiagTrace;
+        private void Diag(string m) => DiagTrace?.Invoke(_settings.Filename + " " + m);
         private void CheckpointAfterLastReader()
         {
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!this.TryEnterForCleanup(out var abandoned)) return;
+            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) { Diag("cal:no-log"); return; }
+            if (!this.TryEnterForCleanup(out var abandoned)) { Diag("cal:tryenter-failed"); return; }
             if (abandoned)
             {
                 // Leave abandoned-owner recovery to the next ordinary open.
@@ -300,11 +304,14 @@ namespace LiteDB
                     if (Volatile.Read(ref _disposed) != 0) return;
                     this.AdmitLocked();
                 }
-                if (_engine != null || _transactionRunning || _readers.OldestVersion().HasValue) return;
+                var oldest = _readers.OldestVersion();
+                if (_engine != null || _transactionRunning || oldest.HasValue) { Diag($"cal:skip engine={_engine != null} tx={_transactionRunning} oldest={oldest}"); return; }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                Diag("cal:closed-finally logContent=" + LogHasContent(_settings.Filename));
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
+                Diag("cal:io " + ex.GetType().Name + " " + ex.Message);
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
@@ -385,7 +392,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            this.CloseRetainedCore(engine, final: true);
+            var errs = this.CloseRetainedCore(engine, final: true);
+            if (errs != null && errs.Count > 0) Diag("closefinally-errors: " + string.Join(" | ", errs));
         }
 
         private static bool LogHasContent(string filename)

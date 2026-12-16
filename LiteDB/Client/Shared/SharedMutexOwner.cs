@@ -156,8 +156,8 @@ namespace LiteDB.Client.Shared
                 // The poll may already have claimed the exited owner and cleared
                 // its identity. Its cleanup is our own release, not a foreign owner.
                 this.WaitForRelease();
-                if (!_gate.Wait(0)) return false;
-            }
+                if (!_gate.Wait(0)) { LiteDB.SharedEngine.DiagTrace?.Invoke("owner:gate-busy owner=" + _owner?.ManagedThreadId); return false; }
+            } LiteDB.SharedEngine.DiagTrace?.Invoke("owner:tryenter scoped=" + scoped + " canEnter=" + SharedMutexScope.CanEnter);
             return scoped && SharedMutexScope.CanEnter
                 ? this.TakeDirect(block: false, out abandoned)
                 : this.TakeGate(Command.TryAcquire, out abandoned);

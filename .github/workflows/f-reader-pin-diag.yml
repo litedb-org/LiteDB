@@ -1,0 +1,42 @@
+name: F-reader-pin macOS diagnostic
+
+# Diagnostic only (step f-reader-pin): never merged. Repeats the body of
+# SharedReaderPin_Tests.Reader_disposed_after_an_await_ends_the_pin on hosted macOS with a
+# trace of which CheckpointAfterLastReader branch ran, alone and next to the engine-shared set.
+on:
+  push:
+    branches: [v6/wip-f-reader-pin-diag]
+
+jobs:
+  diag:
+    name: Reader pin cleanup trace on macOS .NET 10
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+      - name: Build
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release /p:TestingEnabled=true -f net10.0 -v q -nologo
+      - name: Stress, trace and engine-shared rounds
+        shell: bash
+        run: |
+          set +e -u +o pipefail
+          sw_vers; uname -m; mkdir -p results
+          run() { # name filter N P
+            DIAG_N=$3 DIAG_P=$4 dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --no-build /p:TestingEnabled=true -f net10.0 \
+              --filter "$2" --logger "trx;LogFileName=$PWD/results/$1.trx" --logger "console;verbosity=detailed" > results/$1.log 2>&1
+            echo "== $1 rc=$?"; grep -E "DIAG runs=| runs=| summary |FAIL |^      [0-9]+ |Passed!|Failed!|Failed LiteDB" results/$1.log | cut -c1-400 | head -120
+          }
+          run alone-seq "FullyQualifiedName~ZzReaderPinDiag" 400 1
+          run alone-par "FullyQualifiedName~ZzReaderPinDiag" 100 8
+          shared='(FullyQualifiedName~LiteDB.Tests.Engine.&FullyQualifiedName~Shared&FullyQualifiedName!~LiteDB.Tests.Engine.Rebuild&FullyQualifiedName!~LiteDB.Tests.Engine.Compact&FullyQualifiedName!~LiteDB.Tests.Engine.Index&FullyQualifiedName!~LiteDB.Tests.Engine.Allocation)|FullyQualifiedName~ZzReaderPinDiag'
+          for i in 1 2 3; do run "with-shared-$i" "$shared" 150 2; done
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f-reader-pin-diag
+          path: results/
