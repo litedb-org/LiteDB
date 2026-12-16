@@ -231,6 +231,8 @@ job 153059606856 (windows-2022 x86 .NET 10) aborted `mvcc` after 317 of 403 case
 with no failure. On that host, `MvccReclamationProcess_Tests` alone needed 191 s
 (21-58 s on every other leg). Every other x86 leg of phases 2-4 already needed
 134-200 s for one of the two sessions (CI 49507922142, 49472674681, 49507929699).
+The evidence is from phase 4; phases 1-3 have the same 56 mvcc methods and 253 internals
+methods (phase 4 adds 40 TransactionHandle ones), so there the split is preventive.
 
 Each session is split as before. Each slice is the old filter AND a class or method
 prefix, and each complement is the old filter AND NOT those prefixes, so new classes
