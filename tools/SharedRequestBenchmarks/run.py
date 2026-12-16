@@ -15,12 +15,13 @@ import sys
 import tempfile
 import time
 
-# S8 (design v2.3 S8 row): the linger interval sweep 100/250/1000 ms on the final candidate.
-INTERVALS = [100, 250, 1000]
+# perf-3145 (apples to apples): v6 DurableCommits=false ("nd-" prefix) against 5.0.21 at the default
+# linger 1000 and with linger off; the durable rows stay as report-only context.
+INTERVALS = [1000]
 LINGERS = [f"linger{ms}" for ms in INTERVALS]
-ONE = ["v5", "linger0", *LINGERS, "anchor"]
-FOUR = ["v5", "linger0", *LINGERS]
-PAIR = ["pair-v5", "pair-linger0", *[f"pair-{c}" for c in LINGERS]]
+ONE = ["v5", "linger0", *LINGERS, "nd-linger0", *[f"nd-{c}" for c in LINGERS]]
+FOUR = ["v5", "linger0", *LINGERS, "nd-linger0", *[f"nd-{c}" for c in LINGERS]]
+PAIR = ["pair-v5", *[f"pair-{c}" for c in LINGERS], "nd-pair-linger0", *[f"nd-pair-{c}" for c in LINGERS]]
 PEERS = ["none", "open-idle", "request-linger0", *[f"request-{c}" for c in LINGERS]]
 PROBES = ["probe-plain", "probe-encrypted"]
 
@@ -61,8 +62,11 @@ def runner_for(config, v5, v6):
 
 def sample(c, v5, v6, smoke):
     root = Path(tempfile.mkdtemp(prefix="litedb-s8-"))
-    runner = str(Path(runner_for(c["config"], v5, v6)).resolve())
-    base = ["dotnet", runner, None, str(root), c["scenario"], str(c["slots"]), str(c["requests"]), c["config"]]
+    nondurable = c["config"].startswith("nd-")
+    config = c["config"][3:] if nondurable else c["config"]
+    env = dict(os.environ, BENCHMARK_NONDURABLE="1" if nondurable else "0")
+    runner = str(Path(runner_for(config, v5, v6)).resolve())
+    base = ["dotnet", runner, None, str(root), c["scenario"], str(c["slots"]), str(c["requests"]), config]
     def command(mode, *extra):
         args = base.copy()
         args[2] = mode
@@ -71,18 +75,18 @@ def sample(c, v5, v6, smoke):
     started = time.perf_counter()
     try:
         if c["kind"] == "probe":
-            subprocess.run(command("probe"), check=True, timeout=300, capture_output=True, text=True)
+            subprocess.run(command("probe"), check=True, timeout=300, capture_output=True, text=True, env=env)
             row = json.loads((root / "done-0.json").read_text())
             return dict(latencyMs=row["meanMs"], medianMs=row["medianMs"], p90Ms=row["p90Ms"], p99Ms=row["p99Ms"],
                         verified=True, processes=[row], sampleSeconds=time.perf_counter() - started)
-        subprocess.run(command("seed"), check=True, timeout=120, capture_output=True, text=True)
+        subprocess.run(command("seed"), check=True, timeout=120, capture_output=True, text=True, env=env)
         mode = "writer" if c["kind"] == "writer" else "worker"
         workers = range(c["processCount"])
         if c["kind"] == "pair":
             (root / "turn").write_text("0")
         for worker in workers:
             children.append(subprocess.Popen(command(mode, worker), stdout=subprocess.PIPE,
-                                             stderr=subprocess.PIPE, text=True))
+                                             stderr=subprocess.PIPE, text=True, env=env))
         deadline = time.monotonic() + 180
         while not all((root / f"ready-{i}").exists() for i in workers):
             if time.monotonic() > deadline or any(p.poll() is not None for p in children):
@@ -108,7 +112,7 @@ def sample(c, v5, v6, smoke):
         for _, delta in events:
             active += delta
             peak = max(peak, active)
-        subprocess.run(command("verify"), check=True, timeout=180, capture_output=True, text=True)
+        subprocess.run(command("verify"), check=True, timeout=180, capture_output=True, text=True, env=env)
         result = dict(peakOverlappingWorkers=peak, warmupRequests=10, verified=True, processes=rows)
         if c["kind"] == "writer":
             w = rows[0]
@@ -151,8 +155,8 @@ def main():
     repetitions, rounds = ((1,), 1) if smoke else ((1, 2), 3)
     if smoke:
         # Seconds-long start-up proof: one member of most groups, tiny counts. Not a measurement.
-        pick = {("one", "insert"): ONE, ("one", "read"): ["linger0", "linger250"], ("four", "mixed"): ["linger100"],
-                ("pair", "insert"): PAIR, ("writer", "insert"): ["writer-open-idle", "writer-request-linger250"],
+        pick = {("one", "insert"): ONE, ("one", "read"): ["linger0", "nd-linger1000"], ("four", "mixed"): ["nd-linger1000"],
+                ("pair", "insert"): PAIR, ("writer", "insert"): ["writer-open-idle", "writer-request-linger1000"],
                 ("probe", "probe"): ["probe-encrypted"]}
         plan = [[dict(c, requests=min(c["requests"], 50 if c["kind"] in ("writer", "probe") else 3)) for c in g
                  if pick[(c["kind"], c["scenario"])] is None or c["config"] in pick[(c["kind"], c["scenario"])]]

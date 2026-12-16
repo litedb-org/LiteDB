@@ -348,7 +348,10 @@ static LiteDatabase Open(string filename, int linger, string? password)
     Require(connection.SharedLinger == int.Parse(Environment.GetEnvironmentVariable("BENCHMARK_DEFAULT_LINGER") ?? "0"),
         "candidate default linger");
     connection.SharedLinger = linger;
+    // perf-3145: "nd-" cells (run.py) compare v6 with DurableCommits=false against 5.0.21, apples to apples.
+    if (Environment.GetEnvironmentVariable("BENCHMARK_NONDURABLE") == "1") connection.DurableCommits = false;
 #else
+    Require(Environment.GetEnvironmentVariable("BENCHMARK_NONDURABLE") != "1", "5.0.21 has no durable setting");
     Require(linger == 0, "5.0.21 has no linger");
 #endif
     return new LiteDatabase(connection);
