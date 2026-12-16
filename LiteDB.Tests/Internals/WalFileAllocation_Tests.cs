@@ -61,6 +61,34 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
+        public void Starting_writeback_changes_no_byte_length_or_position()
+        {
+            using var temporary = new TempFile();
+            var chunk = new byte[1024 * 1024];
+            new Random(3146).NextBytes(chunk);
+            var hint = new WritebackHint();
+            using (var stream = new FileStream(temporary.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.Read))
+            {
+                for (var i = 0; i < 9; i++)
+                {
+                    stream.Write(chunk, 0, chunk.Length);
+                    hint.Written(stream, chunk.Length);
+                    stream.Position.Should().Be((i + 1L) * chunk.Length);
+                }
+                stream.Length.Should().Be(9L * chunk.Length);
+                stream.Flush(true);
+            }
+            var bytes = File.ReadAllBytes(temporary.Filename);
+            bytes.Length.Should().Be(9 * chunk.Length);
+            for (var i = 0; i < 9; i++) bytes.AsSpan(i * chunk.Length, chunk.Length).SequenceEqual(chunk).Should().BeTrue();
+
+            using var memory = new MemoryStream();
+            memory.Write(chunk, 0, chunk.Length);
+            hint.Written(memory, WritebackHint.Interval);
+            memory.Length.Should().Be(chunk.Length, "caller streams are never touched");
+        }
+
+        [Fact]
         public void Caller_streams_keep_their_existing_length_and_write_contract()
         {
             using var stream = new MemoryStream(new byte[] { 1, 2, 3 });
