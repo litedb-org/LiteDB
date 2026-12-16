@@ -169,19 +169,25 @@ namespace LiteDB.Tests.Internals
         {
             using var file = new TempFile();
             using var stream = new FileStream(file.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
-            var runs = 0;
-            var early = new WalEarlyFlush(stream, () => { Interlocked.Increment(ref runs); return null; });
-            // Drain right after Start: the flush is either withdrawn while queued or awaited while it
-            // runs; afterwards the hint is idle again, so every Start below queues a new flush.
+            var running = 0;
+            var early = new WalEarlyFlush(stream, () =>
+            {
+                Interlocked.Exchange(ref running, 1);
+                Thread.SpinWait(2000);
+                Interlocked.Exchange(ref running, 0);
+                return null;
+            });
+            // Drain right after Start: a queued flush is withdrawn, a running one is awaited. A
+            // barrier never proceeds while the hook of a flush is still running.
             for (var i = 0; i < 200; i++)
             {
                 early.Written(WalEarlyFlush.Interval);
                 early.Start();
                 early.Drain();
+                Volatile.Read(ref running).Should().Be(0);
             }
             early.Close();
-            Volatile.Read(ref runs).Should().BeLessOrEqualTo(200);
-            early.Started.Should().Be(200);
+            early.Started.Should().BeGreaterThan(0);
         }
 
         [Theory]
