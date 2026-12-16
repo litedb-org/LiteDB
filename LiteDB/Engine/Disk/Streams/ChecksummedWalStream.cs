@@ -13,11 +13,24 @@ namespace LiteDB.Engine
         private byte[] _frame = new byte[WalChecksum.FrameSize];
         private BufferSlice _page, _metadata;
         private readonly WalFileAllocation _allocation = new WalFileAllocation();
+        private readonly WritebackHint _writeback = new WritebackHint();
         private long _position;
 #if NET8_0_OR_GREATER
         private readonly bool _useNativeFileWrite;
         private WalFileWrite _fileWrite;
 #endif
+
+        /// <summary>
+        /// A reader over the raw WAL through the writer's overlapped handle when frames already go
+        /// through <see cref="WalFileWrite"/>, else the raw stream. Caller holds the writer monitor.
+        /// </summary>
+        internal Stream RawReader()
+        {
+#if NET8_0_OR_GREATER
+            if (_fileWrite != null) return new WalPositionalReader(_fileWrite, _stream.Length);
+#endif
+            return _stream;
+        }
         internal WalChecksum.Frame LastFrame { get; private set; }
         internal Stream RawStream => _stream;
         private long ContentLength => Math.Max(0, _stream.Length - _checksum.JournalBytes);
@@ -132,6 +145,7 @@ namespace LiteDB.Engine
             }
 #endif
             _stream.Write(_frame, 0, count);
+            _writeback.Written(_stream, count);
         }
 
         private void SetFrameSlices()

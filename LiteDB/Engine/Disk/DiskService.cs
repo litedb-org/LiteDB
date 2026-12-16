@@ -28,6 +28,8 @@ namespace LiteDB.Engine
         private StreamPool _dataPool;
         private readonly StreamPool _logPool;
         private readonly Lazy<Stream> _writer;
+        // Starts Linux writeback of checkpoint copies early; every data barrier is unchanged.
+        private readonly WritebackHint _dataWriteback = new WritebackHint();
 
         private long _dataLength;
         private long _logLength;
@@ -352,6 +354,7 @@ namespace LiteDB.Engine
                     this.PreserveFileVersion(page);
                     this.StampDataPage(page);
                     stream.Write(page.Array, page.Offset, PAGE_SIZE);
+                    _dataWriteback.Written(stream, PAGE_SIZE);
                     this.CrashPoint("checkpoint-after-page-write");
                     this.CheckpointStage("data-page");
                 }

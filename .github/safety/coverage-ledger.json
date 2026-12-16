@@ -734,6 +734,55 @@
       "invariant": "A refused 5.0.21 WAL conversion leaves the data file, the WAL and every pre-existing file byte-for-byte unchanged and creates no other file.",
       "reason": "Shared mode on Unix now creates a persistent empty <database>-lock with its first mutex acquisition, before the refusal. The check ignores only a new, empty file named exactly <database under test>-lock (a coordination artifact like -readers); a non-empty lock file, any other new file (including an empty unexpected.db-lock) and any change to existing bytes still fail.",
       "decision": "https://github.com/litedb-org/LiteDB/pull/3163#issuecomment-7647026906"
+    },
+    {
+      "id": "p1-mvcc-internals-session-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every leg with the runtime/hook guards; each VSTest session keeps its 300-second limit.",
+      "reason": "Evidence is from phase 4: windows-2022 x86 .NET 10 (PR CI 49684883528 on 5dabb709b, job 153059606856) aborted mvcc (317/403 cases, 4m52s) and internals (431/453, 4m48s) at the 300 s session limit with no failure; other x86 legs already needed 134-200 s. The limit is kept. mvcc is split into mvcc-killed-reclaimer (one heavy theory), mvcc-process (the rest of the two process classes) and its complement; internals into internals-wal (WalCombined/EncryptedWal, the filter phase 5 uses) and its complement. Each slice is the old filter AND a prefix; each complement is the old filter AND NOT those prefixes. Verifier and an independent matcher: 0 methods not in exactly one partition for old and new tables; old mvcc 56 == 1+6+49 on phases 1-5 (the same mvcc set); old internals 253 == 14+239 on phases 1-3 (293 on phase 4, see p4-internals-handles-session), so on phases 1-3 the split is preventive; VSTest's filter selection matches and includes TestHost_Tests. No test, case, assertion or timeout changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "nightly-fuzz-total-budget-step-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Both nightly shards run every target for the 150-minute budget with unchanged seeds, workers, epochs, coverage guidance, corpus replay, triage, issue filing and artifact upload; the job keeps its 180-minute limit.",
+      "reason": "Adds a 170-minute limit to the nightly fuzz step only (no limit is raised or removed). The harness now counts the retained-corpus replay inside --duration (it ran after the budget and took 24-30+ minutes, so the job limit cancelled both shards on dev nights 49447963987, 49199501773 and 49057092802 before triage, corpus save and a complete upload). If the harness still overruns, the step fails at 170 minutes, the night is red, and the post steps keep 10 minutes of the job limit to triage and upload."
+    },
+    {
+      "id": "nightly-fuzz-repin-triage-report",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-fuzz-finding-triage.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Fuzz finding normalization, registry statuses, triage actions, the blocking count and the dropped-corpus report stay as tested.",
+      "reason": "Only adds a test: the run summary now also reports retained corpus cases re-pinned after a declared generation-contract change (count, change ids, targets) and adds nothing when none were re-pinned. No existing test or assertion changed."
+    },
+    {
+      "id": "v6-p1-retained-corpus-repin",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "retained:wal",
+        "retained:power-loss",
+        "retained:shared"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every retained interesting case keeps its recorded input and input pin and must pass every oracle of its target on replay; permanent regressions.json pins are unchanged; any drift not covered by a declared generation-contract change still fails.",
+      "reason": "v6 phase 1 changes the engine's WAL I/O sequence, which the wal, power-loss and shared targets trace (fault-schedule event counts, power-cut phase hits, child output), so retained cases recorded on dev fail CORPUS_TRACE_CONTRACT_DRIFT although their replay passes every oracle (24 cases from dev nightly 48919918965 on v6/phase5 run 49508753181). Contract 1 in LiteDB.Fuzz/Corpus/generation-contracts.json lets each such case replay once without its trace pin and re-pins only a passing replay, keeping the old hash in PreviousTraceHashes and listing it in interesting-corpus-repinned.jsonl and the run summary. No case is dropped.",
+      "decision": "docs/fuzz-generation-contracts.md",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
+      ]
     }
   ]
 }
