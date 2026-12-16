@@ -36,10 +36,12 @@ namespace LiteDB.Internals
             LogEmpty.Should().BeFalse("a non-durable last close leaves its fenced WAL to the next protected opener");
         }
 
-        // The active bit of this process's raw writer-turn word, not ShouldYieldToWriter: a stale request expires after
-        // 100 ms, so a check through the pacer would pass without the fix whenever the test runs late (review r-linger-nd).
+        // The active bit of this process's raw writer-turn word decides: a stale request expires after 100 ms, so the
+        // pacer alone (ShouldYieldToWriter) would pass without the fix whenever the test runs late (review r-linger-nd).
+        // The pacer is asked as well: no reader of this participant may yield to a writer either.
         private static bool WriterTurnPublished(SharedMemoryReaderTable table) =>
-            (table.Authority.Map.Load(table.Authority.Block + SharedMemoryLayout.RequestOffset) & 1) != 0;
+            (table.Authority.Map.Load(table.Authority.Block + SharedMemoryLayout.RequestOffset) & 1) != 0 ||
+            table.Reads.ShouldYieldToWriter(Environment.TickCount64);
 
         [OneFileFact]
         public void Non_durable_read_requests_are_adopted_after_the_first_request_completes_the_data_file()
