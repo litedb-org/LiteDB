@@ -439,3 +439,12 @@ old `internals` 253 = 14 + 239). No other method changes session. VSTest's own
 `TestHost_Tests`, so each new session still runs the runtime and hook guards. The new
 sessions run in shard 2 next to the old ones. The 300-second limit, tests, cases and
 assertions are unchanged.
+
+From phase 3 on, the runner gives every session whose filter contains `Shared` the
+120-second per-test blame hang timeout instead of 240 s. The `mvcc-process` and `mvcc`
+filters name `MvccSharedProcess_Tests`, so those two sessions now use 120 s, where the
+old `mvcc` session used 240 s. `mvcc-killed-reclaimer` keeps 240 s, and the internals
+sessions already used 120 s. The longest single cases in 143 hosted mvcc TRX files
+(CI 49507922142, 49472674681, 49507929699, 49684883528 and Full CI 49718261176) are
+24.1 s in `mvcc-process` and 13.5 s in `mvcc`, both on the slow windows-2022 x86 leg, and
+28.3 s in `mvcc-killed-reclaimer`. A case that stalls for 120 s still fails, with a dump.

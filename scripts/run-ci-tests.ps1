@@ -120,8 +120,8 @@ if ($PartitionSuite) {
         'remaining-regressions' = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName~LiteDB.Tests.Regressions.'
         remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Tests.Regressions.'
     }
-    # Windows legs run the partitions in two workflow steps, each under its own unchanged
-    # step limit: shard 1 is every partition before this name, shard 2 the rest.
+    # Windows and macOS legs run the partitions in two workflow steps, each under its own
+    # unchanged step limit: shard 1 is every partition before this name, shard 2 the rest.
     # Every shard verifies and declares the complete set; the Safety evidence job
     # then requires a result for every partition, whichever step ran it.
     $shardStarts = @('shared-maintenance-crash-death')

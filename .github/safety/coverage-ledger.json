@@ -1210,6 +1210,20 @@
       "coveredBy": [
         "docs/ci-partition-capacity.md"
       ]
+    },
+    {
+      "id": "p3-mvcc-shared-hang-timeout",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every mvcc test still runs in exactly one session with the runtime/hook guards and the 300-second session limit; a case that makes no progress for 120 s still fails the session with a hang dump.",
+      "reason": "Discloses a timeout change that p1-mvcc-internals-session-split does not state for phase 3 and later, where run-ci-tests.ps1 gives sessions whose filter contains 'Shared' a 120 s per-test blame hang timeout instead of 240 s. The new mvcc-process and mvcc (complement) filters name MvccSharedProcess_Tests, so those two sessions use 120 s, where the old mvcc session used 240 s; mvcc-killed-reclaimer keeps 240 s, and the internals sessions already used 120 s. The longest observed cases in 143 hosted mvcc TRX files (CI 49507922142, 49472674681, 49507929699, 49684883528, Full CI 49718261176) are 24.1 s (mvcc-process), 13.5 s (mvcc) and 28.3 s (mvcc-killed-reclaimer, 240 s). No test, case, assertion, session or step limit changes.",
+      "decision": "docs/ci-partition-capacity.md",
+      "coveredBy": [
+        "docs/ci-partition-capacity.md"
+      ]
     }
   ]
 }
