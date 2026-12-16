@@ -97,6 +97,35 @@ class FuzzFindingTriageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             document = TRIAGE.summarize(Path(temporary), {})
         self.assertEqual(0, document["droppedCorpusCases"]["count"])
+        self.assertEqual(0, document["repinnedCorpusCases"]["count"])
+
+    def test_repinned_corpus_cases_reach_the_run_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "interesting-corpus-repinned.jsonl").write_text("\n".join(json.dumps(entry) for entry in [
+                {"Target": "wal", "Seed": 1, "Count": 3, "previousTraceHash": "A", "traceHash": "B",
+                 "contract": "change-1"},
+                {"Target": "power-loss", "Seed": 2, "Count": 4, "previousTraceHash": "C", "traceHash": "D",
+                 "contract": "change-1"},
+            ]) + "\n", encoding="utf-8")
+            summary = root / "summary.md"
+            document = TRIAGE.summarize(root, {})
+            previous = os.environ.get("GITHUB_STEP_SUMMARY")
+            os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+            try:
+                TRIAGE.write_github_summary(document)
+            finally:
+                if previous is None:
+                    del os.environ["GITHUB_STEP_SUMMARY"]
+                else:
+                    os.environ["GITHUB_STEP_SUMMARY"] = previous
+            text = summary.read_text(encoding="utf-8")
+
+        self.assertEqual({"count": 2, "contracts": {"change-1": 2}, "targets": {"power-loss": 1, "wal": 1}},
+                         document["repinnedCorpusCases"])
+        self.assertEqual(0, document["blockingFailures"])
+        self.assertIn("re-pinned 2 retained interesting case(s) after generation-contract change(s) change-1 (2)", text)
+        self.assertIn("power-loss (1), wal (1)", text)
 
     @staticmethod
     def _write_run(root: Path, name: str, target: str, failure_id: str, seed: int) -> None:
