@@ -74,6 +74,18 @@ Evidence. The retained corpus is the one dev nightly
   | phase 1, phase 2 | 8 drift | 8 drift | 6 drift, 2 pass | 8 input exhausted | pass |
   | phase 3, 4, 5 | 8 drift | 8 drift | 8 drift | 8 input exhausted | pass |
 
+  An independent review diffed all 24 drifting traces line by line (dev 18891d78f against phases
+  1–5). The differences are trace-only:
+  - **`wal`:** the only cause is 525b34397, which removed the equal-length `SetLength`. In all 8 cases,
+    removing the `log.SetLength` events from both fired-event sequences makes every scenario
+    identical, including the document sets and the LiteException counts. The shorter event sequence
+    shifts later `FailAt` indexes, and a few schedules beyond its end no longer fire.
+  - **`power-loss`:** the only difference is extra `power-transaction` lines (6–27 per case, at
+    `wal-page-before-write`/`wal-page-after-write`). No line is removed. Every `power-cut-result` line
+    (recovered outcome, acknowledged, phase hits, transactions) is byte-identical.
+  - **`shared`:** once the stack frames in the child's `FailFast` output are stripped and the phase-3
+    `held-lease-checkpoint` lines are removed, every trace equals dev's on phases 1–5.
+
   Every drifting case completed all of its oracles. The first differing trace line names the cause:
   - `wal` 922047339: at step 26, dev fires on `log.SetLength(73728)` and phase 1 on a different event.
   - `power-loss` 922047339: phase 1 adds commits at `wal-page-after-write` and `wal-page-before-write`.
@@ -131,5 +143,14 @@ every oracle ([run 49718142507](https://github.com/litedb-org/LiteDB/actions/run
   passes every oracle and still consumes its recorded input. It does not prove that the new trace is
   the "right" one: the trace is engine-determined, and no independent reference exists.
 - The next replay under the new pin checks that the re-pinned trace is reproducible.
+- For `wal` and `shared`, the retained cases record no input: their input hash is the SHA-256 of an
+  empty input (`E3B0C442…`). The input pin is therefore vacuous for them, and only their oracles guard
+  the unpinned replay.
+- A re-pin does not check that the case still reaches the semantic `Signature` it was retained for.
+  For example, the number of novel `wal` states fell from 64 to 62–63. This is a coverage question,
+  not a safety one.
+- The `shared` trace includes the children's full .NET stack text. That text drifts with runtime patch
+  versions and with engine signature changes, and no registry entry covers either. Stripping the
+  frames would itself be a contract change and is left to a follow-up.
 - The re-pin is saved only when the night saves its corpus (`corpus-complete.json`). Until then each
   night re-pins the same cases again, with the same result.
