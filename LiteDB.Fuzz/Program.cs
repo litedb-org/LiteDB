@@ -108,6 +108,7 @@ internal static class Program
             // 24-30+ minutes and pushed the 150-minute nightly past its 180-minute job limit.
             corpusResults = (await Task.WhenAll(corpusRuns)).SelectMany(result => result).ToArray();
             corpusRuns.Clear();
+            FuzzProcessRunner.KeepOutOfArtifactBudget(options, corpusResults);
             campaignDeadline = campaignStarted + options.Duration.Value;
             var left = campaignDeadline.Value - DateTimeOffset.UtcNow;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;

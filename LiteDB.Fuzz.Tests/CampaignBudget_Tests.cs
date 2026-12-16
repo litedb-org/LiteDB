@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using LiteDB.Fuzz.SelfTests;
 using LiteDB.Fuzz.Targets;
 using Xunit;
 
@@ -43,6 +44,28 @@ public sealed class CampaignBudget_Tests
             "a shard epoch started before the retained corpus finished replaying");
         // Only the last epoch's process exit may run past the budget, never a whole corpus replay.
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(12 + 20), $"campaign took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Bytes_the_corpus_replay_left_do_not_budget_stop_the_shards_that_follow_it()
+    {
+        using var root = new ScratchDirectory();
+        // An even-seed filler keeps 30 x 256 KiB: several times the whole budget of 1 MiB per process slot.
+        File.WriteAllText(Path.Combine(root.Path, "coverage-corpus.jsonl"), System.Text.Json.JsonSerializer.Serialize(
+            new FuzzCorpusCase(BudgetFillerSelfTestFuzzer.TargetName, 2, 30, "retained by an earlier campaign")) +
+            Environment.NewLine);
+
+        // The shard (odd seed 3, one epoch) stays inside its scratch allowance.
+        Assert.Equal(0, await Program.Main(new[]
+        {
+            "--target", BudgetFillerSelfTestFuzzer.TargetName, "--seed", "3", "--duration", "12s",
+            "--epoch-duration", "60s", "--max-artifact-mb", FuzzProcessRunner.MaxParallelism.ToString(),
+            "--artifact-dir", root.Path
+        }));
+        Assert.True(File.Exists(Path.Combine(root.Path, FuzzArtifacts.CorpusCompleteFile)),
+            "a budget-stopped shard would leave the corpus incomplete");
+        Assert.Contains(Directory.EnumerateFiles(root.Path, "run.json", SearchOption.AllDirectories),
+            path => JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("seed").GetInt32() == 3);
     }
 
     [Fact]
