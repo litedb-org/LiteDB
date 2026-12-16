@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Engine
@@ -72,8 +73,11 @@ namespace LiteDB.Engine
             try
             {
                 _handle.DangerousAddRef(ref added);
+#if DEBUG || TESTING
+                Reachability.FaultPoint("EarlyLogFlushFault");
                 var fault = _fault?.Invoke();
                 if (fault != null) throw fault;
+#endif
                 RandomAccess.FlushToDisk(_handle);
             }
             catch (ObjectDisposedException) when (!added)
