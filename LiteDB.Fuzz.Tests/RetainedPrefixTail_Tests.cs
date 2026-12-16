@@ -35,6 +35,24 @@ public sealed class RetainedPrefixTail_Tests
     }
 
     [Fact]
+    public async Task A_run_that_fails_after_drawing_the_tail_records_its_tail_words()
+    {
+        using var root = new ScratchDirectory();
+        var (retained, _) = await RecordAndRetain(root.Path);
+        var directory = Path.Combine(root.Path, "replay");
+        using (var replay = new FuzzContext(Target, Seed, retained.Count, null, directory,
+            inputPath: Path.Combine(root.Path, retained.InputFile)))
+        {
+            Run(replay);
+            // As when the final validation fails after its draws: the failure result carries the count.
+            await FuzzArtifacts.WriteResultAsync(replay, DateTimeOffset.UtcNow, new InvalidOperationException("final check"));
+        }
+        using var result = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "run.json")));
+        Assert.Equal("failed", result.RootElement.GetProperty("status").GetString());
+        Assert.Equal(PostLoopDraws, result.RootElement.GetProperty("metrics").GetProperty("inputTailWords").GetInt32());
+    }
+
+    [Fact]
     public async Task A_prefix_that_runs_out_inside_a_step_still_fails()
     {
         using var root = new ScratchDirectory();
