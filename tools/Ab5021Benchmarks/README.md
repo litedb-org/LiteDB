@@ -175,15 +175,17 @@ Its default commit cannot serve as a durable A/B baseline.
 
 ## Gate and noise policy
 
-The owner approved the Phase 1 priorities (small transactions with DurableCommits=false and the CPU-bound bulk/scan/update/delete gap); the numeric tolerances are the orchestrator’s interim choices, except the bulk insert limit below.
-[`gate.json`](gate.json) records those interim limits; passing them does not establish
-the final v5-or-faster acceptance goal. For `dev-os-cache`, median candidate / median 5.0.21 must be ≤1.10
-for full scan, update and delete and ≤1.20 for bulk insert; indexed point lookup must be
-≤1.05. The bulk insert limit is an owner decision 2026-12-16,
-litedb-org/LiteDB#3145: after the CPU and I/O work of that issue, the WAL
-barrier before checkpointed data (docs/header-publication.md, step 1) keeps
-bulk insert about 5–15% above 5.0.21 on hosted Windows and Linux runners.
-Default durability, open/close and checkpoint are report-only; checkpoint
+The owner approved the Phase 1 priorities (small transactions with
+DurableCommits=false and the CPU-bound bulk/scan/update/delete gap).
+[`gate.json`](gate.json) records the Phase 1 limits; passing them does not
+establish the final v5-or-faster acceptance goal. For `dev-os-cache`, median
+candidate / median 5.0.21 must be ≤1.10 for full scan, update and delete, and
+indexed point lookup must be ≤1.05; these are the orchestrator's interim choices.
+Bulk insert must be ≤1.20: an owner decision 2026-12-16, litedb-org/LiteDB#3145.
+After the CPU and I/O work of that issue, the WAL barrier before checkpointed
+data (docs/header-publication.md, step 1) keeps bulk insert about 5–15% above
+5.0.21 on hosted Windows and Linux runners. Default durability, open/close and
+checkpoint are report-only; checkpoint
 is deferred to Phase 5. Durable multi-thread scaling is also report-only.
 There is no combined score across scenarios, hosts or runtimes.
 

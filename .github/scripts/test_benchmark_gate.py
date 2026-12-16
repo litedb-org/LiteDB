@@ -325,7 +325,8 @@ class BenchmarkGateTests(unittest.TestCase):
         self.assertEqual(CONFIG["rounds"], RUNNER.ROUNDS)
 
     def test_threshold_is_inclusive_and_point_limit_is_stricter(self):
-        self.times("dev-os-cache", "bulk_insert_100k", [110] * 6)
+        # Generic verdict mechanics run on a scenario still limited to 1.10.
+        self.times("dev-os-cache", "full_scan_3x100k", [110] * 6)
         self.times("dev-os-cache", "indexed_point_10k", [105] * 6)
         self.assertEqual("pass", self.evaluate()["verdict"])
         self.times("dev-os-cache", "indexed_point_10k", [105.001] * 6)
@@ -347,21 +348,21 @@ class BenchmarkGateTests(unittest.TestCase):
 
     def test_uses_median_not_minimum(self):
         self.config["maxSpreadPercent"] = 100
-        self.times("dev-os-cache", "bulk_insert_100k", [100, 122, 122, 122, 122, 122])
-        row = self.row(self.evaluate())
+        self.times("dev-os-cache", "full_scan_3x100k", [100, 112, 112, 112, 112, 112])
+        row = self.row(self.evaluate(), "full_scan_3x100k")
         self.assertEqual("fail", row["verdict"])
         self.assertEqual(100, row["candidate"]["minMs"])
-        self.assertEqual(122, row["candidate"]["medianMs"])
+        self.assertEqual(112, row["candidate"]["medianMs"])
 
     def test_ambiguous_noise_in_either_side_requires_rerun(self):
         for config in ("v5", "dev-os-cache"):
             with self.subTest(config=config):
-                self.times("v5", "bulk_insert_100k", [100] * 6)
-                self.times("dev-os-cache", "bulk_insert_100k", [122] * 6)
-                self.times(config, "bulk_insert_100k", [100, 100, 100, 100, 100, 200])
+                self.times("v5", "full_scan_3x100k", [100] * 6)
+                self.times("dev-os-cache", "full_scan_3x100k", [112] * 6)
+                self.times(config, "full_scan_3x100k", [100, 100, 100, 100, 100, 200])
                 report = self.evaluate()
                 self.assertEqual("noisy", report["verdict"])
-                self.assertEqual("noisy", self.row(report)["verdict"])
+                self.assertEqual("noisy", self.row(report, "full_scan_3x100k")["verdict"])
                 self.assertTrue(report["rerunRequired"])
 
     def test_windows_fivefold_regression_survives_noisy_ranges(self):
@@ -389,12 +390,12 @@ class BenchmarkGateTests(unittest.TestCase):
                 result["round"] = number
                 self.path(name, number).write_text(json.dumps(result))
         for values, expected in (([50] * 9 + [110], "pass"),
-                                 ([121] * 9 + [200], "fail"),
+                                 ([111] * 9 + [200], "fail"),
                                  ([100] * 9 + [200], "noisy"),
                                  ([110] * 9 + [200], "noisy")):
-            self.times("dev-os-cache", "bulk_insert_100k", values)
+            self.times("dev-os-cache", "full_scan_3x100k", values)
             report = gate.evaluate(self.output, CONFIG, "macOS", "net8.0")
-            self.assertEqual(expected, self.row(report)["verdict"])
+            self.assertEqual(expected, self.row(report, "full_scan_3x100k")["verdict"])
             self.assertEqual(10, report["rounds"])
         with patch.dict(os.environ, {"RUNNER_OS": "macOS"}), \
                 patch.object(sys, "argv", ["run.py", "net8.0"]), redirect_stdout(io.StringIO()):
@@ -405,8 +406,8 @@ class BenchmarkGateTests(unittest.TestCase):
             gate.evaluate(self.output, CONFIG, "macOS", "net8.0")
 
     def test_lower_bound_equality_is_not_failure_when_noisy(self):
-        self.times("dev-os-cache", "bulk_insert_100k", [110] * 5 + [200])
-        row = self.row(self.evaluate())
+        self.times("dev-os-cache", "full_scan_3x100k", [110] * 5 + [200])
+        row = self.row(self.evaluate(), "full_scan_3x100k")
         self.assertEqual(1.10, row["ratioLowerBound"])
         self.assertEqual("noisy", row["verdict"])
 
@@ -425,10 +426,42 @@ class BenchmarkGateTests(unittest.TestCase):
                 gate.validate_config(config)
 
     def test_noise_limit_boundary(self):
+        self.times("dev-os-cache", "full_scan_3x100k", [100] * 5 + [120])
+        self.assertEqual("pass", self.row(self.evaluate(), "full_scan_3x100k")["verdict"])
+        self.times("dev-os-cache", "full_scan_3x100k", [100] * 5 + [120.001])
+        self.assertEqual("noisy", self.row(self.evaluate(), "full_scan_3x100k")["verdict"])
+
+    def test_bulk_boundaries_at_the_owner_limit(self):
+        # bulk_insert_100k is gated at 1.20 (owner decision 2026-12-16, litedb-org/LiteDB#3145).
+        self.times("dev-os-cache", "bulk_insert_100k", [120] * 6)
+        self.assertEqual("pass", self.row(self.evaluate())["verdict"], "the limit is inclusive")
+        self.times("dev-os-cache", "bulk_insert_100k", [120.001] * 6)
+        self.assertEqual("fail", self.row(self.evaluate())["verdict"])
+        self.times("dev-os-cache", "bulk_insert_100k", [120] * 5 + [240])
+        row = self.row(self.evaluate())
+        self.assertEqual(1.20, row["ratioLowerBound"])
+        self.assertEqual("noisy", row["verdict"], "a lower bound equal to the limit is not a failure")
         self.times("dev-os-cache", "bulk_insert_100k", [100] * 5 + [120])
-        self.assertEqual("pass", self.row(self.evaluate())["verdict"])
-        self.times("dev-os-cache", "bulk_insert_100k", [100] * 5 + [120.001])
-        self.assertEqual("noisy", self.row(self.evaluate())["verdict"])
+        self.assertEqual("pass", self.row(self.evaluate())["verdict"], "upper bound on the limit passes")
+        self.times("dev-os-cache", "bulk_insert_100k", [112] * 6)
+        self.assertEqual("pass", self.row(self.evaluate())["verdict"], "the old 1.10 limit no longer applies")
+
+    def test_bulk_macos_bounds_at_the_owner_limit(self):
+        for path in self.output.glob("round-*.json"):
+            result = json.loads(path.read_text())
+            result["runnerOS"] = "macOS"
+            path.write_text(json.dumps(result))
+        for name in RUNNER.CONFIGS:
+            for number in range(7, 11):
+                result = json.loads(self.path(name, 1).read_text())
+                result["round"] = number
+                self.path(name, number).write_text(json.dumps(result))
+        for values, expected in (([50] * 9 + [120], "pass"),
+                                 ([121] * 9 + [200], "fail"),
+                                 ([120] * 9 + [200], "noisy")):
+            self.times("dev-os-cache", "bulk_insert_100k", values)
+            report = gate.evaluate(self.output, CONFIG, "macOS", "net8.0")
+            self.assertEqual(expected, self.row(report)["verdict"])
 
     def test_stable_failure_is_preserved_alongside_noise(self):
         self.times("dev-os-cache", "bulk_insert_100k", [400] * 6)
