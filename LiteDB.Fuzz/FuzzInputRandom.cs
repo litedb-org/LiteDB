@@ -38,6 +38,9 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     private string _hash;
     private ulong _hashWords = ulong.MaxValue;
     private int _drawing;
+    private bool _stepsEnded;
+    private uint _last;
+    private ulong _tailWords;
 
     /// <param name="progress">Called while a long recording is hashed, so a watchdog sees progress.</param>
     internal FuzzInputRandom(int seed, string outputPath, string replayPath, Action progress = null)
@@ -71,6 +74,17 @@ internal sealed class FuzzInputRandom : Random, IDisposable
 
     internal string OutputPath { get; }
     internal string ReplayPath { get; }
+
+    /// <summary>Words a replay generated after its recording ran out once the step loop had ended.</summary>
+    internal ulong TailWords => _tailWords;
+
+    /// <summary>
+    /// The step loop has ended (<see cref="FuzzContext.Next"/> returned false). A retained prefix stores
+    /// the words up to the start of the step after its last one, so draws a target makes after its loop
+    /// (final validation) can run past it (#3172). From here on, an exhausted replay continues the
+    /// xorshift chain from its last word instead of failing; exhaustion inside a step still fails.
+    /// </summary>
+    internal void EndSteps() => _stepsEnded = true;
 
     /// <summary>Offset of the next draw in the decoded word stream (a version 1 file offset).</summary>
     internal long Position => checked((long)Volatile.Read(ref _words) * sizeof(uint));
@@ -246,21 +260,31 @@ internal sealed class FuzzInputRandom : Random, IDisposable
     {
         if (_legacyReader != null)
         {
-            if (_stream.Position + sizeof(uint) > _stream.Length) throw Exhausted();
+            if (_stream.Position + sizeof(uint) > _stream.Length) return Tail();
             _words++;
-            return _legacyReader.ReadUInt32();
+            return _last = _legacyReader.ReadUInt32();
         }
 
         while (_runRemaining == 0)
         {
-            if (_runIndex == _runs.Count) throw Exhausted();
+            if (_runIndex == _runs.Count) return Tail();
             (_runRemaining, _runNext) = _runs[_runIndex++];
         }
         var value = _runNext;
         _runNext = FuzzInputFormat.Next(value);
         _runRemaining--;
         _words++;
-        return value;
+        return _last = value;
+    }
+
+    private uint Tail()
+    {
+        if (!_stepsEnded) throw Exhausted();
+        // Deterministic: the same recording always continues with the same words.
+        _last = FuzzInputFormat.Next(_last == 0 ? NonZeroSeed : _last);
+        _tailWords++;
+        _words++;
+        return _last;
     }
 
     private void Reserve(ulong words)

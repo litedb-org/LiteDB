@@ -39,6 +39,9 @@ internal static partial class FuzzArtifacts
     internal static async Task WriteResultAsync(FuzzContext context, DateTimeOffset started, Exception error)
     {
         var finished = DateTimeOffset.UtcNow;
+        // Words a retained prefix lacked for draws after the step loop (#3172; FuzzInputRandom.EndSteps),
+        // on every result path: a final validation that fails after drawing them must show it too.
+        if (context.Input.TailWords != 0) context.Metrics["inputTailWords"] = context.Input.TailWords;
         var sha = Git("rev-parse", "HEAD") ?? "unknown";
         var workingTreeDirty = !string.IsNullOrEmpty(Git("status", "--porcelain"));
         var result = new
