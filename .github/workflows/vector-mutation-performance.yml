@@ -19,6 +19,14 @@ on:
         description: 'Optional baseline ref; empty measures candidate only'
         default: ''
         type: string
+      repetitions:
+        description: 'Interleaved candidate/baseline process repetitions per job'
+        default: '1'
+        type: string
+      frameworks:
+        description: 'JSON list of target frameworks'
+        default: '["net8.0", "net10.0"]'
+        type: string
   pull_request:
     paths:
       - 'LiteDB/Engine/Services/VectorIndexService*.cs'
@@ -42,7 +50,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, re
           cells = os.environ["CELLS"].split()
-          assert cells and all(re.fullmatch(r"\d+x\d+", cell) for cell in cells), cells
+          assert cells and all(re.fullmatch(r"\d+x\d+(x(euclidean|cosine|dotproduct))?", cell) for cell in cells), cells
           print("cells=" + json.dumps(cells))
           PY
 
@@ -55,7 +63,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        framework: [net8.0, net10.0]
+        framework: ${{ fromJSON(inputs.frameworks || '["net8.0", "net10.0"]') }}
         cell: ${{ fromJSON(needs.cells.outputs.cells) }}
     steps:
       - uses: actions/checkout@v4
@@ -82,15 +90,17 @@ jobs:
           VECTOR_ROUNDS: ${{ inputs.rounds || '5' }}
           VECTOR_FRAMEWORK: ${{ matrix.framework }}
           VECTOR_BASELINE_REF: ${{ inputs.baseline_ref }}
+          VECTOR_REPETITIONS: ${{ inputs.repetitions || '1' }}
           DOTNET_TieredCompilation: '0'
         run: |
           $ErrorActionPreference = 'Stop'
-          $count, $dimensions = $env:VECTOR_CELL -split 'x'
+          $parts = $env:VECTOR_CELL -split 'x'
+          $count = $parts[0]; $dimensions = $parts[1]
+          $metric = if ($parts.Length -gt 2) { $parts[2] } else { 'euclidean' }
           $env:BENCHMARK_SOURCE_SHA = git -C candidate rev-parse HEAD
           $variants = @('candidate')
           if ($env:VECTOR_BASELINE_REF) { $variants += 'baseline' }
           foreach ($variant in $variants) {
-            $env:BENCHMARK_CANDIDATE_SHA = git -C $variant rev-parse HEAD
             if ($variant -eq 'baseline') {
               New-Item -ItemType Directory -Force baseline/tools/Ab5021Benchmarks/VectorMutations | Out-Null
               Copy-Item candidate/tools/Ab5021Benchmarks/VectorMutations/* baseline/tools/Ab5021Benchmarks/VectorMutations -Force
@@ -98,8 +108,18 @@ jobs:
             $project = "$variant/tools/Ab5021Benchmarks/VectorMutations/VectorMutations.csproj"
             dotnet build $project -c Release -f $env:VECTOR_FRAMEWORK -p:TestingEnabled=false
             if ($LASTEXITCODE -ne 0) { throw "Production build failed: $variant" }
-            dotnet run --project $project -c Release -f $env:VECTOR_FRAMEWORK --no-build -- $count $env:VECTOR_OPERATIONS "results/$variant.json" $dimensions $env:VECTOR_ROUNDS
-            if ($LASTEXITCODE -ne 0) { throw "Workload/oracle failed: $variant" }
+          }
+          # Interleave the variants (A B, B A, A B, ...) so runner drift hits both sides alike.
+          $repetitions = [int]$env:VECTOR_REPETITIONS
+          for ($rep = 1; $rep -le $repetitions; $rep++) {
+            $order = if ($rep % 2 -eq 1) { $variants } else { @($variants[($variants.Length - 1)..0]) }
+            foreach ($variant in $order) {
+              $env:BENCHMARK_CANDIDATE_SHA = git -C $variant rev-parse HEAD
+              $project = "$variant/tools/Ab5021Benchmarks/VectorMutations/VectorMutations.csproj"
+              $name = if ($repetitions -eq 1) { "results/$variant.json" } else { "results/$variant-r$rep.json" }
+              dotnet run --project $project -c Release -f $env:VECTOR_FRAMEWORK --no-build -- $count $env:VECTOR_OPERATIONS $name $dimensions $env:VECTOR_ROUNDS $metric
+              if ($LASTEXITCODE -ne 0) { throw "Workload/oracle failed: $variant rep $rep" }
+            }
           }
       - name: Summarize medians
         if: always()

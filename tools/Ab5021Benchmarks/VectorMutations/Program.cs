@@ -14,6 +14,7 @@ var operations = args.Length > 1 ? int.Parse(args[1]) : 100;
 var output = Path.GetFullPath(args.Length > 2 ? args[2] : "vector-mutations.json");
 var dimensions = args.Length > 3 ? int.Parse(args[3]) : 64;
 var rounds = args.Length > 4 ? int.Parse(args[4]) : 5;
+var metric = args.Length > 5 ? Enum.Parse<VectorDistanceMetric>(args[5], ignoreCase: true) : VectorDistanceMetric.Euclidean;
 if (count < 100 || operations < 1 || rounds < 1 || operations * rounds > count / 2) throw new ArgumentOutOfRangeException(nameof(count));
 var root = Path.Combine(Path.GetTempPath(), "litedb-vector-mutations-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -22,14 +23,14 @@ var hidden = new HiddenVectorReports();
 Trace.Listeners.Add(hidden);
 try
 {
-    Run(100, 10, 1, dimensions, Path.Combine(root, "warmup", "vectors.db"));
-    var samples = Run(count, operations, rounds, dimensions, Path.Combine(root, "measured", "vectors.db"));
+    Run(100, 10, 1, dimensions, metric, Path.Combine(root, "warmup", "vectors.db"));
+    var samples = Run(count, operations, rounds, dimensions, metric, Path.Combine(root, "measured", "vectors.db"));
     Thread.Sleep(500); // Trace warnings are delivered from the thread pool.
     var assembly = typeof(LiteDatabase).Assembly;
     Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     File.WriteAllText(output, System.Text.Json.JsonSerializer.Serialize(new
     {
-        count, operations, rounds, dimensions, seed = 3142,
+        count, operations, rounds, dimensions, metric = metric.ToString(), seed = 3142,
         reportOnly = true,
         runtime = RuntimeInformation.FrameworkDescription,
         os = RuntimeInformation.OSDescription,
@@ -46,7 +47,7 @@ finally { Directory.Delete(root, true); }
 
 // One build, then `rounds` insert/update/delete phases over disjoint ids, so every
 // scenario has several samples from the same process and graph.
-static object Run(int count, int operations, int rounds, int dimensions, string filename)
+static object Run(int count, int operations, int rounds, int dimensions, VectorDistanceMetric metric, string filename)
 {
     Directory.CreateDirectory(Path.GetDirectoryName(filename)!);
     using var db = new LiteDatabase(filename);
@@ -55,7 +56,7 @@ static object Run(int count, int operations, int rounds, int dimensions, string 
     docs.Insert(Enumerable.Range(1, count).Select(id => Create(id, dimensions)));
     var samples = new List<object>();
     Measure("vector-build", 0, 1, () => docs.EnsureIndex("embedding_idx", "$.Embedding",
-        new VectorIndexOptions((ushort)dimensions, VectorDistanceMetric.Euclidean)));
+        new VectorIndexOptions((ushort)dimensions, metric)));
     db.Checkpoint();
     for (var round = 0; round < rounds; round++)
     {
