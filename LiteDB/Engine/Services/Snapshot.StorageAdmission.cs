@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 
 namespace LiteDB.Engine
@@ -11,8 +12,7 @@ namespace LiteDB.Engine
         internal bool ShouldPrepareCompact(BsonDocument document, int bsonLength)
         {
             if (!CompactStorage || bsonLength < 64) return false;
-            var scalar = !document.Values.Any(value => value.IsDocument || value.IsArray);
-            if (!scalar) { _compactDocumentHash = document["_id"].GetHashCode(); return true; }
+            if (!IsScalar(document)) { _compactDocumentHash = document["_id"].GetHashCode(); return true; }
             // Field-name removal cannot justify copying a large scalar payload
             // when its maximum metadata saving is less than ten percent.
             if (bsonLength >= Constants.PAGE_SIZE &&
@@ -22,6 +22,19 @@ namespace LiteDB.Engine
             if (_compactBackoff > 0) { _compactBackoff--; return false; }
             _compactDocumentHash = document["_id"].GetHashCode();
             return true;
+        }
+
+        // Same test as Values.Any(IsDocument || IsArray), without a closure and boxed
+        // enumerator per inserted document.
+        private static bool IsScalar(BsonDocument document)
+        {
+            if (document.RawValue is Dictionary<string, BsonValue> values)
+            {
+                foreach (var value in values.Values)
+                    if (value.IsDocument || value.IsArray) return false;
+                return true;
+            }
+            return !document.Values.Any(value => value.IsDocument || value.IsArray);
         }
 
         internal void ObserveCompactResult(bool useful)
