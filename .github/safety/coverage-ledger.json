@@ -1224,6 +1224,56 @@
       "coveredBy": [
         "docs/ci-partition-capacity.md"
       ]
+    },
+    {
+      "id": "nightly-fuzz-total-budget-step-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Both nightly shards run every target for the 150-minute budget with unchanged seeds, workers, epochs, coverage guidance, corpus replay, triage, issue filing and artifact upload; the job keeps its 180-minute limit.",
+      "reason": "Adds a 170-minute limit to the nightly fuzz step only (no limit is raised or removed). The harness now counts the retained-corpus replay inside --duration (it ran after the budget and took 24-30+ minutes, so the job limit cancelled both shards on dev nights 49447963987, 49199501773 and 49057092802 before triage, corpus save and a complete upload). If the harness still overruns, the step fails at 170 minutes, the night is red, and the post steps keep 10 minutes of the job limit to triage and upload."
+    },
+    {
+      "id": "nightly-fuzz-repin-triage-report",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-fuzz-finding-triage.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Fuzz finding normalization, registry statuses, triage actions, the blocking count and the dropped-corpus report stay as tested.",
+      "reason": "Only adds a test: the run summary now also reports retained corpus cases re-pinned after a declared generation-contract change (count, change ids, targets) and adds nothing when none were re-pinned. No existing test or assertion changed."
+    },
+    {
+      "id": "v6-p1-retained-corpus-repin",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "retained:wal",
+        "retained:power-loss",
+        "retained:shared"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every retained interesting case keeps its recorded input and input pin and must pass every oracle of its target on replay; permanent regressions.json pins are unchanged; any drift not covered by a declared generation-contract change still fails.",
+      "reason": "v6 phase 1 changes the engine's WAL I/O sequence, which the wal, power-loss and shared targets trace (fault-schedule event counts, power-cut phase hits, child output), so retained cases recorded on dev fail CORPUS_TRACE_CONTRACT_DRIFT although their replay passes every oracle (24 cases from dev nightly 48919918965 on v6/phase5 run 49508753181). Contract 1 in LiteDB.Fuzz/Corpus/generation-contracts.json lets each such case replay once without its trace pin and re-pins only a passing replay, keeping the old hash in PreviousTraceHashes and listing it in interesting-corpus-repinned.jsonl and the run summary. No case is dropped.",
+      "decision": "docs/fuzz-generation-contracts.md",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
+      ]
+    },
+    {
+      "id": "v6-p3-retained-shared-repin",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "retained:shared"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every retained shared case keeps its recorded input and input pin and must pass every oracle on replay; any drift not covered by a declared generation-contract change still fails.",
+      "reason": "Phase 3 adds the held-lease checkpoint scenario to every shared round (traced held-lease-checkpoint) and changes the Shared engine stack in child FailFast output, so shared cases recorded before it drift although they pass every oracle (922047339, 923047342 in run 49718142507). Contract 2 in LiteDB.Fuzz/Corpus/generation-contracts.json re-pins such a case once from a passing replay; no case is dropped.",
+      "decision": "docs/fuzz-generation-contracts.md",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
+      ]
     }
   ]
 }
