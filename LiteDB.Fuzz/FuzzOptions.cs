@@ -91,14 +91,16 @@ internal sealed class FuzzOptions
         };
     }
 
+    /// <param name="pinTrace">False only for a retained case a declared generation-contract change made stale
+    /// (<see cref="FuzzCorpusRepin"/>): its input pin and every oracle still apply.</param>
     internal static FuzzOptions FromCorpus(FuzzCorpusCase corpusCase, string artifactDirectory,
-        long trackedArtifactBytes = 0)
+        long trackedArtifactBytes = 0, bool pinTrace = true)
     {
         return new FuzzOptions
         {
             Targets = new[] { corpusCase.Target }, Seed = corpusCase.Seed, Count = corpusCase.Count,
             Workers = 1, ArtifactDirectory = artifactDirectory, ExpectedInputHash = corpusCase.InputHash,
-            ExpectedTraceHash = corpusCase.TraceHash, DurationReplay = corpusCase.DurationBound, MaxArtifactBytes = 0,
+            ExpectedTraceHash = pinTrace ? corpusCase.TraceHash : null, DurationReplay = corpusCase.DurationBound, MaxArtifactBytes = 0,
             TrackedArtifactBytes = trackedArtifactBytes,
             InputFile = corpusCase.InputFile == null ? null :
                 Path.GetFullPath(Path.Combine(artifactDirectory, corpusCase.InputFile))

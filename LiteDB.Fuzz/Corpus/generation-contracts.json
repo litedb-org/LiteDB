@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "version": 1,
+      "id": "v6-p1-wal-io-events",
+      "targets": ["wal", "power-loss", "shared"],
+      "reason": "PROVISIONAL",
+      "decision": "docs/fuzz-generation-contracts.md"
+    }
+  ]
+}
