@@ -30,7 +30,9 @@ namespace LiteDB.Tests.Internals
                 Microsoft.Win32.SafeHandles.SafeFileHandle handle;
                 using (var stream = (FileStream)factory.GetStream(true, false))
                 {
-                    stream.IsAsync.Should().Be(durable && !shared && RuntimeInformation.IsOSPlatform(OSPlatform.Windows));
+                    // Durable commits overlap their group barrier; cache-only Direct engines with a plain
+                    // WAL file overlap the early WAL flush (WalEarlyFlush). Shared handles stay synchronous.
+                    stream.IsAsync.Should().Be(!shared && RuntimeInformation.IsOSPlatform(OSPlatform.Windows));
                     handle = stream.SafeFileHandle;
                     stream.Write(new byte[] { 1, 2, 3 }, 0, 3);
                     stream.Flush();
