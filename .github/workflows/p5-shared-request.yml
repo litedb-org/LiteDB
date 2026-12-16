@@ -22,8 +22,8 @@ jobs:
         round: [1, 2, 3]
     env:
       DOTNET_TieredCompilation: '0'
-      # perf-3145 baseline: v6/phase5 @ 8d0101fec (default linger 1000; configs set linger explicitly, linger0 = off).
-      BENCHMARK_CANDIDATE_SHA: '8d0101fec9d4b3243ec2e3440cbf6da98659dd31'
+      # f-linger-nd candidate: v6/wip-f-linger-nd-p5 @ bb704cbce (phase5 8d0101fec + writer-turn fix). perf-3145 baseline was v6/phase5 @ 8d0101fec (default linger 1000; configs set linger explicitly, linger0 = off).
+      BENCHMARK_CANDIDATE_SHA: 'bb704cbce2182d21b49fb4fcaed248e7cc0f0396'
       BENCHMARK_DEFAULT_LINGER: '1000'
       BENCHMARK_ROUND: ${{ matrix.round }}
       BENCHMARK_KINDS: 'one,pair'
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
-          ref: '8d0101fec9d4b3243ec2e3440cbf6da98659dd31'
+          ref: 'bb704cbce2182d21b49fb4fcaed248e7cc0f0396'
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
