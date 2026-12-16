@@ -39,6 +39,21 @@ class SharedCapacityTests(unittest.TestCase):
                 with self.subTest(sample=sample['artifact'], group=group):
                     self.assertLessEqual(seconds, 180, 'Measured work exhausts shared-session headroom')
 
+    def test_retained_x86_mvcc_and_internals_work_fits_with_forty_percent_headroom(self):
+        # Windows x86 PR CI 49684883528 (job 153059606856): mvcc and internals aborted at 300 s.
+        fixture = json.loads((Path(__file__).parent / 'fixtures/p4-x86-mvcc-internals-capacity.json').read_text())
+        groups = partitions()
+        for sample in fixture['samples']:
+            totals = defaultdict(float)
+            for row in sample['classes']:
+                owners = [key for key, selector in groups.items() if matches(row['name'] + '.CapacityCase', selector)]
+                self.assertEqual(len(owners), 1, (sample['artifact'], row['name'], owners))
+                self.assertTrue(owners[0].startswith(sample['partition']), (sample['artifact'], row['name'], owners))
+                totals[owners[0]] += row['seconds']
+            for group, seconds in totals.items():
+                with self.subTest(sample=sample['artifact'], group=group):
+                    self.assertLessEqual(seconds, 180, 'Measured work exhausts the session headroom')
+
     def test_new_shared_classes_still_have_exactly_one_owner(self):
         for cls in ['SharedFuture_Tests', 'SharedOneFileFuture_Tests', 'SharedOneFileWarmFuture_Tests',
                     'SharedOneFileMaintenanceFuture_Tests', 'SharedOneFileRecoveryFuture_Tests',
