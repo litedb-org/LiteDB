@@ -63,7 +63,12 @@ namespace LiteDB.Engine
             try
             {
                 _dataFactory = settings.CreateDataFactory();
-                _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums);
+#if DEBUG || TESTING
+                _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums, settings.EarlyLogFlush,
+                    settings.ForceEarlyLogFlush, state.EarlyLogFlushFault);
+#else
+                _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums, settings.EarlyLogFlush);
+#endif
 
                 _dataPool = new StreamPool(_dataFactory, false);
                 _logPool = new StreamPool(_logFactory, true);

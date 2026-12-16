@@ -76,7 +76,10 @@ namespace LiteDB.Engine
         /// </summary>
         private bool ReserveWindows(Microsoft.Win32.SafeHandles.SafeFileHandle handle, long target)
         {
-            var eof = RandomAccess.GetLength(handle);
+            long eof;
+            // A failed probe disables the hint; the write that follows reports its own error.
+            try { eof = RandomAccess.GetLength(handle); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
             if (eof >= target)
             {
                 _reserved = target;
@@ -84,11 +87,28 @@ namespace LiteDB.Engine
             }
             var size = target;
             if (!SetFileInformationByHandle(handle, FileAllocationInfo, ref size, sizeof(long))) return false;
+            // A filter that mapped allocation onto EOF would leave a zero tail that recovery
+            // reads as frames. Refuse the write instead of continuing past it.
+            long after;
+            try { after = RandomAccess.GetLength(handle); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                _disabled = true;
+                throw new IOException("Cannot verify the WAL end of file after reserving its extents.", error);
+            }
+            if (after != eof)
+            {
+                _disabled = true;
+                throw new IOException($"Reserving WAL extents moved its end of file from {eof} to {after}.");
+            }
             _reserved = target;
             return true;
         }
 #endif
 
         internal void Reset() => _reserved = 0;
+
+        /// <summary>Whether a failure turned the hint off for this stream.</summary>
+        internal bool Disabled => _disabled;
     }
 }

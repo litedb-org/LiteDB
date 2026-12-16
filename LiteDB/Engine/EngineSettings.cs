@@ -22,6 +22,10 @@ namespace LiteDB.Engine
         internal Action<string> CheckpointStage { get; set; }
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
+        // Run the early WAL flush on any OS and handle mode (production: Windows overlapped handles).
+        internal bool ForceEarlyLogFlush { get; set; }
+        // Runs on the early WAL flush's thread before its device flush; a returned exception is its result.
+        internal Func<Exception> EarlyLogFlushFault { get; set; }
 #endif
         internal Func<int[]> SharedReaderVersions { get; set; }
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
@@ -79,6 +83,15 @@ namespace LiteDB.Engine
         public int SharedProcessCapacity { get; set; } = 256;
         /// <summary>Distinct snapshot generations per process chosen at initialization (default 256).</summary>
         public int SharedGenerationCapacity { get; set; } = 256;
+
+        /// <summary>
+        /// A cache-only Direct engine with its own plain WAL file: on Windows its WAL writer is opened
+        /// overlapped, so <see cref="WalEarlyFlush"/> can sync written frames while it keeps writing.
+        /// Shared handles, Shared durability, coordinators and encrypted WALs keep their contracts.
+        /// </summary>
+        internal bool EarlyLogFlush => !this.DurableCommits && !this.ReadOnly && this.LogStream == null &&
+            this.Password == null && this.SharedDurability == null && this.SharedFileHandles == null &&
+            this.CoordinationSignals == null && !this.SharedMode;
 
         /// <summary>
         /// Select how documents are written. Auto uses compact writes when
@@ -270,7 +283,8 @@ namespace LiteDB.Engine
                 var logName = FileHelper.GetLogFile(this.Filename);
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
-                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode);
+                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode,
+                    earlyLogFlush: this.EarlyLogFlush);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif

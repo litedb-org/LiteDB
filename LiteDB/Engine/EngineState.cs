@@ -68,6 +68,10 @@ namespace LiteDB.Engine
         // Test hook: a close found another thread's close in progress and is about to wait for it.
         public Action WaitingForClose;
         internal Action<PageBuffer> SimulateDataWriteFail;
+
+        // Test hook: runs on the early WAL flush's thread before its device flush; a returned
+        // exception becomes that flush's result (WalEarlyFlush).
+        internal Func<Exception> EarlyLogFlushFault;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
         internal static Action<PageBuffer> ObserveCacheEviction;
@@ -81,6 +85,7 @@ namespace LiteDB.Engine
             (settings?.CoordinationSignals as IWriteAdmissionSignals)?.BindState(this, _sharedWriterTenure);
 #if DEBUG || TESTING
             CheckpointStage = settings?.CheckpointStage;
+            EarlyLogFlushFault = settings?.EarlyLogFlushFault;
 #endif
         }
 

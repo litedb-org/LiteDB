@@ -18,18 +18,29 @@ namespace LiteDB.Engine
 #if NET8_0_OR_GREATER
         private readonly bool _useNativeFileWrite;
         private WalFileWrite _fileWrite;
+        private readonly bool _earlyFlushEnabled, _forceEarlyFlush;
+        private readonly Func<Exception> _earlyFlushFault;
+        private WalEarlyFlush _earlyFlush;
+        internal WalEarlyFlush EarlyFlush => _earlyFlush;
 #endif
         internal WalChecksum.Frame LastFrame { get; private set; }
         internal Stream RawStream => _stream;
         private long ContentLength => Math.Max(0, _stream.Length - _checksum.JournalBytes);
         internal long TrailingBytes => _checksum.Enabled ? WalPadding.TrailingBytes(ContentLength) : ContentLength % PAGE_SIZE;
 
-        internal ChecksummedWalStream(Stream stream, WalChecksum checksum, bool useNativeFileWrite = false)
+        internal ChecksummedWalStream(Stream stream, WalChecksum checksum, bool useNativeFileWrite = false,
+            bool earlyFlush = false, bool forceEarlyFlush = false, Func<Exception> earlyFlushFault = null)
         {
             _stream = stream;
             _checksum = checksum;
 #if NET8_0_OR_GREATER
             _useNativeFileWrite = useNativeFileWrite;
+            // Production: only overlapped Windows handles, where a flush does not serialize writes.
+            _earlyFlushEnabled = earlyFlush && stream.GetType() == typeof(FileStream) && (forceEarlyFlush ||
+                (((FileStream)stream).IsAsync && System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                    System.Runtime.InteropServices.OSPlatform.Windows)));
+            _forceEarlyFlush = forceEarlyFlush;
+            _earlyFlushFault = earlyFlushFault;
 #endif
             SetFrameSlices();
         }
@@ -124,6 +135,8 @@ namespace LiteDB.Engine
         private void WriteFrame(int count)
         {
 #if NET8_0_OR_GREATER
+            // Created under the writer monitor: exposing the handle flushes FileStream buffers.
+            if (_earlyFlushEnabled) (_earlyFlush ??= new WalEarlyFlush((FileStream)_stream, _earlyFlushFault)).Written(count);
             if (_useNativeFileWrite && _stream.GetType() == typeof(FileStream) && ((FileStream)_stream).IsAsync &&
                 System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
                     System.Runtime.InteropServices.OSPlatform.Windows))
@@ -177,12 +190,41 @@ namespace LiteDB.Engine
                 WalPadding.Pad(_stream, Length / PAGE_SIZE * WalChecksum.FrameSize);
         }
 
-        public override void Flush() { Pad(); _stream.Flush(); }
-        internal void FlushToDisk() { Pad(); _stream.FlushToDisk(); }
+        public override void Flush()
+        {
+            Pad();
+            _stream.Flush();
+#if NET8_0_OR_GREATER
+            // End of a WAL batch: the frames are written; let a pool thread start syncing them.
+            _earlyFlush?.Start();
+#endif
+        }
+
+        internal void FlushToDisk()
+        {
+            DrainEarlyFlush();
+            Pad();
+            _stream.FlushToDisk();
+        }
+
+        /// <summary>
+        /// Before any device barrier of this WAL: wait for a running early flush and report its
+        /// failure, which may have consumed the error this barrier would otherwise see.
+        /// </summary>
+        internal void DrainEarlyFlush()
+        {
+#if NET8_0_OR_GREATER
+            _earlyFlush?.Drain();
+#endif
+        }
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+#if NET8_0_OR_GREATER
+                // No early flush may run past close.
+                _earlyFlush?.Close();
+#endif
                 try { _stream.Dispose(); }
                 finally
                 {
