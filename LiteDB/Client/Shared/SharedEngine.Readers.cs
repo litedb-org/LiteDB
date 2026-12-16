@@ -253,7 +253,14 @@ namespace LiteDB
                         // Mapped handoff leaves committed WAL authoritative. Close storage
                         // and publish its fence before WRITE/main release; final-reference
                         // cleanup retains the separately protected checkpoint.
-                        finally { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure); }
+                        // The tenure's writer turn ends with its core, as in CloseDatabase: a request
+                        // left published would make readers of every process yield, and sleep, to a
+                        // writer that is gone until the advisory request expires (f-linger-nd).
+                        finally
+                        {
+                            try { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure); }
+                            finally { this.EndWriterPressure(); }
+                        }
                     }
                     finally
                     {
