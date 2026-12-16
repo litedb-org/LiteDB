@@ -3,9 +3,13 @@
   "contracts": [
     {
       "version": 1,
-      "id": "v6-p1-wal-io-events",
-      "targets": ["wal", "power-loss", "shared"],
-      "reason": "PROVISIONAL",
+      "id": "v6-p1-wal-write-path",
+      "targets": [
+        "wal",
+        "power-loss",
+        "shared"
+      ],
+      "reason": "v6 phase 1 rewrites the WAL write path (coalesced final-frame padding 525b34397 with no equal-length SetLength, fewer length queries a09f65e97, extent reservation 439e4c882, grouped commits b1213234a, the process-owned Direct host 496798767). For the same recorded input this changes the I/O events the wal target's fault schedule counts and fires on, the phase hits the power-loss target records, and the shared target's child output. Retained dev cases replayed on v6/phase5 (nightly 49508753181) passed every oracle but failed only CORPUS_TRACE_CONTRACT_DRIFT: all 8 retained cases each of wal, power-loss and shared; dev at the phase-1 base 18891d78f replayed the same corpus with no drift (nightly 49447963987).",
       "decision": "docs/fuzz-generation-contracts.md"
     }
   ]
