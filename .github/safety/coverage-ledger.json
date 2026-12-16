@@ -1183,6 +1183,20 @@
         "LiteDB.Tests/Internals/SharedWriterTenurePressure_Tests.cs#Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first",
         "LiteDB.Tests/Internals/SharedWriterTenureQueueSafety_Tests.cs#Late_renewal_revives_only_its_own_ticket_and_never_a_reused_one"
       ]
+    },
+    {
+      "id": "p3-macos-partition-shards",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every macOS leg with the runtime/hook guards, each VSTest session keeps its 300-second limit, and each macOS test step keeps its 40-minute limit.",
+      "reason": "The macOS full-tier legs need 31-38 min for all partitions on phase 3 and later, and slow hosted runners hit the 40-minute step limit while partitions were still passing (CI 49638137428 .NET 10, 49638134342 .NET 8/.NET 10; no test failed, Safety evidence failed only on the missing results). The limit is kept. The macOS job runs -PartitionShard 1/2 and 2/2 as two steps with the Windows boundary and otherwise identical arguments; the second runs after a failure of the first. Every shard verifies and declares all partitions, and the upload and evidence-leg.json are unchanged, so Safety evidence still requires each result. Measured shard times: 12-25 and 14-20 min (timed-out legs estimated at most 29). No partition filter, test, case, assertion or timeout changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_run_ci_tests.py",
+        "docs/ci-partition-capacity.md"
+      ]
     }
   ]
 }
