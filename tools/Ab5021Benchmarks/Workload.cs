@@ -207,7 +207,9 @@ internal sealed class Workload
     {
         if (!_record) Console.WriteLine($"{_config} warmup starting {scenario}");
         var measurement = new ScenarioMeasurement();
+        if (_record) ProfileMarkers.Mark("begin", scenario);
         action();
+        if (_record) ProfileMarkers.Mark("end", scenario);
         measurement.Stop();
         if (!_record)
         {

@@ -1,0 +1,62 @@
+name: perf-3145 profile
+# Diagnostic only (scratch branch). Timings under trace/strace are not gate measurements.
+on:
+  push:
+    branches: ['v6/wip-perf-3145-prof']
+    paths: ['.github/workflows/p3145-profile.yml', 'tools/Ab5021Benchmarks/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: Profile (${{ matrix.os }}, ${{ matrix.framework }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        framework: [net8.0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Build harnesses and decoder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global dotnet-trace --version 8.0.547301
+          if ($LASTEXITCODE) { throw 'trace install failed' }
+          foreach ($version in @('V5', 'V6')) {
+            dotnet build "tools/Ab5021Benchmarks/$version/$version.csproj" -c Release -f '${{ matrix.framework }}' '-p:TargetFrameworks=${{ matrix.framework }}' -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo
+            if ($LASTEXITCODE) { throw "Build failed: $version" }
+          }
+          dotnet build tools/Ab5021Benchmarks/TraceReport/TraceReport.csproj -c Release -p:GitVersionEnabled=false --nologo
+          if ($LASTEXITCODE) { throw 'decoder build failed' }
+          "BENCHMARK_CANDIDATE_SHA=$(git rev-parse HEAD)" >> $env:GITHUB_ENV
+      - name: Plain runs, sampled stacks, Linux syscalls
+        run: python tools/Ab5021Benchmarks/profile3145.py '${{ matrix.framework }}' artifacts_temp/p3145
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3145-${{ matrix.os }}-${{ matrix.framework }}
+          path: |
+            artifacts_temp/p3145/*.json
+            artifacts_temp/p3145/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3145-traces-${{ matrix.os }}-${{ matrix.framework }}
+          path: artifacts_temp/p3145/*.nettrace
+          if-no-files-found: warn
+          retention-days: 7
