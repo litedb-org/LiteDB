@@ -8,15 +8,22 @@ namespace LiteDB.Engine
     {
         private readonly IStreamFactory _inner;
         private readonly WalChecksum _checksum;
-        internal ChecksummedWalFactory(IStreamFactory inner, WalChecksum checksum)
+        private readonly bool _earlyFlush, _forceEarlyFlush;
+        private readonly Func<Exception> _earlyFlushFault;
+        internal ChecksummedWalFactory(IStreamFactory inner, WalChecksum checksum, bool earlyFlush = false,
+            bool forceEarlyFlush = false, Func<Exception> earlyFlushFault = null)
         {
             _inner = inner;
             _checksum = checksum;
+            _earlyFlush = earlyFlush;
+            _forceEarlyFlush = forceEarlyFlush;
+            _earlyFlushFault = earlyFlushFault;
         }
         public string Name => _inner.Name;
         public bool CloseOnDispose => _inner.CloseOnDispose;
         public Stream GetStream(bool canWrite, bool sequential, bool validationOnly = false) => new ChecksummedWalStream(_inner.GetStream(canWrite, sequential, validationOnly), _checksum,
-            useNativeFileWrite: canWrite && this.IsFile);
+            useNativeFileWrite: canWrite && this.IsFile, earlyFlush: canWrite && this.IsFile && _earlyFlush,
+            forceEarlyFlush: _forceEarlyFlush, earlyFlushFault: _earlyFlushFault);
         private long ContentLength => System.Math.Max(0, _inner.GetLength() - _checksum.JournalBytes);
         public long GetLength() => _checksum.Enabled ? ContentLength / WalChecksum.FrameSize * PAGE_SIZE : ContentLength;
         internal long TrailingBytes => _checksum.Enabled ? WalPadding.TrailingBytes(ContentLength) : ContentLength % PAGE_SIZE;
