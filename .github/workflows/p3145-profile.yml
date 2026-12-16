@@ -39,24 +39,25 @@ jobs:
             dotnet build "tools/Ab5021Benchmarks/$version/$version.csproj" -c Release -f '${{ matrix.framework }}' '-p:TargetFrameworks=${{ matrix.framework }}' -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo
             if ($LASTEXITCODE) { throw "Build failed: $version" }
           }
-          dotnet build tools/Ab5021Benchmarks/TraceReport/TraceReport.csproj -c Release -p:GitVersionEnabled=false --nologo
-          if ($LASTEXITCODE) { throw 'decoder build failed' }
+          dotnet build tools/Ab5021Benchmarks/FlushProbe/FlushProbe.csproj -c Release -p:GitVersionEnabled=false --nologo
+          if ($LASTEXITCODE) { throw 'flush probe build failed' }
           "BENCHMARK_CANDIDATE_SHA=$(git rev-parse HEAD)" >> $env:GITHUB_ENV
-      - name: Plain runs, sampled stacks, Linux syscalls
-        run: python tools/Ab5021Benchmarks/profile3145.py '${{ matrix.framework }}' artifacts_temp/p3145
+      - name: Linux perf and strace tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q strace linux-tools-common "linux-tools-$(uname -r)" || sudo apt-get install -y -q strace linux-tools-common linux-tools-generic
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          perf --version
+      - name: Flush probe, perf scenario windows, strace syscalls
+        run: python tools/Ab5021Benchmarks/profile3145b.py '${{ matrix.framework }}' artifacts_temp/p3145
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p3145-${{ matrix.os }}-${{ matrix.framework }}
+          name: p3145b-${{ matrix.os }}-${{ matrix.framework }}
           path: |
             artifacts_temp/p3145/*.json
             artifacts_temp/p3145/*.log
+            artifacts_temp/p3145/*.gz
           if-no-files-found: warn
           retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: p3145-traces-${{ matrix.os }}-${{ matrix.framework }}
-          path: artifacts_temp/p3145/*.nettrace
-          if-no-files-found: warn
-          retention-days: 7
