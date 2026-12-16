@@ -147,6 +147,24 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
+        public void Small_batches_never_start_a_flush_however_many_bytes_they_add_up_to()
+        {
+            using var file = new TempFile();
+            using var stream = new FileStream(file.Filename, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
+            var early = new WalEarlyFlush(stream);
+            for (var batch = 0; batch < 64; batch++)
+            {
+                early.Written(WalEarlyFlush.Interval / 8);
+                early.Start();
+            }
+            early.Started.Should().Be(0, "a stream of small commits never writes beside a flush");
+            early.Written(WalEarlyFlush.Interval);
+            early.Start();
+            early.Started.Should().Be(1);
+            early.Close();
+        }
+
+        [Fact]
         public void A_queued_flush_is_withdrawn_by_the_barrier_instead_of_awaited()
         {
             using var file = new TempFile();

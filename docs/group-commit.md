@@ -148,8 +148,9 @@ no durability, keeps every fsync, and a failure turns it off.
 Windows has no such call, and a synchronous handle serializes a flush with every
 write. A cache-only (`DurableCommits=false`) Direct engine with its own plain WAL
 file therefore opens the WAL writer overlapped, as durable commits already do
-(same single handle, same sharing), and after a WAL batch that brought at least
-4 MiB of frames queues one `FlushFileBuffers` on a pool thread (`WalEarlyFlush`).
+(same single handle, same sharing), and after a single WAL batch that brought at
+least 4 MiB of frames (a safepoint or a large commit; small commits never start
+one) queues one `FlushFileBuffers` on a pool thread (`WalEarlyFlush`).
 It too is only a hint: it claims nothing, and every barrier stays. A failed early
 flush may have consumed the error a later barrier needs, so its failure is sticky:
 every later WAL barrier (checkpoint, header journal, tail repair, slot-reuse
