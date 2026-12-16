@@ -37,6 +37,11 @@ var path = Path.Combine(root, "requests.db");
 var pairIdle = 0; // pair cells: requests after which this process's participant was left idle
 var pairParked = 0; // ... and held a parked connection (design 6.2)
 var parkedAfterLoop = false;
+// f-linger-nd: per-request latencies (timestamp pairs inside the timed span), untimed park checks after each
+// request of the "one" kind, and the WAL length the seed process left (untimed, before the barrier).
+var requestMs = new List<double>();
+var oneParked = 0;
+long seedLogBytes = -1;
 if (mode == "seed")
 {
     Seed(path, password);
@@ -80,7 +85,8 @@ else if (mode == "worker")
     Write(worker, results.Average(r => r.ms), results.Min(r => r.start), results.Max(r => r.end),
         new() { ["threadMilliseconds"] = results.Select(r => r.ms).ToArray(), ["idleAfterLoop"] = results.Select(r => r.idle).ToArray(),
             ["parkedAfterLoop"] = parkedAfterLoop, ["pairIdleAfterRequest"] = pairIdle, ["pairParkedAfterRequest"] = pairParked,
-            ["phases"] = Requests.Phases() });
+            ["phases"] = Requests.Phases(), ["perRequest"] = PerRequest(), ["oneParkedAfterRequest"] = oneParked,
+            ["seedLogBytes"] = seedLogBytes });
 }
 else if (mode == "writer")
 {
@@ -177,6 +183,8 @@ else throw new ArgumentException("mode");
 {
     using (var warm = new Requests(Seed(Path.Combine(root, $"warm-{slot}.db"), null), baseConfig, linger, Work, Open))
         for (var i = 0; i < 10; i++) warm.Run(slot, i);
+    var log = Path.Combine(root, "requests-log.db");
+    seedLogBytes = File.Exists(log) ? new FileInfo(log).Length : 0;
     var main = new Requests(path, baseConfig, linger, Work, Open);
     main.Prime();
     Requests.ResetPhases();
@@ -191,8 +199,18 @@ else throw new ArgumentException("mode");
         // Pair: the two processes alternate; only the request itself is timed.
         if (pair) WaitTurn(turn, 2 * i + slot);
         if (pair) clock.Start();
+        var began = Stopwatch.GetTimestamp();
         main.Run(slot, i);
+        var took = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
         if (pair) clock.Stop();
+        lock (requestMs) requestMs.Add(took);
+        if (!pair && threads == 1 && linger > 0)
+        {
+            // Untimed: the loop clock stops around the reflection check.
+            clock.Stop();
+            if (ParkedAfterLoop()) oneParked++;
+            clock.Start();
+        }
         if (pair && IdleAfterLoop()) pairIdle++;
         if (pair && ParkedAfterLoop()) pairParked++;
         if (pair) PassTurn(turn, 2 * i + slot + 1, slot);
@@ -227,6 +245,23 @@ object? Participant()
     }
 #endif
     return null;
+}
+
+Dictionary<string, object> PerRequest()
+{
+    double[] each;
+    lock (requestMs) each = requestMs.ToArray();
+    if (each.Length == 0) return new();
+    var rest = each.Skip(1).OrderBy(v => v).ToArray();
+    var sorted = each.OrderBy(v => v).ToArray();
+    double At(double[] values, double q) => values.Length == 0 ? 0 : values[Math.Min(values.Length - 1, (int)(q * values.Length))];
+    return new()
+    {
+        ["count"] = each.Length, ["firstMs"] = each[0], ["secondMs"] = each.Length > 1 ? each[1] : 0,
+        ["medianMs"] = At(sorted, .5), ["p90Ms"] = At(sorted, .9), ["maxMs"] = sorted[^1],
+        ["meanMs"] = each.Average(), ["meanAfterFirstMs"] = rest.Length == 0 ? 0 : rest.Average(),
+        ["medianAfterFirstMs"] = At(rest, .5)
+    };
 }
 
 static int LingerOf(string config) =>

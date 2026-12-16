@@ -3,7 +3,7 @@ name: P5 Shared request report
 # 100/250/1000 ms against linger 0 and 5.0.21. Three rounds per OS (separate jobs), each 2 repetitions x 3 interleaved rounds.
 on:
   push:
-    branches: ['v6/wip-perf-3145-shared']
+    branches: ['v6/wip-f-linger-nd-shared']
     paths: ['tools/SharedRequestBenchmarks/**', '.github/workflows/p5-shared-request.yml']
   workflow_dispatch:
 permissions:
@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         # perf-3145: apples-to-apples v6 DurableCommits=false vs 5.0.21 (one, pair), durable rows report-only.
+        # f-linger-nd: same cells and candidate; adds per-request latencies, per-request park checks and the seed WAL length.
         os: [ubuntu-24.04, windows-2025]
         framework: [net8.0]
         round: [1, 2, 3]
@@ -59,6 +60,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p3145-shared-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
+          name: flnd-shared-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
           path: artifacts/request/
           if-no-files-found: error
