@@ -92,6 +92,14 @@ is still read. Operation offsets make the stream usable by deletion/mutation red
 and external engines such as SharpFuzz.
 Permanent corpus entries pin both input and trace SHA-256 hashes, so generator
 changes cannot silently change a regression.
+Retained interesting cases pin both hashes too. A change that alters what a target traces for the
+same recorded input (an engine I/O event count, say) is declared in `Corpus/generation-contracts.json`
+with the targets it affects, its reason and its decision ([generation contracts](../docs/fuzz-generation-contracts.md)).
+A retained case of a listed target recorded under an older contract then replays once without its
+trace pin; its input pin and every oracle still apply, and only a passing replay is re-pinned to the
+trace it produced (the old hash stays in `PreviousTraceHashes`, every re-pin is listed in
+`interesting-corpus-repinned.jsonl` and the run summary). Any other drift still fails, and permanent
+`regressions.json` pins are only ever re-pinned by hand.
 Duration failures store their actual executed prefix and duration-mode metadata,
 so replay does not silently fall back to the default count. Invariant failures
 also carry stable call-site IDs; prefix minimization accepts only the same ID.
@@ -276,7 +284,8 @@ open or update one upstream issue while retaining raw artifacts. The retained co
 corpus) travels between nights through `actions/cache`: it is restored before the run under a
 versioned key (`fuzz-corpus-v2-...`) and saved whenever the campaign finished its final corpus
 merge without a budget stop (`corpus-complete.json`), also on a night that findings make red.
-A restored case whose input is missing is dropped and reported in the run summary. A manual `campaign` dispatch
+A restored case whose input is missing is dropped and reported in the run summary; a case re-pinned
+after a declared generation-contract change is reported there too. A manual `campaign` dispatch
 accepts hour/day durations and requires a self-hosted runner labeled
 `self-hosted`, `linux`, `x64`, and `litedb-fuzz`; it is intentionally never
 scheduled because GitHub-hosted jobs cannot complete 24–72 hour campaigns.
