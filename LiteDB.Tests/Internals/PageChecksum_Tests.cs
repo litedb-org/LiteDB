@@ -41,6 +41,34 @@ namespace LiteDB.Internals
                         .Be(Crc32C.UpdatePortable(123u, bytes, offset, length));
         }
 
+        [Fact]
+        public void Crc32C_InterleavedLanesMatchThePortableImplementationAtEveryBoundary()
+        {
+            // The hardware path folds three lanes per round; check lengths around each round,
+            // several rounds, unaligned starts and arbitrary incoming registers.
+            var random = new Random(3145);
+            var bytes = new byte[4 * 3 * 2720 + 64];
+            random.NextBytes(bytes);
+            var round = 3 * 2720;
+            var lengths = new System.Collections.Generic.List<int> { 0, 1, 7, 8, 9, 63, 64, 4096, 8183, 8191, 8192, 8256 };
+            for (var k = 1; k <= 4; k++)
+                for (var d = -9; d <= 9; d++) lengths.Add(k * round + d);
+            foreach (var length in lengths)
+                for (var offset = 0; offset < 9; offset++)
+                {
+                    if (length < 0 || offset + length > bytes.Length) continue;
+                    var seed = (uint)random.Next() ^ ((uint)random.Next() << 16);
+                    Crc32C.Update(seed, bytes, offset, length).Should()
+                        .Be(Crc32C.UpdatePortable(seed, bytes, offset, length), $"length {length}, offset {offset}");
+                }
+            // Split updates compose like a single update.
+            var whole = Crc32C.Update(uint.MaxValue, bytes, 3, bytes.Length - 3);
+            var split = Crc32C.Update(Crc32C.Update(uint.MaxValue, bytes, 3, 12345), bytes, 3 + 12345, bytes.Length - 3 - 12345);
+            split.Should().Be(whole);
+            Action outside = () => Crc32C.Update(0, bytes, bytes.Length - 4, 5);
+            outside.Should().Throw<Exception>();
+        }
+
         [Theory]
         [InlineData(null, true)]
         [InlineData("secret", true)]
