@@ -1833,6 +1833,27 @@
           "proves": "Queued writer finishes with terminal refusal before failure teardown; later attempts preserve the exact WAL bytes."
         }
       ]
+    },
+    {
+      "name": "EarlyLogFlushFault",
+      "protocol": "early WAL flush before WAL barriers (WalEarlyFlush)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/WalEarlyFlush_Tests.cs#A_failed_early_flush_stops_the_checkpoint_before_any_data_write_and_recovery_keeps_every_commit",
+          "model": "exception",
+          "proves": "A failed early flush makes the next checkpoint barrier fail before any data page is written; the engine stops and two reopens recover every commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/WalEarlyFlush_Tests.cs#A_sync_the_storage_cannot_do_only_turns_the_hint_off",
+          "model": "capability",
+          "proves": "A sync the storage cannot do only turns the hint off; later checkpoints succeed and reopen keeps every commit."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/WalEarlyFlush_Tests.cs#Writes_continue_while_an_early_flush_runs_and_the_checkpoint_barrier_waits_for_it",
+          "model": "interleaving",
+          "proves": "Writes continue while an early flush runs; the checkpoint writes no data page until it finished; reopen keeps every commit."
+        }
+      ]
     }
   ],
   "observers": {

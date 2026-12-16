@@ -135,6 +135,22 @@ On Linux, the plain file WAL and checkpoint copies into the data file also call
 `sync_file_range(SYNC_FILE_RANGE_WRITE)` every 4 MiB written. It only starts
 writeback of pages a later barrier must write anyway: it waits for nothing, claims
 no durability, keeps every fsync, and a failure turns it off.
+Windows has no such call, and a synchronous handle serializes a flush with every
+write. A cache-only (`DurableCommits=false`) Direct engine with its own plain WAL
+file therefore opens the WAL writer overlapped, as durable commits already do
+(same single handle, same sharing), and after a WAL batch that brought at least
+4 MiB of frames queues one `FlushFileBuffers` on a pool thread (`WalEarlyFlush`).
+It too is only a hint: it claims nothing, and every barrier stays. A failed early
+flush may have consumed the error a later barrier needs, so its failure is sticky:
+every later WAL barrier (checkpoint, header journal, tail repair, slot-reuse
+proof) first waits for a running early flush and then fails with that error,
+stopping the checkpoint before any data write. Storage that cannot sync only
+turns the hint off; dispose waits for a running flush. Shared handles, Shared
+durability, coordinators and encrypted WALs keep their synchronous handles.
+`WalEarlyFlush_Tests` force it on every OS: a failure refuses the checkpoint
+without changing the data file and reopen recovers every commit; unsupported
+storage turns it off; writes continue while it runs and the barrier waits for it;
+close waits for it.
 `WalFileAllocation_Tests` checks unchanged EOF/payload, truncate/reserve/rewrite,
 reopen and caller-stream behavior, and that refused reservations (read-only
 handle) and refused writeback starts (a FIFO) turn the hints off without failing;

@@ -110,6 +110,8 @@ namespace LiteDB.Engine
         {
             try
             {
+                // Also when given the raw log: an early flush's failure must reach this barrier.
+                (_writer.Value as ChecksummedWalStream)?.DrainEarlyFlush();
                 log.FlushToDisk();
                 if (!this.LogSyncUnverified) _logSyncProven = true;
             }
@@ -138,6 +140,7 @@ namespace LiteDB.Engine
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
             try
             {
+                (stream as ChecksummedWalStream)?.DrainEarlyFlush();
                 raw.FlushToDisk();
                 _logSyncProven = true;
             }
@@ -189,7 +192,7 @@ namespace LiteDB.Engine
         /// <see cref="NativeFileSync"/> for file handles (released .NET runtimes lose Unix sync errors)
         /// and as a raw-errno HResult by other Unix streams.
         /// </summary>
-        private static bool IsDurableFlushUnsupported(Exception ex)
+        internal static bool IsDurableFlushUnsupported(Exception ex)
         {
             // Unix file handles are synced natively and report the raw errno.
             if (ex is FileSyncException sync) return sync.IsUnsupported;
