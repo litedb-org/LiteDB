@@ -222,3 +222,37 @@ or duplicating allocation fails with 11 coverage problems on each target, and
 missing-result controls reject each of the six additional partition names.
 The largest measured local sessions are engine-shared at 185.3 seconds on net8
 and 185.6 seconds on net10; these Linux spans do not predict Windows wall times.
+
+## Windows x86 mvcc and internals split
+
+On phase 4 (5dabb709b), PR CI [49684883528](https://github.com/litedb-org/LiteDB/actions/runs/49684883528)
+job 153059606856 (windows-2022 x86 .NET 10) aborted `mvcc` after 317 of 403 cases
+(4 m 52 s) and `internals` after 431 of 453 (4 m 48 s) at the 300-second session limit,
+with no failure. On that host, `MvccReclamationProcess_Tests` alone needed 191 s
+(21-58 s on every other leg). Every other x86 leg of phases 2-4 already needed
+134-200 s for one of the two sessions (CI 49507922142, 49472674681, 49507929699).
+
+Each session is split as before. Each slice is the old filter AND a class or method
+prefix, and each complement is the old filter AND NOT those prefixes, so new classes
+still land in the complement:
+
+| Session | Selection | Largest x86 test work (s) |
+| --- | --- | ---: |
+| mvcc-killed-reclaimer | `MvccReclamationProcess_Tests.KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery` | 151 (the aborted host; others 26-49) |
+| mvcc-process | the rest of `MvccReclamationProcess_Tests` and `MvccSharedProcess_Tests` | 75 |
+| mvcc (complement) | every other `LiteDB.Internals.Mvcc` class | 95 (aborted host: 71 measured, about 140 estimated) |
+| internals-wal | `WalCombined*`, `EncryptedWal*` | 90 |
+| internals (complement) | every other internals class outside Shared and Mvcc | 144 (aborted host: 107 measured) |
+
+Phase 4 adds `internals-handles` (`TransactionHandle*`, 90 s on the aborted host),
+with the same filters that phase 5 uses. Test work comes from the TRX files of all x86
+legs of the four runs above, guards excluded.
+
+Coverage disposition: the runner's exhaustive verifier and an independent matcher over
+`/ListFullyQualifiedTests` both report 0 methods not in exactly one partition, for both the
+old and the new table on every phase (phase 1: 2,775 methods; old `mvcc` 56 = 1 + 6 + 49 and
+old `internals` 253 = 14 + 239). No other method changes session. VSTest's own
+`/TestCaseFilter` selection matches the verifier for each new filter and includes
+`TestHost_Tests`, so each new session still runs the runtime and hook guards. The new
+sessions run in shard 2 next to the old ones. The 300-second limit, tests, cases and
+assertions are unchanged.

@@ -87,8 +87,14 @@ if ($PartitionSuite) {
         'shared-upgrade-process' = 'FullyQualifiedName~LiteDB.Internals.SharedCoordinationUpgradeProcess'
         'shared-process' = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName~Process&FullyQualifiedName!~LiteDB.Internals.SharedMappedProcess&FullyQualifiedName!~LiteDB.Internals.SharedCoordinationUpgradeProcess'
         shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process'
-        mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc'
-        internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc'
+        # Windows x86 aborted mvcc and internals at the 300 s limit with no failure
+        # (docs/ci-partition-capacity.md). Each slice is the old filter AND a class or
+        # method prefix; each complement keeps the old filter AND NOT those prefixes.
+        'mvcc-killed-reclaimer' = 'FullyQualifiedName~LiteDB.Internals.MvccReclamationProcess_Tests.KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery'
+        'mvcc-process' = 'FullyQualifiedName~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.MvccReclamationProcess_Tests.|FullyQualifiedName~LiteDB.Internals.MvccSharedProcess_Tests.)&FullyQualifiedName!~LiteDB.Internals.MvccReclamationProcess_Tests.KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery'
+        mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.MvccReclamationProcess_Tests.&FullyQualifiedName!~LiteDB.Internals.MvccSharedProcess_Tests.'
+        'internals-wal' = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.WalCombined|FullyQualifiedName~LiteDB.Internals.EncryptedWal)'
+        internals = 'FullyQualifiedName~LiteDB.Internals.&FullyQualifiedName!~LiteDB.Internals.Shared&FullyQualifiedName!~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.WalCombined&FullyQualifiedName!~LiteDB.Internals.EncryptedWal'
         remaining = 'FullyQualifiedName!~LiteDB.Tests.Issues.&FullyQualifiedName!~LiteDB.Tests.Engine.&FullyQualifiedName!~LiteDB.Tests.QueryTest.&FullyQualifiedName!~LiteDB.Internals.'
     }
     $results = Join-Path $repoRoot 'LiteDB.Tests/TestResults'
