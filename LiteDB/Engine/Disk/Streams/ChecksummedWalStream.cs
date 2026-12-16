@@ -13,6 +13,7 @@ namespace LiteDB.Engine
         private byte[] _frame = new byte[WalChecksum.FrameSize];
         private BufferSlice _page, _metadata;
         private readonly WalFileAllocation _allocation = new WalFileAllocation();
+        private readonly WritebackHint _writeback = new WritebackHint();
         private long _position;
 #if NET8_0_OR_GREATER
         private readonly bool _useNativeFileWrite;
@@ -132,6 +133,7 @@ namespace LiteDB.Engine
             }
 #endif
             _stream.Write(_frame, 0, count);
+            _writeback.Written(_stream, count);
         }
 
         private void SetFrameSlices()
