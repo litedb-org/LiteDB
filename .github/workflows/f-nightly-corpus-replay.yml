@@ -1,0 +1,87 @@
+name: f-nightly corpus replay (scratch)
+
+on:
+  push:
+    branches: [v6/wip-f-nightly-replay]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    name: Replay dev corpus 48919918965 on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: dev-base-18891d78f, ref: 18891d78f3b5ee7115847bc0c9e9a4f8e5f2f218 }
+          - { name: phase1, ref: v6/phase1 }
+          - { name: phase2, ref: v6/phase2 }
+          - { name: phase3, ref: v6/phase3 }
+          - { name: phase4, ref: v6/phase4 }
+          - { name: phase5, ref: v6/phase5 }
+    env:
+      TZ: Asia/Kolkata
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: '${{ matrix.ref }}' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build LiteDB.Fuzz/LiteDB.Fuzz.csproj -c Release -f net10.0 -p:TestingEnabled=true
+      - name: Restore the dev persistence corpus that nightly 48919918965 saved
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 48919918965 -R "$GITHUB_REPOSITORY" -n fuzz-nightly-persistence -D corpus
+          mkdir -p artifacts/fuzz
+          cp -r corpus/interesting-corpus.jsonl corpus/interesting-inputs corpus/coverage-corpus.jsonl corpus/coverage-signatures.txt artifacts/fuzz/
+          git rev-parse HEAD | tee artifacts/head.txt
+      - name: Direct child replays of every retained interesting case (keeps traces)
+        continue-on-error: true
+        run: |
+          set +e
+          dll=LiteDB.Fuzz/bin/Release/net10.0/LiteDB.Fuzz.dll
+          mkdir -p artifacts/direct
+          echo "target seed count result" > artifacts/direct/summary.txt
+          while IFS= read -r line; do
+            t=$(jq -r .Target <<<"$line"); s=$(jq -r .Seed <<<"$line"); c=$(jq -r .Count <<<"$line")
+            ih=$(jq -r .InputHash <<<"$line"); th=$(jq -r .TraceHash <<<"$line"); in=$(jq -r .InputFile <<<"$line")
+            dm=$(jq -r .DurationBound <<<"$line")
+            d="$PWD/artifacts/direct/$t-s$s"; mkdir -p "$d"
+            args=(--child target --target "$t" --seed "$s" --count "$c" --artifact-dir "$PWD/artifacts/direct-root" --run-directory "$d" --heartbeat "$d/heartbeat.txt" --input "$PWD/artifacts/fuzz/$in" --expected-input-hash "$ih" --expected-trace-hash "$th")
+            [ "$dm" = true ] && args+=(--duration-mode)
+            timeout 600 dotnet "$dll" "${args[@]}" > "$d/stdout.txt" 2> "$d/stderr.txt"
+            rc=$?
+            msg=$(grep -h -o -m1 -E "Corpus (trace|input) changed: expected [0-9A-F]+, actual [0-9A-F]+|Recorded fuzz input was exhausted[^.]*|FuzzFailureException: .{0,120}" "$d/stderr.txt" "$d/stdout.txt" | head -1)
+            echo "$t $s $c rc=$rc $msg" | tee -a artifacts/direct/summary.txt
+            find "$d" -name '*.db*' -delete
+          done < <(jq -c 'select(.Target=="wal" or .Target=="shared" or .Target=="power-loss" or .Target=="vector")' artifacts/fuzz/interesting-corpus.jsonl)
+      - name: Nightly-equivalent corpus replay of every persistence target (count 1 per shard)
+        continue-on-error: true
+        run: |
+          dotnet run --project LiteDB.Fuzz -c Release -f net10.0 --no-build -- \
+            --target "$(git show HEAD:.github/workflows/fuzz.yml | grep -A0 -m1 'targets: wal,shared' | sed 's/.*targets: //')" \
+            --seed 1500001 --count 1 --workers 1 --artifact-dir artifacts/fuzz 2>&1 | tee artifacts/nightly-replay.log | grep -E "^(FAIL|KNOWN|EXPECTED|FUZZ SUMMARY|CORPUS)" | head -200
+      - name: Classify
+        if: always()
+        run: python3 scripts/summarize-fuzz-artifacts.py artifacts/fuzz --output artifacts/failure-groups.json --github-summary || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-${{ matrix.name }}
+          path: |
+            artifacts/head.txt
+            artifacts/failure-groups.json
+            artifacts/nightly-replay.log
+            artifacts/direct/**/trace.jsonl
+            artifacts/direct/**/stderr.txt
+            artifacts/direct/**/run.json
+            artifacts/direct/summary.txt
+          if-no-files-found: warn
+          retention-days: 7
