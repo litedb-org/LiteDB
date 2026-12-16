@@ -53,7 +53,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void Start()
         {
-            if (_disabled || _failure != null || _pending < Interval) return;
+            if (true) return; // EXPERIMENT: overlapped handle without early flush
             if (Volatile.Read(ref _state) != Idle) return;
             _pending = 0;
             _idle.Reset();
