@@ -89,7 +89,9 @@ if ($PartitionSuite) {
         shared = 'FullyQualifiedName~LiteDB.Internals.Shared&FullyQualifiedName!~Process'
         # Windows x86 aborted mvcc and internals at the 300 s limit with no failure
         # (docs/ci-partition-capacity.md). Each slice is the old filter AND a class or
-        # method prefix; each complement keeps the old filter AND NOT those prefixes.
+        # method prefix (mvcc-killed-reclaimer names one theory, whose name already
+        # contains LiteDB.Internals.Mvcc); each complement keeps the old filter AND NOT
+        # those prefixes.
         'mvcc-killed-reclaimer' = 'FullyQualifiedName~LiteDB.Internals.MvccReclamationProcess_Tests.KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery'
         'mvcc-process' = 'FullyQualifiedName~LiteDB.Internals.Mvcc&(FullyQualifiedName~LiteDB.Internals.MvccReclamationProcess_Tests.|FullyQualifiedName~LiteDB.Internals.MvccSharedProcess_Tests.)&FullyQualifiedName!~LiteDB.Internals.MvccReclamationProcess_Tests.KilledReclaimerCannotInvalidateLiveReaderOrReusedSlotRecovery'
         mvcc = 'FullyQualifiedName~LiteDB.Internals.Mvcc&FullyQualifiedName!~LiteDB.Internals.MvccReclamationProcess_Tests.&FullyQualifiedName!~LiteDB.Internals.MvccSharedProcess_Tests.'
