@@ -66,7 +66,7 @@ jobs:
         continue-on-error: true
         run: |
           dotnet run --project LiteDB.Fuzz -c Release -f net10.0 --no-build -- \
-            --target "$(git show HEAD:.github/workflows/fuzz.yml | grep -A0 -m1 'targets: wal,shared' | sed 's/.*targets: //')" \
+            --target "$(git show HEAD:.github/workflows/fuzz.yml | grep -m1 -E 'targets: wal,shared.*,storage,' | sed 's/.*targets: //')" \
             --seed 1500001 --count 1 --workers 1 --artifact-dir artifacts/fuzz 2>&1 | tee artifacts/nightly-replay.log | grep -E "^(FAIL|KNOWN|EXPECTED|FUZZ SUMMARY|CORPUS)" | head -200
       - name: Classify
         if: always()
