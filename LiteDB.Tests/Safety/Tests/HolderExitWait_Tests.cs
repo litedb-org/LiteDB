@@ -71,7 +71,8 @@ namespace LiteDB.Tests.Safety.Tests
                 var owner = UseHolder(db);
                 db.Dispose();
                 // Calls racing Dispose acquire and release the mutex before their admission refuses them; these
-                // commands keep the holder busy past the design bound measured from Dispose, then stop.
+                // commands keep the holder busy past the design bound measured from Dispose, then stop. The sender
+                // returns once its first command ran, so the holder is alive when the wait starts.
                 var sender = Sender(owner, TimeSpan.FromSeconds(2.5));
                 var result = ConnectionCleanProbe.Evaluate(db);
                 sender.Join();
@@ -109,27 +110,46 @@ namespace LiteDB.Tests.Safety.Tests
             }
         }
 
-        /// <summary>Sends a release of nothing every 50 ms for <paramref name="duration"/>: each restarts the idle clock and changes no other state.</summary>
+        /// <summary>
+        /// Sends a release of nothing every 50 ms for <paramref name="duration"/>: each restarts the idle clock and changes no other state.
+        /// Returns only after the first command completed, and the duration runs from then. The holder's idle clock otherwise runs
+        /// from the test's Commit, so a Dispose slower than HolderIdle lets it exit before the caller's wait starts, and that wait
+        /// would end at once; the first command restarts such a holder.
+        /// </summary>
         private static Thread Sender(SharedMutexOwner owner, TimeSpan duration)
         {
+            var first = new ManualResetEventSlim(false);
+            Exception error = null;
             var sender = new Thread(() =>
             {
+                try { Send(owner, "Release"); }
+                catch (Exception ex) { error = ex; return; }
+                finally { first.Set(); }
                 var watch = Stopwatch.StartNew();
                 while (watch.Elapsed < duration)
                 {
-                    Send(owner, "Release");
                     Thread.Sleep(50);
+                    Send(owner, "Release");
                 }
             }) { IsBackground = true, Name = "holder-command-sender" };
             sender.Start();
+            Assert.True(first.Wait(TimeSpan.FromSeconds(30)), "the first command to the holder completes");
+            if (error != null) throw new InvalidOperationException("The first command to the holder failed.", error);
+            Assert.True(owner.HasHolderThread, "a command leaves the holder running for HolderIdle");
             return sender;
         }
 
+        /// <summary>
+        /// A disposed connection's holder, idle from a command sent after Dispose. The holder's idle clock otherwise runs from the
+        /// test's Commit, so a Dispose slower than HolderIdle lets it exit before the caller sees it; the command restarts such a
+        /// holder. It runs before any wait, which counts only the commands sent after it began.
+        /// </summary>
         private static SharedMutexOwner DisposedOwner(string path)
         {
             var db = new LiteDatabase($"Filename={path};Connection=shared");
             var owner = UseHolder(db);
             db.Dispose();
+            Send(owner, "Release");
             return owner;
         }
 
