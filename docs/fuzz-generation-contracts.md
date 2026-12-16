@@ -64,9 +64,22 @@ Evidence. The retained corpus is the one dev nightly
   ([nightly-equivalent 49508753181](https://github.com/litedb-org/LiteDB/actions/runs/49508753181)).
   All 8 retained interesting cases of each of `wal`, `power-loss` and `shared` (24 cases) completed
   every oracle and failed only `CORPUS_TRACE_CONTRACT_DRIFT`. No other target drifted.
-- **Per phase.** The replay per phase (dev base and phases 1–5 on the same corpus, run
-  [49718142507](https://github.com/litedb-org/LiteDB/actions/runs/49718142507)) locates the lowest
-  phase.
+- **Per phase** ([run 49718142507](https://github.com/litedb-org/LiteDB/actions/runs/49718142507)).
+  Each phase replayed every retained `wal`, `power-loss`, `shared` and `vector` case directly, and ran
+  a nightly-equivalent corpus replay of every persistence target:
+
+  | Revision | wal | power-loss | shared | vector | other targets |
+  | --- | --- | --- | --- | --- | --- |
+  | dev 18891d78f (phase-1 base) | 8 pass | 8 pass | 8 pass | 8 input exhausted (#3172) | pass |
+  | phase 1, phase 2 | 8 drift | 8 drift | 6 drift, 2 pass | 8 input exhausted | pass |
+  | phase 3, 4, 5 | 8 drift | 8 drift | 8 drift | 8 input exhausted | pass |
+
+  Every drifting case completed all of its oracles. The first differing trace line names the cause:
+  - `wal` 922047339: at step 26, dev fires on `log.SetLength(73728)` and phase 1 on a different event.
+  - `power-loss` 922047339: phase 1 adds commits at `wal-page-after-write` and `wal-page-before-write`.
+  - `shared` 922418968: at step 13, the stack in the child's `FailFast` output differs.
+  - `shared` 922047339 and 923047342 match on phase 2 but drift on phase 3, which adds
+    `held-lease-checkpoint` trace lines (contract 2 below).
 
 Pins before, and the trace v6/phase5 produced. Hashes are SHA-256, shortened here; the full values are
 written to `interesting-corpus-repinned.jsonl` when a re-pin happens.
