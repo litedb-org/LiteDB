@@ -151,7 +151,7 @@
       ],
       "disposition": "strengthened",
       "invariant": "Complete alternating A/B round sets and unchanged owner thresholds are required before judging performance; ambiguous high-spread measurements cannot pass.",
-      "reason": "macOS increases from six to ten rounds with a 24-minute measurement budget and 29-minute job limit (the original hosted macOS jobs took 6\u20137 minutes). Partial sets still fail validation; Linux/Windows retain six rounds and their existing job limits. The old unconditional-noise expectation is replaced with clear range-bound pass/fail, ambiguous noise, threshold-boundary and fivefold-regression tests. No product tests, safety assertions or fault coverage change."
+      "reason": "macOS increases from six to ten rounds with a 24-minute measurement budget and 29-minute job limit (the original hosted macOS jobs took 6–7 minutes). Partial sets still fail validation; Linux/Windows retain six rounds and their existing job limits. The old unconditional-noise expectation is replaced with clear range-bound pass/fail, ambiguous noise, threshold-boundary and fivefold-regression tests. No product tests, safety assertions or fault coverage change."
     },
     {
       "id": "ci-split-engine-capacity",
@@ -395,7 +395,7 @@
       ],
       "disposition": "strengthened",
       "invariant": "Complete all six Windows rounds, every scenario, identity/correctness check and unchanged ratio/noise evaluation; stalled children still fail.",
-      "reason": "Runs 42372017467 attempts 1/2 exhausted the default 23-minute total budget with 245\u2013482 second complete Windows rounds. Automatically use the existing capped 55-minute comparison budget on Windows (65-minute job cap); retain the default 360-second per-child deadline. Six maximum observed rounds need 48.2 minutes. Synthetic harness tests cover child timeout and total exhaustion; no product or safety-test timeout changes."
+      "reason": "Runs 42372017467 attempts 1/2 exhausted the default 23-minute total budget with 245–482 second complete Windows rounds. Automatically use the existing capped 55-minute comparison budget on Windows (65-minute job cap); retain the default 360-second per-child deadline. Six maximum observed rounds need 48.2 minutes. Synthetic harness tests cover child timeout and total exhaustion; no product or safety-test timeout changes."
     },
     {
       "id": "hnswc-external-pinned-fixture-transport",
@@ -566,6 +566,18 @@
       "coveredBy": [
         "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
       ]
+    },
+    {
+      "id": "p1-bulk-insert-limit-owner-decision",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/Ab5021Benchmarks/gate.json",
+        ".github/scripts/test_benchmark_gate.py"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/issues/3145",
+      "invariant": "Benchmark verdicts compare complete same-job measurement sets against the checked-in limits; every other Phase 1 limit, round count and noise rule stays unchanged.",
+      "reason": "Owner decision 2026-12-16, litedb-org/LiteDB#3145: bulk_insert_100k (DurableCommits=false vs 5.0.21) is gated at 1.20x instead of 1.10x. The generic verdict-mechanics tests keep their original values on full_scan_3x100k (still 1.10), and new tests pin the inclusive, failing, lower-bound-equality and macOS bounds of the bulk row at 1.20."
     }
   ]
 }
