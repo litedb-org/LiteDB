@@ -15,22 +15,45 @@ namespace LiteDB.Engine
     internal class StreamPool : IDisposable
     {
         private readonly ConcurrentBag<Stream> _pool = new ConcurrentBag<Stream>();
-        private readonly Lazy<Stream> _writer;
+        private Lazy<Stream> _writer;
         private readonly IStreamFactory _factory;
+        private readonly bool _appendOnly;
         private Stream _createdWriter;
         private int _disposed;
 
         public StreamPool(IStreamFactory factory, bool appendOnly)
         {
             _factory = factory;
-
-            _writer = new Lazy<Stream>(() => this.CreateWriter(appendOnly), true);
+            _appendOnly = appendOnly;
+            _writer = this.CreateLazyWriter();
         }
 
         /// <summary>
         /// Get single Stream writer instance
         /// </summary>
-        public Lazy<Stream> Writer => _writer;
+        public Lazy<Stream> Writer => Volatile.Read(ref _writer);
+
+        /// <summary>
+        /// Open the scratch writer, allowing a later operation to try again after an I/O failure.
+        /// </summary>
+        public Stream GetRetryableWriter()
+        {
+            var opening = this.Writer;
+            try
+            {
+                return opening.Value;
+            }
+            catch (IOException)
+            {
+                // Only replace the failed generation. Other callers may already
+                // be initializing or using its replacement.
+                Interlocked.CompareExchange(ref _writer, this.CreateLazyWriter(), opening);
+                throw;
+            }
+        }
+
+        private Lazy<Stream> CreateLazyWriter() =>
+            new Lazy<Stream>(() => this.CreateWriter(_appendOnly), true);
 
         /// <summary>
         /// Rent a Stream reader instance

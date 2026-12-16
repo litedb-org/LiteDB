@@ -136,9 +136,7 @@ namespace LiteDB.Engine
                 var buffer = new BufferSlice(bytes, 0, PAGE_SIZE);
                 while (_readPosition < _size)
                 {
-                    stream.Position = this.Position + _readPosition;
-
-                    stream.Read(bytes, 0, PAGE_SIZE);
+                    ReadPage(stream, this.Position + _readPosition, bytes);
 
                     _readPosition += PAGE_SIZE;
 
@@ -148,6 +146,20 @@ namespace LiteDB.Engine
             finally
             {
                 _bufferPool.Return(bytes, true);
+            }
+        }
+
+        private static void ReadPage(Stream stream, long position, byte[] bytes)
+        {
+            try
+            {
+                stream.Position = position;
+                stream.Read(bytes, 0, PAGE_SIZE);
+            }
+            catch (IOException ex)
+            {
+                EngineState.MarkSortScratchFailure(ex);
+                throw;
             }
         }
 
