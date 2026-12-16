@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ACTION = ROOT / ".github/actions/pinned-fixtures/action.yml"
-USES = "uses: ./.github/actions/pinned-fixtures"
+USES = "uses: $/.github/actions/pinned-fixtures"
 TESTS = json.loads((ROOT / "LiteDB.Tests/Resources/artifacts.json").read_text(encoding="utf-8"))
 RELEASED = (ROOT / "tools/ReleaseCompatibility/artifacts-revision.txt").read_text(encoding="utf-8").strip()
 
