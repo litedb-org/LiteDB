@@ -736,12 +736,29 @@ jobs:
       - name: Build tests
         run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
 
+      # tests.runsettings bounds each session at 300 s, so the selection runs as several sessions.
       - name: Crash, power-loss and fault suites with Checkpoint Syncs=2
-        run: >-
-          dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build
-          /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=checkpoint-modes.trx"
-          --results-directory artifacts/checkpoint-modes
-          --filter "FullyQualifiedName~Crash|FullyQualifiedName~PowerLoss|FullyQualifiedName~Checkpoint|FullyQualifiedName~Journal|FullyQualifiedName~Durab|FullyQualifiedName~Torn|FullyQualifiedName~WalChecksum|FullyQualifiedName~WalPadding|FullyQualifiedName~Failure|FullyQualifiedName~Promotion|FullyQualifiedName~Conversion|FullyQualifiedName~Recovery|FullyQualifiedName~Retirement|FullyQualifiedName~Fault|FullyQualifiedName~ConvertedWal|FullyQualifiedName~LegacyWal|FullyQualifiedName~EncryptedWal"
+        shell: bash
+        run: |
+          failed=0
+          sessions=(
+            "FullyQualifiedName~Crash"
+            "FullyQualifiedName~PowerLoss"
+            "FullyQualifiedName~Checkpoint"
+            "FullyQualifiedName~Journal|FullyQualifiedName~Durab|FullyQualifiedName~Torn"
+            "FullyQualifiedName~WalChecksum|FullyQualifiedName~WalPadding|FullyQualifiedName~ConvertedWal|FullyQualifiedName~LegacyWal|FullyQualifiedName~EncryptedWal"
+            "FullyQualifiedName~Failure"
+            "FullyQualifiedName~Promotion|FullyQualifiedName~Conversion"
+            "FullyQualifiedName~Recovery|FullyQualifiedName~Retirement|FullyQualifiedName~Fault"
+          )
+          for index in "${!sessions[@]}"; do
+            echo "::group::Session $index: ${sessions[$index]}"
+            dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build \
+              /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=checkpoint-modes-$index.trx" \
+              --results-directory artifacts/checkpoint-modes --filter "${sessions[$index]}" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
 
       - name: Upload Checkpoint Syncs=2 results
         if: always()
