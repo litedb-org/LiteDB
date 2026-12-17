@@ -1,0 +1,70 @@
+name: open-cheap profile
+# Diagnostic only (scratch branch). Probe timings are not gate measurements.
+on:
+  push:
+    branches: ['v6/wip-open-cheap-prof']
+    paths: ['.github/workflows/open-cheap-profile.yml', 'tools/OpenCheapProbe/**']
+  workflow_dispatch:
+    inputs:
+      libs:
+        description: 'space-separated name=ref pairs'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: Profile (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      OCP_LIBS: ${{ inputs.libs || 'p1=76dfcd13157f72b1e5130b7ab3f7a2b3121f78a0 p5=9b6f7bf5433ea6a5a6007e7d39a832c55c1d47d7' }}
+      OCP_MODES_p1: direct,legacy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: strace
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y -q strace
+      - name: Fetch libraries
+        shell: bash
+        run: |
+          set -e
+          root=$(pwd); if command -v cygpath >/dev/null; then root=$(cygpath -m "$root"); fi
+          args=""
+          for pair in $OCP_LIBS; do
+            name="${pair%%=*}"; ref="${pair#*=}"
+            git init -q "lib-$name"
+            git -C "lib-$name" fetch -q --depth 1 "https://github.com/${{ github.repository }}" "$ref"
+            git -C "lib-$name" checkout -q FETCH_HEAD
+            echo "$name $(git -C lib-$name rev-parse HEAD)"
+            args="$args $name=$root/lib-$name"
+          done
+          echo "OCP_ROOT=$root" >> "$GITHUB_ENV"
+          echo "OCP_ARGS=$args" >> "$GITHUB_ENV"
+      - name: Profile
+        shell: bash
+        run: python tools/OpenCheapProbe/run.py "$OCP_ROOT/artifacts_temp/ocp" $OCP_ARGS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ocp-${{ matrix.os }}
+          path: |
+            artifacts_temp/ocp/*.json
+            artifacts_temp/ocp/*.log
+            artifacts_temp/ocp/*.txt
+          if-no-files-found: warn
+          retention-days: 14

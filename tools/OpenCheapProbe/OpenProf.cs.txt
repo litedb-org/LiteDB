@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text;
+
+namespace LiteDB
+{
+    // Scratch profiling only (open-cheap): inclusive time and count per instrumented method.
+    public static class OpenProf
+    {
+        public static bool On = Environment.GetEnvironmentVariable("OPEN_PROF") == "1";
+        private static readonly object Gate = new object();
+        private static readonly Dictionary<string, long[]> Data = new Dictionary<string, long[]>();
+        [ThreadStatic] private static int _depth;
+
+        public struct Scope : IDisposable
+        {
+            internal string Name; internal long Start;
+            public void Dispose()
+            {
+                if (Name == null) return;
+                var elapsed = Stopwatch.GetTimestamp() - Start;
+                _depth--;
+                lock (Gate)
+                {
+                    if (!Data.TryGetValue(Name, out var v)) Data[Name] = v = new long[3];
+                    v[0] += elapsed; v[1]++; v[2] = Math.Max(v[2], 0);
+                }
+            }
+        }
+
+        public static Scope S(string name)
+        {
+            if (!On) return default;
+            _depth++;
+            return new Scope { Name = name, Start = Stopwatch.GetTimestamp() };
+        }
+
+        public static void Reset() { lock (Gate) Data.Clear(); }
+
+        public static string Dump(int iterations)
+        {
+            var sb = new StringBuilder();
+            lock (Gate)
+                foreach (var pair in Data.OrderByDescending(p => p.Value[0]))
+                    sb.Append(pair.Key).Append('\t')
+                      .Append((pair.Value[0] * 1_000_000.0 / Stopwatch.Frequency / iterations).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)).Append("us\t")
+                      .Append((pair.Value[1] / (double)iterations).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)).Append("/open\n");
+            return sb.ToString();
+        }
+    }
+}
