@@ -139,6 +139,11 @@ The normal sibling protocol applies on Darwin except for the restricted
 permission-fenced fallback above. Admission never locks page data. Hard links are refused because WAL/recovery
 names are path-based. Symlinks canonicalize, and a file alias with its own WAL is
 refused. File-only bind mounts and unqualified/network volumes are refused.
+Windows qualifies the filesystem of the opened admission handle with
+`GetVolumeInformationByHandleW`, retaining the canonical namespace's local-drive
+check and the NTFS/ReFS allowlist. It does not cache locality by pathname or
+volume serial: replacement, aliases and later external opens still obtain and
+validate fresh physical handles.
 
 Shared takes a native admission reference at construction. Each of its opened
 engines retains a local reference until it closes, so a supported leased Shared
