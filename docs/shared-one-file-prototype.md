@@ -113,7 +113,12 @@ that wrote the opted-out commits repairs them. So no cache-only commit is ever
 advertised, an opted-out tenure ends with an ordinary fence, its last close can
 checkpoint, and the next writable open does not pay the previous tenure's sync.
 `SharedOneFileOptOutRepair_Tests` covers the repair, each other reason, a racing
-opted-out commit and process death at every repair cut.
+opted-out commit and process death at every repair cut. Process death keeps the OS
+cache, so the death cuts cannot tell a missing sync; sync-before-publish is pinned by
+`SharedOneFileFailureFences_Tests.Cache_only_or_unsupported_sync_never_advertises_a_new_durable_version`
+(the WAL sync precedes the published version) and
+`SharedOneFileOptOutRepair_Tests.Fence_with_any_other_reason_stays_for_protected_recovery`
+(a sync the storage refuses never publishes).
 Every publication validates the live Ready/envelopes. Failure cleanup releases
 WRITE even when a checked epoch or publication fails. Each core captures its
 writer tenure so delayed stop cleanup cannot fence a successor.
