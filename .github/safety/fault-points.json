@@ -1108,6 +1108,24 @@
     },
     {
       "family": "process-crash",
+      "name": "opt-out-repair-before-sync",
+      "protocol": "Shared opted-out fence self-repair (Q1)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Death_during_the_self_repair_recovers_the_acknowledged_commit",
+          "model": "process-death",
+          "proves": "A DurableCommits=false child is killed before its tenure-end WAL sync (and at every later repair publication stage); the OS cache keeps the acknowledged commit, and two protected recoveries return it with indexes and the sentinel and leave a quiet fence."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Fence_with_any_other_reason_stays_for_protected_recovery",
+          "model": "interleaving",
+          "proves": "An opted-out commit published at the hook (after the repair read its serial and version) makes the writer refuse the repair: the fence stays odd with a recovery owner until the next protected open, which returns the commit."
+        }
+      ],
+      "gap": "Modeled power loss is not claimed: an opted-out commit is acknowledged from the OS cache by contract, so a power loss before this sync may lose it."
+    },
+    {
+      "family": "process-crash",
       "name": "wal-before-durable-flush",
       "protocol": "WAL commit",
       "evidence": [

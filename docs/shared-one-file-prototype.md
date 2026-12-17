@@ -94,6 +94,26 @@ fences. A failed or unverifiable recovery barrier leaves the authority unknown.
 Grouped commits publish no further than their covered prefix; cache-only/degraded
 commits retain recovery fencing instead of advertising a durable version. A
 terminal engine cannot publish successful close or clear a structural fence.
+
+**Opted-out commits (Q1, owner decision 2026-12-17).** The fence records its
+reason. A commit that is cache-only only because the caller opted out
+(`DurableCommits = false`; no degraded, unverifiable or unsyncable flush) sets the
+*opted-out* reason; every other cause sets the *uncertain* reason, which only a
+protected opener repairs, as before. The writer repairs a fence whose only reason is
+opted-out itself (`SharedMemoryWriter.RepairOptedOut`), at the end of its tenure
+(an ordinary close: never an abandoned, failed or unvalidated one) and before a
+checkpoint: it reads the fence serial, then the last confirmed version, then syncs
+the WAL and its directory entry verifiably, and only then publishes the version,
+moves the reuse epoch (slots reused while fenced were not counted), clears the
+recovery owner, enables fast admission and ends the fence, in the protected
+opener's order. A commit that fences meanwhile moves the serial and the repair
+changes nothing; a sync that degrades or fails turns the reason into uncertain
+(a failed sync also skips the close checkpoint or stops the engine). Only the core
+that wrote the opted-out commits repairs them. So no cache-only commit is ever
+advertised, an opted-out tenure ends with an ordinary fence, its last close can
+checkpoint, and the next writable open does not pay the previous tenure's sync.
+`SharedOneFileOptOutRepair_Tests` covers the repair, each other reason, a racing
+opted-out commit and process death at every repair cut.
 Every publication validates the live Ready/envelopes. Failure cleanup releases
 WRITE even when a checked epoch or publication fails. Each core captures its
 writer tenure so delayed stop cleanup cannot fence a successor.
