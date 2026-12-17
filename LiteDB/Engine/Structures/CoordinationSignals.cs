@@ -5,6 +5,16 @@ namespace LiteDB.Engine
     {
         void ValidateWrite();
         void FenceUncertain();
+        /// <summary>A commit that opted out of durability (DurableCommits = false) reached the OS cache only.</summary>
+        void FenceOptedOut();
+        /// <summary>Nonzero while only opted-out commits fence the publication; see <see cref="RepairOptedOut"/>.</summary>
+        long OptedOutSerial { get; }
+        /// <summary>
+        /// Clear an opted-out fence after the caller read <see cref="OptedOutSerial"/>, then the last
+        /// confirmed <paramref name="version"/>, then synced the WAL and its directory verifiably.
+        /// False changes nothing: the fence stays for a later repair or the next protected opener.
+        /// </summary>
+        bool RepairOptedOut(long serial, int version);
         void Stopped(long tenure);
         void BindState(EngineState state, long tenure);
     }
