@@ -90,6 +90,20 @@ namespace LiteDB
                     IdleStage("skip:peer");
                     return;
                 }
+                // Q2 (owner decision 2026-12-17): a connection that opted out of durable commits, of a
+                // participant that made such commits, defers the checkpoint of a small WAL to the
+                // participant's drain. Its tenure ends with a synced, published WAL (Q1), the participant
+                // may then go idle next to it (the stamp covers the WAL), and the drain at the end of the
+                // interval completes the data file. A WAL at the close threshold is checkpointed here as
+                // before, so it stays small for the next opener; a request that committed nothing
+                // completes what it found, as before.
+                if (!_settings.DurableCommits && table.CommittedOptedOut &&
+                    LogLength(_settings.Filename) < (long)CLOSE_CHECKPOINT_PAGES * Constants.PAGE_SIZE)
+                {
+                    Reachability.Sometimes("situation:linger-idle-checkpoint-deferred");
+                    IdleStage("skip:deferred");
+                    return;
+                }
                 IdleStage("due");
                 var pin = _pin;
                 var reacquired = false;
@@ -178,6 +192,17 @@ namespace LiteDB
                 return null;
             }
             finally { LastReacquireWait = waited.Elapsed; }
+        }
+
+        // The physical WAL length (0 when absent); a length that cannot be read never defers a checkpoint.
+        private static long LogLength(string filename)
+        {
+            try
+            {
+                var log = new System.IO.FileInfo(FileHelper.GetLogFile(filename));
+                return log.Exists ? log.Length : 0;
+            }
+            catch (Exception) { return long.MaxValue; }
         }
 
         /// <summary>The bound of the idle step's one tenure reacquisition: the lease drain's bound.</summary>

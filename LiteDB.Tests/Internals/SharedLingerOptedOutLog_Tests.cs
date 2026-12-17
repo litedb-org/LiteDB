@@ -1,0 +1,173 @@
+#if NET8_0_OR_GREATER
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace LiteDB.Internals
+{
+    /// <summary>
+    /// Q2 (owner decision 2026-12-17): a connection that opted out of durable commits (DurableCommits = false)
+    /// defers the idle checkpoint of a small WAL and may linger next to that WAL, which its tenure synced and
+    /// published (Q1). The idle stamp then covers the WAL; an opener adopts the parked connection only while
+    /// the files still match it, and the participant's drain completes the data file.
+    /// </summary>
+    [Collection("SharedOneFileRegistry")]
+    public sealed class SharedLingerOptedOutLog_Tests : SharedLingerExclusiveFixture
+    {
+        public SharedLingerOptedOutLog_Tests(ITestOutputHelper output) : base(output) { }
+
+        private ConnectionString Requests(bool durable, int linger = Lingering)
+        {
+            var connection = Connection(linger);
+            connection.DurableCommits = durable;
+            return connection;
+        }
+
+        // One write request: its idle stages, its connection and its participant.
+        private (System.Collections.Generic.List<string> Stages, SharedEngine Engine, SharedMemoryReaderTable Table) Write(bool durable, int id, int payload = 0)
+        {
+            SharedEngine engine = null;
+            SharedMemoryReaderTable table = null;
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Requests(durable));
+                db.GetCollection("docs").Insert(Row(id, payload == 0 ? "saved" : new string('w', payload)));
+                engine = Engine(db);
+                table = engine.MappedReaderTable;
+            });
+            return (stages, engine, table);
+        }
+
+        private static void Quiet(SharedMemoryReaderTable table)
+        {
+            var map = table.Authority.Map;
+            (map.Load(SharedMemoryLayout.Control + 8) & 1).Should().Be(0, "the tenure repaired and published its opted-out commits");
+            map.Load(SharedMemoryLayout.RecoveryOwner).Should().Be(0);
+            map.Load(SharedMemoryLayout.WriterOwner).Should().Be(0);
+        }
+
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted(bool durable)
+        {
+            Seed();
+            SharedEngine previous = null;
+            for (var i = 0; i < 4; i++)
+            {
+                var request = this.Write(durable, 10 + i);
+                if (durable)
+                {
+                    // Unchanged: a durable last writable leaver completes the data file at Dispose.
+                    request.Stages.Should().Contain("checkpointed");
+                    LogEmpty.Should().BeTrue();
+                }
+                else
+                {
+                    request.Stages.Should().Equal(new[] { "skip:deferred" }, "a small WAL of opted-out commits waits for the drain");
+                    LogEmpty.Should().BeFalse("the participant lingers next to its synced WAL");
+                }
+                request.Table.ParkedConnection.Should().BeSameAs(request.Engine);
+                Quiet(request.Table);
+                if (i > 0) request.Engine.Should().BeSameAs(previous, "the stamp matched: the opener adopted the parked connection");
+                previous = request.Engine;
+            }
+            // The drain of the idle participant is the deferred step: the data file alone is complete.
+            LiteDatabase.ReleaseIdle(Filename);
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "11=saved", "12=saved", "13=saved" });
+        }
+
+        [OneFileTheory]
+        [InlineData("touched")]
+        [InlineData("grown")]
+        public void A_stale_WAL_stamp_is_never_adopted(string change)
+        {
+            Seed();
+            var parked = this.Write(durable: false, 10);
+            parked.Table.ParkedConnection.Should().BeSameAs(parked.Engine);
+            LogEmpty.Should().BeFalse();
+            var length = new FileInfo(Log).Length;
+            if (change == "touched") File.SetLastWriteTimeUtc(Log, File.GetLastWriteTimeUtc(Log).AddSeconds(5));
+            else
+                // A blank trailing slot is valid WAL content (a reclaimed slot), so recovery is unchanged.
+                using (var log = new FileStream(Log, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                    log.SetLength(length + LiteDB.Constants.PAGE_SIZE);
+            var next = this.Write(durable: false, 11);
+            next.Engine.Should().NotBeSameAs(parked.Engine, "a WAL that differs from the stamp is never reused");
+            parked.Engine.Disposed.Should().BeTrue("the participant that did not match was released with its parked connection");
+            Quiet(next.Table);
+            LiteDatabase.ReleaseIdle(Filename);
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "11=saved" });
+        }
+
+        [OneFileFact]
+        public void A_peer_commit_ends_the_idle_state_and_the_drain_completes_the_data_file()
+        {
+            Seed();
+            var parked = this.Write(durable: false, 10);
+            parked.Table.Idle.Should().BeTrue();
+            LogEmpty.Should().BeFalse();
+            var peer = StartPeer(0);
+            peer.Do("open");
+            peer.Do("write:50");
+            peer.Do("close");
+            // The commit moved the content words: the idle participant leaves at its next tick, and its drain,
+            // alone now, checkpoints both processes' commits.
+            SpinWait.SpinUntil(() => parked.Table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            parked.Engine.Disposed.Should().BeTrue();
+            peer.Exit();
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "50=peer" });
+        }
+
+        [OneFileFact]
+        public void A_killed_holder_of_a_synced_WAL_loses_no_commit()
+        {
+            Seed();
+            var peer = StartPeer(Lingering, durable: false);
+            peer.Do("open");
+            peer.Do("write:60");
+            peer.Do("close").Should().NotBe("closed:0", "the opted-out peer lingers next to its synced WAL");
+            peer.Seen("idle").Should().Equal("skip:deferred");
+            peer.Kill();
+            // A cold opener recovers the WAL the killed process left: every commit is there.
+            DocsNow().Should().BeEquivalentTo(new[] { "1=saved", "60=peer" });
+            LogEmpty.Should().BeTrue("the last writable close completed the data file");
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "60=peer" });
+        }
+
+        [OneFileFact]
+        public void A_durable_opener_does_not_adopt_it_and_completes_the_data_file_it_finds()
+        {
+            Seed();
+            var parked = this.Write(durable: false, 10);
+            LogEmpty.Should().BeFalse();
+            var durable = this.Write(durable: true, 20);
+            durable.Engine.Should().NotBeSameAs(parked.Engine, "DurableCommits is part of the settings fingerprint");
+            durable.Stages.Should().Contain("checkpointed", "a durable last writable leaver completes the data file at Dispose");
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "20=saved" });
+        }
+
+        [OneFileFact]
+        public void A_WAL_at_the_close_threshold_is_checkpointed_at_Dispose()
+        {
+            Seed();
+            // One request whose own commit passes CLOSE_CHECKPOINT_PAGES: deferring would leave a large WAL to replay.
+            var request = this.Write(durable: false, 10, payload: (SharedEngine.CLOSE_CHECKPOINT_PAGES + 4) * LiteDB.Constants.PAGE_SIZE);
+            request.Stages.Should().Contain("checkpointed").And.NotContain("skip:deferred");
+            LogEmpty.Should().BeTrue();
+            request.Table.ParkedConnection.Should().BeSameAs(request.Engine);
+            DataFileAlone().Should().HaveCount(2);
+        }
+    }
+}
+#endif

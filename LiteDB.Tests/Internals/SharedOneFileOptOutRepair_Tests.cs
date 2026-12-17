@@ -151,6 +151,8 @@ namespace LiteDB.Internals
             using var files = new SharedOneFilePublicationFixture();
             var settings = files.Settings;
             settings.DurableCommits = false;
+            // Without linger the last Dispose is the final close (with linger see SharedLingerOptedOutLog_Tests).
+            settings.SharedLinger = 0;
             using (var engine = new SharedEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
                 db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();

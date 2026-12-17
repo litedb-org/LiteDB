@@ -332,7 +332,8 @@ namespace LiteDB.Client.Shared
         internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
         public void ValidateWrite() => _writer.ValidateWrite();
         public void FenceUncertain() => _writer.FenceUncertain();
-        public void FenceOptedOut() => _writer.FenceOptedOut();
+        // An opted-out commit is this process's commit too: its close reports what it leaves.
+        public void FenceOptedOut() { _committed = _optedOut = true; _writer.FenceOptedOut(); }
         public long OptedOutSerial => _writer.OptedOutSerial;
         public bool RepairOptedOut(long serial, int version) => _writer.RepairOptedOut(serial, version);
         public void StructuralBegin() => _writer.StructuralBegin();

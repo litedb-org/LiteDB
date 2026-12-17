@@ -146,6 +146,13 @@ namespace LiteDB
         internal static SharedEngine TryAdopt(EngineSettings settings, EngineSettingsFingerprint fingerprint) => null;
 #endif
 
+        /// <summary>
+        /// Q2 (owner decision 2026-12-17): this connection opted out of durable commits, so it may
+        /// park next to WAL content its tenure synced (the idle stamp then covers the WAL), and its
+        /// idle checkpoint is deferred to the participant's drain while the WAL is small.
+        /// </summary>
+        internal bool LingersWithSyncedLog => !_settings.DurableCommits;
+
 #if DEBUG || TESTING
         internal bool Parked => _parked;
         internal bool Disposed => Volatile.Read(ref _disposed) != 0;

@@ -27,12 +27,27 @@ namespace LiteDB.Internals
             return connection;
         }
 
-        // A non-durable writer closing with linger off cannot complete the data file: its commits keep the recovery fence
-        // (cache-only commits never advertise a durable version), so the WAL waits for the next protected opener.
+        // A non-durable writer whose tenure-end sync fails cannot complete the data file: the failed repair fences its
+        // commits as uncertain (cache-only commits never advertise a durable version), so the WAL waits for the next
+        // protected opener. Since Q1 (owner decision 2026-12-17) a healthy non-durable writer syncs and publishes its own
+        // commits and its last close completes the data file (SharedOneFileOptOutRepair_Tests); the failed sync keeps
+        // the state these tests start from.
         private void SeedNonDurable()
         {
-            using (var db = new LiteDatabase(Requests(0, durable: false)))
-                db.GetCollection("docs").Insert(Enumerable.Range(1, 50).Select(id => Row(id)));
+            var failed = 0;
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (path != Log) return 0;
+                failed++;
+                return 5; // EIO: a failed sync, not an unsupported one
+            };
+            try
+            {
+                using (var db = new LiteDatabase(Requests(0, durable: false)))
+                    db.GetCollection("docs").Insert(Enumerable.Range(1, 50).Select(id => Row(id)));
+            }
+            finally { NativeFileSync.SimulateErrno = null; }
+            failed.Should().BeGreaterThan(0, "the tenure-end repair attempted its sync");
             LogEmpty.Should().BeFalse("a non-durable last close leaves its fenced WAL to the next protected opener");
         }
 
