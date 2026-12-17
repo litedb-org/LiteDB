@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 using LiteDB.Tests;
 using Xunit;
 using Xunit.Abstractions;
@@ -22,21 +23,22 @@ namespace LiteDB.Internals
     {
         public SharedLingerOptedOutLog_Tests(ITestOutputHelper output) : base(output) { }
 
-        private ConnectionString Requests(bool durable, int linger = Lingering)
+        private ConnectionString Requests(bool durable, int linger = Lingering, string password = null)
         {
-            var connection = Connection(linger);
+            var connection = Connection(linger, password: password);
             connection.DurableCommits = durable;
             return connection;
         }
 
         // One write request: its idle stages, its connection and its participant.
-        private (System.Collections.Generic.List<string> Stages, SharedEngine Engine, SharedMemoryReaderTable Table) Write(bool durable, int id, int payload = 0)
+        private (System.Collections.Generic.List<string> Stages, SharedEngine Engine, SharedMemoryReaderTable Table) Write(bool durable, int id, int payload = 0,
+            string password = null)
         {
             SharedEngine engine = null;
             SharedMemoryReaderTable table = null;
             var stages = IdleStages(() =>
             {
-                using var db = new LiteDatabase(Requests(durable));
+                using var db = new LiteDatabase(Requests(durable, password: password));
                 db.GetCollection("docs").Insert(Row(id, payload == 0 ? "saved" : new string('w', payload)));
                 engine = Engine(db);
                 table = engine.MappedReaderTable;
@@ -53,15 +55,16 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted(bool durable)
+        [InlineData(false, null)]
+        [InlineData(true, null)]
+        [InlineData(false, "secret")]
+        public void Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted(bool durable, string password)
         {
-            Seed();
+            using (var seed = new LiteDatabase(Connection(0, password: password))) seed.GetCollection("docs").Insert(Row(1));
             SharedEngine previous = null;
             for (var i = 0; i < 4; i++)
             {
-                var request = this.Write(durable, 10 + i);
+                var request = this.Write(durable, 10 + i, password: password);
                 if (durable)
                 {
                     // Unchanged: a durable last writable leaver completes the data file at Dispose.
@@ -80,8 +83,9 @@ namespace LiteDB.Internals
             }
             // The drain of the idle participant is the deferred step: the data file alone is complete.
             LiteDatabase.ReleaseIdle(Filename);
-            LogEmpty.Should().BeTrue();
-            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "11=saved", "12=saved", "13=saved" });
+            // WAL truncation's one definition of empty: an emptied encrypted log keeps its preamble.
+            new EngineSettings { Filename = Filename, Password = password }.SharedLogIsEmpty().Should().BeTrue();
+            DataFileAlone(password).Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "11=saved", "12=saved", "13=saved" });
         }
 
         [OneFileTheory]

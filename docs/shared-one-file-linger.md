@@ -219,7 +219,9 @@ caches and releases mapping and admission without opening storage or retiring
 the authority, and the opener bootstraps from the files as they are now. A drain
 whose stamp still matches opens no storage either: like a read-only participant's
 final close it only retires the authority under exclusive DMS, so a zero-length
-`-log` present at idle is left for the next writable close to remove. That close
+`-log` present at idle is left for the next writable close to remove. A stamp that
+covers WAL content (an opted-out connection, Q2) is the exception: its drain opens
+storage and completes the data file, as the deferred idle checkpoint would have. That close
 compares the content words with the stamp once more after it has become
 exclusive: a process that committed and left in between could not truncate next
 to this one, so its WAL is checkpointed and truncated here instead of being
