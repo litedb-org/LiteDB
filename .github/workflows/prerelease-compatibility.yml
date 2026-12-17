@@ -28,10 +28,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -51,7 +53,7 @@ jobs:
       issues: write
     steps:
       - name: Create or update the failure issue
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         with:
           script: |
             const title = 'Compatibility: files written by a published LiteDB package are not handled safely';

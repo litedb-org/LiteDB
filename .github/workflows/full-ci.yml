@@ -5,18 +5,19 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml
     with:
       tier: full
-    secrets: inherit
 
   reprorunner:
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: full
-    secrets: inherit
 
   notify-ci-failure:
     name: Report scheduled full CI failure
@@ -28,7 +29,7 @@ jobs:
 
     steps:
       - name: Create or update failure issue
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         with:
           script: |
             const title = 'CI: scheduled full matrix is failing';

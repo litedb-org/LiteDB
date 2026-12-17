@@ -67,24 +67,24 @@ jobs:
         framework: [net8.0, net10.0]
         workload: ${{ fromJSON(inputs.suite == 'core' && '["core"]' || '["core", "traffic"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: candidate
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: baseline
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref || 'codex/shared-performance-followups' }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             8.0.x
             10.0.x
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.x'
       - name: Build production libraries and identical runners
@@ -137,7 +137,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Raw verifier build failed' }
           python candidate/scripts/verify-shared-slot-interop.py --baseline runner-baseline --candidate runner-candidate --validator candidate/LiteDB.Fuzz/bin/Release/net8.0/LiteDB.Fuzz.dll --scratch evidence/interop | Tee-Object evidence/interop.jsonl
           if ($LASTEXITCODE) { throw 'Production state campaign failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: shared-slots-${{ matrix.os }}-${{ matrix.framework }}-${{ matrix.workload }}
@@ -156,24 +156,24 @@ jobs:
         framework: ${{ fromJSON(inputs.reader_frameworks || '["net8.0", "net10.0"]') }}
         activity: ${{ fromJSON(inputs.reader_activities || '["idle", "writer", "checkpoint"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: candidate
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: baseline
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref || 'codex/shared-performance-followups' }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             8.0.x
             10.0.x
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.x'
       - name: Build production libraries and identical runners
@@ -215,7 +215,7 @@ jobs:
           $counts = $env:READER_COUNTS -split ' '
           python candidate/scripts/measure-shared-readers.py --baseline runner-baseline --candidate runner-candidate --scratch evidence/scratch --output evidence/readers.jsonl --activity $env:READER_ACTIVITY --reader-interval-ms $env:READER_INTERVAL --scenarios @scenarios --readers @counts
           if ($LASTEXITCODE) { throw 'Reader comparison failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: shared-readers-${{ matrix.os }}-${{ matrix.framework }}-${{ matrix.activity }}
@@ -233,24 +233,24 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         framework: [net8.0, net10.0]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: candidate
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: baseline
           ref: ${{ github.event.pull_request.base.sha || inputs.baseline_ref || 'codex/shared-performance-followups' }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             8.0.x
             10.0.x
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.x'
       - name: Build production libraries and identical runners
@@ -280,7 +280,7 @@ jobs:
           }
           python candidate/scripts/measure-shared-contention.py --baseline runner-baseline --candidate runner-candidate --scratch evidence/scratch --output evidence/contention.jsonl
           if ($LASTEXITCODE) { throw 'Contention comparison failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: shared-pin-${{ matrix.os }}-${{ matrix.framework }}
