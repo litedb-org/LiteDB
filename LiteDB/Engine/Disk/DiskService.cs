@@ -139,13 +139,12 @@ namespace LiteDB.Engine
             if (!this.IsLogFlushDurable)
             {
                 // Opted out and nothing else: the writer may repair this fence itself (Q1).
-                var mapped = _signals as IWriteAdmissionSignals;
-                if (this.OnlyOptedOut)
+                if (this.OnlyOptedOut && _signals is IOptOutRepairSignals repairable)
                 {
                     this.OptedOutFence = true;
-                    mapped?.FenceOptedOut();
+                    repairable.FenceOptedOut();
                 }
-                else mapped?.FenceUncertain();
+                else (_signals as IWriteAdmissionSignals)?.FenceUncertain();
                 return;
             }
             _durableCommitPublication(Math.Min(version, this.CommitReadVersionLimit));

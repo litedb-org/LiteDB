@@ -18,7 +18,7 @@ namespace LiteDB.Engine
         /// <returns>Whether the fence was cleared.</returns>
         internal bool RepairOptedOutPublication()
         {
-            if (!(_signals is IWriteAdmissionSignals mapped) || !_disk.OptedOutFence) return false;
+            if (!(_signals is IOptOutRepairSignals mapped) || !_disk.OptedOutFence) return false;
             var serial = mapped.OptedOutSerial;
             if (serial == 0) return false;
             int version;

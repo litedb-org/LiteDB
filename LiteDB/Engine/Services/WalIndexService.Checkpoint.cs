@@ -114,7 +114,7 @@ namespace LiteDB.Engine
             _disk.RequireNoWriteFailure();
             // A fence set only by this writer's opted-out commits is repaired first: the checkpoint
             // syncs the WAL before backfill anyway, and a fenced scan would refuse it (Q1).
-            if (_signals is IWriteAdmissionSignals) this.RepairOptedOutPublication();
+            if (_signals is IOptOutRepairSignals) this.RepairOptedOutPublication();
 
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.

@@ -11,7 +11,7 @@ namespace LiteDB.Client.Shared
 {
     // Lifetime references are facade/result edges, never per call or per row.
     // Equal versions share one record. All distinct versions must remain visible.
-    internal sealed class SharedMemoryReaderTable : IWriteAdmissionSignals
+    internal sealed class SharedMemoryReaderTable : IOptOutRepairSignals
     {
         private readonly object _gate = new object();
         private readonly Dictionary<int, Generation> _versions = new Dictionary<int, Generation>();

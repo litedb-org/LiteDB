@@ -5,7 +5,18 @@ namespace LiteDB.Engine
     {
         void ValidateWrite();
         void FenceUncertain();
-        /// <summary>A commit that opted out of durability (DurableCommits = false) reached the OS cache only.</summary>
+        void Stopped(long tenure);
+        void BindState(EngineState state, long tenure);
+    }
+
+    /// <summary>
+    /// Q1 (owner decision 2026-12-17): a mapped writer tells a fence its opted-out commits set
+    /// (DurableCommits = false, nothing degraded) from every other uncertain fence, and repairs
+    /// that one itself. Signals without it fence every cache-only commit as uncertain.
+    /// </summary>
+    internal interface IOptOutRepairSignals : IWriteAdmissionSignals
+    {
+        /// <summary>A commit that opted out of durability reached the OS cache only.</summary>
         void FenceOptedOut();
         /// <summary>Nonzero while only opted-out commits fence the publication; see <see cref="RepairOptedOut"/>.</summary>
         long OptedOutSerial { get; }
@@ -15,8 +26,6 @@ namespace LiteDB.Engine
         /// False changes nothing: the fence stays for a later repair or the next protected opener.
         /// </summary>
         bool RepairOptedOut(long serial, int version);
-        void Stopped(long tenure);
-        void BindState(EngineState state, long tenure);
     }
 
     /// <summary>
