@@ -122,6 +122,9 @@ namespace LiteDB.Engine
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
+            // A fence set only by this writer's opted-out commits is repaired first: the checkpoint
+            // syncs the WAL before backfill anyway, and a fenced scan would refuse it (Q1).
+            if (_signals is IOptOutRepairSignals) this.RepairOptedOutPublication();
 
             // One-file Shared may empty the WAL next to attached processes: reader leases and
             // the structural fence protect them. A legacy-format drain still needs sole access.
