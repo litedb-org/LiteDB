@@ -1,3 +1,4 @@
+using LiteDB.Engine;
 using LiteDB.Tests.Mapper;
 
 namespace LiteDB.Fuzz.Targets;
@@ -42,6 +43,11 @@ internal sealed class WalFuzzer : IFuzzTarget
             };
             using var data = new EventStream(dataBytes, schedule, "data");
             using var log = new EventStream(logBytes, schedule, "log");
+            // docs/checkpoint-modes.md: the scenario chooses the checkpoint mode; recovery reopens in
+            // the next mode, so every switch is exercised. Stream failures keep every write that
+            // returned, as after a process crash, which every mode recovers.
+            var mode = Modes[scenario % Modes.Length];
+            var recoveryMode = Modes[(scenario + 1) % Modes.Length];
             var expected = CloneModel(baseline);
             SortedDictionary<int, BsonDocument> possibleCommit = null;
             var commitEntered = false;
@@ -49,7 +55,7 @@ internal sealed class WalFuzzer : IFuzzTarget
             LiteDatabase db = null;
             try
             {
-                db = new LiteDatabase(data, logStream: log);
+                db = Open(data, log, mode);
                 schedule.Enabled = true;
                 var rows = db.GetCollection("rows");
                 var batches = 2 + random.Next(4);
@@ -95,12 +101,12 @@ internal sealed class WalFuzzer : IFuzzTarget
             }
             context.Trace("failure-schedule", new
             {
-                scenario, schedule.FailAt, schedule.PartialWrite, schedule.Fired,
+                scenario, mode, recoveryMode, schedule.FailAt, schedule.PartialWrite, schedule.Fired,
                 schedule.FiredEvent, error = failure?.GetType().FullName, events = schedule.EventCount,
                 documents = expected.Count
             });
             VerifyRecovery(context, data.ToArray(), log.ToArray(), expected,
-                commitEntered ? possibleCommit : null, schedule, ref integrityChecks);
+                commitEntered ? possibleCommit : null, schedule, recoveryMode, ref integrityChecks);
         }
         if (context.Steps >= 192)
         {
@@ -115,6 +121,11 @@ internal sealed class WalFuzzer : IFuzzTarget
         context.Metrics["integrityChecks"] = integrityChecks;
         return Task.CompletedTask;
     }
+
+    private static readonly int[] Modes = { 4, 2, 1 };
+
+    private static LiteDatabase Open(Stream data, Stream log, int mode) =>
+        new(new LiteEngine(new EngineSettings { DataStream = data, LogStream = log, CheckpointSyncs = mode }));
 
     private static void Mutate(ILiteCollection<BsonDocument> rows, SortedDictionary<int, BsonDocument> model,
         Random random, int batch, int operation)
@@ -134,13 +145,13 @@ internal sealed class WalFuzzer : IFuzzTarget
 
     private static void VerifyRecovery(FuzzContext context, byte[] dataBytes, byte[] logBytes,
         SortedDictionary<int, BsonDocument> expected, SortedDictionary<int, BsonDocument> possibleCommit,
-        FailureSchedule schedule, ref int integrityChecks)
+        FailureSchedule schedule, int mode, ref int integrityChecks)
     {
         using var data = Initialized(dataBytes);
         using var log = Initialized(logBytes);
         try
         {
-            using var recovered = new LiteDatabase(data, logStream: log);
+            using var recovered = Open(data, log, mode);
             var actual = recovered.GetCollection("rows").Query().OrderBy("_id").ToArray();
             var exact = Matches(actual, expected);
             var uncertainCommit = possibleCommit != null && Matches(actual, possibleCommit);

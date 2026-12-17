@@ -187,6 +187,18 @@ internal sealed class Workload
         };
 #if DEV
         connection.DurableCommits = _config != "dev-os-cache";
+        // docs/checkpoint-modes.md: set by reflection, so the same harness builds against libraries without it.
+        var syncs = Environment.GetEnvironmentVariable("BENCHMARK_CHECKPOINT_SYNCS");
+        if (!string.IsNullOrEmpty(syncs))
+        {
+            var property = typeof(ConnectionString).GetProperty("CheckpointSyncs")
+                ?? throw new InvalidOperationException("This LiteDB has no Checkpoint Syncs setting");
+            property.SetValue(connection, int.Parse(syncs));
+            var db = new LiteDatabase(connection);
+            Require(db.GetCollection("$database").FindAll().Single()["checkpointSyncs"].AsInt32 == int.Parse(syncs),
+                "the engine runs the requested checkpoint mode");
+            return db;
+        }
 #endif
         return new LiteDatabase(connection);
     }

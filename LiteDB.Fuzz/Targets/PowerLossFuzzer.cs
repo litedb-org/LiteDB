@@ -30,8 +30,12 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
                 ? matrixOccurrence
                 : 1 + context.Random.Next(5);
             var scenario = PowerLossScenario.Generate(context.Random, occurrence + 5);
-            Exercise(context, phase, occurrence, scenario);
-            context.ObserveNovelty("power-cut", phase, matrixOccurrence, occurrence);
+            // docs/checkpoint-modes.md: modes 4 and 2 promise the same power-loss states. The mode
+            // alternates per matrix pass, so every phase meets both within two passes; it consumes
+            // no random draw, keeping the generated scenarios of existing seeds unchanged.
+            var mode = (matrixIndex / Phases.Length + matrixIndex) % 2 == 0 ? 4 : 2;
+            Exercise(context, phase, occurrence, scenario, mode);
+            context.ObserveNovelty("power-cut", phase, matrixOccurrence, occurrence, mode);
             cuts++;
         }
         if (context.Steps >= Phases.Length)
@@ -41,11 +45,11 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
         return Task.CompletedTask;
     }
 
-    private static void Exercise(FuzzContext context, string phase, int occurrence, PowerLossScenario scenario)
+    private static void Exercise(FuzzContext context, string phase, int occurrence, PowerLossScenario scenario, int mode)
     {
         using var baselineData = new DurableMemoryStream();
         using var baselineLog = new DurableMemoryStream();
-        using (var seed = Open(baselineData, baselineLog, scenario.Password))
+        using (var seed = Open(baselineData, baselineLog, scenario.Password, mode))
         {
             var rows = seed.GetCollection("rows");
             rows.EnsureIndex("value", "Value");
@@ -77,7 +81,7 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
         };
         try
         {
-            db = Open(data, log, scenario.Password);
+            db = Open(data, log, scenario.Password, mode);
             var rows = db.GetCollection("rows");
             for (var attempt = 0; attempt < scenario.Transactions.Length && !fired; attempt++)
             {
@@ -118,7 +122,8 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
         using var recoveredData = data.CloneDurable();
         using var recoveredLog = log.CloneDurable();
         var isCommitted = false;
-        using (var recovered = Open(recoveredData, recoveredLog, scenario.Password))
+        // Recovery reads any mode's files; reopen in the other one.
+        using (var recovered = Open(recoveredData, recoveredLog, scenario.Password, 6 - mode))
         {
             var rows = recovered.GetCollection("rows");
             var actual = rows.Query().OrderBy("_id").ToArray();
@@ -148,7 +153,7 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
         DatabaseIntegrityVerifier.Verify(context, file, scenario.Password);
         context.Trace("power-cut-result", new
         {
-            phase, occurrence, phaseHits, acknowledged,
+            phase, occurrence, mode, phaseHits, acknowledged,
             encrypted = scenario.Password != null,
             transactions = scenario.Transactions.Length,
             recovered = isCommitted ? "acknowledged-prefix" : "in-flight-durable"
@@ -190,11 +195,12 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
     private static Dictionary<int, BsonDocument> Clone(Dictionary<int, BsonDocument> documents) =>
         documents.ToDictionary(pair => pair.Key, pair => Clone(pair.Value));
 
-    private static LiteDatabase Open(Stream data, Stream log, string password) => new(new LiteEngine(new EngineSettings
+    private static LiteDatabase Open(Stream data, Stream log, string password, int mode) => new(new LiteEngine(new EngineSettings
     {
         DataStream = data,
         LogStream = log,
         Password = password,
+        CheckpointSyncs = mode,
         DurableCommits = true,
         TransactionPageLimit = 16
     }));

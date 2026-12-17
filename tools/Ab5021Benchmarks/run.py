@@ -90,7 +90,8 @@ def summarize(output):
              f"Milliseconds; {rounds} rounds per configuration. B/A = dev / v5 (lower is faster).",
              "Direct, unencrypted local temp files; ordinal invariant collation; CHECKPOINT=1000 except explicit checkpoint=0 setup.",
              "TieredCompilation=0; identical shared source; Release / TestingEnabled=false.",
-             "dev-os-cache uses DurableCommits=false; checkpoint/file-creation durability still differs from v5.", "",
+             "dev-os-cache uses DurableCommits=false; checkpoint/file-creation durability still differs from v5.",
+             f"Checkpoint Syncs of these dev configs: {os.environ.get('BENCHMARK_CHECKPOINT_SYNCS') or 'default (4)'}.", "",
              "| Scenario | v5 median / min | dev default median / min | B/A | dev OS cache median / min | B/A |",
              "|---|---:|---:|---:|---:|---:|"]
     for scenario in dict.fromkeys(row["scenario"] for row in summary if not row["scenario"].startswith("durable_insert_")):
@@ -139,6 +140,11 @@ def main():
     if scenarios and (not comparison or len(set(scenarios.split(","))) != len(scenarios.split(","))
                       or not set(scenarios.split(",")) <= set(GATE_CONFIG["scenarios"])):
         raise ValueError("Scenario subsets require comparison mode and known, distinct scenarios")
+    # docs/checkpoint-modes.md: the candidate's dev configs may use another checkpoint mode;
+    # v5 and the before library keep their defaults, and no gate verdict is derived.
+    checkpoint_syncs = os.environ.get("BENCHMARK_CHECKPOINT_SYNCS", "")
+    if checkpoint_syncs not in ("", "4", "2", "1") or (checkpoint_syncs and not comparison):
+        raise ValueError("Checkpoint Syncs must be 4, 2 or 1 and requires comparison mode")
     output = Path(destination).resolve()
     output.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, DOTNET_TieredCompilation="0", DOTNET_CLI_TELEMETRY_OPTOUT="1")
@@ -153,7 +159,8 @@ def main():
                     dotnetInfo=subprocess.check_output(["dotnet", "--info"], text=True),
                     order=[], started=time.time())
     if comparison:
-        metadata.update(baselineCommit=os.environ["BENCHMARK_BASELINE_SHA"], comparisonScenarios=scenarios)
+        metadata.update(baselineCommit=os.environ["BENCHMARK_BASELINE_SHA"], comparisonScenarios=scenarios,
+                        candidateCheckpointSyncs=checkpoint_syncs or "default")
     (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     environment_summary = (f"### Runner environment — {framework}\n\n"
                            f"Image: {metadata['imageName']} / {metadata['imageVersion']}\n\n"
@@ -181,6 +188,8 @@ def main():
             child_env = dict(env)
             if variant == "before":
                 child_env["BENCHMARK_CANDIDATE_SHA"] = env["BENCHMARK_BASELINE_SHA"]
+            if variant != "after":
+                child_env.pop("BENCHMARK_CHECKPOINT_SYNCS", None)
             child_output = output / "before" if variant == "before" else output
             child_output.mkdir(parents=True, exist_ok=True)
             result_path = child_output / f"round-{round_number}-{config}.json"
