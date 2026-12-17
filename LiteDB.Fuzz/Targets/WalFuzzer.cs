@@ -43,11 +43,11 @@ internal sealed class WalFuzzer : IFuzzTarget
             };
             using var data = new EventStream(dataBytes, schedule, "data");
             using var log = new EventStream(logBytes, schedule, "log");
-            // docs/checkpoint-modes.md: the scenario chooses the checkpoint mode; recovery reopens in
-            // the next mode, so every switch is exercised. Stream failures keep every write that
-            // returned, as after a process crash, which every mode recovers.
-            var mode = Modes[scenario % Modes.Length];
-            var recoveryMode = Modes[(scenario + 1) % Modes.Length];
+            // docs/checkpoint-modes.md: each step cycles the checkpoint mode and recovery reopens in
+            // the next one, so short smoke runs exercise every mode and switch. Stream failures keep
+            // every write that returned, as after a process crash, which every mode recovers.
+            var mode = Modes[(context.Steps - 1 + scenario) % Modes.Length];
+            var recoveryMode = Modes[(context.Steps + scenario) % Modes.Length];
             var expected = CloneModel(baseline);
             SortedDictionary<int, BsonDocument> possibleCommit = null;
             var commitEntered = false;
