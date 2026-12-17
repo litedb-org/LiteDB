@@ -2,10 +2,12 @@ name: P5 Shared request report
 # Design p5-linger v2.3 S8 row: section 11 (one, four, pair, writer, probe) on the S7 head, linger interval sweep
 # 100/250/1000 ms against linger 0 and 5.0.21. Three rounds per OS (separate jobs), each 2 repetitions x 3 interleaved rounds.
 on:
-  push:
-    branches: ['v6/wip-f-linger-nd-shared']
-    paths: ['tools/SharedRequestBenchmarks/**', '.github/workflows/p5-shared-request.yml']
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Candidate LiteDB commit (nd-shared-insert before = v6/phase5 9b6f7bf54, after = v6/wip-nd-insert-p5)
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -22,8 +24,8 @@ jobs:
         round: [1, 2, 3]
     env:
       DOTNET_TieredCompilation: '0'
-      # f-linger-nd candidate: v6/wip-f-linger-nd-p5 @ bb704cbce (phase5 8d0101fec + writer-turn fix). perf-3145 baseline was v6/phase5 @ 8d0101fec (default linger 1000; configs set linger explicitly, linger0 = off).
-      BENCHMARK_CANDIDATE_SHA: 'bb704cbce2182d21b49fb4fcaed248e7cc0f0396'
+      # nd-shared-insert: the candidate is an input (before = v6/phase5 9b6f7bf54, after = v6/wip-nd-insert-p5 Q1+Q2). Default linger 1000; configs set linger explicitly, linger0 = off.
+      BENCHMARK_CANDIDATE_SHA: ${{ inputs.candidate }}
       BENCHMARK_DEFAULT_LINGER: '1000'
       BENCHMARK_ROUND: ${{ matrix.round }}
       BENCHMARK_KINDS: 'one,pair'
@@ -36,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
-          ref: 'bb704cbce2182d21b49fb4fcaed248e7cc0f0396'
+          ref: ${{ inputs.candidate }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -60,6 +62,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: flnd-shared-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
+          name: ndins-shared-${{ matrix.os }}-${{ matrix.framework }}-round${{ matrix.round }}
           path: artifacts/request/
           if-no-files-found: error
