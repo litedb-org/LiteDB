@@ -1829,6 +1829,16 @@
       "disposition": "strengthened",
       "invariant": "The checkpoint-modes job still runs the same class-name selection with Checkpoint Syncs=2, and the 300-second session limit of tests.runsettings is unchanged.",
       "reason": "The single session (run 50098332663) passed 902 tests and then hit the 300-second session limit. The same selection now runs as eight sessions; a test matching two patterns runs twice."
+    },
+    {
+      "id": "ckpt-modes-fail-closed-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Checkpoint Syncs=2 session must complete, execute at least one test and pass all of them; the 300-second session limit is unchanged.",
+      "reason": "Review r-ckpt-modes B1: a session whose filter stopped matching passed silently, and nothing proved the mode-2 hook took effect. The job now checks every TRX (check_trx_executed.py, unit-tested) and runs CheckpointSyncsEnvironment_Tests first, which asserts checkpointSyncs == 2 for engines without a mode."
     }
   ]
 }

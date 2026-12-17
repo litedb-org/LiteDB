@@ -80,6 +80,8 @@ namespace LiteDB.Tests.Regressions
         [Theory]
         [InlineData(true, false, 2)]
         [InlineData(false, true, 2)]
+        [InlineData(true, true, 2)]
+        [InlineData(false, false, 2)]
         [InlineData(true, true, 1)]
         [InlineData(false, false, 1)]
         public void Append_after_a_torn_copy_header_keeps_the_journal(bool deferredStop, bool ioFailure, int mode) =>

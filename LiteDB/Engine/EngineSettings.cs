@@ -252,14 +252,14 @@ namespace LiteDB.Engine
 
         internal static bool IsCheckpointSyncs(int value) => value == 4 || value == 2 || value == 1;
 
-#if DEBUG || TESTING
+#if TESTING
         /// <summary>
-        /// Test builds only: replaces the default mode 4 for engines that did not choose another one, so that
-        /// existing crash and power-loss suites can run in mode 2 (LITEDB_TEST_CHECKPOINT_SYNCS).
+        /// Test builds only: replaces the default mode 4 with mode 2 for engines that did not choose a mode,
+        /// so that existing crash and power-loss suites can run in mode 2 (LITEDB_TEST_CHECKPOINT_SYNCS=2).
+        /// Mode 1 is never chosen implicitly, not even by this hook.
         /// </summary>
         internal static int? TestDefaultCheckpointSyncs =
-            int.TryParse(Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS"), out var forced) && IsCheckpointSyncs(forced)
-                ? forced : (int?)null;
+            Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS") == "2" ? 2 : (int?)null;
 #endif
 
         /// <summary>The validated mode a disk service uses.</summary>
@@ -268,9 +268,8 @@ namespace LiteDB.Engine
             if (!IsCheckpointSyncs(this.CheckpointSyncs))
                 throw new ArgumentOutOfRangeException(nameof(CheckpointSyncs), this.CheckpointSyncs, "Checkpoint Syncs must be 4, 2 or 1.");
             var mode = this.CheckpointSyncs;
-#if DEBUG || TESTING
-            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue && !(this.SharedMode && TestDefaultCheckpointSyncs == 1))
-                mode = TestDefaultCheckpointSyncs.Value;
+#if TESTING
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue) mode = TestDefaultCheckpointSyncs.Value;
 #endif
             if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
             return mode;

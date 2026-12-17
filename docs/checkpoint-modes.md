@@ -5,11 +5,20 @@ WAL. The default protocol ([header publication](header-publication.md)) uses
 four device syncs. `Checkpoint Syncs=4|2|1` (connection string) or
 `EngineSettings.CheckpointSyncs` selects how many a full checkpoint issues:
 
-| Mode | Syncs | Power loss / OS crash | Process crash | Default |
-| --- | --- | --- | --- | --- |
-| 4 | WAL, footer, data, header salt | safe | safe | yes |
-| 2 | WAL+footer, data | safe (same states as 4) | safe | no |
-| 1 | data only | **unsafe**: can corrupt the file | safe | no, explicit opt-in |
+| Mode | Syncs | Power loss / OS crash | Process crash | Media damage to synced WAL | Default |
+| --- | --- | --- | --- | --- | --- |
+| 4 | WAL, footer, data, header salt | safe | safe | open refused | yes |
+| 2 | WAL+footer, data | safe (same states as 4) | safe | **weaker**: see below | no |
+| 1 | data only | **unsafe**: can corrupt the file | safe | not covered | no, explicit opt-in |
+
+Choosing mode 2 accepts one trade-off. Against power loss it is as safe as mode
+4. Against media damage to WAL bytes that were already synced, it is weaker when
+the damage sits next to a page 0 that is still the pre-checkpoint header or is
+already the checkpoint's final header. Mode 4 then refuses the open. Mode 2 opens,
+keeps the verified WAL prefix, and reports the discarded tail in
+`$database.recoveryInvalidWalTail` and `recoveryDiscardedWalBytes`. Data the
+checkpoint had partially copied is not repaired from the lost redo. Without
+another write, mode 2 cannot tell such damage from a newer WAL generation.
 
 The mode is a per-connection setting, like `DurableCommits`, and independent of
 it: `DurableCommits` decides whether a commit syncs the WAL; the mode decides how
@@ -81,6 +90,13 @@ that a copy had started once page 0 changed (see the footer rule).
 - **Previous chain.** A writable open that replays a previous chain keeps
   appending to it; that chain's next checkpoint uses the four-sync protocol, so
   a mode-2 final header always carries the successor of its footer's salt.
+- **Durable copy flag.** Recovery does not rewrite a valid page 0, so an
+  interrupted copy can leave its flag durable. A checkpoint whose durable page 0
+  carries the flag uses the four-sync protocol, which clears it. Otherwise the
+  flagged page would become the footer's header copy, identical to the copy's
+  first page-0 write, and damaged redo next to that started copy would pass as an
+  incomplete barrier. Clearing the flag in the footer copy instead would turn a
+  power-loss state (flagged primary, torn barrier) into a false refusal.
 - **Redo still needed.** A footer's bound WAL must verify while the selected
   header still accepts a salt the footer's header accepted. With `Q = 0` on both
   this is the existing "same salt" test.
@@ -119,12 +135,17 @@ reordered unsynced writes, with successful syncs honored. Two things differ:
   is recovered to its verified prefix and `$database.recoveryInvalidWalTail`
   reports the discarded tail. This is the `corrupt-input` model combined with
   lost writes, not power loss alone.
-- **Older v6 builds.** Headers with `Q != 0` are unknown to engines built before
-  this change. Steady-state mode-2 files open normally there (the header salt is
-  the one in use). A file whose mode-2 copy was interrupted by a crash and that
-  is then opened by such an older engine can lose the redo of that checkpoint.
-  Recover with this engine first. 5.0.21 cannot open v10+ files in any mode, so
-  its compatibility is unchanged.
+- **Older pre-release v6 builds.** Headers with `Q != 0` are unknown to engines
+  built before this change. Steady-state mode-2 files open normally there (the
+  header salt is the one in use). If a mode-2 copy was interrupted by a crash, an
+  older build reads the new salt, ignores the footer, discards the previous WAL
+  chain as an invalid tail and syncs that. This can leave the file inconsistent
+  (old and new pages mixed, which page checksums do not detect) and deletes the
+  redo that could repair it. The same applies to commits appended after a Shared
+  checkpoint whose WAL reset was refused (busy lease): an older build drops those
+  acknowledged commits too. Recover with this engine first. Only pre-release v6
+  builds are affected; 5.0.21 cannot open v10+ files in any mode, so its
+  compatibility is unchanged.
 
 Mode 2 applies to full checkpoints that empty the WAL. These keep the mode-4
 protocol: partial checkpoints under live readers, a WAL with a retirement root,
@@ -157,7 +178,12 @@ file can be restored or rebuilt. It is never chosen implicitly.
 ## Interplay
 
 - **Storage that refuses sync** (`durableLogFlush=false`): the mode-2 barrier
-  degrades like the mode-4 barriers, to ordered writes without a device sync.
+  degrades to ordered writes without a device sync, as the mode-4 barriers do.
+  Neither mode is power-loss safe on such storage, but mode 2 accepts more
+  states silently. Without a real barrier, a durable footer can sit next to an
+  unsynced prefix while the final header and part of the data land. The
+  flagged-footer rule then keeps the verified prefix and certifies a partial
+  copy, where mode 4 (same salt, bound CRC) refuses the open.
 - **Group commit, `DurableCommits`**: unchanged. Mode 2 syncs the WAL before
   copying even when commits did not.
 - **Encryption and caller streams**: the footer, frames and header pass through
@@ -193,9 +219,21 @@ file can be restored or rebuilt. It is never chosen implicitly.
   bytes; settings, connection string, `$database`; Shared refusal of mode 1;
   Direct host mismatch; file-backed reopen.
 - CI job `checkpoint-modes` runs the crash, power-loss and fault suites (about
-  2,500 tests selected by class name) with `LITEDB_TEST_CHECKPOINT_SYNCS=2`,
-  which test builds apply to engines that do not choose a mode. Tests of the
+  2,500 tests selected by class name, in sessions under the 300 s limit) with
+  `LITEDB_TEST_CHECKPOINT_SYNCS=2`. Only `TESTING` builds honor it, only for the
+  value 2, and only for engines that choose no mode; mode 1 is never enabled
+  implicitly. The job fails closed: its first session runs
+  `CheckpointSyncsEnvironment_Tests`, which asserts that such an engine reports
+  `checkpointSyncs == 2`, and `check_trx_executed.py` fails any session whose TRX
+  did not complete, executed no test, or did not pass every test. Tests of the
   four-sync barriers pin `CheckpointSyncs=4` and have mode-2 counterparts.
+- `DamagedRedoAfterACopyStartedFromAFlaggedHeader_FailsClosed` starts from a
+  recovered, durably flagged page 0 and opens every started-copy image with
+  damaged redo; without the four-sync rule for flagged headers it opens one.
+- Not imaged yet: power loss during recovery's own writes (footer removal, tail
+  discard, the four-sync checkpoint of a replayed chain) and the Shared
+  busy-lease state with commits after `Q`; both are argued above. The open-time
+  previous-chain probe reads one frame in steady state and is not benchmarked.
 - Fuzz: `wal` cycles modes 4, 2, 1 per scenario and recovers in the next mode;
   `power-loss` alternates 4 and 2 per matrix pass and recovers in the other.
 - Benchmarks: the Phase 1 benchmark gate takes `checkpoint_syncs` in comparison

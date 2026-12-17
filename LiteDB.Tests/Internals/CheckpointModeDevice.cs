@@ -75,7 +75,8 @@ namespace LiteDB.Internals
                 else pending.Add(e);
             }
             var writes = pending.Where(e => e.Bytes != null).ToList();
-            if (variant == "none" || pending.Count == 0) return image;
+            // Callers may damage the image: never hand out the shared sync snapshot.
+            if (variant == "none" || pending.Count == 0) return (byte[])image.Clone();
             // "stale:...": a truncation never reached the device, later writes did.
             var stale = variant.StartsWith("stale:");
             if (stale) variant = variant.Substring(6);

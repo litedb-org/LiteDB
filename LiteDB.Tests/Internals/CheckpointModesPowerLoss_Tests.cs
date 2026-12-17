@@ -172,6 +172,85 @@ namespace LiteDB.Internals
             }
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void DamagedRedoAfterACopyStartedFromAFlaggedHeader_FailsClosed(string password)
+        {
+            // An interrupted copy can leave a durable page 0 with the copy flag that recovery does not
+            // rewrite. The next checkpoint must not take that page as an untouched footer copy.
+            using var first = new CheckpointModeScenario(2, password);
+            first.Record();
+            first.Db.Checkpoint();
+            first.Stop();
+            var preamble = password == null ? 0 : PAGE_SIZE;
+            var flagWrite = first.Events.FindIndex(e => e.Device == first.Data && e.Bytes != null && e.Position == preamble);
+            var crashedData = CheckpointModeDevice.Image(first.Events, flagWrite + 1, first.Data, first.DataStart, "all");
+            var crashedLog = CheckpointModeDevice.Image(first.Events, flagWrite + 1, first.Log, first.LogStart, "all");
+
+            var events = new System.Collections.Generic.List<CheckpointModeDevice.Event>();
+            using var data = Device(events, crashedData);
+            using var log = Device(events, crashedLog);
+            using var engine = new LiteEngine(CheckpointModeScenario.Settings(data, log, password, 2));
+            using var db = new LiteDatabase(engine, disposeOnClose: false) { CheckpointSize = 0 };
+            Plain(data.Durable, password)[WalGeneration.CopyFlagPosition].Should().Be(WalGeneration.CopyFlag,
+                "writable recovery keeps the flagged page 0: the precondition of this test");
+            db.GetCollection("c3").Upsert(CheckpointModeScenario.Docs(1));
+            var dataStart = data.Durable;
+            var logStart = log.Durable;
+            var logSyncs = log.Syncs;
+            data.Recording = log.Recording = true;
+            db.Checkpoint();
+            data.Recording = log.Recording = false;
+            var checkpointLogSyncs = log.Syncs - logSyncs;
+
+            var dataSync = events.FindIndex(e => e.Device == data && e.Synced != null);
+            var checkedImages = 0;
+            for (var count = 1; count <= dataSync; count++)
+            {
+                if (events[count - 1].Device != data || events[count - 1].Bytes == null) continue;
+                foreach (var variant in new[] { "all", "first-lost" })
+                {
+                    var image = CheckpointModeDevice.Image(events, count, data, dataStart, variant);
+                    if (image.SequenceEqual(dataStart)) continue;
+                    var damaged = CheckpointModeDevice.Image(events, count, log, logStart, "none");
+                    damaged[preamble + 100] ^= 0x5A;
+                    using var dataStream = ChecksumTestFiles.Copy(image);
+                    using var logStream = ChecksumTestFiles.Copy(damaged);
+                    Action open = () =>
+                    {
+                        using var recovered = new LiteEngine(CheckpointModeScenario.Settings(dataStream, logStream, password, 2));
+                    };
+                    open.Should().Throw<Exception>($"event {count} data={variant}: redo damaged after the copy started");
+                    dataStream.ToArray().Should().Equal(image);
+                    logStream.ToArray().Should().Equal(damaged);
+                    checkedImages++;
+                }
+            }
+            checkedImages.Should().BeGreaterThan(4);
+            checkpointLogSyncs.Should().Be(2, "a flagged durable header is checkpointed with four syncs");
+        }
+
+        private static CheckpointModeDevice Device(System.Collections.Generic.List<CheckpointModeDevice.Event> events, byte[] bytes)
+        {
+            var device = new CheckpointModeDevice(events);
+            device.Write(bytes, 0, bytes.Length);
+            device.Position = 0;
+            device.FlushToDisk();
+            device.Syncs = 0;
+            return device;
+        }
+
+        private static byte[] Plain(byte[] data, string password)
+        {
+            using var factory = new StreamFactory(ChecksumTestFiles.Copy(data), password);
+            using var stream = factory.GetStream(false, false);
+            var page = new byte[PAGE_SIZE];
+            stream.Position = 0;
+            stream.ReadRequired(page, 0, page.Length);
+            return page;
+        }
+
         [Fact]
         public void DamagedRedoBehindTheFinalHeader_IsReportedAsAnInvalidTail()
         {

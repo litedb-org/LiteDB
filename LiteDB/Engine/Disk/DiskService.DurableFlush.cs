@@ -42,6 +42,10 @@ namespace LiteDB.Engine
             var page = new BufferSlice(header, 0, PAGE_SIZE);
             PageChecksum.Validate(page, 0);
             _checksums.Publish(WalGeneration.HeaderSalt(page), WalGeneration.RedoSequence(page));
+            // A durable copy flag (an interrupted copy that recovery did not rewrite) would become the
+            // footer's header copy, identical to this copy's first page-0 write: damaged redo next to a
+            // started copy could then pass as an incomplete barrier. Four syncs stamp and clear it.
+            if (header[WalGeneration.CopyFlagPosition] != 0) return 4;
             return WalGeneration.Equal(_checksums.Salt, _checksums.HeaderSalt) ? _checkpointSyncs : 4;
         }
         private readonly SharedDurabilityState _sharedDurability;

@@ -740,8 +740,11 @@ jobs:
       - name: Crash, power-loss and fault suites with Checkpoint Syncs=2
         shell: bash
         run: |
+          # Fail closed (docs/rules/safety-evidence.md): every session must execute tests, and the first
+          # proves that engines without a mode really run two-sync checkpoints.
           failed=0
           sessions=(
+            "FullyQualifiedName~CheckpointSyncsEnvironment_Tests"
             "FullyQualifiedName~Crash"
             "FullyQualifiedName~PowerLoss"
             "FullyQualifiedName~Checkpoint"
@@ -753,10 +756,12 @@ jobs:
           )
           for index in "${!sessions[@]}"; do
             echo "::group::Session $index: ${sessions[$index]}"
+            trx="artifacts/checkpoint-modes/checkpoint-modes-$index.trx"
             dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build \
               /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=checkpoint-modes-$index.trx" \
               --results-directory artifacts/checkpoint-modes --filter "${sessions[$index]}" || failed=1
             echo "::endgroup::"
+            python .github/scripts/check_trx_executed.py "$trx" "Session $index: ${sessions[$index]}" || failed=1
           done
           exit $failed
 
