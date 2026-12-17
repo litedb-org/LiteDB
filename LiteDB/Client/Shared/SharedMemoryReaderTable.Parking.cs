@@ -114,8 +114,9 @@ namespace LiteDB.Client.Shared
         {
             if (fingerprint == null || Settings.SharedLingerMilliseconds <= 0 || ClosedCallback == null) return false;
             lock (_gate) if (!this.ParkableLocked()) return Refused("participant-in-use");
-            // Q2: a connection that opted out of durable commits may park next to synced WAL content.
-            var stamp = SharedIdleStamp.TryCapture(this, allowLog: connection.LingersWithSyncedLog);
+            // Q2: a writable connection that opted out of durable commits, of a participant that made such
+            // commits, may park next to the synced WAL content they left.
+            var stamp = SharedIdleStamp.TryCapture(this, allowLog: connection.LingersWithSyncedLog && this.CommittedOptedOut);
             if (stamp == null)
             {
                 // The release that follows would capture the same refusal: one capture per last leave.

@@ -151,7 +151,7 @@ namespace LiteDB
         /// park next to WAL content its tenure synced (the idle stamp then covers the WAL), and its
         /// idle checkpoint is deferred to the participant's drain while the WAL is small.
         /// </summary>
-        internal bool LingersWithSyncedLog => !_settings.DurableCommits;
+        internal bool LingersWithSyncedLog => !_settings.DurableCommits && !_settings.ReadOnly;
 
 #if DEBUG || TESTING
         internal bool Parked => _parked;

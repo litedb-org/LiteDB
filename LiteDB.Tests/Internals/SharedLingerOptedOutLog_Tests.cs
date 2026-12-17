@@ -162,6 +162,28 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
+        public void A_request_that_committed_nothing_completes_the_WAL_it_finds()
+        {
+            Seed();
+            // Another process's opted-out commit lingers next to its synced WAL.
+            var peer = StartPeer(Lingering, durable: false);
+            peer.Do("open");
+            peer.Do("write:60");
+            peer.Do("close").Should().NotBe("closed:0");
+            // This process's opted-out request only reads: its participant made no opted-out commit, so the WAL it
+            // finds is not its own to defer; as the last writable leaver next to an idle peer it completes the data file.
+            var stages = IdleStages(() =>
+            {
+                using var db = new LiteDatabase(Requests(durable: false));
+                Docs(db).Should().BeEquivalentTo(new[] { "1=saved", "60=peer" });
+            });
+            stages.Should().Contain("checkpointed").And.NotContain("skip:deferred",
+                "only the participant's own opted-out commits defer the idle checkpoint");
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "60=peer" });
+            peer.Exit();
+        }
+
+        [OneFileFact]
         public void A_WAL_at_the_close_threshold_is_checkpointed_at_Dispose()
         {
             Seed();
