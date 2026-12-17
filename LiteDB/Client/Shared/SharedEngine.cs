@@ -43,6 +43,7 @@ namespace LiteDB
 
         public SharedEngine(EngineSettings settings)
         {
+            if (settings.CheckpointSyncs == 1) throw EngineSettings.SharedCheckpointSyncsRefused();
             _settings = settings.Clone();
             _settings.TransactionOwner = new TransactionOwnerToken();
             _settings.SharedMode = true;

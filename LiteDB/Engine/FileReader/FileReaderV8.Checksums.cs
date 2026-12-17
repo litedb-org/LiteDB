@@ -20,7 +20,7 @@ namespace LiteDB.Engine
             // A legacy tail after unsealed conversion records is ordinary legacy WAL.
             if (journal != null && !journal.LegacyTail)
             {
-                journal.ValidateCheckpointWal(_logStream, published ? bytes : journal.Header);
+                journal.ValidateCheckpointWal(_logStream, published ? bytes : journal.Header, published);
                 if (!published) bytes = _recoveredHeader = journal.Header;
                 _checksums.JournalBytes = journal.Legacy && published ? _logStream.Length : journal.FooterBytes;
                 if (journal.ConfirmsLegacyBackup && !published && journal.FooterBytes != 0)
@@ -32,9 +32,15 @@ namespace LiteDB.Engine
             var header = new BufferSlice(bytes, 0, PAGE_SIZE);
             PageChecksum.Validate(header, 0);
             _dataChecksums.Load(header);
-            var salt = new byte[16];
-            Buffer.BlockCopy(bytes, WalChecksum.SaltPosition, salt, 0, salt.Length);
+            var salt = WalGeneration.HeaderSalt(header);
             _checksums.Reset(salt);
+            if (WalGeneration.RedoSequence(header) != 0)
+            {
+                // Rebuild reads the same generation as recovery (docs/checkpoint-modes.md).
+                var wal = _logStream as ChecksummedWalStream;
+                _checksums.Reset(WalGeneration.Select(header, wal?.RawStream, wal?.Length ?? 0), salt,
+                    WalGeneration.RedoSequence(header));
+            }
             _checksums.Retirement = WalRetirement.Load(header, _logStream, _checksums);
         }
 

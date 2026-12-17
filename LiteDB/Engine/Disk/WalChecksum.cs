@@ -14,6 +14,13 @@ namespace LiteDB.Engine
         internal const int MarkerPosition = 125;
         internal const uint HeaderMarker = 0x31435243; // CRC1, independent of the version byte.
         internal byte[] Salt { get; private set; }
+
+        /// <summary>
+        /// Header salt and redo sequence that page 0 publishes (see <see cref="WalGeneration"/>).
+        /// The four-sync protocol keeps them equal to <see cref="Salt"/> and zero.
+        /// </summary>
+        internal byte[] HeaderSalt { get; private set; }
+        internal uint RedoSequence { get; private set; }
         internal WalRetirement Retirement { get; set; } = new WalRetirement();
         internal bool Enabled => Salt != null;
         internal long JournalBytes { get; set; }
@@ -38,15 +45,27 @@ namespace LiteDB.Engine
             internal long Sequence;
         }
 
-        internal void Reset(byte[] salt)
+        internal void Reset(byte[] salt) => this.Reset(salt, salt, 0);
+
+        /// <summary>Frames use <paramref name="generation"/>; page 0 publishes the header salt and redo sequence.</summary>
+        internal void Reset(byte[] generation, byte[] headerSalt, uint redoSequence)
         {
-            Salt = salt;
+            Salt = generation;
+            HeaderSalt = headerSalt;
+            RedoSequence = redoSequence;
             Retirement = new WalRetirement();
             LegacyConfirmationPosition = -1;
             Sequence = 0;
             LastConfirmedPosition = -PAGE_SIZE;
             _transactions.Clear();
             _reusable.Clear();
+        }
+
+        /// <summary>Page 0 now publishes salt <paramref name="headerSalt"/> and redo sequence <paramref name="redoSequence"/>.</summary>
+        internal void Publish(byte[] headerSalt, uint redoSequence)
+        {
+            HeaderSalt = headerSalt;
+            RedoSequence = redoSequence;
         }
 
         internal bool CanReuse(long position) => !Enabled || (position > LastConfirmedPosition && _reusable.ContainsKey(position));

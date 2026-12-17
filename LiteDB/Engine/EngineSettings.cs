@@ -233,6 +233,47 @@ namespace LiteDB.Engine
         public bool DurableCommits { get; set; } = true;
 
         /// <summary>
+        /// Device syncs per full checkpoint: 4 (default), 2 or 1. See docs/checkpoint-modes.md.
+        /// 4 syncs the WAL, its header recovery copy, the data and the new WAL salt separately.
+        /// 2 syncs the WAL with its recovery copy once and the data once; it tolerates the same power-loss
+        /// states as 4. 1 syncs only the data, like LiteDB 5.0.21: a process crash is still recovered, but a
+        /// power loss or operating system crash during a checkpoint can corrupt the file; it is refused in
+        /// Shared mode. Independent of <see cref="DurableCommits"/>. Not stored in the data file: any engine
+        /// recovers a file checkpointed in any mode. (default: 4)
+        /// </summary>
+        public int CheckpointSyncs { get; set; } = 4;
+
+        internal static bool IsCheckpointSyncs(int value) => value == 4 || value == 2 || value == 1;
+
+#if DEBUG || TESTING
+        /// <summary>
+        /// Test builds only: replaces the default mode 4 for engines that did not choose another one, so that
+        /// existing crash and power-loss suites can run in mode 2 (LITEDB_TEST_CHECKPOINT_SYNCS).
+        /// </summary>
+        internal static int? TestDefaultCheckpointSyncs =
+            int.TryParse(Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS"), out var forced) && IsCheckpointSyncs(forced)
+                ? forced : (int?)null;
+#endif
+
+        /// <summary>The validated mode a disk service uses.</summary>
+        internal int EffectiveCheckpointSyncs()
+        {
+            if (!IsCheckpointSyncs(this.CheckpointSyncs))
+                throw new ArgumentOutOfRangeException(nameof(CheckpointSyncs), this.CheckpointSyncs, "Checkpoint Syncs must be 4, 2 or 1.");
+            var mode = this.CheckpointSyncs;
+#if DEBUG || TESTING
+            if (mode == 4 && TestDefaultCheckpointSyncs.HasValue && !(this.SharedMode && TestDefaultCheckpointSyncs == 1))
+                mode = TestDefaultCheckpointSyncs.Value;
+#endif
+            if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
+            return mode;
+        }
+
+        internal static NotSupportedException SharedCheckpointSyncsRefused() => new NotSupportedException(
+            "Checkpoint Syncs=1 is not supported in Shared mode: it would remove the power-loss guarantee of every " +
+            "other connection to the file. Use 4 or 2.");
+
+        /// <summary>
         /// Zone used by <see cref="RejectInvalidLocalTime"/>; null means <see cref="TimeZoneInfo.Local"/>.
         /// Internal so tests do not depend on the time zone of the machine.
         /// </summary>

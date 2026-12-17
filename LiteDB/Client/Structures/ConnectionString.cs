@@ -135,6 +135,13 @@ namespace LiteDB
         public bool DurableCommits { get; set; } = true;
 
         /// <summary>
+        /// "checkpoint syncs": Device syncs per full checkpoint: 4 (default), 2 or 1. 2 keeps the power-loss safety
+        /// of 4 with fewer syncs. 1 syncs only the data file, like LiteDB 5.0.21: it survives a process crash, but a
+        /// power loss or operating system crash during a checkpoint can corrupt the file. Not stored in the data file (default: 4)
+        /// </summary>
+        public int CheckpointSyncs { get; set; } = 4;
+
+        /// <summary>
         /// "collation": Set default collaction when database creation (default: "[CurrentCulture]/IgnoreCase")
         /// </summary>
         public Collation Collation { get; set; }
@@ -215,6 +222,9 @@ namespace LiteDB
             this.SharedProcessCapacity = _values.GetValue("shared process capacity", this.SharedProcessCapacity);
             this.SharedGenerationCapacity = _values.GetValue("shared generation capacity", this.SharedGenerationCapacity);
             this.DurableCommits = _values.GetValue("durable commits", this.DurableCommits);
+            this.CheckpointSyncs = _values.GetValue("checkpoint syncs", this.CheckpointSyncs);
+            if (!EngineSettings.IsCheckpointSyncs(this.CheckpointSyncs))
+                throw new ArgumentException("Checkpoint Syncs must be 4, 2 or 1.", "checkpoint syncs");
         }
 
         private static bool LooksLikeKeyValueConnectionString(string connectionString)
@@ -325,6 +335,7 @@ namespace LiteDB
                 AutoRebuild = this.AutoRebuild,
                 RejectInvalidLocalTime = this.RejectInvalidLocalTime,
                 DurableCommits = this.DurableCommits,
+                CheckpointSyncs = this.CheckpointSyncs,
                 SharedOneFileOverride = this.SharedOneFileOverride,
                 SharedLinger = this.SharedLinger,
                 SharedMemorySize = this.SharedMemorySize,

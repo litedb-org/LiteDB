@@ -54,6 +54,7 @@ namespace LiteDB.Engine
             _readOnly = settings.ReadOnly;
             _readOnlyStorage = settings.ReadOnlyStorage && !settings.ReadOnly;
             _durableCommits = settings.DurableCommits;
+            _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
@@ -332,7 +333,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Write pages DIRECT in disk. This pages are not cached and are not shared - WORKS FOR DATA FILE ONLY
         /// </summary>
-        public void WriteDataDisk(IEnumerable<PageBuffer> pages)
+        public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
             lock (stream)
@@ -358,6 +359,8 @@ namespace LiteDB.Engine
                     this.CrashPoint("checkpoint-after-page-write");
                     this.CheckpointStage("data-page");
                 }
+
+                if (publishGeneration) this.PublishWalGeneration(stream);
 
                 this.CrashPoint("checkpoint-before-data-flush");
                 stream.FlushToDisk();

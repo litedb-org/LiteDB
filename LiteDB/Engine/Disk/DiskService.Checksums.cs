@@ -20,9 +20,9 @@ namespace LiteDB.Engine
             PageChecksum.Validate(header, 0);
             if (FileVersion < HeaderPage.CHECKSUM_FILE_VERSION || FileVersion > HeaderPage.CURRENT_FILE_VERSION) throw LiteException.UnsupportedFileVersion(FileVersion);
             _dataChecksums.Load(header);
-            var salt = new byte[16];
-            Buffer.BlockCopy(header.Array, header.Offset + WalChecksum.SaltPosition, salt, 0, salt.Length);
+            var salt = WalGeneration.HeaderSalt(header);
             _checksums.Reset(salt);
+            this.SelectWalGeneration(header, salt);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
                 var reader = (ChecksummedWalStream)_logPool.Rent();
@@ -32,12 +32,36 @@ namespace LiteDB.Engine
             else _checksums.Retirement = WalRetirement.Load(header, null, _checksums);
         }
 
+        /// <summary>
+        /// A header written by a two- or one-sync checkpoint can name a previous WAL chain that is still
+        /// replayed (docs/checkpoint-modes.md). Choose the salt of the frames in use before reading any.
+        /// </summary>
+        private void SelectWalGeneration(BufferSlice header, byte[] salt)
+        {
+            var sequence = WalGeneration.RedoSequence(header);
+            if (sequence == 0) return;
+            var length = _logFactory.Exists() ? _logFactory.GetLength() : 0;
+            byte[] generation;
+            if (length < PAGE_SIZE) generation = WalGeneration.Select(header, null, 0);
+            else
+            {
+                // Journal recovery already opened (and returned) this reader; reuse it.
+                var reader = (ChecksummedWalStream)_logPool.Rent();
+                try { generation = WalGeneration.Select(header, reader.RawStream, length); }
+                finally { _logPool.Return(reader); }
+            }
+            _checksums.Reset(generation, salt, sequence);
+        }
+
         private void StampDataPage(BufferSlice page)
         {
             if (!ChecksumsEnabled) return;
             if (page.ReadUInt32(BasePage.P_PAGE_ID) == 0)
             {
-                Buffer.BlockCopy(_checksums.Salt, 0, page.Array, page.Offset + WalChecksum.SaltPosition, 16);
+                Buffer.BlockCopy(_checksums.HeaderSalt, 0, page.Array, page.Offset + WalChecksum.SaltPosition, 16);
+                // Four-sync files never carry a redo sequence: leave those reserved bytes untouched.
+                if (_checksums.RedoSequence != 0 || WalGeneration.RedoSequence(page) != 0)
+                    page.Write(_checksums.RedoSequence, WalGeneration.RedoSequencePosition);
                 page.Write(WalChecksum.HeaderMarker, WalChecksum.MarkerPosition);
                 _dataChecksums.Write(page);
                 _checksums.Retirement.WriteHeader(page);
@@ -96,6 +120,35 @@ namespace LiteDB.Engine
             FileVersion = HeaderPage.CHECKSUM_FILE_VERSION;
             header = new HeaderPage(buffer);
             _cache.Clear();
+        }
+
+        /// <summary>
+        /// Two- and one-sync checkpoints: the copied data was synced together with page 0, which already
+        /// publishes the next salt. Start that generation; the WAL is truncated without a sync.
+        /// </summary>
+        internal void AdvanceWalGeneration() =>
+            _checksums.Reset(_checksums.HeaderSalt, _checksums.HeaderSalt, _checksums.RedoSequence);
+
+        /// <summary>
+        /// Two- and one-sync checkpoints, before their single data sync: rewrite page 0 with salt
+        /// succ(G) and the redo sequence of the copied chain G (docs/checkpoint-modes.md).
+        /// Caller holds the data writer lock.
+        /// </summary>
+        private void PublishWalGeneration(Stream stream)
+        {
+            var header = new PageBuffer(new byte[PAGE_SIZE], 0, 0) { Position = 0 };
+            stream.Position = 0;
+            stream.ReadRequired(header.Array, 0, PAGE_SIZE);
+            PageChecksum.Validate(header, 0);
+            _checksums.Publish(WalGeneration.Successor(_checksums.Salt), checked((uint)_checksums.Sequence));
+            this.CrashPoint("checkpoint-before-page-write");
+            this.PreserveFileVersion(header);
+            this.StampDataPage(header);
+            stream.Position = 0;
+            stream.Write(header.Array, 0, PAGE_SIZE);
+            _dataWriteback.Written(stream, PAGE_SIZE);
+            this.CrashPoint("checkpoint-after-page-write");
+            this.CheckpointStage("data-page");
         }
 
         /// <summary>Called only after checkpoint synced all data, before recycling the WAL.</summary>
