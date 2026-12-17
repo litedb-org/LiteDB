@@ -23,6 +23,7 @@ internal static class MvccHarness
         if (MutexHandoffHarness.TryRun(mode, filename, args)) return true;
         if (AllocationHarness.TryRun(mode, filename, password, args)) return true;
         if (SharedOneFileHarness.TryRun(mode, filename, args)) return true;
+        if (SharedOneFileOptOutHarness.TryRun(mode, filename, args)) return true;
         if (DirectHostHarness.TryRun(mode, filename, password)) return true;
         if (mode == "group-review-kill") return GroupCommitReviewHarness.Run(filename, args[4]);
         if (SharedPolicyHarness.TryRun(mode, filename, password)) return true;
