@@ -241,7 +241,14 @@ namespace LiteDB.Engine
         /// Shared mode. Independent of <see cref="DurableCommits"/>. Not stored in the data file: any engine
         /// recovers a file checkpointed in any mode. (default: 4)
         /// </summary>
-        public int CheckpointSyncs { get; set; } = 4;
+        public int CheckpointSyncs
+        {
+            get => _checkpointSyncs ?? 4;
+            set => _checkpointSyncs = value;
+        }
+
+        // Null until set: only an unset mode follows the test-build default below.
+        private int? _checkpointSyncs;
 
         internal static bool IsCheckpointSyncs(int value) => value == 4 || value == 2 || value == 1;
 
@@ -262,7 +269,7 @@ namespace LiteDB.Engine
                 throw new ArgumentOutOfRangeException(nameof(CheckpointSyncs), this.CheckpointSyncs, "Checkpoint Syncs must be 4, 2 or 1.");
             var mode = this.CheckpointSyncs;
 #if DEBUG || TESTING
-            if (mode == 4 && TestDefaultCheckpointSyncs.HasValue && !(this.SharedMode && TestDefaultCheckpointSyncs == 1))
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue && !(this.SharedMode && TestDefaultCheckpointSyncs == 1))
                 mode = TestDefaultCheckpointSyncs.Value;
 #endif
             if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();

@@ -335,13 +335,15 @@ namespace LiteDB
                 AutoRebuild = this.AutoRebuild,
                 RejectInvalidLocalTime = this.RejectInvalidLocalTime,
                 DurableCommits = this.DurableCommits,
-                CheckpointSyncs = this.CheckpointSyncs,
                 SharedOneFileOverride = this.SharedOneFileOverride,
                 SharedLinger = this.SharedLinger,
                 SharedMemorySize = this.SharedMemorySize,
                 SharedProcessCapacity = this.SharedProcessCapacity,
                 SharedGenerationCapacity = this.SharedGenerationCapacity,
             };
+
+            // Leave the default unset (test builds may run suites in another mode).
+            if (this.CheckpointSyncs != 4) settings.CheckpointSyncs = this.CheckpointSyncs;
 
             engineSettingsAction?.Invoke(settings);
 

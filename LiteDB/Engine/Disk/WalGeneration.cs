@@ -51,7 +51,7 @@ namespace LiteDB.Engine
             return BitConverter.ToUInt64(bytes, 0);
         }
 
-        private static bool Equal(byte[] a, byte[] b)
+        internal static bool Equal(byte[] a, byte[] b)
         {
             for (var i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
@@ -68,6 +68,24 @@ namespace LiteDB.Engine
             var pa = qa ? Predecessor(sa) : null;
             var pb = qb ? Predecessor(sb) : null;
             return (qa && Equal(pa, sb)) || (qb && Equal(sa, pb)) || (qa && qb && Equal(pa, pb));
+        }
+
+        /// <summary>
+        /// A single-barrier footer's prefix no longer matches and the primary is valid. Under modeled
+        /// power loss that primary is either the footer's own header copy (the barrier did not complete,
+        /// so no data page changed) or the copy's final header with salt succ(G) and a redo sequence (a
+        /// later generation overwrote the prefix after the data sync). Any other primary was written
+        /// during the copy: the redo is damaged and must not be discarded.
+        /// </summary>
+        internal static bool BarrierMayBeIncomplete(byte[] primary, byte[] journal)
+        {
+            var same = true;
+            for (var i = 0; i < PAGE_SIZE && same; i++) same = primary[i] == journal[i];
+            if (same) return true;
+            var page = new BufferSlice(primary, 0, PAGE_SIZE);
+            // Two- and one-sync checkpoints copy only a chain with the header's own salt (a replayed
+            // previous chain is checkpointed with four syncs), so their final header has its successor.
+            return RedoSequence(page) != 0 && Equal(HeaderSalt(page), Successor(HeaderSalt(new BufferSlice(journal, 0, PAGE_SIZE))));
         }
 
         /// <summary>

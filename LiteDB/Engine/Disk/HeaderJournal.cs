@@ -51,7 +51,7 @@ namespace LiteDB.Engine
                 // never completed, so no data page changed. A later generation also overwrites
                 // the prefix after the data sync. Either way a valid primary stays authoritative
                 // and ordinary WAL recovery keeps the verified prefix (docs/checkpoint-modes.md).
-                if (SingleBarrier && primaryValid) return;
+                if (SingleBarrier && primaryValid && WalGeneration.BarrierMayBeIncomplete(selectedHeader, Header)) return;
                 Reachability.Sometimes("refusal:checkpoint-redo-damaged");
                 throw new PageChecksumException(FileOrigin.Log, 0);
             }

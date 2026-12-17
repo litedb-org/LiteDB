@@ -23,11 +23,13 @@ namespace LiteDB.Engine
         /// <summary>
         /// The syncs a checkpoint uses. Only a full checkpoint of a checksummed WAL without retirement
         /// witnesses or an outstanding header journal can publish the next salt with its data; every
-        /// other checkpoint keeps the four-sync protocol.
+        /// other checkpoint keeps the four-sync protocol. So does a WAL that recovery replayed as the
+        /// previous chain: its successor salt is already the header's (docs/checkpoint-modes.md).
         /// </summary>
         internal int CheckpointSyncsFor(bool full, WalRetirement retirement) =>
             _checkpointSyncs != 4 && full && ChecksumsEnabled && retirement == null && _checksums.Retirement.Root == 0 &&
-            _checksums.JournalBytes == 0 && _checksums.Sequence <= uint.MaxValue ? _checkpointSyncs : 4;
+            _checksums.JournalBytes == 0 && _checksums.Sequence <= uint.MaxValue &&
+            WalGeneration.Equal(_checksums.Salt, _checksums.HeaderSalt) ? _checkpointSyncs : 4;
         private readonly SharedDurabilityState _sharedDurability;
         private volatile bool _logFlushDegraded;
 
