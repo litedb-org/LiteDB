@@ -64,7 +64,7 @@ An idle participant closes, and its files are released, when any of these happen
 
 | Action | Outcome |
 | --- | --- |
-| Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits = false`, complete once the idle participant is released: call `ReleaseIdle` first |
+| Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits=false`, the last writer's changes reach `.db` when the lingering participant is released: call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file |
 | Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
 | Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick |
 | Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage) |
@@ -252,9 +252,8 @@ left its WAL unsynced for the next open to sync and re-read.
   drain compares them as well; any difference is a mismatch, as for the data file,
   and the opener bootstraps cold. A WAL at the threshold is checkpointed at `Dispose`
   as before, so the WAL an adopted request re-reads stays small.
-- **Completion moves to the release.** For that connection `.db` is complete when
-  the idle participant is released (the interval ends, `ReleaseIdle`, another
-  process commits or needs the database alone, process exit), not when `Dispose`
+- **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
+  For that connection `.db` is complete at that release, not when `Dispose`
   returns: the drain of a participant that went idle with WAL content opens storage
   and checkpoints, as the final close of the deferred step would have. Before Q1 the
   same connection never completed `.db` at all (its fence refused every checkpoint
