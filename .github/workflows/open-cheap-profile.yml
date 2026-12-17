@@ -22,8 +22,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
     env:
-      OCP_LIBS: ${{ inputs.libs || 'p1=76dfcd13157f72b1e5130b7ab3f7a2b3121f78a0 p5=9b6f7bf5433ea6a5a6007e7d39a832c55c1d47d7' }}
+      OCP_LIBS: ${{ inputs.libs || 'p1=76dfcd13157f72b1e5130b7ab3f7a2b3121f78a0 p1n=287d831a10f3d0f51f5cc5e5f580992dee47417f p5=9b6f7bf5433ea6a5a6007e7d39a832c55c1d47d7 p5n=93dd0e1014b7085031cb7e05e3458e4051eee9be' }}
       OCP_MODES_p1: direct,legacy
+      OCP_MODES_p1n: direct,legacy
     steps:
       - uses: actions/checkout@v4
         with:
