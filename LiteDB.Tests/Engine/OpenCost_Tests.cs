@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using FluentAssertions;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -32,6 +33,30 @@ namespace LiteDB.Tests.Engine
             (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(256 * 1024);
         }
 #endif
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Writer_opens_mark_only_new_hidden_files(bool hidden)
+        {
+            // The writer's existence probe only decides the hidden attribute of a new file.
+            var marked = 0;
+            var created = Path.Combine(_directory, "created.tmp");
+            var existing = Path.Combine(_directory, "existing.tmp");
+            File.WriteAllBytes(existing, new byte[1]);
+            foreach (var name in new[] { created, existing })
+            {
+                var factory = new FileStreamFactory(name, null, false, hidden, setHiddenAttribute: path =>
+                {
+                    path.Should().Be(created);
+                    marked++;
+                });
+                using (var stream = factory.GetStream(true, false)) stream.CanWrite.Should().BeTrue();
+                File.Exists(name).Should().BeTrue();
+            }
+            marked.Should().Be(hidden ? 1 : 0);
+            new FileInfo(existing).Length.Should().Be(1, "opening an existing file never truncates it");
+        }
 
         public void Dispose()
         {
