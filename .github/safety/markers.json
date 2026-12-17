@@ -169,6 +169,31 @@
   },
   "markers": [
     {
+      "name": "maintenance:shared-opt-out-fence-repaired",
+      "kind": "maintenance",
+      "paths": ["LiteDB/Client/Shared/SharedMemoryWriter.cs"],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Writer_repairs_a_fence_only_its_opted_out_commits_set",
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Long_lived_opted_out_writer_checkpoints_past_the_pragma"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "gate": "advisory",
+      "gateReason": "Reached by the listed xUnit tests (DurableCommits=false Shared one-file writers), which do not record markers; no PR fuzz smoke target opts out of durable commits.",
+      "reason": "A mapped writer whose fence only its opted-out commits set syncs its WAL and directory and publishes, at tenure end or before a checkpoint (Q1)."
+    },
+    {
+      "name": "refusal:shared-opt-out-repair-declined",
+      "kind": "refusal",
+      "paths": ["LiteDB/Engine/Services/WalIndexService.OptOutRepair.cs"],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Fence_with_any_other_reason_stays_for_protected_recovery"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "gate": "advisory",
+      "gateReason": "Forced by the listed xUnit theory (a racing opted-out commit, an unsupported sync); xUnit does not record markers and fuzz smoke does not force these windows.",
+      "reason": "The self-repair of an opted-out fence leaves it for protected recovery: the sync degraded, or another commit or reason fenced after the repair read its serial."
+    },
+    {
       "name": "refusal:direct-attach-during-maintenance",
       "kind": "refusal",
       "paths": [

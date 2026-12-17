@@ -243,6 +243,11 @@ namespace LiteDB
                     var engine = _engine;
                     _engine = null;
                     var close = Stopwatch.StartNew();
+                    // Q1: an ordinary end of the tenure repairs a fence only its opted-out commits set.
+                    // Dispose forces the end of a live owner's pin and is ordinary too; a dead owner,
+                    // a failed completion or a failed Rebuild (each forces it first) leaves the fence
+                    // to protected recovery. A stopped core never repairs (LiteEngine.Close checks).
+                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && pin.Owner?.IsAlive == true);
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                     var previous = SharedMemoryReaderTable.PublicationStage;
                     SharedMemoryReaderTable.PublicationStage = HandoffPublication;
@@ -258,7 +263,7 @@ namespace LiteDB
                         // writer that is gone until the advisory request expires (f-linger-nd).
                         finally
                         {
-                            try { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure); }
+                            try { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure, repair: repair); }
                             finally { this.EndWriterPressure(); }
                         }
                     }
