@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using static LiteDB.Constants;
 
@@ -62,6 +63,8 @@ namespace LiteDB.Engine
                 // Four-sync files never carry a redo sequence: leave those reserved bytes untouched.
                 if (_checksums.RedoSequence != 0 || WalGeneration.RedoSequence(page) != 0)
                     page.Write(_checksums.RedoSequence, WalGeneration.RedoSequencePosition);
+                if (_generationCopy || page[WalGeneration.CopyFlagPosition] != 0)
+                    page[WalGeneration.CopyFlagPosition] = _generationCopy ? WalGeneration.CopyFlag : (byte)0;
                 page.Write(WalChecksum.HeaderMarker, WalChecksum.MarkerPosition);
                 _dataChecksums.Write(page);
                 _checksums.Retirement.WriteHeader(page);
@@ -130,17 +133,44 @@ namespace LiteDB.Engine
             _checksums.Reset(_checksums.HeaderSalt, _checksums.HeaderSalt, _checksums.RedoSequence);
 
         /// <summary>
-        /// Two- and one-sync checkpoints, before their single data sync: rewrite page 0 with salt
-        /// succ(G) and the redo sequence of the copied chain G (docs/checkpoint-modes.md).
-        /// Caller holds the data writer lock.
+        /// Two- and one-sync checkpoints: page 0 with the copy flag first, then the pages, then page 0
+        /// with salt succ(G) and the redo sequence of the copied chain G (docs/checkpoint-modes.md), all
+        /// before the single data sync. Caller holds the data writer lock.
         /// </summary>
-        private void PublishWalGeneration(Stream stream)
+        private void CopyGeneration(Stream stream, IEnumerable<PageBuffer> pages)
+        {
+            try
+            {
+                this.BeginGenerationCopy(stream);
+                this.WriteDataPages(stream, pages);
+                this.WriteGenerationHeader(stream, final: true);
+            }
+            finally { _generationCopy = false; }
+        }
+
+        /// <summary>
+        /// The first write of a two- or one-sync copy: page 0 with the copy flag, which every page 0 of
+        /// the copy keeps until the final header. Damaged redo next to it is never discarded.
+        /// </summary>
+        private void BeginGenerationCopy(Stream stream)
+        {
+            _generationCopy = true;
+            this.WriteGenerationHeader(stream, final: false);
+        }
+
+        private bool _generationCopy;
+
+        private void WriteGenerationHeader(Stream stream, bool final)
         {
             var header = new PageBuffer(new byte[PAGE_SIZE], 0, 0) { Position = 0 };
             stream.Position = 0;
             stream.ReadRequired(header.Array, 0, PAGE_SIZE);
             PageChecksum.Validate(header, 0);
-            _checksums.Publish(WalGeneration.Successor(_checksums.Salt), checked((uint)_checksums.Sequence));
+            if (final)
+            {
+                _generationCopy = false;
+                _checksums.Publish(WalGeneration.Successor(_checksums.Salt), checked((uint)_checksums.Sequence));
+            }
             this.CrashPoint("checkpoint-before-page-write");
             this.PreserveFileVersion(header);
             this.StampDataPage(header);

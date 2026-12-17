@@ -15,6 +15,13 @@ namespace LiteDB.Engine
     {
         internal const int RedoSequencePosition = 156;
 
+        /// <summary>
+        /// Header byte 129: page 0 written by a two- or one-sync copy before its final header. It tells a
+        /// started copy from an incomplete barrier when the redo turns out damaged. Zero otherwise.
+        /// </summary>
+        internal const int CopyFlagPosition = 129;
+        internal const byte CopyFlag = 0xC2;
+
         /// <summary>Descriptor flag of a footer synced in one barrier with its WAL prefix (CKS2).</summary>
         internal const uint SingleBarrierFlag = 0x32534B43;
         internal const int SingleBarrierPosition = 156;
@@ -85,7 +92,9 @@ namespace LiteDB.Engine
             var page = new BufferSlice(primary, 0, PAGE_SIZE);
             // Two- and one-sync checkpoints copy only a chain with the header's own salt (a replayed
             // previous chain is checkpointed with four syncs), so their final header has its successor.
-            return RedoSequence(page) != 0 && Equal(HeaderSalt(page), Successor(HeaderSalt(new BufferSlice(journal, 0, PAGE_SIZE))));
+            // Every earlier page 0 of the copy carries the copy flag.
+            return primary[CopyFlagPosition] == 0 && RedoSequence(page) != 0 &&
+                Equal(HeaderSalt(page), Successor(HeaderSalt(new BufferSlice(journal, 0, PAGE_SIZE))));
         }
 
         /// <summary>
