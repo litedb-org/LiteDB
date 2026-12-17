@@ -88,7 +88,7 @@ namespace LiteDB.Client.Shared
             // Callers may hold process-wide gates here: never wait for a close, and a drain
             // started from here never runs the post-detach sweep (its bootstrap wait).
             if (!shared || !settings.SharedOneFile)
-                SharedParticipantRegistry.ReleaseIdle(settings.Filename, waitForClose: false, waitForIdleClose: false);
+                SharedParticipantRegistry.ReleaseIdleForOpen(settings.Filename, waitForClose: false, waitForIdleClose: false);
 #endif
             using var pathGate = shared ? EnterPath(settings.Filename) : null;
             lock (Gate)
