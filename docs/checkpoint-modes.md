@@ -25,7 +25,8 @@ mode, so switching modes between opens needs no conversion.
 
 Unchanged; see [header publication](header-publication.md). Its bytes, syncs and
 recovery decisions are identical to the protocol before this feature. Header
-bytes 156..159 stay zero and footers carry no barrier flag.
+bytes 129 and 156..159 stay zero and footers carry no barrier flag. A mode-4
+salt rotation clears both after a mode-2 checkpoint set them.
 
 0. Verify the whole WAL.
 1. Pad the WAL to a frame boundary and sync it.
@@ -51,10 +52,14 @@ little-endian counter; `pred` reverses it.
 1. Pad the WAL, append the footer with the *single-barrier* flag (descriptor
    offset 156, `CKS2`), and sync once. The first checkpoint of an engine also
    syncs the WAL directory entry, as in mode 4.
-2. Copy the pages. Then rewrite page 0 (the newest header image) with
-   salt `R = succ(G)` and `Q` in header bytes 156..159.
+2. Write page 0 with the *copy flag* (header byte 129 = `C2`), then copy the
+   pages (a copied header image keeps the flag), then rewrite page 0 without
+   the flag, with salt `R = succ(G)` and `Q` in header bytes 156..159.
 3. Sync the data file.
 4. Truncate the WAL (no sync). New frames use salt `R`, sequences restart at 1.
+
+The writes in step 2 have no order on the device; the flag only tells recovery
+that a copy had started once page 0 changed (see the footer rule).
 
 ### Recovery rules (all modes)
 
@@ -66,11 +71,16 @@ little-endian counter; `pred` reverses it.
   frames use the header salt. A previous chain that is incomplete is never
   replayed, even partially: its gap means a newer generation overwrote it after
   the data sync, and a prefix of an old generation would roll pages back.
-- **Footer.** A flagged footer whose bound WAL CRC no longer matches, next to a
-  checksum-valid primary header, is obsolete and removed (writable open). A
-  mismatch means either the barrier never completed (no data page was touched),
-  or a later generation overwrote the prefix after the data sync. With a torn
-  primary the mismatch still fails the open, as an unflagged footer does.
+- **Footer.** A flagged footer whose bound WAL CRC no longer matches is obsolete
+  only next to a checksum-valid primary that is byte-identical to the footer's
+  header copy (the barrier never completed, so no page was written) or that is
+  the copy's final header (no copy flag, a redo sequence, and the successor of
+  the footer header's salt: a later generation overwrote the prefix after the
+  data sync). Any other primary, torn or valid, means the copy had started: the
+  open fails without changing either file, as with an unflagged footer.
+- **Previous chain.** A writable open that replays a previous chain keeps
+  appending to it; that chain's next checkpoint uses the four-sync protocol, so
+  a mode-2 final header always carries the successor of its footer's salt.
 - **Redo still needed.** A footer's bound WAL must verify while the selected
   header still accepts a salt the footer's header accepted. With `Q = 0` on both
   this is the existing "same salt" test.
@@ -92,9 +102,9 @@ little-endian counter; `pred` reverses it.
 | `R` frames partly durable (unsynced commit) | Some `R` frames over `G` | `G` incomplete: not replayed. `R` chain from position 0 or nothing: only unacknowledged commits are lost |
 | Repeated crash during recovery | Recovery writes nothing before its own syncs | Same decisions again |
 
-A writable open that selects the previous chain keeps appending to it. Its next
-checkpoint publishes `succ(G)` again with the new `Q`; stale `R` frames were
-removed and synced when the open discarded the tail after `G`.
+A writable open that selects the previous chain keeps appending to it and
+checkpoints it with four syncs. Stale `R` frames were removed and synced when
+the open discarded the tail after `G`.
 
 ### Guarantees and limits
 
@@ -102,10 +112,13 @@ Mode 2 tolerates the same modeled power-loss states as mode 4: lost, torn and
 reordered unsynced writes, with successful syncs honored. Two things differ:
 
 - **Media damage after the WAL sync.** Mode 4 refuses an open when WAL redo was
-  damaged after the copy started (the footer's bound CRC). In mode 2 a damaged
-  prefix looks like an unfinished barrier or a later generation, so a WAL damaged
-  after a successful sync is recovered to its verified prefix and is not
-  reported as damaged redo. This is the `corrupt-input` model, not power loss.
+  damaged after the copy started (the footer's bound CRC). Mode 2 refuses too
+  while page 0 shows the copy (flagged, or torn). If page 0 is still the old
+  header (its write was lost while other pages landed) or already the final
+  header, damage looks like an unfinished barrier or a newer generation: the WAL
+  is recovered to its verified prefix and `$database.recoveryInvalidWalTail`
+  reports the discarded tail. This is the `corrupt-input` model combined with
+  lost writes, not power loss alone.
 - **Older v6 builds.** Headers with `Q != 0` are unknown to engines built before
   this change. Steady-state mode-2 files open normally there (the header salt is
   the one in use). A file whose mode-2 copy was interrupted by a crash and that
@@ -115,8 +128,11 @@ reordered unsynced writes, with successful syncs honored. Two things differ:
 
 Mode 2 applies to full checkpoints that empty the WAL. These keep the mode-4
 protocol: partial checkpoints under live readers, a WAL with a retirement root,
-the legacy drain before v10 conversion, the WAL reset by index migration, and a
-generation whose last sequence exceeds `uint.MaxValue`.
+a replayed previous chain, an outstanding header journal, the legacy drain
+before v10 conversion, the WAL reset by index migration, and a generation whose
+last sequence exceeds `uint.MaxValue`. In Shared mode a full checkpoint whose
+reset lease is busy keeps the WAL after publishing `R` and `Q`; recovery and the
+next checkpoint treat that WAL as a replayed previous chain.
 
 ## Mode 1
 
@@ -159,10 +175,28 @@ file can be restored or rebuilt. It is never chosen implicitly.
 
 ## Validation
 
-- `CheckpointModes_Tests`: each step of mode 2 and 1 interrupted by modeled power
-  loss (torn header, torn data page, lost or torn footer, prefix not durable),
-  stale `G` replay, `R` overwriting `G` partially, mode switches 2→4, 4→2, 1→4
-  across a crash, read-only recovery, encryption.
-- The existing crash, power-loss and fault suites run with
-  `LITEDB_TEST_CHECKPOINT_SYNCS=2` in a CI partition.
-- Fuzz targets `wal` and `power-loss` take the mode from their input.
+- `CheckpointModesPowerLoss_Tests` records every write, truncation and sync of
+  both files and recovers every distinct image for power failing after each
+  event: pending writes lost, all kept, only the last kept, the first lost, the
+  last torn at 512 or 64 bytes, and each single data write alone before the data
+  sync. The oracle is the committed documents, user version and index results;
+  read-only recovery must leave both files byte-identical, and each image is
+  then reopened writable twice (append, checkpoint) and read again. Mode 4 runs
+  the same images as the control. Further cases: mode switches 2→4, 4→2, 1→4,
+  1→2 across a crash; mode 1 at every process-crash boundary, and a positive
+  control that mode 1 fails some power-loss image; next-generation frames over a
+  stale previous chain whose first frame is a complete header-only commit (the
+  test asserts it reaches that state) never roll the header back; damaged redo
+  after the copy started fails closed in modes 4 and 2.
+- `CheckpointModes_Tests`: syncs per checkpoint (4: WAL 2, data 2; 2: 1, 1;
+  1: 0, 1) with durable and non-durable commits, plain and encrypted; header
+  bytes; settings, connection string, `$database`; Shared refusal of mode 1;
+  Direct host mismatch; file-backed reopen.
+- CI job `checkpoint-modes` runs the crash, power-loss and fault suites (about
+  2,500 tests selected by class name) with `LITEDB_TEST_CHECKPOINT_SYNCS=2`,
+  which test builds apply to engines that do not choose a mode. Tests of the
+  four-sync barriers pin `CheckpointSyncs=4` and have mode-2 counterparts.
+- Fuzz: `wal` cycles modes 4, 2, 1 per scenario and recovers in the next mode;
+  `power-loss` alternates 4 and 2 per matrix pass and recovers in the other.
+- Benchmarks: the Phase 1 benchmark gate takes `checkpoint_syncs` in comparison
+  mode (no verdicts); the candidate's configs verify the mode in `$database`.
