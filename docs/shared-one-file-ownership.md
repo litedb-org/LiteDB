@@ -552,7 +552,10 @@ file then depends on access, not on who leaves last:
   It is read-only only while no writable connection of its process has joined it;
   once one has, its final close completes the data file (W1-14-1).
 - The contract "the `.db` file alone holds every acknowledged commit when
-  `Dispose` returns" therefore belongs to the **last writable leaver**. The exact
+  `Dispose` returns" therefore belongs to the **last writable leaver**. A leaver
+  with `DurableCommits = false` and a small WAL of its own opted-out commits meets
+  it when its idle participant is released instead (Q2, docs/shared-one-file-linger.md,
+  "Opted-out connections"). The exact
   rule, with Shared linger on (`SharedLinger > 0`; orchestrator decision after
   review r-linger-onp5): any writable leaver (a process's last writable connection;
   read-only connections of it may remain) whose `-log` is not empty completes `.db` when every other attached
