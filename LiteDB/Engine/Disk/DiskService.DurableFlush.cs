@@ -40,17 +40,18 @@ namespace LiteDB.Engine
             !this.LogSyncUnverified && !(_sharedDurability?.Degraded ?? false);
 
         /// <summary>
+        /// This engine fenced the mapped publication for an opted-out commit. Only the core that
+        /// wrote those commits repairs their fence: another core of the same tenure has not seen
+        /// them and would publish an older version. It stays set after a repair: it only says that
+        /// this core may repair; the writer's fence serial decides whether a repair publishes.
+        /// </summary>
+        internal volatile bool OptedOutFence;
+
+        /// <summary>
         /// Commits reach the OS cache only because the caller opted out
         /// (<see cref="EngineSettings.DurableCommits"/> = false): the log would otherwise flush
         /// durably and verifiably. Any degraded or unverifiable sync makes this false.
         /// </summary>
-        /// <summary>
-        /// This engine fenced the mapped publication for an opted-out commit. Only the core that
-        /// wrote those commits repairs their fence: another core of the same tenure has not seen
-        /// them and would publish an older version.
-        /// </summary>
-        internal volatile bool OptedOutFence;
-
         internal bool OnlyOptedOut => !_durableCommits && !_logFlushDegraded && !_logDirectoryUnsyncable &&
             !this.LogSyncUnverified && !(_sharedDurability?.Degraded ?? false);
 
