@@ -67,16 +67,16 @@ An idle participant closes, and its files are released, when any of these happen
 | Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits=false`, the last writer's changes reach `.db` when the lingering participant is released: call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file |
 | Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
 | Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick |
-| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage) |
+| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation; after a killed holder, open the database once and call `Checkpoint()` before restoring |
 | Delete and recreate | the next open sees the new file |
-| Delete a stray `-log` | nothing is lost: it is empty (with `DurableCommits = false` it can hold synced commits until the participant is released: call `ReleaseIdle` first) |
+| Delete a stray `-log` | nothing is lost: it is empty (with `DurableCommits = false` it can hold synced commits until the participant is released: call `ReleaseIdle` first; after a killed holder, open the database once instead) |
 | `File.Delete`, `File.Move`, `File.Replace`, exclusive open by another tool, `Directory.Delete` on Windows | can be refused for up to the interval, for at most 8 databases per process: call `ReleaseIdle` or `ReleaseAllIdle` first, or set `shared linger=0` (the Windows side effect below) |
 | Exclusive open from another .NET 8+ process | succeeds after at most one tick and a short drain |
 | Exclusive open from a .NET Framework or netstandard2.0 process | refused until the interval ends (mixed runtimes below) |
 | Process killed between requests | nothing to recover (with `DurableCommits = false` the next opener replays the synced WAL; nothing is lost) |
 | A long-lived writer in another process | the idle process leaves at the first tick after that writer's commit |
 | `Dispose` after a write | includes one checkpoint, as in 5.0.21; never waits for another process; never throws because of it. With `DurableCommits = false` it syncs the WAL instead and defers the checkpoint of a WAL below 50 pages to the participant's release |
-| `CHECKPOINT = 0` | no linger while the WAL has content |
+| `CHECKPOINT = 0` | no linger while the WAL has content, except a `DurableCommits=false` writer, which lingers next to its synced WAL; its release then leaves that WAL as well, by the user's choice |
 
 ### Windows: `File.Delete` and other exclusive file operations
 
@@ -253,6 +253,8 @@ left its WAL unsynced for the next open to sync and re-read.
   and the opener bootstraps cold. A WAL at the threshold is checkpointed at `Dispose`
   as before, so the WAL an adopted request re-reads stays small.
 - **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
+  The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (it completes the file when it leaves), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
+  Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring.
   For that connection `.db` is complete at that release, not when `Dispose`
   returns: the drain of a participant that went idle with WAL content opens storage
   and checkpoints, as the final close of the deferred step would have. Before Q1 the
@@ -270,7 +272,9 @@ left its WAL unsynced for the next open to sync and re-read.
 Contract: when the last `LiteDatabase` of a process is disposed, **that
 connection is writable**, and no other process has the database open, every
 acknowledged commit is in the data file and `-log` is empty or absent, unless a
-checkpoint failed. `Dispose` never throws because of this and never waits for
+checkpoint failed. A last writable leaver with `DurableCommits=false` and a small WAL
+of its own opted-out commits is the one exception: it meets the contract when its
+idle participant is released ("Opted-out connections" above). `Dispose` never throws because of this and never waits for
 another process or thread because of the checkpoint.
 
 **The contract belongs to the last writable leaver.** A read-only participant

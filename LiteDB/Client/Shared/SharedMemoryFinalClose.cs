@@ -75,8 +75,10 @@ namespace LiteDB.Client.Shared
                 // validation saw a difference next to a writer in flight: that writer committed
                 // nothing, so the difference is foreign. Never open or retire over foreign files.
                 // Q2: an idle participant that went idle with synced WAL content (an opted-out last
-                // writable leaver) completes the data file here, as the idle checkpoint it deferred would have.
-                var storage = opened = idle == null || idle.HasLog || !idle.SameContent(authority.Map);
+                // writable leaver) completes the data file here, as the idle checkpoint it deferred would have,
+                // when its files still matched the stamp. A coordinated mismatch whose words never moved is
+                // foreign as above, WAL stamp or not: its WAL stays, synced, for the next opener.
+                var storage = opened = idle == null || !idle.SameContent(authority.Map) || (idle.HasLog && !coordinated);
                 if (coordinated && !storage)
                 {
                     Reachability.Sometimes("situation:linger-foreign-drain");

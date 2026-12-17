@@ -91,6 +91,7 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData("touched")]
         [InlineData("grown")]
+        [InlineData("rewritten")]
         public void A_stale_WAL_stamp_is_never_adopted(string change)
         {
             Seed();
@@ -99,6 +100,19 @@ namespace LiteDB.Internals
             LogEmpty.Should().BeFalse();
             var length = new FileInfo(Log).Length;
             if (change == "touched") File.SetLastWriteTimeUtc(Log, File.GetLastWriteTimeUtc(Log).AddSeconds(5));
+            else if (change == "rewritten")
+            {
+                // Same length, same bytes, written in place (a copy tool or a restore of the same file): only the
+                // times tell, and the stamp compares them.
+                Thread.Sleep(20);
+                using var log = new FileStream(Log, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+                var page = new byte[Math.Min(length, LiteDB.Constants.PAGE_SIZE)];
+                log.Position = length - page.Length;
+                log.ReadExactly(page);
+                log.Position = length - page.Length;
+                log.Write(page);
+                log.Flush(true);
+            }
             else
                 // A blank trailing slot is valid WAL content (a reclaimed slot), so recovery is unchanged.
                 using (var log = new FileStream(Log, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
@@ -110,6 +124,28 @@ namespace LiteDB.Internals
             LiteDatabase.ReleaseIdle(Filename);
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "11=saved" });
+        }
+
+        [OneFileFact]
+        public void An_exclusive_requester_replays_the_synced_WAL_of_an_idle_writer()
+        {
+            Seed();
+            var parked = this.Write(durable: false, 10);
+            parked.Table.Idle.Should().BeTrue();
+            LogEmpty.Should().BeFalse();
+            var requester = Requester();
+            var result = requester.Do("direct");
+            Report(result);
+            result.Ok.Should().BeTrue(result.Line);
+            result.Outcome.Should().Be("acquired", "the idle process left on the request");
+            result.Milliseconds.Should().BeLessThan(5000, "the drain checkpoints a WAL below the close threshold within the request's bound");
+            SpinWait.SpinUntil(() => parked.Table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            parked.Engine.Disposed.Should().BeTrue("the parked connection left with its participant");
+            // The requester holds bootstrap and DMS while it waits, so the drain leaves the synced WAL (design 3.5):
+            // the requester opens the files itself, replays it, and its close completes the data file.
+            Closed(requester);
+            LogEmpty.Should().BeTrue();
+            DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved" });
         }
 
         [OneFileFact]
