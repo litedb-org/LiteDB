@@ -75,6 +75,40 @@ namespace LiteDB.Internals
             return page;
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void PeerPublishedTheSuccessorWithoutAReset_NextCheckpointUsesFourSyncs(string password)
+        {
+            // A Shared peer's full two-sync checkpoint whose WAL reset was refused leaves the WAL
+            // chain G next to a header that already names succ(G). An engine opened before that
+            // must not stamp its stale salt into a two-sync copy (docs/checkpoint-modes.md).
+            using var scenario = new CheckpointModeScenario(2, password);
+            using (var factory = new StreamFactory(scenario.Data, password))
+            using (var stream = factory.GetStream(true, false))
+            {
+                var page = new byte[PAGE_SIZE];
+                stream.Position = 0;
+                stream.ReadRequired(page, 0, page.Length);
+                var header = new BufferSlice(page, 0, PAGE_SIZE);
+                var next = WalGeneration.Successor(WalGeneration.HeaderSalt(header));
+                Buffer.BlockCopy(next, 0, page, WalChecksum.SaltPosition, 16);
+                header.Write(7u, WalGeneration.RedoSequencePosition);
+                PageChecksum.Write(header);
+                stream.Position = 0;
+                stream.Write(page, 0, page.Length);
+                stream.FlushToDisk();
+            }
+            var log = scenario.Log.Syncs;
+            scenario.Db.Checkpoint();
+            (scenario.Log.Syncs - log).Should().Be(2, "a replayed previous chain is checkpointed with four syncs");
+            scenario.Db.Dispose();
+            scenario.Db = null;
+            scenario.Engine.Dispose();
+            scenario.Engine = null;
+            CheckpointModeScenario.AssertRecovered(scenario.Data.ToArray(), scenario.Log.ToArray(), password, 2, "after peer publication");
+        }
+
         [Fact]
         public void Settings_DefaultIs4_ParseRenderAndRefuseOtherValues()
         {

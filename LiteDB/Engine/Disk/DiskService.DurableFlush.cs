@@ -26,10 +26,24 @@ namespace LiteDB.Engine
         /// other checkpoint keeps the four-sync protocol. So does a WAL that recovery replayed as the
         /// previous chain: its successor salt is already the header's (docs/checkpoint-modes.md).
         /// </summary>
-        internal int CheckpointSyncsFor(bool full, WalRetirement retirement) =>
-            _checkpointSyncs != 4 && full && ChecksumsEnabled && retirement == null && _checksums.Retirement.Root == 0 &&
-            _checksums.JournalBytes == 0 && _checksums.Sequence <= uint.MaxValue &&
-            WalGeneration.Equal(_checksums.Salt, _checksums.HeaderSalt) ? _checkpointSyncs : 4;
+        internal int CheckpointSyncsFor(bool full, WalRetirement retirement)
+        {
+            if (_checkpointSyncs == 4 || !full || !ChecksumsEnabled || retirement != null || _checksums.Retirement.Root != 0 ||
+                _checksums.JournalBytes != 0 || _checksums.Sequence > uint.MaxValue) return 4;
+            // Another Shared process may have published a salt and redo sequence since this engine
+            // opened (a full checkpoint whose WAL reset was refused): stamp what the file holds.
+            var header = new byte[PAGE_SIZE];
+            var data = _dataPool.Writer.Value;
+            lock (data)
+            {
+                data.Position = 0;
+                data.ReadRequired(header, 0, header.Length);
+            }
+            var page = new BufferSlice(header, 0, PAGE_SIZE);
+            PageChecksum.Validate(page, 0);
+            _checksums.Publish(WalGeneration.HeaderSalt(page), WalGeneration.RedoSequence(page));
+            return WalGeneration.Equal(_checksums.Salt, _checksums.HeaderSalt) ? _checkpointSyncs : 4;
+        }
         private readonly SharedDurabilityState _sharedDurability;
         private volatile bool _logFlushDegraded;
 
