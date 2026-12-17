@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -171,6 +172,11 @@ namespace LiteDB.Engine
                 _generationCopy = false;
                 _checksums.Publish(WalGeneration.Successor(_checksums.Salt), checked((uint)_checksums.Sequence));
             }
+#if DEBUG || TESTING
+            // Like every page the checkpoint writes to the data file.
+            Reachability.FaultPoint("SimulateDataWriteFail");
+            _state.SimulateDataWriteFail?.Invoke(header);
+#endif
             this.CrashPoint("checkpoint-before-page-write");
             this.PreserveFileVersion(header);
             this.StampDataPage(header);
