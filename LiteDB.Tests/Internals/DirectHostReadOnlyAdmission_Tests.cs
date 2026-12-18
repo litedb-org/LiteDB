@@ -98,6 +98,19 @@ namespace LiteDB.Internals
             File.ReadAllBytes(Filename).Should().Equal(before);
         }
 
+        // D-24: Shared participants hold the Shared-participant byte that read-only Direct probes.
+        // A Shared rebuild replaces the inode; its new admission must hold that byte too.
+        [Fact]
+        public async Task Shared_participant_refuses_read_only_Direct_after_its_rebuild()
+        {
+            Seed(null);
+            using var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+            Verify(shared);
+            shared.Rebuild();
+            await MvccProcess.Run("direct-host-readonly-direct-refused", Filename, null);
+            Verify(shared);
+        }
+
         [Theory]
         [InlineData(ConnectionType.Direct)]
         [InlineData(ConnectionType.Shared)]
