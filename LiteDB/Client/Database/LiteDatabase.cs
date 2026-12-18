@@ -19,6 +19,8 @@ namespace LiteDB
         private readonly ILiteEngine _engine;
         private readonly LiteDatabaseContext _context;
         private readonly bool _disposeOnClose;
+        // The file name reported when Dispose stops waiting for a transaction handle call.
+        private readonly string _closeName;
 
         /// <summary>
         /// Get the BsonMapper used by this database instance and all objects it creates.
@@ -51,6 +53,7 @@ namespace LiteDB
 
             var resolvedMapper = ResolveMapper(mapper);
             _engine = connectionString.CreateEngine();
+            _closeName = connectionString.Filename;
             _context = new LiteDatabaseContext(new UnboundEngine(_engine, _transactionHandles), resolvedMapper);
             _disposeOnClose = true;
         }
@@ -403,11 +406,16 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (disposing) _transactionHandles.Close();
-            if (disposing && _disposeOnClose)
-            {
-                _engine.Dispose();
-            }
+            if (!disposing) return;
+            // Past its bound the close hands the engine release to the thread that finishes it.
+            if (!_transactionHandles.Close(this.ReleaseAfterClose, _closeName)) return;
+            if (_disposeOnClose) _engine.Dispose();
+        }
+
+        // A close that passed its bound: as above, a failed close keeps the engine.
+        private void ReleaseAfterClose(Exception failure)
+        {
+            if (failure == null && _disposeOnClose) _engine.Dispose();
         }
     }
 }
