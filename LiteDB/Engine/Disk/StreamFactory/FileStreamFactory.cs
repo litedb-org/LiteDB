@@ -91,7 +91,9 @@ namespace LiteDB.Engine
                 System.Runtime.InteropServices.OSPlatform.Windows)) fileOptions |= FileOptions.Asynchronous;
 #endif
 
-            var isNewFile = write && this.Exists() == false;
+            // Only a hidden (temporary) file uses this answer: a data or WAL writer
+            // open does not pay a separate existence stat.
+            var isNewFile = write && _hidden && this.Exists() == false;
 #if DEBUG || TESTING
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
@@ -115,7 +117,7 @@ namespace LiteDB.Engine
                     "File '{0}' does not exist and cannot be created in read-only mode.", _filename);
             }
 
-            if (isNewFile && _hidden)
+            if (isNewFile)
             {
                 try
                 {

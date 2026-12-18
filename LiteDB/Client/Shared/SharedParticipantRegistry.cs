@@ -257,13 +257,27 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
+        /// An open's own release of this process's idle participant (<see cref="ReleaseIdle"/>). With no
+        /// registered entry, <see cref="ReleaseIdle"/> finds none for any identity and returns false:
+        /// skip its canonical lookup, a realpath walk or a CreateFileW and GetFinalPathNameByHandleW
+        /// on every Direct and legacy Shared open. A lookup failure would refuse only an open whose
+        /// normalization and admission canonicalize the same name again.
+        /// </summary>
+        internal static bool ReleaseIdleForOpen(string filename, bool waitForClose, bool waitForIdleClose = true) =>
+            !Entries.IsEmpty && ReleaseIdle(filename, waitForClose, waitForIdleClose);
+
+#if DEBUG || TESTING
+        internal static bool IsEmpty => Entries.IsEmpty;
+#endif
+
+        /// <summary>
         /// Before an exclusive-family open, with no lock held: release this process's idle
         /// participant, or wait (bounded) for its close that already began from idle.
         /// </summary>
         internal static void ReleaseIdleBeforeExclusive(EngineSettings settings)
         {
             if (!NativeAdmission.IsFile(settings)) return;
-            ReleaseIdle(settings.Filename, waitForClose: false);
+            ReleaseIdleForOpen(settings.Filename, waitForClose: false);
         }
 
         internal static void ReleaseAllIdle()
