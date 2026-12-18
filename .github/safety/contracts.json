@@ -96,6 +96,11 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileOwnershipFences_Tests.cs#Recovery_barrier_failure_keeps_the_restored_prefix_unknown_until_successful_retry",
           "model": "process-death",
           "proves": "A retained live authority recovers a killed unsynced confirmation only after successful WAL and directory barriers; two failed recovery attempts retain the old visible version and recovery fences before two complete indexed recoveries."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Real_mount_namespace_with_its_own_sidecar_is_refused",
+          "model": "exception",
+          "proves": "A Shared participant that would reach its own WAL (a file bind in a private mount namespace) is refused instead of opening without the live participant's acknowledged WAL-only commit; that commit survives a cold reopen."
         }
       ],
       "gaps": [
@@ -598,6 +603,22 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_claims_before_probing_and_is_released_with_its_authority",
           "proves": "A foreign coordination byte on the data inode refuses authority open; a live authority makes a foreign claim and an in-process binding of another coordination file fail; the binding is released with its authority while admission stays open."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Windows_probe_waits_out_a_peer_trial_lock_but_refuses_a_held_byte",
+          "proves": "Windows: a peer's transient trial lock in the coordination domain is retried (bounded), while a byte that stays held is still refused."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Process_whose_sidecar_is_a_separate_file_mount_is_refused",
+          "proves": "A participant whose WAL, -shm or -lock is a separate file mount is refused at authority open before any DMS decision; the live participant's WAL-only commit survives."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Real_mount_namespace_with_its_own_sidecar_is_refused",
+          "proves": "Linux, real private mount namespace (sudo unshare -m) with a file bind-mounted over the WAL, -lock or -shm next to a live participant: refused; before the fix the WAL case opened and did not see the acknowledged WAL-only row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Wal_created_under_the_authority_is_checked_when_it_is_created",
+          "proves": "A Shared WAL created after authority open is inspected at creation and refused if it is a file mount."
         }
       ],
       "gaps": [

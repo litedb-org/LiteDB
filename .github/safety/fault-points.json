@@ -1992,6 +1992,24 @@
       ]
     },
     {
+      "name": "FileMountOverride",
+      "protocol": "Shared sidecar (-log, -shm, -lock) mount identity",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Process_whose_sidecar_is_a_separate_file_mount_is_refused",
+          "model": "capability",
+          "via": ["LiteDB.Tests.SharedMutexHarness/SharedSidecarMountHarness.cs"],
+          "proves": "A child whose own view of the WAL, -shm or -lock is a separate file mount is refused at authority open next to a live participant holding a WAL-only commit; a child with the common sidecars joins and sees it."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Wal_created_under_the_authority_is_checked_when_it_is_created",
+          "model": "capability",
+          "via": ["LiteDB.Tests.SharedMutexHarness/SharedSidecarMountHarness.cs"],
+          "proves": "A WAL absent at authority open is inspected when the first write creates it; the write is refused and only committed rows remain."
+        }
+      ]
+    },
+    {
       "name": "CoordinationPath",
       "protocol": "ABI-2 coordination-file binding to the data inode",
       "evidence": [

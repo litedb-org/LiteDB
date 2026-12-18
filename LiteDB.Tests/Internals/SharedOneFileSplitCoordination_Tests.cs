@@ -19,6 +19,15 @@ namespace LiteDB.Internals
     /// touches its map or storage. A child process redirects its <c>-shm</c> (the
     /// <see cref="SharedMemoryAuthority.CoordinationPath"/> seam), as a per-namespace bind mount would.
     /// </summary>
+    public sealed class WindowsOnlyFactAttribute : FactAttribute
+    {
+        public WindowsOnlyFactAttribute()
+        {
+            if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
+                Skip = "Windows LockFileEx probe behaviour; Unix probes with F_OFD_GETLK and takes no lock.";
+        }
+    }
+
     public class SharedOneFileSplitCoordination_Tests : IDisposable
     {
         private const string OtherSuffix = "-shm-other-namespace";
@@ -121,6 +130,33 @@ namespace LiteDB.Internals
             }
             using var db = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = this.Filename }));
             db.GetCollection("docs").Count().Should().Be(1);
+        }
+
+        /// <summary>
+        /// Windows has no lock query: <c>Conflicts</c> takes a trial exclusive lock, so a peer probing
+        /// the domain at the same moment (different server-container silos are not serialized by the
+        /// Global bootstrap mutex) briefly looks like another coordination file. The probe retries a
+        /// bounded number of times on that, and still refuses a byte that stays held.
+        /// </summary>
+        [WindowsOnlyFact]
+        public void Windows_probe_waits_out_a_peer_trial_lock_but_refuses_a_held_byte()
+        {
+            const string identity = "this-coordination-file";
+            var point = DatabaseCoordinationLock.PointFor(identity);
+            var trial = point == DatabaseCoordinationLock.Start ? point + 1 : DatabaseCoordinationLock.Start;
+            using var mine = new DatabaseFileLock(this.Filename, readOnly: true, create: false);
+            using var peer = new DatabaseFileLock(this.Filename, readOnly: true, create: false);
+            peer.Lock(trial, exclusive: true); // a peer's probe in flight
+            var release = Task.Run(async () => { await Task.Delay(30); peer.Unlock(trial); });
+            DatabaseCoordinationLock.Claim(mine, identity).Should().Be(point);
+            release.Wait();
+            mine.Unlock(point);
+
+            peer.Lock(trial, exclusive: false); // a live participant of another coordination file
+            Action refused = () => DatabaseCoordinationLock.Claim(mine, identity);
+            refused.Should().Throw<IOException>().WithMessage("*coordination split*");
+            peer.Unlock(trial);
+            mine.Unlock(DatabaseCoordinationLock.Claim(mine, identity));
         }
 
         // Binding precedes storage validation; this test exercises only the binding.

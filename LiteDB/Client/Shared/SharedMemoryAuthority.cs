@@ -53,6 +53,8 @@ namespace LiteDB.Client.Shared
             RebuildRecovery.EnsureAvailable(settings);
             RequirePlatform(settings.Filename);
             var path = PathFor(settings.Filename);
+            // Before creating or locking anything: a separately mounted sidecar is a split.
+            SharedSidecarMounts.Require(settings.Filename, path);
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
             var held = false;
             SharedMemoryAuthority result = null;

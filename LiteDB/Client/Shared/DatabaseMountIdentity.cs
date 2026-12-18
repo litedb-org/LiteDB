@@ -10,8 +10,21 @@ namespace LiteDB.Client.Shared
     {
         private const uint MountId = 0x1000;
 
+#if DEBUG || TESTING
+        /// <summary>Process-wide test seam: a non-null answer replaces the statx result for that path.</summary>
+        internal static Func<string, bool?> FileMountOverride;
+#endif
+
         internal static bool? IsFileMount(string filename)
         {
+#if DEBUG || TESTING
+            if (FileMountOverride != null)
+            {
+                LiteDB.Utils.Reachability.FaultPoint("FileMountOverride");
+                var forced = FileMountOverride(filename);
+                if (forced.HasValue) return forced;
+            }
+#endif
             try
             {
                 var call = DatabaseUnixNative.Api.MountIdentity;

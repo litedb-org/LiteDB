@@ -36,14 +36,23 @@ namespace LiteDB.Client.Shared
             file.Lock(point, exclusive: false);
             // Claim before checking: different concurrent claimants may both fail, but
             // cannot both pass. A zero-length Unix range means through EOF, never empty.
-            if ((point > Start && file.Conflicts(Start, point - Start)) ||
-                (point + 1 < End && file.Conflicts(point + 1, End - point - 1)))
+            for (var attempt = 0; ; attempt++)
             {
-                file.Unlock(point);
-                throw Split(file.Path);
+                if (!((point > Start && file.Conflicts(Start, point - Start)) ||
+                    (point + 1 < End && file.Conflicts(point + 1, End - point - 1))))
+                    return point;
+                // Windows has no lock query: Conflicts is a trial exclusive lock, and a peer's
+                // trial over our byte (error 33) is transient. Unix F_OFD_GETLK takes nothing.
+                if (!DatabaseFileIdentity.Windows || attempt >= WindowsProbeRetries) break;
+                System.Threading.Thread.Sleep(WindowsProbeDelayMilliseconds);
             }
-            return point;
+            file.Unlock(point);
+            throw Split(file.Path);
         }
+
+        // Bounded: at most about 100 ms before a persistent foreign byte is refused.
+        internal const int WindowsProbeRetries = 20;
+        internal const int WindowsProbeDelayMilliseconds = 5;
 
         internal static IOException Split(string filename) => new IOException(
             "Shared coordination split refused: '" + filename + "' is already in use through a different coordination " +
