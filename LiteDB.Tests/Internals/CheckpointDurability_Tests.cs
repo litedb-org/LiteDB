@@ -94,6 +94,9 @@ namespace LiteDB.Internals
             {
                 DataStream = data, LogStream = log, Password = password, DurableCommits = durableCommits
             };
+            // A second WAL barrier (the sealed journal) exists only in the four-sync protocol;
+            // the single barrier of two- and one-sync checkpoints is the first case.
+            if (rejectJournalSync) settings.CheckpointSyncs = 4;
             using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {

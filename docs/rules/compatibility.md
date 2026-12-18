@@ -65,6 +65,10 @@ between Windows/NLS and Linux/ICU; same-host tests do not cover that transition.
 See `docs/collation-runtime-compatibility.md` and `docs/vector-query-compatibility.md`.
 
 Format v10 introduced data-page and WAL checksums; v11/v12 retain their layout.
+Two- and one-sync checkpoints publish the next salt with the copied data and bind
+the replayable previous chain by its last sequence (header bytes 129, 156..159,
+footer flag); recovery replays that chain only when complete. See
+`docs/checkpoint-modes.md` before changing salt, footer or generation rules.
 MVCC reclamation lazily publishes v13 before writing retirement witnesses. Writable v8/v9 opens
 recover/checkpoint and sync the legacy WAL, then durably publish v10 with Mixed
 data-page coverage. The legacy WAL is drained completely before conversion, or the open is

@@ -1808,6 +1808,37 @@
       "decision": "https://github.com/litedb-org/LiteDB/issues/3145",
       "invariant": "Benchmark verdicts compare complete same-job measurement sets against the checked-in limits; every other Phase 1 limit, round count and noise rule stays unchanged.",
       "reason": "Owner decision 2026-12-16, litedb-org/LiteDB#3145: bulk_insert_100k (DurableCommits=false vs 5.0.21) is gated at 1.20x instead of 1.10x. The generic verdict-mechanics tests keep their original values on full_scan_3x100k (still 1.10), and new tests pin the inclusive, failing, lower-bound-equality and macOS bounds of the bulk row at 1.20."
+    },
+    {
+      "id": "ckpt-modes-mode2-partition",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every existing leg, partition, filter and timeout is unchanged; the crash, power-loss and fault suites additionally run with two-sync checkpoints (docs/checkpoint-modes.md).",
+      "reason": "Adds the always-run checkpoint-modes job (LITEDB_TEST_CHECKPOINT_SYNCS=2 for engines that choose no mode) and declares it for both tiers so Safety evidence requires it. No existing coverage is removed."
+    },
+    {
+      "id": "ckpt-modes-mode2-partition-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The checkpoint-modes job still runs the same class-name selection with Checkpoint Syncs=2, and the 300-second session limit of tests.runsettings is unchanged.",
+      "reason": "The single session (run 50098332663) passed 902 tests and then hit the 300-second session limit. The same selection now runs as eight sessions; a test matching two patterns runs twice."
+    },
+    {
+      "id": "ckpt-modes-fail-closed-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Checkpoint Syncs=2 session must complete, execute at least one test and pass all of them; the 300-second session limit is unchanged.",
+      "reason": "Review r-ckpt-modes B1: a session whose filter stopped matching passed silently, and nothing proved the mode-2 hook took effect. The job now checks every TRX (check_trx_executed.py, unit-tested) and runs CheckpointSyncsEnvironment_Tests first, which asserts checkpointSyncs == 2 for engines without a mode."
     }
   ]
 }

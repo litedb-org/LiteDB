@@ -15,6 +15,39 @@ namespace LiteDB.Engine
         private const int ERRNO_ENOTSUP_LINUX = 95;
 
         private readonly bool _durableCommits;
+        private readonly int _checkpointSyncs;
+
+        /// <summary>Configured device syncs per full checkpoint: 4, 2 or 1 (docs/checkpoint-modes.md).</summary>
+        internal int CheckpointSyncs => _checkpointSyncs;
+
+        /// <summary>
+        /// The syncs a checkpoint uses. Only a full checkpoint of a checksummed WAL without retirement
+        /// witnesses or an outstanding header journal can publish the next salt with its data; every
+        /// other checkpoint keeps the four-sync protocol. So does a WAL that recovery replayed as the
+        /// previous chain: its successor salt is already the header's (docs/checkpoint-modes.md).
+        /// </summary>
+        internal int CheckpointSyncsFor(bool full, WalRetirement retirement)
+        {
+            if (_checkpointSyncs == 4 || !full || !ChecksumsEnabled || retirement != null || _checksums.Retirement.Root != 0 ||
+                _checksums.JournalBytes != 0 || _checksums.Sequence > uint.MaxValue) return 4;
+            // Another Shared process may have published a salt and redo sequence since this engine
+            // opened (a full checkpoint whose WAL reset was refused): stamp what the file holds.
+            var header = new byte[PAGE_SIZE];
+            var data = _dataPool.Writer.Value;
+            lock (data)
+            {
+                data.Position = 0;
+                data.ReadRequired(header, 0, header.Length);
+            }
+            var page = new BufferSlice(header, 0, PAGE_SIZE);
+            PageChecksum.Validate(page, 0);
+            _checksums.Publish(WalGeneration.HeaderSalt(page), WalGeneration.RedoSequence(page));
+            // A durable copy flag (an interrupted copy that recovery did not rewrite) would become the
+            // footer's header copy, identical to this copy's first page-0 write: damaged redo next to a
+            // started copy could then pass as an incomplete barrier. Four syncs stamp and clear it.
+            if (header[WalGeneration.CopyFlagPosition] != 0) return 4;
+            return WalGeneration.Equal(_checksums.Salt, _checksums.HeaderSalt) ? _checkpointSyncs : 4;
+        }
         private readonly SharedDurabilityState _sharedDurability;
         private volatile bool _logFlushDegraded;
 
@@ -100,7 +133,7 @@ namespace LiteDB.Engine
         /// Sync the log first, so that a power loss during the checkpoint can still be redone from it.
         /// Caller holds the exclusive database lock.
         /// </summary>
-        internal void SyncLogBeforeCheckpoint(uint? verifiedBody = null)
+        internal void SyncLogBeforeCheckpoint(uint? verifiedBody = null, int barriers = 4)
         {
             if (_readOnly) return;
 
@@ -112,7 +145,7 @@ namespace LiteDB.Engine
                 // Sync both the header recovery copy and preceding WAL before
                 // overwriting data. A failed sync stops checkpoint before any data
                 // overwrite; storage that cannot sync at all proceeds degraded (#2242).
-                this.PrepareCheckpointHeader(verifiedBody);
+                this.PrepareCheckpointHeader(verifiedBody, barriers);
             }
         }
 

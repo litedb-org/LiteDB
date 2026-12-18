@@ -70,13 +70,31 @@ namespace LiteDB.Tests.Regressions
         [InlineData(true, true)]
         [InlineData(false, false)]
         [InlineData(false, true)]
-        public void Append_after_a_torn_checkpoint_header_keeps_the_journal(bool deferredStop, bool ioFailure)
+        public void Append_after_a_torn_checkpoint_header_keeps_the_journal(bool deferredStop, bool ioFailure) =>
+            AppendAfterATornHeader(deferredStop, ioFailure, 4, "before-reclaim");
+
+        /// <summary>
+        /// The same defence for two- and one-sync checkpoints, which write the data header only during
+        /// the copy (docs/checkpoint-modes.md): the copy's first header write tears.
+        /// </summary>
+        [Theory]
+        [InlineData(true, false, 2)]
+        [InlineData(false, true, 2)]
+        [InlineData(true, true, 2)]
+        [InlineData(false, false, 2)]
+        [InlineData(true, true, 1)]
+        [InlineData(false, false, 1)]
+        public void Append_after_a_torn_copy_header_keeps_the_journal(bool deferredStop, bool ioFailure, int mode) =>
+            AppendAfterATornHeader(deferredStop, ioFailure, mode, "before-index-lock");
+
+        private static void AppendAfterATornHeader(bool deferredStop, bool ioFailure, int mode, string armingStage)
         {
             using var data = new TornHeaderData { IoFailure = ioFailure };
             using var log = new MemoryStream();
             var signals = new WindowSignals { Ready = () => data.Torn };
-            var settings = new EngineSettings { DataStream = data, LogStream = log, CoordinationSignals = signals };
-            settings.CheckpointStage = stage => { if (stage == "before-reclaim") data.Armed = true; };
+            // Mode 4 tears its salt rotation, a step only the four-sync protocol has.
+            var settings = new EngineSettings { DataStream = data, LogStream = log, CoordinationSignals = signals, CheckpointSyncs = mode };
+            settings.CheckpointStage = stage => { if (stage == armingStage) data.Armed = true; };
             bool acknowledged;
             using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))

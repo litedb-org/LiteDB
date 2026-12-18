@@ -713,13 +713,73 @@ jobs:
           path: artifacts/oracle-smoke
           if-no-files-found: error
 
+  # docs/checkpoint-modes.md: the crash, power-loss and fault suites again, with every engine that does
+  # not choose a mode using two-sync checkpoints. Tests of the four-sync barriers pin Checkpoint Syncs=4.
+  checkpoint-modes:
+    name: Checkpoint Syncs=2 suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LITEDB_TEST_CHECKPOINT_SYNCS: '2'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Build tests
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
+
+      # tests.runsettings bounds each session at 300 s, so the selection runs as several sessions.
+      - name: Crash, power-loss and fault suites with Checkpoint Syncs=2
+        shell: bash
+        run: |
+          # Fail closed (docs/rules/safety-evidence.md): every session must execute tests, and the first
+          # proves that engines without a mode really run two-sync checkpoints.
+          failed=0
+          sessions=(
+            "FullyQualifiedName~CheckpointSyncsEnvironment_Tests"
+            "FullyQualifiedName~Crash"
+            "FullyQualifiedName~PowerLoss"
+            "FullyQualifiedName~Checkpoint"
+            "FullyQualifiedName~Journal|FullyQualifiedName~Durab|FullyQualifiedName~Torn"
+            "FullyQualifiedName~WalChecksum|FullyQualifiedName~WalPadding|FullyQualifiedName~ConvertedWal|FullyQualifiedName~LegacyWal|FullyQualifiedName~EncryptedWal"
+            "FullyQualifiedName~Failure"
+            "FullyQualifiedName~Promotion|FullyQualifiedName~Conversion"
+            "FullyQualifiedName~Recovery|FullyQualifiedName~Retirement|FullyQualifiedName~Fault"
+          )
+          for index in "${!sessions[@]}"; do
+            echo "::group::Session $index: ${sessions[$index]}"
+            trx="artifacts/checkpoint-modes/checkpoint-modes-$index.trx"
+            dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build \
+              /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=checkpoint-modes-$index.trx" \
+              --results-directory artifacts/checkpoint-modes --filter "${sessions[$index]}" || failed=1
+            echo "::endgroup::"
+            python .github/scripts/check_trx_executed.py "$trx" "Session $index: ${sessions[$index]}" || failed=1
+          done
+          exit $failed
+
+      - name: Upload Checkpoint Syncs=2 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-modes
+          path: artifacts/checkpoint-modes
+          if-no-files-found: error
+
   # docs/rules/safety-evidence.md: green must mean complete, current and executed.
   # A skipped, cancelled or missing leg, a result from another revision, an empty
   # or truncated partition, or a test no leg executed fails this job.
   safety-evidence:
     name: Safety evidence
     if: ${{ !cancelled() }}
-    needs: [safety-policy, oracle-smoke, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
+    needs: [safety-policy, oracle-smoke, checkpoint-modes, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Artifacts of the current run download with the runner's own token; fork PRs

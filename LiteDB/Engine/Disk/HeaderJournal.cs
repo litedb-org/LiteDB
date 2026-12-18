@@ -28,22 +28,30 @@ namespace LiteDB.Engine
         internal long FooterBytes { get; private set; } = Size;
         internal bool IntentOnly { get; private set; }
         internal bool Prepared { get; private set; }
+        /// <summary>Synced in one barrier with its WAL prefix (two- and one-sync checkpoints).</summary>
+        internal bool SingleBarrier { get; private set; }
         private uint BodyChecksum { get; set; }
 
-        internal void ValidateCheckpointWal(Stream stream, byte[] selectedHeader)
+        internal void ValidateCheckpointWal(Stream stream, byte[] selectedHeader, bool primaryValid = false)
         {
             if (Legacy) return;
             // A new, validated salt proves data was synced before publication.
             // Otherwise this WAL can be needed to finish partial data overwrites;
             // discarding its damaged tail would certify a partial transaction.
-            for (var i = 0; i < 16; i++)
-                if (selectedHeader[WalChecksum.SaltPosition + i] != Header[WalChecksum.SaltPosition + i]) return;
+            // A header of a two- or one-sync checkpoint still accepts the previous
+            // chain's salt; with no redo sequence on either side this is salt equality.
+            if (!WalGeneration.ShareGeneration(selectedHeader, Header)) return;
             // v13 may retain torn ciphertext in witnessed slots. Match the
             // verifier's frame-sized reads because AES blank-page normalization
             // otherwise makes the plaintext binding depend on chunk boundaries.
             var blockSize = Header[HeaderPage.P_FILE_VERSION] >= HeaderPage.MVCC_FILE_VERSION ? WalChecksum.FrameSize : PAGE_SIZE;
             if (BodyChecksum != ComputeBody(stream, Position, out _, blockSize))
             {
+                // A single-barrier footer can be durable while its prefix is not: the barrier
+                // never completed, so no data page changed. A later generation also overwrites
+                // the prefix after the data sync. Either way a valid primary stays authoritative
+                // and ordinary WAL recovery keeps the verified prefix (docs/checkpoint-modes.md).
+                if (SingleBarrier && primaryValid && WalGeneration.BarrierMayBeIncomplete(selectedHeader, Header)) return;
                 Reachability.Sometimes("refusal:checkpoint-redo-damaged");
                 throw new PageChecksumException(FileOrigin.Log, 0);
             }
@@ -138,6 +146,7 @@ namespace LiteDB.Engine
             {
                 Header = header, Position = position, ConfirmsLegacyBackup = descriptor.ReadBool(BasePage.P_IS_CONFIRMED),
                 BodyChecksum = descriptor.ReadUInt32(P_BODY_CRC),
+                SingleBarrier = descriptor.ReadUInt32(WalGeneration.SingleBarrierPosition) == WalGeneration.SingleBarrierFlag,
                 FooterBytes = position + Size == stream.Length ? Size : 0
             };
             var version = header[HeaderPage.P_FILE_VERSION];
@@ -201,7 +210,7 @@ namespace LiteDB.Engine
         }
 
         internal static void Write(Stream stream, byte[] header, bool conversion, WalChecksum checksums,
-            bool promotion = false, Action<Stream> sync = null, uint? verifiedBody = null)
+            bool promotion = false, Action<Stream> sync = null, uint? verifiedBody = null, bool singleBarrier = false)
         {
             var bytes = new byte[Size];
             Buffer.BlockCopy(header, 0, bytes, 0, PAGE_SIZE);
@@ -223,6 +232,7 @@ namespace LiteDB.Engine
                 descriptor.Write(transactionID, BasePage.P_TRANSACTION_ID);
             }
             descriptor.Write(conversion, BasePage.P_IS_CONFIRMED);
+            if (singleBarrier) descriptor.Write(WalGeneration.SingleBarrierFlag, WalGeneration.SingleBarrierPosition);
             if (conversion)
             {
                 var prepared = new BufferSlice(bytes, 0, PAGE_SIZE);
