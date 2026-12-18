@@ -96,6 +96,30 @@ namespace LiteDB.Tests.Regressions
             return raw.ToArray();
         }
 
+        /// <summary>
+        /// Gives the intact first frame a salt (and so a CRC) under which its trailer, read
+        /// as legacy slot 1, is an unconfirmed Data page: what a real conversion draws for
+        /// about one salt in 10923. The frame stays valid by its own trailer.
+        /// </summary>
+        internal static void ResaltFirstFrameAsUnconfirmedLegacyPage(byte[] plain)
+        {
+            const int trailer = Constants.PAGE_SIZE;
+            for (var i = 0; i < 16; i++) plain[trailer + 8 + i] = (byte)(0x5A + i);
+            plain[trailer + BasePage.P_IS_CONFIRMED] = 0;
+            for (var candidate = 0; candidate < 0x10000; candidate++)
+            {
+                plain[trailer + 8] = (byte)candidate;
+                plain[trailer + 9] = (byte)(candidate >> 8);
+                BitConverter.GetBytes(0u).CopyTo(plain, trailer + 4);
+                var crc = ~Crc32C.Update(Crc32C.Update(uint.MaxValue, plain, 0, Constants.PAGE_SIZE), plain, trailer, WalChecksum.MetadataSize);
+                BitConverter.GetBytes(crc).CopyTo(plain, trailer + 4);
+                if (plain[trailer + BasePage.P_PAGE_TYPE] == (byte)PageType.Data) break;
+            }
+            plain[trailer + BasePage.P_PAGE_TYPE].Should().Be((byte)PageType.Data);
+            plain[trailer + BasePage.P_IS_CONFIRMED].Should().Be(0);
+            WalChecksum.IsFrame(plain.Take(WalChecksum.FrameSize).ToArray(), 0).Should().BeTrue();
+        }
+
         private static byte[] ReadShared(string filename)
         {
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
