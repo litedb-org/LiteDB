@@ -5,7 +5,8 @@ using LiteDB.Engine;
 /// <summary>
 /// A second process for the Shared linger tests, driven line by line over stdin. Every
 /// command answers with exactly one line, so the parent waits on named progress and
-/// never on time. Arguments: linger milliseconds, then an optional password.
+/// never on time. Arguments: linger milliseconds, then an optional password, then "nd" for
+/// DurableCommits = false (Q2: the peer may park next to its synced WAL).
 /// </summary>
 internal static class SharedOneFileLingerHarness
 {
@@ -15,7 +16,8 @@ internal static class SharedOneFileLingerHarness
         var connection = new ConnectionString
         {
             Filename = filename, Connection = ConnectionType.Shared, SharedOneFile = true,
-            SharedLinger = int.Parse(args[4]), Password = args[3] == "-" ? null : args[3]
+            SharedLinger = int.Parse(args[4]), Password = args[3] == "-" ? null : args[3],
+            DurableCommits = !(args.Length > 5 && args[5] == "nd")
         };
         LiteDatabase? db = null;
         IBsonDataReader? lease = null;

@@ -91,9 +91,9 @@ namespace LiteDB.Internals
             return stages;
         }
 
-        private protected Peer StartPeer(int linger, string password = null)
+        private protected Peer StartPeer(int linger, string password = null, bool durable = true)
         {
-            var peer = new Peer(Filename, linger, password);
+            var peer = new Peer(Filename, linger, password, durable);
             _owned.Add(peer);
             return peer;
         }
@@ -168,9 +168,9 @@ namespace LiteDB.Internals
             private string _last = "none";
             private TimeSpan _completedAt;
 
-            internal Peer(string filename, int linger, string password)
+            internal Peer(string filename, int linger, string password, bool durable = true)
             {
-                _process = new MvccProcess("one-file-linger-peer", filename, password, linger.ToString());
+                _process = new MvccProcess("one-file-linger-peer", filename, password, linger.ToString(), testingHook: durable ? null : "nd");
                 this.Reply("ready");
             }
 

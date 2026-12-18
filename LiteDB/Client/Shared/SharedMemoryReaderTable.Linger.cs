@@ -20,6 +20,10 @@ namespace LiteDB.Client.Shared
         private Thread _closeThread;
         // This process published a commit since the participant last became active.
         private volatile bool _committed;
+        // Some of those commits opted out of durability (Q2): only then may the idle checkpoint be deferred.
+        private volatile bool _optedOut;
+        /// <summary>This process made a commit that opted out of durability since the participant last became active.</summary>
+        internal bool CommittedOptedOut => _optedOut;
         // The exclusive sequence (design 7.1) read when the current idle interval began; a tick that
         // finds another value leaves at once (an exclusive requester elsewhere is waiting).
         private long _idleExclusive;
@@ -467,6 +471,7 @@ namespace LiteDB.Client.Shared
             _stamp = stamp;
             _idle = true;
             _committed = false;
+            _optedOut = false;
             _idleInterval = interval;
             _idleDeadline = deadline;
             // Read afresh at every idle entry, also when the stamp is kept (design 3.3), and before

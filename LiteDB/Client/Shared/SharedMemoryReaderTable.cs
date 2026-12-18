@@ -11,7 +11,7 @@ namespace LiteDB.Client.Shared
 {
     // Lifetime references are facade/result edges, never per call or per row.
     // Equal versions share one record. All distinct versions must remain visible.
-    internal sealed partial class SharedMemoryReaderTable : IWriteAdmissionSignals
+    internal sealed partial class SharedMemoryReaderTable : IOptOutRepairSignals
     {
         private readonly object _gate = new object();
         private readonly Dictionary<int, Generation> _versions = new Dictionary<int, Generation>();
@@ -332,6 +332,10 @@ namespace LiteDB.Client.Shared
         internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
         public void ValidateWrite() => _writer.ValidateWrite();
         public void FenceUncertain() => _writer.FenceUncertain();
+        // An opted-out commit is this process's commit too: its close reports what it leaves.
+        public void FenceOptedOut() { _committed = _optedOut = true; _writer.FenceOptedOut(); }
+        public long OptedOutSerial => _writer.OptedOutSerial;
+        public bool RepairOptedOut(long serial, int version) => _writer.RepairOptedOut(serial, version);
         public void StructuralBegin() => _writer.StructuralBegin();
         public void StructuralEnd(int version) => _writer.StructuralEnd(version);
         public void SlotReused() => _writer.SlotReused();

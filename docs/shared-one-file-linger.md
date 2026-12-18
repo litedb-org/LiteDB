@@ -14,7 +14,10 @@ S1–S8.
 
 - **Only a clean database lingers.** `Dispose` of the last writable connection
   first checkpoints and empties `-log`; a participant whose WAL still has content
-  closes at once, as with `shared linger=0`.
+  closes at once, as with `shared linger=0`. One exception (Q2, owner decision
+  2026-12-17): a connection with `DurableCommits = false` that committed lingers
+  next to a small WAL its tenure synced and published, and the participant's
+  release completes `.db` ("Opted-out connections" below).
 - **No ownership survives `Dispose`.** Writer tenure, main, WRITE and the storage
   core end at `Dispose`; the parked connection keeps settings, mutex handles,
   native admission and cached file handles only.
@@ -61,19 +64,19 @@ An idle participant closes, and its files are released, when any of these happen
 
 | Action | Outcome |
 | --- | --- |
-| Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last |
+| Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits=false`, the last writer's changes reach `.db` when the lingering participant is released: call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file |
 | Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
 | Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick |
-| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage) |
+| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation; after a killed holder, open the database once and call `Checkpoint()` before restoring |
 | Delete and recreate | the next open sees the new file |
-| Delete a stray `-log` | nothing is lost: it is empty |
+| Delete a stray `-log` | nothing is lost: it is empty (with `DurableCommits = false` it can hold synced commits until the participant is released: call `ReleaseIdle` first; after a killed holder, open the database once instead) |
 | `File.Delete`, `File.Move`, `File.Replace`, exclusive open by another tool, `Directory.Delete` on Windows | can be refused for up to the interval, for at most 8 databases per process: call `ReleaseIdle` or `ReleaseAllIdle` first, or set `shared linger=0` (the Windows side effect below) |
 | Exclusive open from another .NET 8+ process | succeeds after at most one tick and a short drain |
 | Exclusive open from a .NET Framework or netstandard2.0 process | refused until the interval ends (mixed runtimes below) |
-| Process killed between requests | nothing to recover |
+| Process killed between requests | nothing to recover (with `DurableCommits = false` the next opener replays the synced WAL; nothing is lost) |
 | A long-lived writer in another process | the idle process leaves at the first tick after that writer's commit |
-| `Dispose` after a write | includes one checkpoint, as in 5.0.21; never waits for another process; never throws because of it |
-| `CHECKPOINT = 0` | no linger while the WAL has content |
+| `Dispose` after a write | includes one checkpoint, as in 5.0.21; never waits for another process; never throws because of it. With `DurableCommits = false` it syncs the WAL instead and defers the checkpoint of a WAL below 50 pages to the participant's release |
+| `CHECKPOINT = 0` | no linger while the WAL has content, except a `DurableCommits=false` writer, which lingers next to its synced WAL; its release then leaves that WAL as well, by the user's choice |
 
 ### Windows: `File.Delete` and other exclusive file operations
 
@@ -108,7 +111,8 @@ Whether those builds get a requester is open (design Q8).
 ### Reserved key: `shared linger checkpoint`
 
 The name is reserved for a possible opt-out from the idle checkpoint, that is,
-lingering with WAL content, which is exactly the state this design removes. No
+lingering with WAL content. Durable connections never linger with WAL content;
+connections with `DurableCommits = false` do since Q2, without this key. No
 build reads it: today it is an unknown key with no effect, so a later
 implementation cannot change the meaning of a key someone already uses. Do not
 use it as a custom option. Applications that need write speed keep one
@@ -191,8 +195,9 @@ The sections below describe each mechanism as built, with the slice that added i
 ### Only a clean database lingers (slice S1)
 
 A participant lingers only while its database is clean: the WAL is empty or
-absent, no writer tenure or recovery owner is set and the fence is even, and the
-data file carries the checksummed header marker. A write request reaches that
+absent (or, for an opted-out connection, synced and stamped: "Opted-out
+connections" above), no writer tenure or recovery owner is set and the fence is
+even, and the data file carries the checksummed header marker. A write request reaches that
 state through the idle checkpoint (slice S2, below); when that checkpoint cannot
 run or leaves WAL content, the request closes synchronously, as with
 `shared linger=0`.
@@ -214,7 +219,9 @@ caches and releases mapping and admission without opening storage or retiring
 the authority, and the opener bootstraps from the files as they are now. A drain
 whose stamp still matches opens no storage either: like a read-only participant's
 final close it only retires the authority under exclusive DMS, so a zero-length
-`-log` present at idle is left for the next writable close to remove. That close
+`-log` present at idle is left for the next writable close to remove. A stamp that
+covers WAL content (an opted-out connection, Q2) is the exception: its drain opens
+storage and completes the data file, as the deferred idle checkpoint would have. That close
 compares the content words with the stamp once more after it has become
 exclusive: a process that committed and left in between could not truncate next
 to this one, so its WAL is checkpointed and truncated here instead of being
@@ -222,12 +229,52 @@ retired over. A difference the probe finds while a coordinated writer holds the
 tenure, or after the content words moved, is a coordinated mismatch, not a
 foreign one.
 
+### Opted-out connections (Q1 and Q2, owner decision 2026-12-17)
+
+A connection with `DurableCommits = false` acknowledges commits from the OS cache.
+Mapped Shared never advertises such a commit, so it fences the publication; before
+Q1 only the next protected opener could repair that fence, and every write request
+left its WAL unsynced for the next open to sync and re-read.
+
+- **Q1, self-repair.** The fence records its reason. A fence set only by opted-out
+  commits is repaired by the writer that set them at the end of its tenure: it syncs
+  the WAL and its directory entry, then publishes as the protected opener does
+  (docs/shared-one-file-prototype.md). Any other reason stays fenced for protected
+  recovery. The last opted-out close therefore completes `.db` as 5.0.21's close did.
+- **Q2, linger with a synced WAL.** Clean-idle rule 1 ("`-log` absent or empty")
+  has one exception. The last writable connection of a process, when it has
+  `DurableCommits = false`, its participant made opted-out commits since it last
+  became active, and the WAL is below the close threshold (`CLOSE_CHECKPOINT_PAGES`,
+  50 pages), defers the idle checkpoint (stage `skip:deferred`). Its tenure ends with
+  the Q1 repair, so the fence is quiet and the WAL synced when it parks. The stamp
+  then also records the WAL: identity, length, modification and change time, and its
+  first and last page (every frame trailer carries the WAL salt). Every reuse and
+  drain compares them as well; any difference is a mismatch, as for the data file,
+  and the opener bootstraps cold. A WAL at the threshold is checkpointed at `Dispose`
+  as before, so the WAL an adopted request re-reads stays small.
+- **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
+  The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (it completes the file when it leaves), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
+  Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring.
+  For that connection `.db` is complete at that release, not when `Dispose`
+  returns: the drain of a participant that went idle with WAL content opens storage
+  and checkpoints, as the final close of the deferred step would have. Before Q1 the
+  same connection never completed `.db` at all (its fence refused every checkpoint
+  until the next protected opener). Durable connections, requests that committed
+  nothing and WALs at the threshold keep the S2 contract below unchanged.
+- **Settings.** `DurableCommits` is part of the settings fingerprint: a durable
+  opener never adopts such a parked connection; it reuses the participant and its
+  own `Dispose` completes `.db` (`SharedLingerOptedOutLog_Tests`).
+- **Crashes.** The WAL an idle participant lingers next to is synced and published,
+  so a killed holder loses nothing: the next opener replays it.
+
 ### Idle checkpoint and truncation duty (slice S2)
 
 Contract: when the last `LiteDatabase` of a process is disposed, **that
 connection is writable**, and no other process has the database open, every
 acknowledged commit is in the data file and `-log` is empty or absent, unless a
-checkpoint failed. `Dispose` never throws because of this and never waits for
+checkpoint failed. A last writable leaver with `DurableCommits=false` and a small WAL
+of its own opted-out commits is the one exception: it meets the contract when its
+idle participant is released ("Opted-out connections" above). `Dispose` never throws because of this and never waits for
 another process or thread because of the checkpoint.
 
 **The contract belongs to the last writable leaver.** A read-only participant
