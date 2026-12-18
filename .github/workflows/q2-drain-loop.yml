@@ -1,0 +1,26 @@
+name: Q2 drain loop (scratch)
+on:
+  push:
+    branches: ['v6/wip-q2-drain-loop']
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - name: Build tests and child harness
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false
+      - name: Repeat the peer-commit drain test 300 times on .NET 9
+        run: python .github/scripts/q2_drain_loop.py --framework net8.0 --runtime-major 9 --repeat 300 --test LiteDB.Internals.SharedLingerOptedOutLog_Tests.A_peer_commit_ends_the_idle_state_and_the_drain_completes_the_data_file
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q2-drain-loop
+          path: artifacts_temp/q2-drain
