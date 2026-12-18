@@ -28,6 +28,8 @@ internal class SharedProcessFuzzer : IFuzzTarget
     public async Task RunAsync(FuzzContext context)
     {
         var database = context.RegisterFile(Path.Combine(context.DirectoryPath, "shared.db"));
+        var optedOut = context.RegisterFile(Path.Combine(context.DirectoryPath, "shared-opted-out.db"));
+        var optedOutCommits = 0;
         var rounds = 0;
         var totalProcesses = 0;
         var acknowledgedRows = 0;
@@ -89,6 +91,8 @@ internal class SharedProcessFuzzer : IFuzzTarget
                 child.Process.Dispose();
             }
 
+            if (OptedOutRound(context, optedOut, rounds)) optedOutCommits++;
+
             var expected = new SortedDictionary<int, int>();
             var optional = new List<LedgerOperation[]>();
             foreach (var child in processes)
@@ -136,6 +140,42 @@ internal class SharedProcessFuzzer : IFuzzTarget
         context.Metrics["observedCrashPositions"] = observedCrashPositions.Count;
         context.Metrics["observedInternalCrashPoints"] = observedCrashPositions.Count(position => position > OuterCrashBoundaries);
         context.Metrics["integrityChecks"] = integrityChecks;
+        context.Metrics["optedOutCommits"] = optedOutCommits;
+    }
+
+    /// <summary>
+    /// nd-shared-insert Q1: a one-file writer in this process commits with DurableCommits = false and ends
+    /// its tenure, so its own repair of the opted-out fence (sync the WAL, then publish) runs where the
+    /// campaign records markers (children record none). It uses its own database: the workers use the
+    /// legacy family on theirs. The acknowledged commit must survive an independent durable reopen.
+    /// </summary>
+    private static bool OptedOutRound(FuzzContext context, string database, int value)
+    {
+        if (!LiteDB.Client.Shared.SharedMemoryAuthority.IsPlatformQualified) return false;
+        using (var engine = new SharedEngine(new Engine.EngineSettings { Filename = database, SharedOneFile = true, DurableCommits = false }))
+        using (var db = new LiteDatabase(engine))
+            db.GetCollection("rows").Upsert(new BsonDocument { ["_id"] = 1, ["value"] = value });
+        // Q2: an opted-out write request lingers next to the WAL its tenure synced, the next request with the
+        // same settings adopts the parked connection while the stamp (WAL included) still matches, and the
+        // release of the idle participant completes the data file.
+        var lingering = new ConnectionString
+        {
+            Filename = database, Connection = ConnectionType.Shared, SharedOneFile = true, DurableCommits = false, SharedLinger = 1000
+        };
+        using (var db = new LiteDatabase(lingering)) db.GetCollection("rows").Upsert(new BsonDocument { ["_id"] = 2, ["value"] = value });
+        using (var db = new LiteDatabase(lingering))
+            context.Check(db.GetCollection("rows").FindById(2)?["value"].AsInt32 == value, "A lingering opted-out commit was not visible to the next request.");
+        LiteDatabase.ReleaseIdle(database);
+        using (var reopen = new LiteDatabase(new SharedEngine(new Engine.EngineSettings { Filename = database, SharedOneFile = true })))
+        {
+            var row = reopen.GetCollection("rows").FindById(1);
+            context.Check(row != null && row["value"].AsInt32 == value,
+                "An opted-out commit was lost when its writer tenure ended.");
+            context.Check(reopen.GetCollection("rows").FindById(2)?["value"].AsInt32 == value,
+                "A lingering opted-out commit was lost when its idle participant was released.");
+        }
+        context.Trace("opted-out", new { value });
+        return true;
     }
 
     internal static int RunChild(FuzzOptions options)

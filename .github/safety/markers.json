@@ -173,11 +173,10 @@
       "kind": "situation",
       "paths": ["LiteDB/Client/Shared/SharedIdleStamp.cs"],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted"
+        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted",
+        "shared"
       ],
       "doc": "docs/shared-one-file-linger.md",
-      "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
       "reason": "Q2: a connection that opted out of durable commits goes idle next to the WAL its tenure synced and published; the stamp covers that WAL."
     },
     {
@@ -189,7 +188,7 @@
       ],
       "doc": "docs/shared-one-file-linger.md",
       "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
+      "gateReason": "xUnit does not record markers. The shared fuzz target lingers next to an opted-out WAL and adopts it every round, but nothing changes the WAL between: the focused Q2 tests force the mismatch.",
       "reason": "Q2: the WAL at the path differs from the one the idle stamp covers (identity, length, times, first or last page): the parked connection is never adopted."
     },
     {
@@ -198,11 +197,10 @@
       "paths": ["LiteDB/Client/Shared/SharedEngine.Linger.cs"],
       "targets": [
         "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted",
-        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#A_killed_holder_of_a_synced_WAL_loses_no_commit"
+        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#A_killed_holder_of_a_synced_WAL_loses_no_commit",
+        "shared"
       ],
       "doc": "docs/shared-one-file-linger.md",
-      "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
       "reason": "Q2: the opted-out last writable leaver of a small WAL defers the idle checkpoint to its participant's drain."
     },
     {
@@ -211,11 +209,10 @@
       "paths": ["LiteDB/Client/Shared/SharedMemoryWriter.cs"],
       "targets": [
         "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Writer_repairs_a_fence_only_its_opted_out_commits_set",
-        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Long_lived_opted_out_writer_checkpoints_past_the_pragma"
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Long_lived_opted_out_writer_checkpoints_past_the_pragma",
+        "shared"
       ],
       "doc": "docs/shared-one-file-prototype.md",
-      "gate": "advisory",
-      "gateReason": "Reached by the listed xUnit tests (DurableCommits=false Shared one-file writers), which do not record markers; no PR fuzz smoke target opts out of durable commits.",
       "reason": "A mapped writer whose fence only its opted-out commits set syncs its WAL and directory and publishes, at tenure end or before a checkpoint (Q1)."
     },
     {
@@ -227,7 +224,7 @@
       ],
       "doc": "docs/shared-one-file-prototype.md",
       "gate": "advisory",
-      "gateReason": "Forced by the listed xUnit theory (a racing opted-out commit, an unsupported sync); xUnit does not record markers and fuzz smoke does not force these windows.",
+      "gateReason": "Forced by the listed xUnit theory (a racing opted-out commit, an unsupported sync); xUnit does not record markers. The shared fuzz target reaches the opted-out repair every round but forces neither a racing commit nor a refused sync.",
       "reason": "The self-repair of an opted-out fence leaves it for protected recovery: the sync degraded, or another commit or reason fenced after the repair read its serial."
     },
     {
