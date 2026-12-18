@@ -222,14 +222,23 @@ namespace LiteDB.Internals
             parked.Table.Idle.Should().BeTrue();
             LogEmpty.Should().BeFalse();
             var peer = StartPeer(0);
-            peer.Do("open");
-            peer.Do("write:50");
-            peer.Do("close");
-            // The commit moved the content words: the idle participant leaves at its next tick, and its drain,
-            // alone now, checkpoints both processes' commits.
-            SpinWait.SpinUntil(() => parked.Table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+            // The idle participant is held at its next evaluation while the peer commits and leaves. Unheld, a tick can
+            // drain while the peer is still attached and the peer (shared linger=0, no sweep) closes at the same time:
+            // both final closes see the other attached and the synced WAL waits for the next opener, the documented
+            // lapse of two processes that leave together (docs/shared-one-file-linger.md, post-detach sweep).
+            using (var hold = new SharedLingerTickHold(parked.Table))
+            {
+                peer.Do("open");
+                peer.Do("write:50");
+                peer.Do("close");
+                peer.Exit();
+                hold.Release();
+                // The commit moved the content words: the idle participant leaves at its next tick, and its drain,
+                // alone now, checkpoints both processes' commits.
+                SpinWait.SpinUntil(() => parked.Table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
+                hold.QueuedAt.Should().BeGreaterThanOrEqualTo(1, "the peer's commit ended the idle state at a tick");
+            }
             parked.Engine.Disposed.Should().BeTrue();
-            peer.Exit();
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved", "50=peer" });
         }
