@@ -7,10 +7,11 @@ using LiteDB.ReproRunner.Shared.Messaging;
 namespace Issue_3124_ConvertedWalClearedMarker;
 
 // Black-box reproduction: legacy 5.0.21 v8 data beside its own converted WAL whose first page
-// lost its format marker. The first frame keeps a valid trailer, re-salted so that legacy slot 1
-// reads as an unconfirmed Data page (CRC low byte = page type, salt byte = confirmed flag): a
-// state a real conversion draws for about one salt in 10923. Deliberately mismatched pair
-// (corrupt-input evidence), not a synced-crash claim.
+// lost its format marker, in two shapes. A: the first frame keeps a valid trailer, re-salted so
+// that legacy slot 1 reads as an unconfirmed Data page (CRC low byte = page type, salt byte =
+// confirmed flag), a state a real conversion draws for about one salt in 10923. B: the first
+// trailer is cut after its magic and position, which legacy replay discards as a torn slot.
+// Deliberately mismatched pairs (corrupt-input evidence), not a synced-crash claim.
 internal static class Program
 {
     private const int PageSize = 8192;
@@ -30,8 +31,8 @@ internal static class Program
         {
             var code = Run(directory, host);
             host.SendResult(code == 0, code == 0
-                ? "REPRODUCED: legacy data opened beside a converted WAL whose first format marker was cleared."
-                : "FIXED: both opens refused the converted WAL and preserved both files.");
+                ? "REPRODUCED: legacy data opened beside both converted WALs whose first format marker was cleared."
+                : "FIXED: both converted WALs were refused twice and both files were preserved.");
             return code;
         }
         catch (Exception error)
@@ -42,6 +43,8 @@ internal static class Program
         finally { Directory.Delete(directory, true); }
     }
 
+    // Exit 0: both mismatched pairs opened (known bad). Exit 1: both refused twice with both
+    // files unchanged (fixed). Anything mixed is inconclusive.
     private static int Run(string directory, ReproHostClient host)
     {
         var path = Path.Combine(directory, "repro.db");
@@ -62,13 +65,35 @@ internal static class Program
             BitConverter.ToUInt32(wal, PageSize) == 0x314C4157 && BitConverter.ToInt64(wal, PageSize + 24) == 0,
             "Expected one confirmed modern page 3 with its first trailer");
         Require(FrameCrc(wal) == BitConverter.ToUInt32(wal, PageSize + 4), "Local CRC-32C does not match the frame");
-        Resalt(wal);
-        Require(wal[PageSize + 4] == 4 && wal[PageSize + 18] == 0 && FrameCrc(wal) == BitConverter.ToUInt32(wal, PageSize + 4),
+
+        // A: the whole first frame, re-salted so its trailer passes legacy slot checks.
+        var resalted = (byte[])wal.Clone();
+        Resalt(resalted);
+        Require(resalted[PageSize + 4] == 4 && resalted[PageSize + 18] == 0 && FrameCrc(resalted) == BitConverter.ToUInt32(resalted, PageSize + 4),
             "Re-salted frame is not valid by its own trailer");
-        wal[31] = 0;
-        File.WriteAllBytes(path, legacy);
-        File.WriteAllBytes(log, wal);
-        var refusals = 0;
+        resalted[31] = 0;
+        // B: the conversion's own salt, its first trailer cut after magic and position (32 bytes).
+        var truncated = wal.Take(PageSize + 32).ToArray();
+        truncated[31] = 0;
+
+        var opened = 0;
+        var refused = 0;
+        foreach (var (name, bytes) in new[] { ("resalted", resalted), ("truncated-trailer", truncated) })
+        {
+            File.WriteAllBytes(path, legacy);
+            File.WriteAllBytes(log, bytes);
+            var outcome = Open(path, log, legacy, bytes, name, host);
+            if (outcome == 0) opened++;
+            else refused++;
+        }
+        if (opened == 2) return 0;
+        Require(refused == 2, $"Mixed outcome: {opened} opened, {refused} refused");
+        return 1;
+    }
+
+    // 0: the first open succeeded. 1: both opens refused and both files are unchanged.
+    private static int Open(string path, string log, byte[] legacy, byte[] wal, string name, ReproHostClient host)
+    {
         for (var attempt = 0; attempt < 2; attempt++)
         {
             LiteException? failure = null;
@@ -76,13 +101,15 @@ internal static class Program
             catch (LiteException error) { failure = error; }
             var dataSame = File.ReadAllBytes(path).SequenceEqual(legacy);
             var logSame = File.Exists(log) && File.ReadAllBytes(log).SequenceEqual(wal);
-            host.SendLog($"attempt={attempt + 1} dataSame={dataSame} logSame={logSame} error={failure}");
-            if (failure == null) return 0;
+            host.SendLog($"{name} attempt={attempt + 1} dataSame={dataSame} logSame={logSame} error={failure}");
+            if (failure == null)
+            {
+                Require(attempt == 0, $"{name}: refused once, then opened");
+                return 0;
+            }
             Require(failure.ErrorCode == LiteException.INVALID_DATABASE && failure.Message.Contains("converted database") &&
-                dataSame && logSame, "Unexpected refusal or mutation");
-            refusals++;
+                dataSame && logSame, $"{name}: unexpected refusal or mutation");
         }
-        Require(refusals == 2, "Inconsistent refusal on reopen");
         return 1;
     }
 
