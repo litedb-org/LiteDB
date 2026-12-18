@@ -182,7 +182,8 @@ namespace LiteDB.Internals
             using var admission = NativeAdmission.Open(settings, true);
             SharedOfflineUpgrade.Run(settings, admission);
         }
-        private void Seed()
+        private void Seed() => Seed(Filename);
+        internal static void Seed(string Filename)
         {
             var header = new SharedCoordinationProtocol.Header(SharedCoordinationProtocol.CreateParticipation(Filename), false);
             File.WriteAllBytes(Filename + "-shared-live", header.Bytes);
