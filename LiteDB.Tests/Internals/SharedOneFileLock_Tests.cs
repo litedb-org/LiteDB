@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Client.Shared;
@@ -69,9 +70,16 @@ namespace LiteDB.Internals
                 finally { kill(child.ProcessId, 18).Should().Be(0); } // SIGCONT
             }
             await child.Kill(sharedFilesRemainOpen: true);
+            // Native process exit is not a kernel byte-range-release barrier.
+            SpinWait.SpinUntil(() => !observer.IsLive(0), TimeSpan.FromSeconds(5))
+                .Should().BeTrue("the dead child's native slot must be released within five seconds");
             observer.IsLive(0).Should().BeFalse();
+            SpinWait.SpinUntil(observer.TryExclusiveDms, TimeSpan.FromSeconds(5))
+                .Should().BeTrue("the dead child's native DMS range must also be released");
             observer.TryExclusiveDms().Should().BeTrue();
-            observer.EnterWrite();
+            // WRITE has an independent description; use production's bounded
+            // abandoned-owner acquisition rather than assuming slot release orders it.
+            observer.EnterWrite(abandonedOwner: true);
         }
 #endif
 
