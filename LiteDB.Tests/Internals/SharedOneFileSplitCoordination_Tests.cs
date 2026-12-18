@@ -155,6 +155,36 @@ namespace LiteDB.Internals
         }
 
         /// <summary>
+        /// A replacement that faults after the entry moved to the new inode but before the binding
+        /// was re-claimed there (here: the path claim throws) leaves the new file without the byte.
+        /// Closing must not unlock a byte that file never held: Windows UnlockFileEx fails (158).
+        /// </summary>
+        [OneFileFact]
+        public void Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held()
+        {
+            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            var entry = engine.MappedReaderTable.Admission.RegistryKey;
+            NativeAdmission.ReplacementStage = (path, stage) =>
+            {
+                if (path == entry.Path && stage == "replacement-published") throw new IOException("injected path claim failure");
+            };
+            try
+            {
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<Exception>();
+            }
+            finally { NativeAdmission.ReplacementStage = null; }
+            entry.Faulted.Should().BeTrue();
+            entry.CoordinationFile.Should().NotBeSameAs(entry.File, "the new file never got the coordination byte");
+            Action close = () => { db.Dispose(); engine.Dispose(); };
+            close.Should().NotThrow();
+            using var cold = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = this.Filename }));
+            cold.GetCollection("docs").Query().ToEnumerable().Select(d => d["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2 });
+        }
+
+        /// <summary>
         /// Windows has no lock query: <c>Conflicts</c> takes a trial exclusive lock, so a peer probing
         /// the domain at the same moment (different server-container silos are not serialized by the
         /// Global bootstrap mutex) briefly looks like another coordination file. The probe retries a

@@ -1132,6 +1132,11 @@
         {
           "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Wal_created_under_the_authority_is_checked_when_it_is_created",
           "proves": "A Shared WAL created after authority open is inspected at creation and refused if it is a file mount."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held",
+          "model": "exception",
+          "proves": "A rebuild whose replacement faults before the binding is re-claimed on the new inode closes without unlocking the new file (Windows UnlockFileEx 158) and preserves the committed rows."
         }
       ],
       "gaps": [
