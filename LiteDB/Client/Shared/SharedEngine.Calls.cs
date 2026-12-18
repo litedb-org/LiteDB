@@ -163,14 +163,16 @@ namespace LiteDB
         }
 
         /// <summary>Keep writer ownership until actual teardown returns, including caller-stream callbacks.</summary>
-        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false)
+        // repair: an ordinary close that ends this connection's writer tenure repairs a fence its
+        // core's opted-out commits set (Q1). Defaults to checkpoint.
+        private List<Exception> CloseRetainedCore(LiteEngine core, bool checkpoint = true, bool final = false, bool? repair = null)
         {
             using (SharedCallFrames.Enter(_mutexName, this, HolderRetains, teardown: true))
             {
                 SharedOwnershipEvents.Core(this, core, SharedOwnershipEvents.Closing);
                 try
                 {
-                    var errors = core.Close(checkpoint: checkpoint, final: final);
+                    var errors = core.Close(checkpoint: checkpoint, final: final, repairOptOut: repair ?? checkpoint);
                     this.AtOwnershipStage("core-closed");
                     SharedOwnershipEvents.Core(this, core, SharedOwnershipEvents.Closed);
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));

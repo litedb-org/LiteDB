@@ -239,6 +239,11 @@ namespace LiteDB
                     var engine = _engine;
                     _engine = null;
                     var close = Stopwatch.StartNew();
+                    // Q1: an ordinary end of the tenure repairs a fence only its opted-out commits set.
+                    // Dispose forces the end of a live owner's pin and is ordinary too; a dead owner,
+                    // a failed completion or a failed Rebuild (each forces it first) leaves the fence
+                    // to protected recovery. A stopped core never repairs (LiteEngine.Close checks).
+                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && pin.Owner?.IsAlive == true);
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                     var previous = SharedMemoryReaderTable.PublicationStage;
                     SharedMemoryReaderTable.PublicationStage = HandoffPublication;
@@ -249,7 +254,7 @@ namespace LiteDB
                         // Mapped handoff leaves committed WAL authoritative. Close storage
                         // and publish its fence before WRITE/main release; final-reference
                         // cleanup retains the separately protected checkpoint.
-                        finally { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure); }
+                        finally { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure, repair: repair); }
                     }
                     finally
                     {

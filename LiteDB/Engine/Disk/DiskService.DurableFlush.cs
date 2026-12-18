@@ -40,6 +40,45 @@ namespace LiteDB.Engine
             !this.LogSyncUnverified && !(_sharedDurability?.Degraded ?? false);
 
         /// <summary>
+        /// This engine fenced the mapped publication for an opted-out commit. Only the core that
+        /// wrote those commits repairs their fence: another core of the same tenure has not seen
+        /// them and would publish an older version. It stays set after a repair: it only says that
+        /// this core may repair; the writer's fence serial decides whether a repair publishes.
+        /// </summary>
+        internal volatile bool OptedOutFence;
+
+        /// <summary>
+        /// Commits reach the OS cache only because the caller opted out
+        /// (<see cref="EngineSettings.DurableCommits"/> = false): the log would otherwise flush
+        /// durably and verifiably. Any degraded or unverifiable sync makes this false.
+        /// </summary>
+        internal bool OnlyOptedOut => !_durableCommits && !_logFlushDegraded && !_logDirectoryUnsyncable &&
+            !this.LogSyncUnverified && !(_sharedDurability?.Degraded ?? false);
+
+        /// <summary>
+        /// Make the opted-out commits in the WAL durable before the writer repairs their fence
+        /// (Q1): sync the WAL and, once per engine, its directory entry, as the protected opener's
+        /// <see cref="SyncSharedRecovery"/> does. True only when both syncs verifiably succeeded
+        /// and nothing degraded; false leaves the fence to the next protected opener. A failed
+        /// sync throws, and the caller stops: no later write may build on it.
+        /// </summary>
+        internal bool SyncOptedOutLog()
+        {
+            // A disposing engine passes: its close repairs before the close checkpoint writes.
+            _state.ThrowIfStopped();
+            this.RequireNoWriteFailure();
+            if (!this.OnlyOptedOut || this.GetFileLength(FileOrigin.Log) == 0) return false;
+            var stream = _writer.Value;
+            lock (stream)
+            {
+                this.RequireNoWriteFailure();
+                this.CrashPoint("opt-out-repair-before-sync");
+                this.FlushLogToDisk(stream);
+                return _logSyncProven && _logDirectorySynced && this.OnlyOptedOut;
+            }
+        }
+
+        /// <summary>
         /// A file WAL synced through the runtime's Flush(true) (no C library bound on Unix): the
         /// sync is still attempted, but a failure would go unreported, so it never proves
         /// durability. Such a log is not used for slot reuse (see <see cref="ProveLogSync"/>).
