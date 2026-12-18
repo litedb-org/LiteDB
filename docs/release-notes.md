@@ -137,7 +137,7 @@ See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guaran
 
 Shared mode reports conditions that do not fail a call on the `EventSource` named
 `LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
-stable.
+stable. Event 5 is raised for every connection type, Direct included.
 
 | Id | Name | Level | Payload | Raised when | Builds |
 | --- | --- | --- | --- | --- | --- |
@@ -145,6 +145,7 @@ stable.
 | 2 | `IdleCheckpointSkipped` | Informational | file name, reason | a close ended with `-log` still holding content this participant had to finish (for example another writable process attached, a read-only last leaver, `CHECKPOINT = 0`) | .NET 8+, `SharedLinger > 0` |
 | 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
+| 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -512,6 +513,18 @@ monitor already retains registered transactions and releases their pages and
 readers during explicit engine disposal. Applications must still finish their
 transactions on the originating thread and dispose their databases; garbage
 collection does not release abandoned thread-affine locks in a live engine.
+
+## Checkpoint sync modes 2 and 1 are experimental (v6 migration note)
+
+`Checkpoint Syncs=2` and `Checkpoint Syncs=1` need the opt-in
+`Checkpoint Syncs Experimental=true` (`CheckpointSyncsExperimental` on
+`ConnectionString` and `EngineSettings`); without it the connection string or the
+engine open is refused with an `ArgumentException` that names the key. The default,
+4 syncs per checkpoint, needs no opt-in. A bare `checkpoint syncs=N` (no `;`) is
+now read as the option instead of a filename. Mode 2 is as safe as 4 against power
+loss but weaker against media damage, and mode 1 survives only a process crash; both
+stay experimental until a device-level power-cut campaign and one release of field
+use (D-03 in [v6 decisions](v6-decisions.md)). See [checkpoint modes](checkpoint-modes.md).
 
 ## Durable commits (#2818)
 

@@ -6,6 +6,8 @@ migration can make files unreadable by 5.x. Returning to 5.x requires restoring
 that backup, rather than opening the upgraded files with an old executable.
 See [format compatibility](rules/compatibility.md) and
 [index migration](release-notes.md#index-ordering-migration-format-v11).
+The product decisions behind v6, who made them and what would reopen them, are
+in the [v6 decision register](v6-decisions.md).
 
 ## Default durability and performance
 
@@ -54,6 +56,27 @@ Background checkpointing is **off** ([3143](https://github.com/litedb-org/LiteDB
 checkpoint protocol option B is deferred ([3134](https://github.com/litedb-org/LiteDB/issues/3134)).
 Neither decision disables ordinary automatic or explicit checkpoints.
 See [checkpoint publication](header-publication.md).
+
+Checkpoints use four device syncs by default. `Checkpoint Syncs=2` and
+`Checkpoint Syncs=1` are **experimental** (D-03): they also need
+`Checkpoint Syncs Experimental=true`, and are refused with an `ArgumentException`
+that names that key without it. Mode 2 keeps the power-loss safety of 4 but is
+weaker against media damage; mode 1 survives only a process crash. See
+[checkpoint modes](checkpoint-modes.md).
+
+### Threat model
+
+v6 recovers from crashes, power loss and torn writes on storage that honours its
+syncs, and detects damaged page and WAL bytes through their checksums. It does
+**not** defend against an operator or attacker who substitutes or splices files:
+a data file paired with another database's WAL or header journal, pages copied
+between databases, or a file restored next to a WAL that belongs to a later
+state. Data pages and WAL frames carry no database identity, so such a mix can
+pass every checksum (D-07). Keep the data file, its `-log` and its journal
+together, and replace them only as a set while no process has the database open.
+A real page and WAL identity needs a format change and is planned for v7
+([3154](https://github.com/litedb-org/LiteDB/issues/3154)); see
+[page and WAL checksums](page-and-wal-checksums.md#threat-model).
 
 ## Direct connections share a process host
 
@@ -270,6 +293,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Shared protocol/participant lifetime changes | Stop/upgrade all executables offline, align family/settings; close every participant for maintenance | [Shared migration](#offline-upgrade-procedure) |
 | One-file Shared connections linger after the last `Dispose` (`shared linger`, default 1000 ms): the process keeps its participant, its open files and one parked connection, so per-request open/dispose stays fast | Before deleting, moving or replacing the files call `LiteDatabase.ReleaseIdle(filename)` or `ReleaseAllIdle()`, required on Windows where the open files refuse `File.Delete` for up to the interval; check that `-log` is absent or empty before copying `.db` alone; in mixed .NET Framework/netstandard2.0 deployments set `shared linger=0` on the .NET 8+ side; `shared linger=0` restores synchronous close. The key `shared linger checkpoint` is reserved | [Release notes](release-notes.md#shared-linger-on-by-default-v6-migration-note), [linger](shared-one-file-linger.md) |
 | `DurableCommits=false` one-file Shared writers linger next to their synced WAL (Q2, owner decision 2026-12-17): With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). Durable connections are unchanged | Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file; nothing is lost if the process is killed (the next opener replays the synced WAL) | [Linger, opted-out connections](shared-one-file-linger.md#opted-out-connections-q1-and-q2-owner-decision-2026-12-17) |
+| `LiteDatabase.Dispose` waits up to 10 s for transaction handle calls still executing on other threads (a lazy input or custom stream that blocks); past the bound it returns, raises `DisposeHandleCallOverdue` (event 5, every connection type) and the handle's rollback and the engine release finish on a background thread when the call returns | Do not block in callbacks of handle calls; watch event 5; until the call returns the files stay open and an exclusive open is refused | [Handle lifetime](transaction-handles/lifetime.md), [events](release-notes.md#litedbshared-diagnostic-events) |
 | Last Shared `Dispose` of a process waits (up to 10 s) for the final close; past the bound it returns and raises `DisposeCloseOverdue` (event 3). A call blocked on the writer when its connection is disposed throws `ObjectDisposedException`. With linger on (default) `Dispose` parks the participant and the final close runs at its release | Treat `ObjectDisposedException` from calls racing `Dispose` as expected; call `ReleaseIdle(filename)` (or set `shared linger=0`) before relying on closed files; watch event 3 | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note), [guarantees](shared-one-file-ownership.md#what-dispose-guarantees) |
 | Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
