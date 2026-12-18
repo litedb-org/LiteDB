@@ -19,6 +19,8 @@ namespace LiteDB
         private readonly ILiteEngine _engine;
         private readonly LiteDatabaseContext _context;
         private readonly bool _disposeOnClose;
+        // The file name reported when Dispose stops waiting for a transaction handle call.
+        private readonly string _closeName;
 
         /// <summary>
         /// Get the BsonMapper used by this database instance and all objects it creates.
@@ -51,6 +53,7 @@ namespace LiteDB
 
             var resolvedMapper = ResolveMapper(mapper);
             _engine = connectionString.CreateEngine();
+            _closeName = connectionString.Filename;
             _context = new LiteDatabaseContext(new UnboundEngine(_engine, _transactionHandles), resolvedMapper);
             _disposeOnClose = true;
         }
@@ -408,9 +411,16 @@ namespace LiteDB
             // the database stays open and usable (phase 4).
             _transactionHandles.ThrowIfClosingFromHandleCall();
             Exception failure = null;
-            try { _transactionHandles.Close(); }
-            catch (Exception error) { failure = error; throw; }
-            finally { if (_disposeOnClose) this.ReleaseEngine(failure); }
+            // False past the close's bound: the thread that finishes the close then releases the engine.
+            var settled = false;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
+            catch (Exception error) { failure = error; settled = true; throw; }
+            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
+        }
+
+        private void ReleaseAfterClose(Exception failure)
+        {
+            if (_disposeOnClose) this.ReleaseEngine(failure);
         }
 
         // The engine is released even when settling the transaction handles threw (Shared linger design
