@@ -29,7 +29,20 @@ namespace LiteDB.Client.Shared
 
 #if DEBUG || TESTING
         internal static Action<string, string> ReplacementStage;
+        /// <summary>
+        /// Test hook: runs on the converting thread at the point where a shared admission is converted to
+        /// exclusive (ExclusiveOffline, LockReplacement). On Windows that is inside the unlock/relock window.
+        /// </summary>
+        [ThreadStatic] internal static Action<string> ConversionWindow;
 #endif
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void InConversionWindow(string path)
+        {
+#if DEBUG || TESTING
+            ConversionWindow?.Invoke(path);
+#endif
+        }
 
         // The data file decides: with a custom LogStream or TempStream the engine still
         // writes, checkpoints, rebuilds and replaces the physical data file, so it needs
@@ -155,6 +168,7 @@ namespace LiteDB.Client.Shared
                 if (_entry.References > 3)
                     throw new IOException("Offline coordination upgrade requires all other local facades closed.");
                 if (DatabaseFileIdentity.Windows) _entry.File.Unlock(DatabaseFileLock.Admission);
+                InConversionWindow(_entry.Path);
                 try { _entry.File.Lock(DatabaseFileLock.Admission, true); }
                 catch
                 {
@@ -241,6 +255,7 @@ namespace LiteDB.Client.Shared
                     if (entry.Shared)
                     {
                         if (DatabaseFileIdentity.Windows) entry.File.Unlock(DatabaseFileLock.Admission);
+                        InConversionWindow(entry.Path);
                         try { entry.File.Lock(DatabaseFileLock.Admission, true); }
                         catch
                         {
