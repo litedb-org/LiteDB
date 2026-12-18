@@ -1,0 +1,63 @@
+name: f-converted-wal harness
+on:
+  push:
+    branches: ['v6/harness-f-converted-wal']
+permissions:
+  contents: read
+jobs:
+  fixed-loop:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false
+      - name: 300 iterations of the format cases and the pinned-salt test (fixed)
+        shell: bash
+        env:
+          CW_LOOP: '300'
+        run: >-
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build
+          --filter "FullyQualifiedName~ZzConvertedWalHarnessLoop_Tests"
+          --logger "console;verbosity=detailed" --logger "trx;LogFileName=fixed-loop.trx" --results-directory evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixed-loop
+          path: evidence
+  unfixed-pinned:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revert only the product fix (phase5 32117d557 versions)
+        shell: bash
+        run: git checkout 32117d557 -- LiteDB/Engine/Disk/DiskService.Validation.cs LiteDB/Engine/Disk/WalChecksum.cs && git status --short
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true -p:GitVersionEnabled=false
+      - name: Pinned-salt test must fail without the fix
+        shell: bash
+        run: |
+          set +e
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build \
+            --filter "FullyQualifiedName~ConvertedWalFormat_Tests" \
+            --logger "trx;LogFileName=unfixed.trx" --results-directory evidence | tee evidence-unfixed.log
+          rc=${PIPESTATUS[0]}
+          grep -E "Failed |Passed!|Failed!" evidence-unfixed.log
+          echo "dotnet test rc=$rc (expected non-zero: 4 pinned cases fail)"
+          failed=$(grep -c "Failed LiteDB.Tests.Regressions.ConvertedWalFormat_Tests.Cleared_format_marker" evidence-unfixed.log)
+          echo "pinned failures=$failed"
+          test "$failed" = 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unfixed-pinned
+          path: |
+            evidence
+            evidence-unfixed.log
