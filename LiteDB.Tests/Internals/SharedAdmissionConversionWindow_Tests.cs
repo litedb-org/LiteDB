@@ -113,6 +113,46 @@ namespace LiteDB.Internals
             File.Delete(candidate);
         }
 
+        // Windows: an opener between taking Pending and taking Admission refuses the conversion, which
+        // keeps the converter's shared admission. Linux and macOS convert in place and never use Pending.
+        [Theory]
+        [InlineData("offline")] [InlineData("replacement")]
+        public void Opener_inside_its_admission_refuses_a_conversion_on_windows_only(string conversion)
+        {
+            var settings = new EngineSettings { Filename = Filename, SharedOneFile = true };
+            var candidate = Filename + ".candidate";
+            File.Copy(Filename, candidate);
+            using var admission = NativeAdmission.Open(settings, true);
+            using (var opener = new DatabaseFileLock(settings.Filename, false, false))
+            {
+                opener.Lock(DatabaseFileLock.Pending, exclusive: false);
+                var converted = false;
+                NativeAdmission.ConversionWindow = _ => converted = true;
+                Action convert = conversion == "offline"
+                    ? () => { using var path = NativeAdmission.EnterPath(settings.Filename); using var exclusive = admission.ExclusiveOffline(); }
+                    : () => { using var replacement = NativeAdmission.LockReplacement(settings, candidate); };
+                try
+                {
+                    if (DatabaseFileIdentity.Windows)
+                    {
+                        convert.Should().Throw<IOException>().Which.HResult.Should().Be(unchecked((int)0x80070021));
+                        converted.Should().BeFalse("the converter never drops Admission while an admission is in progress");
+                    }
+                    else
+                    {
+                        convert();
+                        converted.Should().BeTrue();
+                    }
+                }
+                finally { NativeAdmission.ConversionWindow = null; }
+            }
+            admission.EnsureValid();
+            DirectRefused(settings.Filename, readOnly: false).Should().BeTrue("the converter still holds shared admission");
+            admission.Dispose();
+            DirectRefused(settings.Filename, readOnly: false).Should().BeFalse();
+            File.Delete(candidate);
+        }
+
         // Exactly the native steps of a Direct open in another process (NativeAdmission.Open, shared: false).
         private static bool DirectRefused(string filename, bool readOnly)
         {

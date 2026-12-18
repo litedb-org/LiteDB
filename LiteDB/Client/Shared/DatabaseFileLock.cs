@@ -19,6 +19,10 @@ namespace LiteDB.Client.Shared
         // Keep legacy family and Phase 1 read-only marker offsets stable.
         // The mapped family must not publish a read-only Direct marker.
         internal const long MappedFamily = Admission + 3;
+        // Windows only. Every admission passes this byte (shared, without waiting), and a holder that
+        // converts its own shared admission to exclusive holds it exclusively: Windows cannot convert a
+        // range lock in place, and no admission may start while the conversion has dropped Admission.
+        internal const long Pending = Admission + 4;
         private readonly SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
         internal string Identity { get; }
@@ -60,7 +64,11 @@ namespace LiteDB.Client.Shared
             }
             else
             {
-                this.Lock(Admission, exclusive: !shared);
+                var pending = DatabaseFileIdentity.Windows;
+                if (pending && !this.TryLock(Pending, exclusive: false))
+                    throw Busy("Another native admission is converting; retry opening.");
+                try { this.Lock(Admission, exclusive: !shared); }
+                finally { if (pending) this.Unlock(Pending); }
                 if (shared && !DatabaseFileIdentity.Windows && this.Conflicts(ReadOnlyDirect))
                     throw new IOException("A read-only Direct admission is active.");
             }
@@ -202,6 +210,10 @@ namespace LiteDB.Client.Shared
                 "Database admission requires working OS locks on a supported local filesystem.",
                 DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
         }
+
+        // A lock conflict, with the HResult a refused native lock has on this platform.
+        internal static IOException Busy(string message) =>
+            new IOException(message, DatabaseFileIdentity.Windows ? unchecked((int)0x80070021) : unchecked((int)0x80131620));
 
         public void Dispose()
         {
