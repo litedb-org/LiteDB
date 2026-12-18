@@ -37,7 +37,20 @@ namespace LiteDB.Client.Shared
 
 #if DEBUG || TESTING
         internal static Action<string, string> ReplacementStage;
+        /// <summary>
+        /// Test hook: runs on the converting thread at the point where a shared admission is converted to
+        /// exclusive (TryConvertExclusive). On Windows that is inside the unlock/relock window.
+        /// </summary>
+        [ThreadStatic] internal static Action<string> ConversionWindow;
 #endif
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void InConversionWindow(string path)
+        {
+#if DEBUG || TESTING
+            ConversionWindow?.Invoke(path);
+#endif
+        }
 
         // The data file decides: with a custom LogStream or TempStream the engine still
         // writes, checkpoints, rebuilds and replaces the physical data file, so it needs
@@ -177,43 +190,31 @@ namespace LiteDB.Client.Shared
                 // Facade, transient registry probe, and initializing table.
                 if (_entry.References > 3)
                     throw new IOException("Offline coordination upgrade requires all other local facades closed.");
-                if (DatabaseFileIdentity.Windows) _entry.File.Unlock(DatabaseFileLock.Admission);
-                try { _entry.File.Lock(DatabaseFileLock.Admission, true); }
-                catch (Exception error)
-                {
-                    if (DatabaseFileIdentity.Windows) _entry.File.Lock(DatabaseFileLock.Admission, false);
-                    if (error is IOException) MarkRefusedByAnotherProcess(error);
-                    throw;
-                }
+                bool converted;
+                try { converted = TryConvertExclusive(_entry); }
+                catch (IOException error) { MarkRefusedByAnotherProcess(error); throw; }
+                if (!converted)
+                    throw MarkRefusedByAnotherProcess(DatabaseFileLock.Busy("Offline coordination upgrade requires all other processes closed: another process holds native database admission."));
                 return new OfflineLease(_entry.File);
             }
         }
 
         /// <summary>
         /// The caller owns the path mutex. Whether any other process still holds this database's native
-        /// admission: this process's shared admission is converted to exclusive, without waiting, and
-        /// back. A Shared participant that leaves drops its coordination lock (DMS) before its native
-        /// admission, so a maintenance that just became the only participant can still meet the leaver
-        /// here (Shared linger exclusive handoff, design 7.4).
+        /// admission: this process's shared admission is converted to exclusive, without waiting
+        /// (<see cref="TryConvertExclusive"/>), and back. A Shared participant that leaves drops its
+        /// coordination lock (DMS) before its native admission, so a maintenance that just became the only
+        /// participant can still meet the leaver here (Shared linger exclusive handoff, design 7.4).
         /// </summary>
         internal bool TryProbeExclusive()
         {
             lock (Gate)
             {
                 EnsureValid();
-                var file = _entry.File;
                 if (!_entry.Shared) return true;
-                // Windows cannot convert a range in place: drop the shared layer while the path mutex
-                // fences openers, then restore it (as ExclusiveOffline and LockReplacement do).
-                if (DatabaseFileIdentity.Windows) file.Unlock(DatabaseFileLock.Admission);
-                var acquired = false;
-                try { acquired = file.TryLock(DatabaseFileLock.Admission, true); }
-                finally
-                {
-                    if (acquired) file.Downgrade(DatabaseFileLock.Admission);
-                    else if (DatabaseFileIdentity.Windows) file.Lock(DatabaseFileLock.Admission, false);
-                }
-                return acquired;
+                if (!TryConvertExclusive(_entry)) return false;
+                _entry.File.Downgrade(DatabaseFileLock.Admission);
+                return true;
             }
         }
 
@@ -232,6 +233,39 @@ namespace LiteDB.Client.Shared
 
         internal static bool IsRefusedByAnotherProcess(Exception error) =>
             error != null && error.Data[RefusedByAnotherProcessKey] is bool refused && refused;
+
+        // Converts the entry's shared admission to exclusive without waiting; false leaves it shared.
+        // An OFD conversion (Linux, macOS) is atomic, and a refused one keeps the read lock. Windows
+        // cannot convert a range in place: it drops and retakes Admission while it holds Pending
+        // exclusively, which every admission passes (DatabaseFileLock.Admit). So no opener can start in
+        // that window, including a Direct or alias opener the path mutex does not fence, the only
+        // conflicts are holders that were already shared, and restoring the shared lock cannot conflict.
+        // If admission is lost anyway, the entry faults: no local reference may keep using storage.
+        private static bool TryConvertExclusive(Entry entry)
+        {
+            var file = entry.File;
+            if (!DatabaseFileIdentity.Windows)
+            {
+                InConversionWindow(entry.Path);
+                return file.TryLock(DatabaseFileLock.Admission, true);
+            }
+            if (!file.TryLock(DatabaseFileLock.Pending, true)) return false;
+            try
+            {
+                file.Unlock(DatabaseFileLock.Admission);
+                var held = false;
+                try
+                {
+                    InConversionWindow(entry.Path);
+                    var exclusive = file.TryLock(DatabaseFileLock.Admission, true);
+                    if (!exclusive) file.Lock(DatabaseFileLock.Admission, false);
+                    held = true;
+                    return exclusive;
+                }
+                finally { if (!held) entry.Faulted = true; }
+            }
+            finally { file.Unlock(DatabaseFileLock.Pending); }
+        }
 
         private sealed class OfflineLease : IDisposable
         {
@@ -354,16 +388,8 @@ namespace LiteDB.Client.Shared
                     using var identity = new DatabaseFileLock(settings.Filename, true, false);
                     if (!Entries.TryGetValue(identity.Identity, out var entry))
                         return new Replacement(path, null, null);
-                    if (entry.Shared)
-                    {
-                        if (DatabaseFileIdentity.Windows) entry.File.Unlock(DatabaseFileLock.Admission);
-                        try { entry.File.Lock(DatabaseFileLock.Admission, true); }
-                        catch
-                        {
-                            if (DatabaseFileIdentity.Windows) entry.File.Lock(DatabaseFileLock.Admission, false);
-                            throw;
-                        }
-                    }
+                    if (entry.Shared && !TryConvertExclusive(entry))
+                        throw DatabaseFileLock.Busy("Database replacement requires all other processes closed: another process holds native database admission.");
                     if (entry.Shared) upgraded = entry;
                     replacement = new DatabaseFileLock(candidate, false, false);
                     replacement.Lock(DatabaseFileLock.Admission, true);
