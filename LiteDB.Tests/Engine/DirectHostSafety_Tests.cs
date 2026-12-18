@@ -111,20 +111,138 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(cold.GetCollection("docs").FindById(1));
         }
 
+        // D-23: storage or a platform that native admission does not qualify opens as dev and
+        // 5.0.21 did, without native admission, and says so in $database.
         [Fact]
-        public void Unsupported_native_volume_fails_before_storage_initialization()
+        public void Unsupported_native_volume_creates_and_opens_without_native_admission()
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
-            DatabaseFileIdentity.UnsupportedVolume = file => file == canonical;
-            try
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                Action open = () => { using var db = new LiteDatabase(Filename); };
-                open.Should().Throw<IOException>().WithMessage("*qualified local filesystem*");
-                new FileInfo(Filename).Length.Should().Be(0);
+                using (var db = new LiteDatabase(Filename))
+                {
+                    db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                    db.Checkpoint();
+                    db.Rebuild();
+                    db.GetCollection("docs").Count().Should().Be(1);
+                }
+                using var reopened = new LiteDatabase(Filename);
+                Assert.NotNull(reopened.GetCollection("docs").FindById(1));
             }
-            finally { DatabaseFileIdentity.UnsupportedVolume = null; }
             using var good = new LiteDatabase(Filename);
-            good.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            Admission(good).Should().Be("on");
+            good.GetCollection("docs").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void Direct_open_on_a_local_filesystem_outside_the_allow_list()
+        {
+            using (var seed = new LiteDatabase(Filename))
+                seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical)) // ZFS, exFAT, FUSE, NFS, CIFS, 9p, virtiofs
+            {
+                using (var db = new LiteDatabase(Filename))
+                {
+                    db.GetCollection("docs").Count().Should().Be(1);
+                    AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                }
+                using var readOnly = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true });
+                readOnly.GetCollection("docs").Count().Should().Be(1);
+                AdmissionOff(readOnly).Should().Be(NativeAdmission.UnqualifiedStorage);
+            }
+        }
+
+        [Fact]
+        public void Unsupported_platform_creates_opens_and_rebuilds_without_native_admission()
+        {
+            var full = Path.GetFullPath(Filename);
+            using (AdmissionTestHooks.UnsupportedPlatform(full)) // 32-bit ARM, x86 Linux, FreeBSD, ...
+            {
+                using (var db = new LiteDatabase(Filename))
+                {
+                    db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    AdmissionOff(db).Should().StartWith("unsupported platform");
+                    db.Rebuild();
+                }
+                using (var reopened = new LiteDatabase(Filename))
+                    Assert.NotNull(reopened.GetCollection("docs").FindById(1));
+                using var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+                shared.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                AdmissionOff(shared).Should().StartWith("unsupported platform");
+            }
+            using var good = new LiteDatabase(Filename);
+            Admission(good).Should().Be("on");
+            good.GetCollection("docs").Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission()
+        {
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            {
+                var connection = new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared };
+                using var first = new LiteDatabase(connection);
+                using var second = new LiteDatabase(connection);
+                first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                Assert.NotNull(second.GetCollection("docs").FindById(1));
+                AdmissionOff(first).Should().Be(NativeAdmission.UnqualifiedStorage);
+            }
+            using var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+            Admission(shared).Should().Be("on");
+            shared.GetCollection("docs").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void Refused_create_leaves_no_file_and_names_no_other_process()
+        {
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            {
+                // Without allowUnqualified, admission refuses (Shared one-file does on such storage).
+                var settings = new EngineSettings { Filename = Filename };
+                Action admit = () => { using var admission = NativeAdmission.Open(settings, shared: false); };
+                var refusal = admit.Should().Throw<IOException>().Which;
+                refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
+                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+            }
+        }
+
+#if NET8_0_OR_GREATER
+        // D-23: Shared one-file requires native admission. On unqualified storage an explicit
+        // one-file open refuses before creating the file; the legacy protocol still opens there.
+        [OneFileFact]
+        public void Explicit_one_file_on_unqualified_storage_refuses_without_creating_the_file()
+        {
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            {
+                Action open = () => { using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true }); };
+                var refusal = open.Should().Throw<IOException>().Which;
+                refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
+                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+                using (var legacy = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
+                {
+                    legacy.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    AdmissionOff(legacy).Should().Be(NativeAdmission.UnqualifiedStorage);
+                }
+            }
+            // The file now has legacy coordination; switching it to one-file is an offline step.
+            using var legacyAgain = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+            Admission(legacyAgain).Should().Be("on");
+            legacyAgain.GetCollection("docs").Count().Should().Be(1);
+        }
+#endif
+
+        private static string Admission(LiteDatabase db) => db.GetCollection("$database").FindAll().Single()["nativeAdmission"].AsString;
+
+        private static string AdmissionOff(LiteDatabase db)
+        {
+            var info = db.GetCollection("$database").FindAll().Single();
+            info["nativeAdmission"].AsString.Should().Be("off");
+            return info["nativeAdmissionOff"].AsString;
         }
 
         [Fact]

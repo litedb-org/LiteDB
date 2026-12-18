@@ -46,7 +46,7 @@ namespace LiteDB
             _settings = settings.Clone();
             _settings.TransactionOwner = new TransactionOwnerToken();
             _settings.SharedMode = true;
-            if (NativeAdmission.IsFile(_settings)) NativeAdmission.Normalize(_settings);
+            NativeAdmission.NormalizeShared(_settings);
             _readOnlyLegacyFallback = ValidateOneFileSettings(_settings);
             // Bind reopens, mutex and snapshot registry to one construction-time path.
             NativeAdmission.NormalizeSharedNamespace(_settings);
@@ -85,16 +85,13 @@ namespace LiteDB
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
             try
             {
-                if (NativeAdmission.IsFile(_settings))
+                try { _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings); }
+                catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
                 {
-                    try { _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true); }
-                    catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
-                    {
-                        // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
-                        _settings.SharedOneFile = false;
-                        _readOnlyLegacyFallback = true;
-                        _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true, readOnlyFallback: true);
-                    }
+                    // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
+                    _settings.SharedOneFile = false;
+                    _readOnlyLegacyFallback = true;
+                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
                 }
                 try { _readers = _readers ?? CreateReaderRegistry(_settings); }
                 catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
@@ -104,7 +101,7 @@ namespace LiteDB
                     _settings.SharedAdmission = _admission = null;
                     _settings.SharedOneFile = false;
                     _readOnlyLegacyFallback = true;
-                    _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
                     _readers = CreateReaderRegistry(_settings);
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;

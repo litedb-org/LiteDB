@@ -7,6 +7,18 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
 {
+    /// <summary>
+    /// The volume is not qualified for native admission (network storage, FUSE, 9p, virtiofs,
+    /// a filesystem outside the allow-list, unknown locality). Direct and legacy Shared opens
+    /// continue without native admission (D-23); Shared one-file refuses.
+    /// </summary>
+    internal sealed class UnqualifiedStorageException : IOException
+    {
+        internal UnqualifiedStorageException()
+            : base("Native database admission requires a qualified local filesystem; " +
+                "network storage and volumes of unknown locality are not qualified.") { }
+    }
+
     internal static class DatabaseVolumePolicy
     {
         internal static bool IsNative(SafeFileHandle handle, string filename, bool allowFallback)
@@ -55,9 +67,17 @@ namespace LiteDB.Client.Shared
                     RequireDatabaseMount(filename);
                 return false;
             }
-            throw new IOException("Database admission requires a qualified local filesystem. " +
-                "" +
-                "Network storage and volumes of unknown locality are unsupported.");
+            throw new UnqualifiedStorageException();
+        }
+
+        /// <summary>
+        /// Qualifies the volume of a database file that does not exist yet by its directory, which
+        /// holds any file created in it. Checked before creating, so a refused create leaves no file.
+        /// </summary>
+        internal static void RequireNativeDirectory(string filename)
+        {
+            using var directory = DatabaseFileIdentity.OpenDirectory(System.IO.Path.GetDirectoryName(filename));
+            IsNative(directory, filename, allowFallback: false);
         }
 
         private static string[] Mount(string filename)
