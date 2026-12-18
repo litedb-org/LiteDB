@@ -10,6 +10,25 @@ namespace LiteDB.Engine
     }
 
     /// <summary>
+    /// Q1 (owner decision 2026-12-17): a mapped writer tells a fence its opted-out commits set
+    /// (DurableCommits = false, nothing degraded) from every other uncertain fence, and repairs
+    /// that one itself. Signals without it fence every cache-only commit as uncertain.
+    /// </summary>
+    internal interface IOptOutRepairSignals : IWriteAdmissionSignals
+    {
+        /// <summary>A commit that opted out of durability reached the OS cache only.</summary>
+        void FenceOptedOut();
+        /// <summary>Nonzero while only opted-out commits fence the publication; see <see cref="RepairOptedOut"/>.</summary>
+        long OptedOutSerial { get; }
+        /// <summary>
+        /// Clear an opted-out fence after the caller read <see cref="OptedOutSerial"/>, then the last
+        /// confirmed <paramref name="version"/>, then synced the WAL and its directory verifiably.
+        /// False changes nothing: the fence stays for a later repair or the next protected opener.
+        /// </summary>
+        bool RepairOptedOut(long serial, int version);
+    }
+
+    /// <summary>
     /// Cold snapshot installation is excluded for the entire WAL write batch.
     /// A single invalidation before its first overwrite therefore covers that batch.
     /// Coordinators that admit new snapshots concurrently must not implement this.
