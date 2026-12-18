@@ -76,7 +76,8 @@ namespace LiteDB.Internals
             observer.IsLive(0).Should().BeFalse();
             SpinWait.SpinUntil(observer.TryExclusiveDms, TimeSpan.FromSeconds(5))
                 .Should().BeTrue("the dead child's native DMS range must also be released");
-            observer.TryExclusiveDms().Should().BeTrue();
+            // Phase 2's TryExclusiveDms is not idempotent: on Windows a second exclusive
+            // LockFileEx of the range this observer now holds fails, so assert it once.
             // WRITE has an independent description; use production's bounded
             // abandoned-owner acquisition rather than assuming slot release orders it.
             observer.EnterWrite(abandonedOwner: true);
