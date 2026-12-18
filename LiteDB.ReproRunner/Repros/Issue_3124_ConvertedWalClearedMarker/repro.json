@@ -1,6 +1,6 @@
 {
   "id": "Issue_3124_ConvertedWalClearedMarker",
-  "title": "Converted WAL with a cleared first-page format marker opens beside legacy data for some salts",
+  "title": "Converted WAL with a cleared first-page format marker opens beside legacy data (salt-dependent or truncated trailer)",
   "issues": [
     "https://github.com/litedb-org/LiteDB/issues/3124"
   ],
@@ -19,12 +19,12 @@
     "package": {
       "kind": "reproduce",
       "exitCode": 0,
-      "logContains": "REPRODUCED: legacy data opened beside a converted WAL whose first format marker was cleared."
+      "logContains": "REPRODUCED: legacy data opened beside both converted WALs whose first format marker was cleared."
     },
     "latest": {
       "kind": "noRepro",
       "exitCode": 1,
-      "logContains": "FIXED: both opens refused the converted WAL and preserved both files."
+      "logContains": "FIXED: both converted WALs were refused twice and both files were preserved."
     }
   }
 }
