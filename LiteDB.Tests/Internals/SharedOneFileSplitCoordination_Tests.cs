@@ -162,7 +162,7 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held()
         {
-            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true, SharedLinger = 0 });
             var db = new LiteDatabase(engine, disposeOnClose: false);
             db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
             var entry = engine.MappedReaderTable.Admission.RegistryKey;
