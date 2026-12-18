@@ -412,10 +412,15 @@ namespace LiteDB
             if (_disposeOnClose) _engine.Dispose();
         }
 
-        // A close that passed its bound: as above, a failed close keeps the engine.
+        // A close that passed its bound. Nobody observes its failure and a later Dispose returns
+        // without releasing, so the engine is released even when settling the handles failed;
+        // an engine dispose error is attached to that failure.
         private void ReleaseAfterClose(Exception failure)
         {
-            if (failure == null && _disposeOnClose) _engine.Dispose();
+            if (!_disposeOnClose) return;
+            if (failure == null) { _engine.Dispose(); return; }
+            try { _engine.Dispose(); }
+            catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
         }
     }
 }
