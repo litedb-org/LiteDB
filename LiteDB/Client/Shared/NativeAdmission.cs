@@ -21,6 +21,13 @@ namespace LiteDB.Client.Shared
             internal bool Shared, OneFile;
             internal volatile bool Faulted;
             internal int References;
+            // The one-file coordination identity this process's authorities hold bound on File.
+            internal string Coordination;
+            internal long CoordinationPoint;
+            // The admission file that holds CoordinationPoint. A faulted replacement can leave File
+            // pointing at a new inode that never got the byte; Windows refuses to unlock it (158).
+            internal DatabaseFileLock CoordinationFile;
+            internal int CoordinationUsers;
         }
 
         private NativeAdmission(Entry entry) { _entry = entry; }
@@ -160,6 +167,54 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        /// <summary>
+        /// Bind a one-file authority's coordination file to this process's admission of the data
+        /// file (<see cref="DatabaseCoordinationLock"/>). Held until the authority closes, and moved
+        /// with the admission when a replacement installs a new data inode.
+        /// </summary>
+        internal static IDisposable BindCoordination(string identity, string coordination)
+        {
+            lock (Gate)
+            {
+                if (!Entries.TryGetValue(identity, out var entry) || !entry.Shared)
+                    throw new IOException("Shared coordination has no matching native admission; retry opening.");
+                if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
+                if (entry.CoordinationUsers > 0)
+                {
+                    // Our own description never conflicts with itself: compare in process.
+                    if (entry.Coordination != coordination) throw DatabaseCoordinationLock.Split(entry.Path);
+                }
+                else
+                {
+                    entry.CoordinationPoint = DatabaseCoordinationLock.Claim(entry.File, coordination);
+                    entry.CoordinationFile = entry.File;
+                    entry.Coordination = coordination;
+                }
+                entry.CoordinationUsers++;
+                return new CoordinationBinding(entry);
+            }
+        }
+
+        private sealed class CoordinationBinding : IDisposable
+        {
+            private Entry _entry;
+            internal CoordinationBinding(Entry entry) { _entry = entry; }
+            public void Dispose()
+            {
+                var entry = Interlocked.Exchange(ref _entry, null);
+                if (entry == null) return;
+                lock (Gate)
+                {
+                    if (--entry.CoordinationUsers != 0) return;
+                    entry.Coordination = null;
+                    var holder = entry.CoordinationFile;
+                    entry.CoordinationFile = null;
+                    // A closed admission, or a replaced file, released its locks with its descriptor.
+                    if (entry.References > 0 && holder != null && holder == entry.File) holder.Unlock(entry.CoordinationPoint);
+                }
+            }
+        }
+
         internal static IDisposable EnterPath(string filename) =>
             new PathMutex(DatabaseFileIdentity.CanonicalPath(filename));
 
@@ -265,6 +320,13 @@ namespace LiteDB.Client.Shared
                                 {
                                     DatabasePathLock.Claim(_replacement, _entry.Path);
                                     ClaimFamily(_replacement, _entry.OneFile);
+                                    // Live authorities keep their coordination file: bind it to the
+                                    // new inode before admission is shared again.
+                                    if (_entry.CoordinationUsers > 0)
+                                    {
+                                        _entry.CoordinationPoint = DatabaseCoordinationLock.Claim(_replacement, _entry.Coordination);
+                                        _entry.CoordinationFile = _replacement;
+                                    }
                                     _replacement.Downgrade(DatabaseFileLock.Admission);
                                 }
                                 return;

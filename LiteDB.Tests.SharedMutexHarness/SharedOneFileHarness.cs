@@ -11,6 +11,8 @@ internal static class SharedOneFileHarness
         if (SharedOneFileOwnershipHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileReuseHarness.TryRun(mode, filename, args)) return true;
         if (SharedOneFileSplitHarness.TryRun(mode, filename, args)) return true;
+        if (SharedOneFileSplitShmHarness.TryRun(mode, filename, args)) return true;
+        if (SharedSidecarMountHarness.TryRun(mode, filename, args)) return true;
         if (mode == "one-file-mutation-cut")
         {
             using var engine = new SharedEngine(new LiteDB.Engine.EngineSettings

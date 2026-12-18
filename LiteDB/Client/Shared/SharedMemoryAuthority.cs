@@ -20,9 +20,22 @@ namespace LiteDB.Client.Shared
         internal readonly Guid Incarnation = Guid.NewGuid();
         internal long Block => SharedMemoryLayout.Blocks + (long)Slot * Header.Stride;
         private FileStream _file;
+        private IDisposable _binding;
         private bool _disposed;
-        internal static string PathFor(string path) => path + "-shm";
+        internal static string PathFor(string path)
+        {
 #if DEBUG || TESTING
+            if (CoordinationPath != null)
+            {
+                Reachability.FaultPoint("CoordinationPath");
+                return CoordinationPath(path);
+            }
+#endif
+            return path + "-shm";
+        }
+#if DEBUG || TESTING
+        /// <summary>Process-wide: this process reaches a different coordination file, as a per-namespace bind mount of <c>-shm</c> would.</summary>
+        internal static Func<string, string> CoordinationPath;
         [ThreadStatic] internal static Action<string> BootstrapStage;
         [ThreadStatic] internal static Func<FileStream, long, int> AllocateFile;
         [ThreadStatic] internal static Func<FileStream, long, SharedMemoryMap> MapFile;
@@ -40,6 +53,8 @@ namespace LiteDB.Client.Shared
             RebuildRecovery.EnsureAvailable(settings);
             RequirePlatform(settings.Filename);
             var path = PathFor(settings.Filename);
+            // Before creating or locking anything: a separately mounted sidecar is a split.
+            SharedSidecarMounts.Require(settings.Filename, path);
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
             var held = false;
             SharedMemoryAuthority result = null;
@@ -56,6 +71,9 @@ namespace LiteDB.Client.Shared
                     throw new IOException("Shared mapped file identity differs from liveness owner.");
                 using (var verify = new DatabaseFileLock(path, false, false))
                     if (verify.Identity != result.Locks.Identity) throw new IOException("Shared pathname replaced during open.");
+                // Before any DMS decision: sole DMS on this file proves nothing about a peer that
+                // reaches the same data file through another coordination file.
+                result._binding = NativeAdmission.BindCoordination(identity, result.Locks.Identity);
                 var first = result.Locks.TryExclusiveDms();
                 if (first) result.Locks.EnterWrite();
                 else result.Locks.ShareDms();
@@ -224,7 +242,7 @@ namespace LiteDB.Client.Shared
             finally
             {
                 try { Map?.Dispose(); }
-                finally { try { _file?.Dispose(); } finally { Locks.Dispose(); } }
+                finally { try { _file?.Dispose(); } finally { try { Locks.Dispose(); } finally { _binding?.Dispose(); } } }
             }
             Stage("closed");
         }

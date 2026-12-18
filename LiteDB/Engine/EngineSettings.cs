@@ -270,7 +270,8 @@ namespace LiteDB.Engine
                 var logName = FileHelper.GetLogFile(this.Filename);
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
-                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode);
+                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode,
+                    sharedSidecar: this.SharedMode);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif
