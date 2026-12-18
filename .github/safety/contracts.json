@@ -1107,6 +1107,10 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_claims_before_probing_and_is_released_with_its_authority",
           "proves": "A foreign coordination byte on the data inode refuses authority open; a live authority makes a foreign claim and an in-process binding of another coordination file fail; the binding is released with its authority while admission stays open."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_follows_a_rebuild_to_the_new_data_inode",
+          "proves": "After a sole-participant one-file Rebuild installs a new data inode, the live authority's coordination binding is on the new inode before admission is shared again: another coordination file is refused there, the same one is accepted, and rows survive."
         }
       ],
       "gaps": [

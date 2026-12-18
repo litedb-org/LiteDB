@@ -123,6 +123,28 @@ namespace LiteDB.Internals
             db.GetCollection("docs").Count().Should().Be(1);
         }
 
+        [OneFileFact]
+        public void Coordination_binding_follows_a_rebuild_to_the_new_data_inode()
+        {
+            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            var table = engine.MappedReaderTable;
+            var before = table.Admission.Identity;
+            db.Rebuild();
+            table.Admission.Identity.Should().NotBe(before, "rebuild installs a new data inode");
+            // A process reaching the new inode through another coordination file is still refused.
+            using (var foreign = new DatabaseFileLock(this.Filename, readOnly: true, create: false))
+            {
+                foreign.Identity.Should().Be(table.Admission.Identity);
+                Action other = () => DatabaseCoordinationLock.Claim(foreign, "other-namespace-shm");
+                other.Should().Throw<IOException>().WithMessage("*coordination split*");
+                foreign.Unlock(DatabaseCoordinationLock.Claim(foreign, table.Authority.Locks.Identity));
+            }
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
+            db.GetCollection("docs").Query().ToEnumerable().Select(d => d["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3 });
+        }
+
         // Binding precedes storage validation; this test exercises only the binding.
         private static SharedMemoryAuthority Open(EngineSettings settings, NativeAdmission admission) =>
             SharedMemoryAuthority.Open(settings, admission.Identity, () => { });
