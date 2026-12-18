@@ -32,6 +32,29 @@ namespace LiteDB.Tests.Regressions
                 AssertRefusedTwice(files, files.Legacy, wal, readOnly);
         }
 
+        // Frames carry a random salt, and the first frame's trailer lands on legacy slot 1:
+        // its CRC's low byte is P_PAGE_TYPE and a salt byte is P_IS_CONFIRMED. For about one
+        // salt in 10923 that slot reads as an unconfirmed legacy page of a valid type, so
+        // legacy replay alone accepted it once the first page's format marker was cleared.
+        // This pins such a salt instead of drawing one.
+        [Theory]
+        [InlineData(null, (byte)8)]
+        [InlineData(null, (byte)9)]
+        [InlineData("migration-power-loss", (byte)8)]
+        [InlineData("migration-power-loss", (byte)9)]
+        public void Cleared_format_marker_is_refused_whatever_salt_the_first_trailer_carries(string password, byte version)
+        {
+            using var files = new ConvertedWalFiles(password, version);
+            var wal = ConvertedWalFiles.Rewrite(files.Wal, password, bytes =>
+            {
+                ConvertedWalFiles.ResaltFirstFrameAsUnconfirmedLegacyPage(bytes);
+                bytes[BasePage.P_PAGE_FORMAT] = PageChecksum.Legacy;
+            });
+            files.Install(files.Legacy, wal);
+            foreach (var readOnly in new[] { false, true })
+                AssertRefusedTwice(files, files.Legacy, wal, readOnly);
+        }
+
         [Theory]
         [InlineData(null, 0xA5)]
         [InlineData(null, 0xFF)]

@@ -479,6 +479,18 @@
         "LiteDB.Tests/Engine/TransactionOpenCursors_Tests.cs#Cursors_disposed_on_another_thread_keep_the_transaction_count_exact",
         "LiteDB.Tests/Engine/SharedAbandonedReader_Tests.cs#Collected_transaction_reader_does_not_change_open_cursors_under_its_owner"
       ]
+    },
+    {
+      "repro": "Issue_3124_ConvertedWalClearedMarker",
+      "knownBad": {
+        "kind": "dev-commit",
+        "commit": "9bd4c583ac37828b69468bd016a7f534a233d4af",
+        "reason": "Confirmed on origin/dev 9bd4c583a: #3137's converted-WAL refusal admits a first frame with a cleared format marker when its salt makes the trailer read as an unconfirmed legacy page; no published package has been verified for this scenario."
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_whatever_salt_the_first_trailer_carries",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Damaged_modern_wal_beside_legacy_data_refuses_twice_without_mutation"
+      ]
     }
   ]
 }
