@@ -8,7 +8,7 @@ using LiteDB.Engine;
 namespace LiteDB.Client.Shared
 {
     // Cold-path admission only. No operation or cursor retains a reference.
-    internal sealed class NativeAdmission : System.Runtime.ConstrainedExecution.CriticalFinalizerObject, IDisposable
+    internal sealed partial class NativeAdmission : System.Runtime.ConstrainedExecution.CriticalFinalizerObject, IDisposable
     {
         internal static readonly object Gate = new object();
         private static readonly Dictionary<string, Entry> Entries = new Dictionary<string, Entry>();
@@ -71,44 +71,6 @@ namespace LiteDB.Client.Shared
                 settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
         }
 
-
-        /// <summary>
-        /// Why this process cannot take native admission for <paramref name="filename"/> on this
-        /// platform, or null. Checked before any native call: callers then open without admission (D-23).
-        /// </summary>
-        internal static string PlatformFailure(string filename)
-        {
-            if (!DatabaseFileIdentity.PlatformSupported)
-                return "unsupported platform (" + RuntimeInformation.OSDescription + ", " + RuntimeInformation.ProcessArchitecture + ")";
-#if DEBUG || TESTING
-            if (DatabaseFileIdentity.UnsupportedPlatform?.Invoke(System.IO.Path.GetFullPath(filename)) == true) return "unsupported platform (test)";
-#endif
-            return null;
-        }
-
-        internal const string UnqualifiedStorage = "unqualified storage";
-
-        // A legacy Shared file on an unsupported platform opens without native admission (D-23).
-        internal static void NormalizeShared(EngineSettings settings)
-        {
-            if (!IsFile(settings)) return;
-            settings.NativeAdmissionOff = PlatformFailure(settings.Filename);
-            if (settings.NativeAdmissionOff == null) Normalize(settings);
-        }
-
-        // Unqualified storage keeps the legacy Shared protocol without native admission (D-23).
-        // Shared one-file requires native admission and refuses there, before creating a file.
-        internal static NativeAdmission OpenShared(EngineSettings settings)
-        {
-            if (!IsFile(settings)) return null;
-            if (settings.NativeAdmissionOff != null && settings.SharedOneFile)
-                throw new PlatformNotSupportedException("SharedOneFile requires native database admission: " + settings.NativeAdmissionOff + ".");
-            if (settings.NativeAdmissionOff != null) return null;
-            var admission = Open(settings, shared: true, allowUnqualified: !settings.SharedOneFile);
-            if (admission == null) settings.NativeAdmissionOff = UnqualifiedStorage;
-            else settings.NativeAdmitted = true;
-            return admission;
-        }
 
         /// <summary>
         /// Takes native admission. With <paramref name="allowUnqualified"/>, a volume that is not
