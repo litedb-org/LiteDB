@@ -480,6 +480,8 @@ namespace LiteDB.Client.Shared
             try { _idleExclusive = Authority.Map.Load(SharedMemoryLayout.ExclusiveSequence); }
             catch (Exception) { _idleExclusive = long.MinValue; /* leaves at the first tick */ }
             this.PublishIdleUntil(deadline);
+            // Idle: no coordination binding until it is used again (SharedMemoryAuthority.ReleaseBinding).
+            Authority.ReleaseBinding();
             return true;
         }
     }

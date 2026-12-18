@@ -37,6 +37,12 @@ namespace LiteDB.Client.Shared
         /// <param name="coordinated">The drain's validation found a coordinated mismatch.</param>
         /// <param name="failure">The error that ended the close, if one did; it is never thrown.</param>
         /// <param name="detailed">Somebody reports this close: tell CHECKPOINT = 0 apart from done.</param>
+        private static bool TryRebind(SharedMemoryAuthority authority, string identity)
+        {
+            try { authority.Rebind(identity); return true; }
+            catch (IOException) { return false; }
+        }
+
         internal static SharedFinalCloseResult Run(SharedMemoryReaderTable table, out Exception failure,
             SharedIdleStamp idle = null, bool coordinated = false, bool detailed = false)
         {
@@ -79,6 +85,13 @@ namespace LiteDB.Client.Shared
                 // when its files still matched the stamp. A coordinated mismatch whose words never moved is
                 // foreign as above, WAL stamp or not: its WAL stays, synced, for the next opener.
                 var storage = opened = idle == null || !idle.SameContent(authority.Map) || (idle.HasLog && !coordinated);
+                // An idle participant gave up its coordination binding: bind again before storage.
+                // Refused, another process coordinates through another -shm: the files are foreign.
+                if (storage && !TryRebind(authority, table.Admission.Identity))
+                {
+                    opened = false;
+                    return SharedFinalCloseResult.Foreign;
+                }
                 if (coordinated && !storage)
                 {
                     Reachability.Sometimes("situation:linger-foreign-drain");

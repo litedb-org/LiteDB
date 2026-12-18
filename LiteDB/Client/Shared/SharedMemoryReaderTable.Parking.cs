@@ -80,8 +80,10 @@ namespace LiteDB.Client.Shared
         }
 
         // T2, caller holds the gate: the opener leaves the gate with the marker cleared and no tick watching.
+        // Bind first: a refusal (another process coordinates through another -shm) leaves it idle.
         private void LeaveIdleLocked()
         {
+            Authority.Rebind(Admission.Identity);
             _idle = false;
             _stamp = null;
             SharedIdleTicker.Unregister(this);

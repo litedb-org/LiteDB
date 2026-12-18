@@ -2192,6 +2192,16 @@
           "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held",
           "model": "exception",
           "proves": "A rebuild whose replacement faults before the binding is re-claimed on the new inode closes without unlocking the new file (Windows UnlockFileEx 158) and preserves the committed rows."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerCoordinationBinding_Tests.cs#Idle_participant_yields_its_binding_and_binds_again_before_reuse",
+          "model": "exception",
+          "proves": "Shared linger: an idle participant does not block a process on another -shm, and reusing it binds again first, so it is refused while that process is live (fails with the reuse re-bind removed); afterwards it serves again and rows are intact."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerCoordinationBinding_Tests.cs#Idle_drain_does_not_open_storage_while_another_coordination_file_is_live",
+          "model": "exception",
+          "proves": "An idle drain whose content words moved does not open storage or change the WAL while a process on another -shm holds a reader. Guard only: it also passes with the final-close re-bind removed, because stamp validation already keeps these drains off storage."
         }
       ],
       "gaps": [
