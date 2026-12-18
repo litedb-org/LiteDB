@@ -340,6 +340,9 @@ namespace LiteDB.Client.Shared
 #endif
                                 if (_entry.Shared)
                                 {
+                                    // Read-only Direct probes this byte (D-24). The exclusive admission
+                                    // on the replacement keeps every opener out while it is taken.
+                                    _replacement.Lock(DatabaseFileLock.SharedParticipant, false);
                                     DatabasePathLock.Claim(_replacement, _entry.Path);
                                     ClaimFamily(_replacement, _entry.OneFile);
                                     // Live authorities keep their coordination file: bind it to the
