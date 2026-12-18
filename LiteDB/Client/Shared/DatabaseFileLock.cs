@@ -6,12 +6,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
 {
-    /// <summary>
-    /// Handle-owned locks outside the database address space. OFD locks deliberately
-    /// do not use POSIX process locks (closing ANY descriptor would release those),
-    /// or flock (used by the runtime for FileStream sharing). Darwin's OFD and
-    /// flock locks interact, so its byte ranges live on a separate persistent inode.
-    /// </summary>
     /// <summary>Another opener holds an incompatible native admission lock.</summary>
     internal sealed class AdmissionConflictException : IOException
     {
@@ -19,6 +13,12 @@ namespace LiteDB.Client.Shared
         internal AdmissionConflictException(string message, int hresult) : base(message, hresult) { }
     }
 
+    /// <summary>
+    /// Handle-owned locks outside the database address space. OFD locks deliberately
+    /// do not use POSIX process locks (closing ANY descriptor would release those),
+    /// or flock (used by the runtime for FileStream sharing). Darwin's OFD and
+    /// flock locks interact, so its byte ranges live on a separate persistent inode.
+    /// </summary>
     internal sealed class DatabaseFileLock : IDisposable
     {
         internal const long Admission = long.MaxValue - 4096;
