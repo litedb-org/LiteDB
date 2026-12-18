@@ -211,6 +211,7 @@ namespace LiteDB
         private static bool Interrupted(string path)
         {
 #if DEBUG || TESTING
+            Reachability.FaultPoint("SimulateInterrupt");
             return SimulateInterrupt?.Invoke(path) == true;
 #else
             return false;

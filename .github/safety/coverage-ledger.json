@@ -578,6 +578,53 @@
       "decision": "https://github.com/litedb-org/LiteDB/issues/3145",
       "invariant": "Benchmark verdicts compare complete same-job measurement sets against the checked-in limits; every other Phase 1 limit, round count and noise rule stays unchanged.",
       "reason": "Owner decision 2026-12-16, litedb-org/LiteDB#3145: bulk_insert_100k (DurableCommits=false vs 5.0.21) is gated at 1.20x instead of 1.10x. The generic verdict-mechanics tests keep their original values on full_scan_3x100k (still 1.10), and new tests pin the inclusive, failing, lower-bound-equality and macOS bounds of the bulk row at 1.20."
+    },
+    {
+      "id": "v6-final-d24-read-only-direct-coexists",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_Direct_excludes_writable_and_read_only_process_modes_until_last_release"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "A read-only Direct process excludes writable Direct and every Shared process (read-only or writable) across processes, survives unrelated descriptor close and non-final facade release, and admits a fresh writable process only after final release.",
+      "reason": "D-24: read-only Direct processes coexist, as in 5.0.21. The renamed test keeps every other refusal of the old one and now requires the read-only Direct child to open; a new test opens the same database read-only in two processes. Writable Direct and Shared still refuse read-only Direct (Writable_process_modes_exclude_read_only_Direct, unchanged).",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Two_processes_open_the_same_database_read_only",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Writable_process_modes_exclude_read_only_Direct"
+      ]
+    },
+    {
+      "id": "v6-final-d24-contract-evidence-renamed",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "reader-snapshot"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "reader-snapshot keeps executable evidence that read-only Direct is excluded by writable Direct and Shared participants in other processes.",
+      "reason": "The evidence entry follows the renamed test (D-24 admits read-only Direct next to read-only Direct); the same contract now also lists the two-process read-only test and the D-23 unqualified-storage tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Two_processes_open_the_same_database_read_only"
+      ]
+    },
+    {
+      "id": "v6-final-d23-unqualified-storage-opens",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Unsupported_native_volume_fails_before_storage_initialization"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "A volume native admission does not qualify never yields native admission, and admission that refuses such a volume does so before creating the database file.",
+      "reason": "D-23: Direct and legacy Shared no longer refuse unqualified storage or platforms; they open without native admission, as dev and 5.0.21 did, and $database reports it. The old test pinned the refusal and the empty file it left. The new tests open, checkpoint, rebuild and reopen without native admission, cover the platform case, and keep the refusal (now without a file and without the misleading 'another process' text) where admission is required.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_native_volume_creates_and_opens_without_native_admission",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_platform_creates_opens_and_rebuilds_without_native_admission",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Refused_create_leaves_no_file_and_names_no_other_process"
+      ]
     }
   ]
 }
