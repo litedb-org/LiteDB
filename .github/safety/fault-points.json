@@ -1992,6 +1992,18 @@
       ]
     },
     {
+      "name": "CoordinationPath",
+      "protocol": "ABI-2 coordination-file binding to the data inode",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Process_reaching_another_coordination_file_is_refused_while_a_participant_is_live",
+          "model": "capability",
+          "via": ["LiteDB.Tests.SharedMutexHarness/SharedOneFileSplitShmHarness.cs"],
+          "proves": "A child that reaches the common data file through another -shm (as a per-namespace bind mount would) is refused while a participant is live, in both orders, before allocating its map; a same-file peer still joins; no stale binding survives close."
+        }
+      ]
+    },
+    {
       "name": "PublicationStage",
       "protocol": "ABI-2 mapped writer publication and recovery fences",
       "evidence": [

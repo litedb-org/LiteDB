@@ -590,6 +590,14 @@
         {
           "test": "LiteDB.Tests/Internals/SharedWriterTenureAdmissionSafety_Tests.cs#Nested_calls_join_the_current_transaction_while_a_same_or_sibling_facade_waits_at_native_main",
           "proves": "Nested Begin joins before a queued local reservation waiting at native main; nested writes/queries preserve exact cold rows and foreign facade callbacks refuse."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Process_reaching_another_coordination_file_is_refused_while_a_participant_is_live",
+          "proves": "Split coordination files for one data file (B1-14-1): the second authority is refused in either order before any DMS decision, map allocation or storage validation; data stays readable and the binding is released on close."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_claims_before_probing_and_is_released_with_its_authority",
+          "proves": "A foreign coordination byte on the data inode refuses authority open; a live authority makes a foreign claim and an in-process binding of another coordination file fail; the binding is released with its authority while admission stays open."
         }
       ],
       "gaps": [
