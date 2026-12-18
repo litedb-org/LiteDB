@@ -54,12 +54,8 @@ namespace LiteDB.Client.Shared
             settings.Filename = canonical;
         }
 
-        /// <summary>
-        /// Takes native admission. With <paramref name="allowUnqualified"/>, a volume that is not
-        /// qualified for native admission returns null instead of refusing: the caller opens without
-        /// native admission, as dev and 5.x did (D-23). Without it such a volume is refused, and a
-        /// file that does not exist yet is not created.
-        /// </summary>
+        /// <summary>Takes native admission. With <paramref name="allowUnqualified"/> an unqualified volume returns
+        /// null and the caller opens without it, as dev and 5.x did (D-23); otherwise it refuses before creating a file.</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
             bool allowUnqualified = false)
         {
@@ -262,8 +258,7 @@ namespace LiteDB.Client.Shared
 #endif
                                 if (_entry.Shared)
                                 {
-                                    // Read-only Direct probes this byte (D-24). The exclusive admission
-                                    // on the replacement keeps every opener out while it is taken.
+                                    // Read-only Direct probes this byte (D-24); exclusive admission still fences openers.
                                     _replacement.Lock(DatabaseFileLock.SharedParticipant, false);
                                     DatabasePathLock.Claim(_replacement, _entry.Path);
                                     _replacement.Downgrade(DatabaseFileLock.Admission);
