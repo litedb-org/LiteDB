@@ -721,6 +721,8 @@ jobs:
     timeout-minutes: 60
     env:
       LITEDB_TEST_CHECKPOINT_SYNCS: '2'
+      # Mode 2 is experimental (D-03): without this opt-in the forced mode is refused and the sentinel fails.
+      LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL: 'true'
 
     steps:
       - name: Check out repository

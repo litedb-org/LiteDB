@@ -201,6 +201,7 @@ internal sealed class PowerLossFuzzer : IFuzzTarget
         LogStream = log,
         Password = password,
         CheckpointSyncs = mode,
+        CheckpointSyncsExperimental = mode != 4,
         DurableCommits = true,
         TransactionPageLimit = 16
     }));

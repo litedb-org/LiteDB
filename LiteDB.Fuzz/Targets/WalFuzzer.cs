@@ -125,7 +125,7 @@ internal sealed class WalFuzzer : IFuzzTarget
     private static readonly int[] Modes = { 4, 2, 1 };
 
     private static LiteDatabase Open(Stream data, Stream log, int mode) =>
-        new(new LiteEngine(new EngineSettings { DataStream = data, LogStream = log, CheckpointSyncs = mode }));
+        new(new LiteEngine(new EngineSettings { DataStream = data, LogStream = log, CheckpointSyncs = mode, CheckpointSyncsExperimental = mode != 4 }));
 
     private static void Mutate(ILiteCollection<BsonDocument> rows, SortedDictionary<int, BsonDocument> model,
         Random random, int batch, int operation)

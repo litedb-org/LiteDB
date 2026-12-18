@@ -13,10 +13,15 @@ The string constructors of `ConnectionString` and `LiteDatabase` use these rules
   `filename=data/my.db;readonly=true` instead.
 - A single `key=value` is parsed as an option if its trimmed key matches a
   built-in name, ignoring case: `filename`, `connection`, `password`,
-  `index migration limit size`, `legacy index scan`,
-  `initial size`, `readonly`, `upgrade`, `auto-rebuild`,
-  `reject invalid local time`, `durable commits`, `collation`, `memory profile`,
-  `cache size`, or `transaction pages`.
+  `index migration limit size`, `legacy index scan`, `initial size`
+  (or `initialsize`), `compact storage`, `readonly`, `upgrade`, `auto-rebuild`,
+  `reject invalid local time`, `durable commits`, `checkpoint syncs`,
+  `checkpoint syncs experimental`, `collation`, `memory profile`, `cache size`,
+  `transaction pages`, `shared linger`, `shared one file`, `shared memory size`,
+  `shared process capacity`, `shared generation capacity`, or the reserved
+  `shared linger checkpoint` (an option name that no build reads).
+  `ConnectionStringBareKey_Tests` parses every key in this form and fails for a
+  new setting without a row.
 - A single unknown `key=value`, including `tenant=acme` or the typo
   `filenam=production.db`, is now a filename. This changes the previous
   custom-option behavior and can select a different database. Multiple custom

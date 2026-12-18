@@ -234,6 +234,7 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Device syncs per full checkpoint: 4 (default), 2 or 1. See docs/checkpoint-modes.md.
+        /// 2 and 1 are experimental and require <see cref="CheckpointSyncsExperimental"/>.
         /// 4 syncs the WAL, its header recovery copy, the data and the new WAL salt separately.
         /// 2 syncs the WAL with its recovery copy once and the data once; it tolerates the same power-loss
         /// states as 4. 1 syncs only the data, like LiteDB 5.0.21: a process crash is still recovered, but a
@@ -250,6 +251,12 @@ namespace LiteDB.Engine
         // Null until set: only an unset mode follows the test-build default below.
         private int? _checkpointSyncs;
 
+        /// <summary>
+        /// Opt in to the experimental checkpoint modes: <see cref="CheckpointSyncs"/> 2 or 1 is refused
+        /// without it. Mode 4, the default, needs no opt-in. Not stored in the data file. (default: false)
+        /// </summary>
+        public bool CheckpointSyncsExperimental { get; set; }
+
         internal static bool IsCheckpointSyncs(int value) => value == 4 || value == 2 || value == 1;
 
 #if TESTING
@@ -260,6 +267,11 @@ namespace LiteDB.Engine
         /// </summary>
         internal static int? TestDefaultCheckpointSyncs =
             Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS") == "2" ? 2 : (int?)null;
+
+        /// <summary>The opt-in for the mode the hook above chooses (LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL=true).
+        /// Without it that mode is refused like any other, so a job that forgets the opt-in fails instead of running mode 4.</summary>
+        internal static bool TestCheckpointSyncsExperimental =
+            Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL") == "true";
 #endif
 
         /// <summary>The validated mode a disk service uses.</summary>
@@ -268,12 +280,25 @@ namespace LiteDB.Engine
             if (!IsCheckpointSyncs(this.CheckpointSyncs))
                 throw new ArgumentOutOfRangeException(nameof(CheckpointSyncs), this.CheckpointSyncs, "Checkpoint Syncs must be 4, 2 or 1.");
             var mode = this.CheckpointSyncs;
+            var experimental = this.CheckpointSyncsExperimental;
 #if TESTING
-            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue) mode = TestDefaultCheckpointSyncs.Value;
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue)
+            {
+                mode = TestDefaultCheckpointSyncs.Value;
+                experimental = TestCheckpointSyncsExperimental;
+            }
 #endif
+            if (mode != 4 && !experimental) throw CheckpointSyncsExperimentalRequired(mode, nameof(CheckpointSyncsExperimental));
             if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
             return mode;
         }
+
+        /// <summary>The refusal of mode 2 or 1 without the experimental opt-in (D-03).</summary>
+        internal static ArgumentException CheckpointSyncsExperimentalRequired(int mode, string parameter) => new ArgumentException(
+            $"Checkpoint Syncs={mode} is experimental. Set \"Checkpoint Syncs Experimental=true\" in the connection string " +
+            "(EngineSettings.CheckpointSyncsExperimental) to use it: mode 2 keeps the power-loss safety of 4 but is weaker " +
+            "against media damage, mode 1 survives only a process crash (docs/checkpoint-modes.md). " +
+            "The default, Checkpoint Syncs=4, needs no opt-in.", parameter);
 
         internal static NotSupportedException SharedCheckpointSyncsRefused() => new NotSupportedException(
             "Checkpoint Syncs=1 is not supported in Shared mode: it would remove the power-loss guarantee of every " +

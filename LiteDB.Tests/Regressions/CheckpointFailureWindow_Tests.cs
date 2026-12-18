@@ -93,7 +93,8 @@ namespace LiteDB.Tests.Regressions
             using var log = new MemoryStream();
             var signals = new WindowSignals { Ready = () => data.Torn };
             // Mode 4 tears its salt rotation, a step only the four-sync protocol has.
-            var settings = new EngineSettings { DataStream = data, LogStream = log, CoordinationSignals = signals, CheckpointSyncs = mode };
+            var settings = new EngineSettings { DataStream = data, LogStream = log, CoordinationSignals = signals, CheckpointSyncs = mode,
+                CheckpointSyncsExperimental = mode != 4 };
             settings.CheckpointStage = stage => { if (stage == armingStage) data.Armed = true; };
             bool acknowledged;
             using (var engine = new LiteEngine(settings))

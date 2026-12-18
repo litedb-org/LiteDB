@@ -142,6 +142,12 @@ namespace LiteDB
         public int CheckpointSyncs { get; set; } = 4;
 
         /// <summary>
+        /// "checkpoint syncs experimental": Opt in to the experimental checkpoint modes. "checkpoint syncs" 2 or 1 is
+        /// refused without it; 4, the default, needs no opt-in. Not stored in the data file (default: false)
+        /// </summary>
+        public bool CheckpointSyncsExperimental { get; set; } = false;
+
+        /// <summary>
         /// "collation": Set default collaction when database creation (default: "[CurrentCulture]/IgnoreCase")
         /// </summary>
         public Collation Collation { get; set; }
@@ -223,8 +229,11 @@ namespace LiteDB
             this.SharedGenerationCapacity = _values.GetValue("shared generation capacity", this.SharedGenerationCapacity);
             this.DurableCommits = _values.GetValue("durable commits", this.DurableCommits);
             this.CheckpointSyncs = _values.GetValue("checkpoint syncs", this.CheckpointSyncs);
+            this.CheckpointSyncsExperimental = _values.GetValue("checkpoint syncs experimental", this.CheckpointSyncsExperimental);
             if (!EngineSettings.IsCheckpointSyncs(this.CheckpointSyncs))
                 throw new ArgumentException("Checkpoint Syncs must be 4, 2 or 1.", "checkpoint syncs");
+            if (this.CheckpointSyncs != 4 && !this.CheckpointSyncsExperimental)
+                throw EngineSettings.CheckpointSyncsExperimentalRequired(this.CheckpointSyncs, "checkpoint syncs experimental");
         }
 
         private static bool LooksLikeKeyValueConnectionString(string connectionString)
@@ -252,6 +261,7 @@ namespace LiteDB
                 firstKey.Equals("reject invalid local time", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("durable commits", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("checkpoint syncs", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("checkpoint syncs experimental", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("collation", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
@@ -347,6 +357,7 @@ namespace LiteDB
 
             // Leave the default unset (test builds may run suites in another mode).
             if (this.CheckpointSyncs != 4) settings.CheckpointSyncs = this.CheckpointSyncs;
+            settings.CheckpointSyncsExperimental = this.CheckpointSyncsExperimental;
 
             engineSettingsAction?.Invoke(settings);
 

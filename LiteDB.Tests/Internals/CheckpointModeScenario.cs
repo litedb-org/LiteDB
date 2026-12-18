@@ -46,6 +46,7 @@ namespace LiteDB.Internals
             bool durableCommits = true, bool readOnly = false) => new EngineSettings
         {
             DataStream = data, LogStream = log, Password = password, CheckpointSyncs = mode,
+            CheckpointSyncsExperimental = mode != 4,
             DurableCommits = durableCommits, ReadOnly = readOnly
         };
 

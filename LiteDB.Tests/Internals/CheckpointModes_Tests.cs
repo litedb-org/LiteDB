@@ -114,14 +114,15 @@ namespace LiteDB.Internals
         {
             new EngineSettings().CheckpointSyncs.Should().Be(4);
             new ConnectionString("Filename=x.db").CheckpointSyncs.Should().Be(4);
-            var two = new ConnectionString("Filename=x.db;Checkpoint Syncs=2");
+            var two = new ConnectionString("Filename=x.db;Checkpoint Syncs=2;Checkpoint Syncs Experimental=true");
             two.CheckpointSyncs.Should().Be(2);
-            two.ToString().Should().Contain("Checkpoint Syncs=2");
+            two.CheckpointSyncsExperimental.Should().BeTrue();
+            two.ToString().Should().Contain("Checkpoint Syncs=2").And.Contain("Checkpoint Syncs Experimental=true");
             new ConnectionString("Filename=x.db").ToString().Should().NotContain("Checkpoint Syncs");
             new ConnectionString(two.ToString()).CheckpointSyncs.Should().Be(2);
             foreach (var bad in new[] { "0", "3", "5", "-1" })
             {
-                Action parse = () => new ConnectionString("Filename=x.db;Checkpoint Syncs=" + bad);
+                Action parse = () => new ConnectionString("Filename=x.db;Checkpoint Syncs Experimental=true;Checkpoint Syncs=" + bad);
                 parse.Should().Throw<ArgumentException>();
             }
             Action open = () => new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = new MemoryStream(), CheckpointSyncs = 3 });
@@ -144,10 +145,10 @@ namespace LiteDB.Internals
         public void Shared_RefusesMode1_AcceptsMode2()
         {
             using var file = new TempFile();
-            Action shared1 = () => new LiteDatabase($"Filename={file.Filename};Connection=Shared;Checkpoint Syncs=1");
+            Action shared1 = () => new LiteDatabase($"Filename={file.Filename};Connection=Shared;Checkpoint Syncs=1;Checkpoint Syncs Experimental=true");
             shared1.Should().Throw<NotSupportedException>().WithMessage("*Shared*");
             File.Exists(file.Filename).Should().BeFalse("the refusal happens before the file is created");
-            using (var db = new LiteDatabase($"Filename={file.Filename};Connection=Shared;Checkpoint Syncs=2"))
+            using (var db = new LiteDatabase($"Filename={file.Filename};Connection=Shared;Checkpoint Syncs=2;Checkpoint Syncs Experimental=true"))
             {
                 db.GetCollection("a").Insert(CheckpointModeScenario.Docs(1));
                 db.Checkpoint();
@@ -162,7 +163,7 @@ namespace LiteDB.Internals
         public void FileBacked_CheckpointCloseAndReopen_InEveryMode(int mode)
         {
             using var file = new TempFile();
-            using (var db = new LiteDatabase($"Filename={file.Filename};Checkpoint Syncs={mode}"))
+            using (var db = new LiteDatabase($"Filename={file.Filename};Checkpoint Syncs={mode};Checkpoint Syncs Experimental=true"))
             {
                 db.CheckpointSize = 0;
                 db.GetCollection("a").Insert(CheckpointModeScenario.Docs(1));
@@ -182,7 +183,7 @@ namespace LiteDB.Internals
             using var file = new TempFile();
             using var first = new LiteDatabase($"Filename={file.Filename};Connection=Direct");
             first.GetCollection("a").Insert(CheckpointModeScenario.Doc(1, 1));
-            Action second = () => new LiteDatabase($"Filename={file.Filename};Connection=Direct;Checkpoint Syncs=2").GetCollection("a").Count();
+            Action second = () => new LiteDatabase($"Filename={file.Filename};Connection=Direct;Checkpoint Syncs=2;Checkpoint Syncs Experimental=true").GetCollection("a").Count();
             second.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible*");
         }
 
