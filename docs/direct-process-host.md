@@ -131,21 +131,40 @@ exclusion as the physical identity changes, without moving either lock file.
 
 Admission uses reserved bytes starting at `long.MaxValue - 4096`, beyond all
 database pages. Writable Direct takes an exclusive admission lock; Shared takes
-a shared lock. Windows read-only Direct also takes an exclusive LockFileEx lock
-using GENERIC_READ only. Unix read-only Direct first takes a shared read-only
-Direct marker at admission + 2, then a shared admission lock, then probes for
-other admissions through its own descriptor (OFD_GETLK ignores its own locks).
-Both legacy and mapped Shared publish admission before probing the marker,
-then claim their family byte (admission + 1 for legacy, + 3 for mapped) before
-checking the opposite family. Neither family claim overlaps the read-only marker.
-A racing incompatible
-pair therefore cannot both succeed. Distinct read-only Direct processes also
-refuse one another; compatible local facades reuse their host's admission.
+a shared lock and a shared Shared-participant marker at admission + 5.
+Read-only Direct (Windows with GENERIC_READ only) first takes a shared read-only
+Direct marker at admission + 2, then a shared admission lock, then probes the
+Shared-participant marker. Both legacy and mapped Shared publish their marker
+before probing the read-only Direct marker, then claim their family byte
+(admission + 1 for legacy, + 3 for mapped) before checking the opposite family.
+Neither family claim overlaps either marker. A racing incompatible pair
+therefore cannot both succeed. Read-only Direct processes coexist with one another, as in 5.0.21
+(D-24); a writable Direct or a Shared participant still refuses them, and they
+refuse both. Unix probes use OFD_GETLK, which ignores the prober's own locks.
+Windows has no lock query: a probe takes the byte for a moment, so a probe or
+marker lock that meets another opener's probe is retried briefly before it
+counts as a participant. Compatible local facades reuse their host's admission.
 Linux OFD read locks work with O_RDONLY and never require database write access.
 The normal sibling protocol applies on Darwin except for the restricted
 permission-fenced fallback above. Admission never locks page data. Hard links are refused because WAL/recovery
 names are path-based. Symlinks canonicalize, and a file alias with its own WAL is
-refused. File-only bind mounts and unqualified/network volumes are refused.
+refused. File-only bind mounts are refused.
+
+Native admission is qualified only on Windows and on x64/ARM64 Linux and macOS,
+and only on allow-listed local filesystems (ext2/3/4, XFS, btrfs, tmpfs and
+overlayfs on Linux; APFS/HFS on macOS; local NTFS/ReFS on Windows). Elsewhere a
+file database is not refused (D-23): Direct opens without native admission or a
+process host, as dev and 5.0.21 did and as a custom `DataStream` engine does,
+keeping only the runtime's best-effort file-sharing locks; legacy Shared keeps
+its named mutex without native admission; Shared one-file refuses. Examples are
+FUSE, NFS, SMB, 9p (WSL `/mnt/c`), virtiofs (Docker Desktop), ZFS, exFAT/FAT,
+32-bit ARM and x86 Linux, and other Unixes. `$database` reports
+`nativeAdmission` as `on`, `off` (with the reason in `nativeAdmissionOff`) or
+`none` (no physical file). Without native admission nothing excludes an
+incompatible process or a second in-process engine on the same file beyond those
+runtime locks, so keep one writer per file there. A file that does not exist
+yet is qualified by its directory before admission creates it, so a refused
+create leaves no file.
 Windows qualifies the filesystem of the opened admission handle with
 `GetVolumeInformationByHandleW`, retaining the canonical namespace's local-drive
 check and the NTFS/ReFS allowlist. It does not cache locality by pathname or

@@ -39,18 +39,23 @@ namespace LiteDB.Client.Direct
             _admission = admission;
             _registryKey = admission.RegistryKey;
             Settings.BypassDirectHost = true;
+            Settings.NativeAdmitted = true;
             Engine = new LiteEngine(Settings);
         }
 
         private static NativeAdmission OpenAdmission(EngineSettings settings, bool create)
         {
 #if NET8_0_OR_GREATER
-            return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create));
+            return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
 #else
-            return NativeAdmission.Open(settings, shared: false, normalized: true, create: create);
+            return NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true);
 #endif
         }
 
+        /// <summary>
+        /// Attaches to this process's host for the file, or creates it. Null when the file's storage
+        /// is not qualified for native admission: the caller opens without a host (D-23).
+        /// </summary>
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
 #if DEBUG || TESTING
@@ -68,6 +73,7 @@ namespace LiteDB.Client.Direct
             // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
             // bounded, and must not hold the process-wide host registry while it does.
             NativeAdmission first = OpenAdmission(settings, create: path != null);
+            if (first == null) return null;
             while (true)
             {
                 DirectProcessHost waiting = null;
@@ -75,8 +81,9 @@ namespace LiteDB.Client.Direct
                 NativeAdmission.Entry openingKey = null;
                 lock (Gate)
                 {
-                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null);
+                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
                     first = null;
+                    if (admission == null) return null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))

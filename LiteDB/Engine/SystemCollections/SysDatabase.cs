@@ -24,6 +24,10 @@ namespace LiteDB.Engine
                 ["name"] = _disk.GetName(FileOrigin.Data),
                 ["encrypted"] = _settings.Password != null,
                 ["readOnly"] = _settings.ReadOnly,
+                // "on", "off" (a physical file open without native admission, D-23; the reason is
+                // nativeAdmissionOff) or "none" (no physical file, caller streams, coordinator engines).
+                ["nativeAdmission"] = _settings.NativeAdmitted ? "on" : _settings.NativeAdmissionOff != null ? "off" : "none",
+                ["nativeAdmissionOff"] = _settings.NativeAdmissionOff,
 
                 ["lastPageID"] = (int)_header.LastPageID,
                 ["freeEmptyPageID"] = (int)_header.FreeEmptyPageList,

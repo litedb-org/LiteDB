@@ -8,7 +8,7 @@ using LiteDB.Engine;
 namespace LiteDB.Client.Shared
 {
     // Cold-path admission only. No operation or cursor retains a reference.
-    internal sealed class NativeAdmission : System.Runtime.ConstrainedExecution.CriticalFinalizerObject, IDisposable
+    internal sealed partial class NativeAdmission : System.Runtime.ConstrainedExecution.CriticalFinalizerObject, IDisposable
     {
         internal static readonly object Gate = new object();
         private static readonly Dictionary<string, Entry> Entries = new Dictionary<string, Entry>();
@@ -94,8 +94,15 @@ namespace LiteDB.Client.Shared
                 settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
         }
 
+
+        /// <summary>
+        /// Takes native admission. With <paramref name="allowUnqualified"/>, a volume that is not
+        /// qualified for native admission returns null instead of refusing: the caller opens without
+        /// native admission, as dev and 5.x did (D-23). Without it such a volume is refused, and a
+        /// file that does not exist yet is not created.
+        /// </summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
-            bool readOnlyFallback = false)
+            bool readOnlyFallback = false, bool allowUnqualified = false)
         {
             // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
             // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
@@ -131,7 +138,9 @@ namespace LiteDB.Client.Shared
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
                         RebuildRecovery.EnsureAvailable(settings);
-                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename);
+                        // Qualify the directory first: a refused create must not leave an empty file.
+                        DatabaseVolumePolicy.RequireNativeDirectory(settings.Filename);
+                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false);
                     }
                     if (Entries.TryGetValue(file.Identity, out var entry))
                     {
@@ -158,6 +167,14 @@ namespace LiteDB.Client.Shared
                     file = null;
                     return new NativeAdmission(entry);
                 }
+                catch (UnqualifiedStorageException) when (allowUnqualified)
+                {
+                    return null;
+                }
+                catch (AdmissionConflictException ex)
+                {
+                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " + ex.Message, ex));
+                }
                 catch (LocalConflictException ex)
                 {
                     // The holder is this process: say so, never "another process".
@@ -166,7 +183,9 @@ namespace LiteDB.Client.Shared
                 }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
-                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process owns incompatible Direct/Shared access, or native locking failed. " + ex.Message, ex));
+                    // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
+                    var refusal = new IOException("Database admission refused: " + ex.Message, ex);
+                    throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
                 }
                 finally { file?.Dispose(); }
             }
@@ -177,7 +196,7 @@ namespace LiteDB.Client.Shared
             // Claim before probing: unlike concurrent claimants cannot both pass.
             file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
             if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
-                throw new IOException("Incompatible Shared coordination ABI family; stop all participants before switching.");
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
         }
 
         // The caller also owns the path mutex. Conversion proves absence of every
@@ -217,22 +236,6 @@ namespace LiteDB.Client.Shared
                 return true;
             }
         }
-
-        private const string RefusedByAnotherProcessKey = "LiteDB.Shared.RefusedByAnotherProcess";
-
-        /// <summary>
-        /// Marks a refusal that another process may cause, which a process that only lingers on the
-        /// database can lift by leaving (Shared linger exclusive handoff). A refusal whose holder is this
-        /// process (<see cref="LocalConflictException"/>) is never marked.
-        /// </summary>
-        internal static Exception MarkRefusedByAnotherProcess(Exception error)
-        {
-            error.Data[RefusedByAnotherProcessKey] = true;
-            return error;
-        }
-
-        internal static bool IsRefusedByAnotherProcess(Exception error) =>
-            error != null && error.Data[RefusedByAnotherProcessKey] is bool refused && refused;
 
         // Converts the entry's shared admission to exclusive without waiting; false leaves it shared.
         // An OFD conversion (Linux, macOS) is atomic, and a refused one keeps the read lock. Windows
@@ -378,6 +381,9 @@ namespace LiteDB.Client.Shared
         // fences openers across the missing-name interval, and both inodes are locked.
         internal static Replacement LockReplacement(EngineSettings settings, string candidate)
         {
+            // D-23: a file open without native admission has no entry to rekey, and its platform
+            // may not support the native calls below. Rebuild installs as it did before v6.
+            if (settings.NativeAdmissionOff != null) return new Replacement(null, null, null);
             var path = EnterPath(settings.Filename);
             DatabaseFileLock replacement = null;
             Entry upgraded = null;
@@ -481,7 +487,7 @@ namespace LiteDB.Client.Shared
                     if (Published) error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
                     throw;
                 }
-                finally { _path.Dispose(); }
+                finally { _path?.Dispose(); }
             }
         }
 

@@ -49,9 +49,11 @@ namespace LiteDB
         {
 #if NET8_0_OR_GREATER
             if (!_settings.SharedOneFile)
-                return SharedExclusiveRequest.Run(_settings, _ => NativeAdmission.Open(_settings, shared: true));
+                return SharedExclusiveRequest.Run(_settings, _ => NativeAdmission.OpenShared(_settings));
 #endif
-            return NativeAdmission.Open(_settings, shared: true);
+            // Unqualified storage or platforms: OpenShared refuses an explicit one-file request and
+            // falls back to legacy (null admission) for the default selection (D-23).
+            return NativeAdmission.OpenShared(_settings);
         }
 
         private bool CanFallBackToLegacyReadOnly(Exception error)

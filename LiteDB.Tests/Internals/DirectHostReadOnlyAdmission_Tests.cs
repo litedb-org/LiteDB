@@ -58,7 +58,7 @@ namespace LiteDB.Internals
         [Theory]
         [InlineData(null)]
         [InlineData("secret")]
-        public async Task Read_only_Direct_excludes_writable_and_read_only_process_modes_until_last_release(string password)
+        public async Task Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release(string password)
         {
             Seed(password);
             var before = File.ReadAllBytes(Filename);
@@ -68,8 +68,10 @@ namespace LiteDB.Internals
             {
                 using (var unrelated = new FileStream(Filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                     unrelated.Length.Should().BeGreaterThan(0);
-                foreach (var mode in new[] { "direct", "shared", "readonly-direct", "readonly-shared" })
+                foreach (var mode in new[] { "direct", "shared", "readonly-shared" })
                     await MvccProcess.Run("direct-host-" + mode + "-refused", Filename, password);
+                // D-24: read-only Direct processes coexist, as in 5.0.21.
+                await MvccProcess.Run("direct-host-readonly-direct-open", Filename, password);
                 first.Dispose();
                 await MvccProcess.Run("direct-host-shared-refused", Filename, password);
                 Verify(peer);
@@ -79,6 +81,21 @@ namespace LiteDB.Internals
             await MvccProcess.Run("direct-host-direct-open", Filename, password);
             using var reopened = OpenReadOnly(password);
             Verify(reopened);
+        }
+
+        // D-24: several processes open the same database read-only in Direct mode at once.
+        [Fact]
+        public async Task Two_processes_open_the_same_database_read_only()
+        {
+            Seed(null);
+            var before = File.ReadAllBytes(Filename);
+            using (var first = OpenReadOnly(null))
+            {
+                // Child: new LiteDatabase(ReadOnly = true), FindAll; any IOException fails the child.
+                await MvccProcess.Run("direct-host-readonly-direct-open", Filename, null);
+                Verify(first);
+            }
+            File.ReadAllBytes(Filename).Should().Equal(before);
         }
 
         [Theory]

@@ -47,7 +47,7 @@ namespace LiteDB
             _settings = settings.Clone();
             _settings.TransactionOwner = new TransactionOwnerToken();
             _settings.SharedMode = true;
-            if (NativeAdmission.IsFile(_settings)) NativeAdmission.Normalize(_settings);
+            NativeAdmission.NormalizeShared(_settings);
             _readOnlyLegacyFallback = ValidateOneFileSettings(_settings);
             // Bind reopens, mutex and snapshot registry to one construction-time path.
             NativeAdmission.NormalizeSharedNamespace(_settings);
@@ -98,7 +98,7 @@ namespace LiteDB
                         // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
                         _settings.SharedOneFile = false;
                         _readOnlyLegacyFallback = true;
-                        _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true, readOnlyFallback: true);
+                        _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
                     }
                 }
                 try { _readers = _readers ?? CreateReaderRegistry(_settings); }
@@ -109,7 +109,7 @@ namespace LiteDB
                     _settings.SharedAdmission = _admission = null;
                     _settings.SharedOneFile = false;
                     _readOnlyLegacyFallback = true;
-                    _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
                     _readers = CreateReaderRegistry(_settings);
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;

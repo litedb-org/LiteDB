@@ -90,6 +90,11 @@ namespace LiteDB.Engine
         /// before WAL restore or any later recovery step; mutations before it are structural scopes.</summary>
         internal Action OpenValidated { get; set; }
         internal LiteDB.Client.Shared.NativeAdmission SharedAdmission { get; set; }
+        // Native admission state of a physical-file engine, shown as $database.nativeAdmission.
+        // NativeAdmitted: a Direct host or a Shared participant holds native admission.
+        // NativeAdmissionOff: why the file is open without it (D-23); null otherwise.
+        internal bool NativeAdmitted { get; set; }
+        internal string NativeAdmissionOff { get; set; }
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 
         /// <summary>Use one-file Shared coordination on qualified platforms by default.

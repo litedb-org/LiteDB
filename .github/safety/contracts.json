@@ -672,9 +672,34 @@
           "proves": "Plain/encrypted mode-0444 data and mode-0555 directories (Windows ReadOnly attribute) reopen twice without byte changes, preserving exact indexed payloads, known rollback and unrelated sentinel data; Darwin first admission without a writable sibling uses the permission-fenced fallback."
         },
         {
-          "test": "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_read_only_process_modes_until_last_release",
+          "test": "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release",
           "model": "exception",
-          "proves": "Read-only Direct excludes distinct Direct/Shared processes with either access mode, survives unrelated descriptor close and non-final facade release, and admits a fresh process only after final release."
+          "proves": "Read-only Direct excludes writable Direct and read-only or writable Shared processes, admits a read-only Direct process (D-24), survives unrelated descriptor close and non-final facade release, and admits a fresh writable process only after final release."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Two_processes_open_the_same_database_read_only",
+          "model": "exception",
+          "proves": "A second process opens the same database read-only in Direct mode while the first holds it read-only (D-24), with the bytes unchanged."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_native_volume_creates_and_opens_without_native_admission",
+          "model": "exception",
+          "proves": "On a volume native admission does not qualify, Direct creates, checkpoints, rebuilds and reopens without native admission and reports it in $database (D-23); the same file is admitted again on qualified storage."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_platform_creates_opens_and_rebuilds_without_native_admission",
+          "model": "exception",
+          "proves": "On a platform without native admission, Direct and legacy Shared create, rebuild and reopen without native calls and report it in $database (D-23)."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission",
+          "model": "exception",
+          "proves": "Two legacy Shared connections share writes on unqualified storage without native admission (D-23)."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Refused_create_leaves_no_file_and_names_no_other_process",
+          "model": "exception",
+          "proves": "Admission that refuses unqualified storage does so before creating the file, and its message names no other process."
         },
         {
           "test": "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Writable_process_modes_exclude_read_only_Direct",
