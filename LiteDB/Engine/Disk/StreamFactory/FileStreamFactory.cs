@@ -21,6 +21,7 @@ namespace LiteDB.Engine
         private readonly bool _isLog;
         private readonly bool _durableCommits;
         private readonly bool _mappedShared;
+        private readonly bool _sharedSidecar;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -38,7 +39,8 @@ namespace LiteDB.Engine
             bool isLog = false,
             SharedFileHandles handles = null,
             bool durableCommits = true,
-            bool mappedShared = false)
+            bool mappedShared = false,
+            bool sharedSidecar = false)
         {
             _filename = filename;
             _password = password;
@@ -48,6 +50,7 @@ namespace LiteDB.Engine
             _isLog = isLog;
             _durableCommits = durableCommits;
             _mappedShared = mappedShared;
+            _sharedSidecar = sharedSidecar;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
         }
@@ -97,6 +100,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
+            // A Shared WAL can be absent at authority open: check every open or create.
+            if (_sharedSidecar) LiteDB.Client.Shared.SharedSidecarMounts.RequireLog(_filename);
 
             FileStream stream;
             try
