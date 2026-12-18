@@ -2129,6 +2129,27 @@
       ]
     },
     {
+      "name": "SimulateInterrupt",
+      "protocol": "file and directory sync (EINTR retry budget)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_file_sync_is_bounded_and_reported_as_a_failed_sync",
+          "model": "exception",
+          "proves": "An fsync/F_FULLFSYNC that keeps returning EINTR stops within the attempt budget with a failed (not unsupported) FileSyncException, and the next sync succeeds."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_directory_open_is_bounded_and_reported_as_a_failed_sync",
+          "model": "exception",
+          "proves": "A directory open that keeps returning EINTR stops within the attempt budget with a failed FileSyncException."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_commit_sync_fails_the_commit_and_keeps_acknowledged_data",
+          "model": "exception",
+          "proves": "A commit whose log sync keeps returning EINTR fails through the write-failure path instead of hanging; acknowledged commits survive a reopen."
+        }
+      ]
+    },
+    {
       "name": "SimulatePosixDelete",
       "protocol": "shared file handles",
       "evidence": [
@@ -2570,7 +2591,8 @@
     "CheckpointOutcome": "Reports what each checkpoint attempt of one engine did (truncated, partial, backfilled, refused or nothing, with the reason) after the attempt has released its locks; it never injects a fault and changes no state. SharedOneFileTruncateBackoff_Tests and the SharedOneFileTruncate suites assert it.",
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
-    "UnsupportedVolume": "Overrides native volume qualification for fail-closed admission capability testing; no fallback is enabled.",
+    "UnsupportedPlatform": "Treats this process as a platform without native admission for one path (D-23); opens then take the no-admission path that real unsupported platforms take. No fault is injected and no persistent transition is added. DirectHostSafety_Tests.Unsupported_platform_creates_opens_and_rebuilds_without_native_admission covers Direct create/open/rebuild and Shared legacy.",
+    "UnsupportedVolume": "Overrides native volume qualification for one path. Direct and legacy Shared opens then run without native admission (D-23), and NativeAdmission.Open without allowUnqualified refuses before creating a file; DirectHostSafety_Tests covers both. No fault is injected and no persistent transition is added.",
     "WaitObserved": "Observes the mapped holder sample, pressure recheck, native wait and return to force wake interleavings and inspect the actual timeout/error; no persistent mutation.",
     "NativeWakeStage": "Observes a Darwin timeout post and native wait return so SharedPlatformWake_Tests.Native_backend_opens_peer_handles_and_recreates_a_retired_authority can force a queued callback to retain the semaphore until it drains; no persistent mutation.",
     "BeforeMaintenanceRelease": "Observes successful Direct maintenance after facade services refresh and before releasing its per-host lease, outside the registry/native gates. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release forces a second-thread attach refusal and exception cleanup; no persistent transition is added.",

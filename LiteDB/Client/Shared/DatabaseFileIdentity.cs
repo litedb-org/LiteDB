@@ -39,6 +39,21 @@ namespace LiteDB.Client.Shared
             throw DatabaseFileLock.Error("Opening database admission handle");
         }
 
+        /// <summary>A read handle on a directory, only for inspecting its volume.</summary>
+        internal static SafeFileHandle OpenDirectory(string directory)
+        {
+            RequirePlatform();
+            var handle = Windows
+                ? CreateFileW(WindowsPath(directory), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) // FILE_FLAG_BACKUP_SEMANTICS
+                : new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(directory, Darwin ? 0x1000000 : 0x80000, 0), true); // O_RDONLY | O_CLOEXEC
+            if (!handle.IsInvalid) return handle;
+            var code = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            if (code == (Windows ? 3 : 2) || code == 2) throw new DirectoryNotFoundException("Database directory does not exist: " + directory);
+            if (code == (Windows ? 5 : 13)) throw new UnauthorizedAccessException("Database directory access denied: " + directory);
+            throw DatabaseFileLock.Error("Opening database directory");
+        }
+
         internal static string Read(SafeFileHandle handle)
         {
             if (Windows)
@@ -139,11 +154,23 @@ namespace LiteDB.Client.Shared
 
         private static void RequirePlatform()
         {
-            if (Windows) return;
-            var architecture = RuntimeInformation.ProcessArchitecture;
-            if ((!Darwin && !RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) ||
-                (architecture != Architecture.X64 && architecture != Architecture.Arm64))
+            if (!PlatformSupported)
                 throw new PlatformNotSupportedException("Database admission requires Windows, or 64-bit Linux/macOS with OFD locks.");
+        }
+
+        /// <summary>
+        /// Windows, or Linux/macOS on x64/ARM64: the only targets whose native lock and stat ABIs this
+        /// code marshals. Elsewhere file databases open without native admission (D-23).
+        /// </summary>
+        internal static bool PlatformSupported
+        {
+            get
+            {
+                if (Windows) return true;
+                var architecture = RuntimeInformation.ProcessArchitecture;
+                return (Darwin || RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) &&
+                    (architecture == Architecture.X64 || architecture == Architecture.Arm64);
+            }
         }
 
         internal static string WindowsPath(string filename) => filename.StartsWith(@"\\?\", StringComparison.Ordinal)
@@ -152,6 +179,8 @@ namespace LiteDB.Client.Shared
 
 #if DEBUG || TESTING
         internal static Func<string, bool> UnsupportedVolume;
+        /// <summary>Test hook: true treats this process as an unsupported platform for that full path.</summary>
+        internal static Func<string, bool> UnsupportedPlatform;
 #endif
         [StructLayout(LayoutKind.Sequential)]
         private struct FileInformation

@@ -92,7 +92,9 @@ namespace LiteDB.Internals
             var before = Snapshot();
             var settings = Settings;
             settings.ReadOnly = reason == "read-only";
-            if (reason == "network" || reason == "unknown-volume") DatabaseFileIdentity.UnsupportedVolume = _ => true;
+            // Registered for this file only: the hook is process-wide and other classes run in parallel.
+            var unsupported = reason == "network" || reason == "unknown-volume"
+                ? AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(Filename)) : null;
             try
             {
                 Action open = () => { using var engine = new SharedEngine(settings); };
@@ -102,7 +104,7 @@ namespace LiteDB.Internals
                     AssertSnapshot(before);
                 }
             }
-            finally { DatabaseFileIdentity.UnsupportedVolume = null; }
+            finally { unsupported?.Dispose(); }
             AssertSnapshot(before);
         }
 

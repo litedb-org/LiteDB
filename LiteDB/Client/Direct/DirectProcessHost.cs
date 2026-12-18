@@ -39,9 +39,14 @@ namespace LiteDB.Client.Direct
             _admission = admission;
             _registryKey = admission.RegistryKey;
             Settings.BypassDirectHost = true;
+            Settings.NativeAdmitted = true;
             Engine = new LiteEngine(Settings);
         }
 
+        /// <summary>
+        /// Attaches to this process's host for the file, or creates it. Null when the file's storage
+        /// is not qualified for native admission: the caller opens without a host (D-23).
+        /// </summary>
         internal static DirectProcessHost Attach(EngineSettings settings)
         {
 #if DEBUG || TESTING
@@ -58,7 +63,8 @@ namespace LiteDB.Client.Direct
                 NativeAdmission.Entry openingKey = null;
                 lock (Gate)
                 {
-                    admission = NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null);
+                    admission = NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
+                    if (admission == null) return null;
                     try
                     {
                         if (Hosts.TryGetValue(admission.RegistryKey, out var host))
