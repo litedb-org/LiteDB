@@ -55,6 +55,23 @@ namespace LiteDB.Tests.Regressions
                 AssertRefusedTwice(files, files.Legacy, wal, readOnly);
         }
 
+        // Two faults: the marker is cleared and the first trailer is cut short. Once its magic
+        // and position (its first 32 bytes) survive, the WAL is identified whatever the salt.
+        [Theory]
+        [InlineData(null, 32)]
+        [InlineData(null, WalChecksum.MetadataSize - 1)]
+        [InlineData("migration-power-loss", 32)]
+        [InlineData("migration-power-loss", WalChecksum.MetadataSize - 1)]
+        public void Cleared_format_marker_is_refused_with_a_truncated_first_trailer(string password, int trailerBytes)
+        {
+            using var files = new ConvertedWalFiles(password);
+            var wal = ConvertedWalFiles.Rewrite(files.Wal, password, bytes => bytes[BasePage.P_PAGE_FORMAT] = PageChecksum.Legacy)
+                .Take((password == null ? 0 : Constants.PAGE_SIZE) + Constants.PAGE_SIZE + trailerBytes).ToArray();
+            files.Install(files.Legacy, wal);
+            foreach (var readOnly in new[] { false, true })
+                AssertRefusedTwice(files, files.Legacy, wal, readOnly);
+        }
+
         [Theory]
         [InlineData(null, 0xA5)]
         [InlineData(null, 0xFF)]
@@ -128,6 +145,41 @@ namespace LiteDB.Tests.Regressions
                     db.GetCollection("rows").FindAll().OrderBy(x => x["_id"]).Select(x => x.ToString()).Should().Equal(
                         new BsonDocument { ["_id"] = 1, ["value"] = 7 }.ToString(),
                         new BsonDocument { ["_id"] = 2, ["value"] = 8 }.ToString());
+                }
+            }
+            finally { File.Delete(log); }
+        }
+
+        // Positive control for the trailer check on short logs: a released 5.0.21 writer's WAL
+        // torn inside its second slot still carries a legacy page header there, never a trailer.
+        [Theory]
+        [InlineData(null, 32)]
+        [InlineData(null, WalChecksum.MetadataSize - 1)]
+        [InlineData(null, Constants.PAGE_SIZE - 1)]
+        [InlineData("wal-secret", 32)]
+        [InlineData("wal-secret", WalChecksum.MetadataSize - 1)]
+        [InlineData("wal-secret", Constants.PAGE_SIZE - 1)]
+        public void Genuine_5_0_21_wal_torn_in_its_second_slot_still_opens(string password, int slotBytes)
+        {
+            using var file = new TempFile();
+            var log = FileHelper.GetLogFile(file.Filename);
+            var name = password == null ? "plain" : "encrypted";
+            var data = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", name + ".db");
+            var wal = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", name + "-log.db");
+            var preamble = password == null ? 0 : Constants.PAGE_SIZE;
+            wal.Length.Should().Be(preamble + 2 * Constants.PAGE_SIZE);
+            var torn = wal.Take(preamble + Constants.PAGE_SIZE + slotBytes).ToArray();
+            var slot1 = ConvertedWalFiles.Plaintext(wal, password).Skip(Constants.PAGE_SIZE).Take(WalChecksum.MetadataSize).ToArray();
+            BitConverter.ToUInt16(slot1, BasePage.P_NEXT_FREE_POSITION).Should().BeGreaterOrEqualTo(Constants.PAGE_HEADER_SIZE);
+            try
+            {
+                File.WriteAllBytes(file.Filename, data);
+                File.WriteAllBytes(log, torn);
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = password });
+                    db.GetCollection("rows").FindAll().OrderBy(x => x["_id"]).Select(x => x.ToString()).Should().Equal(
+                        new BsonDocument { ["_id"] = 1, ["value"] = 7 }.ToString());
                 }
             }
             finally { File.Delete(log); }

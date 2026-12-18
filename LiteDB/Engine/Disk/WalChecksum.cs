@@ -162,11 +162,15 @@ namespace LiteDB.Engine
             return expected == actual;
         }
 
+        /// <summary>Trailer bytes up to and including its position: magic (0..3) and position (24..31).</summary>
+        internal const int TrailerIdentityBytes = 32;
+
         /// <summary>
         /// Whether these bytes hold the trailer of a frame written at position 0: magic and
-        /// position, whatever its page, salt and CRC. Read as legacy slot 1, that is page ID
-        /// 0x314C4157 with NextFreePosition 0, which no legacy page has (an empty page starts
-        /// at PAGE_HEADER_SIZE), so it identifies a converted WAL whose first page was damaged.
+        /// position, whatever its page, salt, CRC or later bytes (only the first
+        /// <see cref="TrailerIdentityBytes"/> trailer bytes are read). Read as legacy slot 1, that
+        /// is page ID 0x314C4157 with NextFreePosition 0, which no legacy page has (an empty page
+        /// starts at PAGE_HEADER_SIZE), so it identifies a converted WAL whose first page was damaged.
         /// </summary>
         internal static bool HasFirstFrameTrailer(byte[] frame)
         {
