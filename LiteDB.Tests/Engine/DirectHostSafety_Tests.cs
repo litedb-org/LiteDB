@@ -358,6 +358,7 @@ namespace LiteDB.Tests.Engine
             Assert.NotNull(first.GetCollection("docs").FindById(1));
         }
 #endif
-        public void Dispose() => Directory.Delete(_directory, true);
+        // Releases this directory's idle Shared participants first (phase 5 linger) and retries Windows deletes.
+        public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
     }
 }
