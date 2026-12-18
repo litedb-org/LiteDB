@@ -156,7 +156,8 @@ overlayfs on Linux; APFS/HFS on macOS; local NTFS/ReFS on Windows). Elsewhere a
 file database is not refused (D-23): Direct opens without native admission or a
 process host, as dev and 5.0.21 did and as a custom `DataStream` engine does,
 keeping only the runtime's best-effort file-sharing locks; legacy Shared keeps
-its named mutex without native admission; Shared one-file refuses. Examples are
+its named mutex without native admission; an explicit Shared one-file request
+refuses, and the default selection uses legacy coordination. Examples are
 FUSE, NFS, SMB, 9p (WSL `/mnt/c`), virtiofs (Docker Desktop), ZFS, exFAT/FAT,
 32-bit ARM and x86 Linux, and other Unixes. `$database` reports
 `nativeAdmission` as `on`, `off` (with the reason in `nativeAdmissionOff`) or

@@ -2621,6 +2621,16 @@
           "test": "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Opener_between_stamp_and_park_keeps_the_disposing_connection_from_parking",
           "model": "interleaving",
           "proves": "An opener that attaches between the stamp and the idle entry keeps the disposing connection from parking: it is disposed for real, never parked under a live database, and the opener's own connection parks later."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLeaseLateDispose_Tests.cs#Late_dispose_past_its_wait_leaves_the_connection_the_first_release_parks",
+          "model": "interleaving",
+          "proves": "FR-FB-1: a second Dispose that times out after DisposeCallWait while the first release is held at the parked stage returns without disposing; the parked connection stays live and the next opener adopts it and reads every row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLeaseLateDispose_Tests.cs#Late_dispose_past_its_wait_leaves_a_connection_another_database_adopted",
+          "model": "interleaving",
+          "proves": "FR-FB-1: with the first release held at the stamped stage, a late Dispose that times out never disposes the connection that the first release then parks and another database adopts."
         }
       ]
     },

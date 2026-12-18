@@ -187,7 +187,9 @@ namespace LiteDB.Client.Shared
         /// or a call in flight, including one of the disposing thread's own). With no call in flight
         /// and a fingerprint it may park the connection; otherwise, and whenever parking is refused, it
         /// disposes the connection as disposing it directly did. A later or concurrent release returns
-        /// once the first has parked or closed the connection, and never disposes a parked one.
+        /// once the first has parked or closed the connection, and never disposes a parked one; if the
+        /// first has not decided within <see cref="SharedEngine.DisposeCallWait"/>, it returns without
+        /// disposing.
         /// </summary>
         public void Dispose()
         {
@@ -213,7 +215,10 @@ namespace LiteDB.Client.Shared
                 return;
             }
             // A later release: wait for the first to decide, unless this is its own thread (re-entry).
-            if (!ReferenceEquals(_releaser, Thread.CurrentThread)) _releaseDone.Wait(SharedEngine.DisposeCallWait);
+            // The first release owns the outcome: past the bound it may still park the connection, or
+            // another database may have adopted it, so a late release that times out returns without
+            // disposing (as SharedEngine.AwaitDisposeCompletion does for a later engine Dispose).
+            if (!ReferenceEquals(_releaser, Thread.CurrentThread) && !_releaseDone.Wait(SharedEngine.DisposeCallWait)) return;
             if (_parked) return;
             _engine.Dispose();
         }
