@@ -511,10 +511,11 @@
       "knownBad": {
         "kind": "dev-commit",
         "commit": "9bd4c583ac37828b69468bd016a7f534a233d4af",
-        "reason": "Confirmed on origin/dev 9bd4c583a: #3137's converted-WAL refusal admits a first frame with a cleared format marker when its salt makes the trailer read as an unconfirmed legacy page; no published package has been verified for this scenario."
+        "reason": "Confirmed on origin/dev 9bd4c583a: #3137's converted-WAL refusal admits a first frame with a cleared format marker when its salt makes the trailer read as an unconfirmed legacy page, or when the trailer is cut after its magic and position; no published package has been verified for these scenarios."
       },
       "permanentGuard": [
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_whatever_salt_the_first_trailer_carries",
+        "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_with_a_truncated_first_trailer",
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Damaged_modern_wal_beside_legacy_data_refuses_twice_without_mutation"
       ]
     }
