@@ -76,9 +76,13 @@ namespace LiteDB.Client.Shared
 
         internal static void RequireDatabaseMount(string filename)
         {
-            if (DatabaseMountIdentity.IsFileMount(filename) ?? (Unescape(Mount(filename)[4]) == filename))
+            if (IsFileOnlyMount(filename))
                 throw new IOException("File-only bind mounts cannot preserve the database/WAL namespace.");
         }
+
+        /// <summary>Linux: whether <paramref name="filename"/> is itself a mount point (statx mount ID, else mountinfo).</summary>
+        internal static bool IsFileOnlyMount(string filename) =>
+            DatabaseMountIdentity.IsFileMount(filename) ?? (Unescape(Mount(filename)[4]) == filename);
 
         private static bool LinuxLocalMount(SafeFileHandle handle, string filename, uint type)
         {

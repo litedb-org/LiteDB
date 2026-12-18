@@ -64,6 +64,9 @@ namespace LiteDB.Engine
                     "Preserve the data, WAL, backup, temporary and recovery files.");
 #if NET8_0_OR_GREATER
             if (!SharedMemoryAuthority.IsPlatformQualified) return false;
+            // Recovery is fenced by -shm DMS and the -lock main mutex: a process whose own view of a
+            // sidecar is a separate file mount would be fenced by files no peer holds.
+            SharedSidecarMounts.Require(settings.Filename, SharedMemoryAuthority.PathFor(settings.Filename));
             using var path = NativeAdmission.EnterPath(settings.Filename);
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(
                 SharedMemoryAuthority.PathFor(settings.Filename)) + ".Bootstrap");

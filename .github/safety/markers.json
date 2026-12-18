@@ -53,6 +53,10 @@
       "gate": "advisory",
       "reason": "Dormant Linux x64 ABI-2 opt-in is exercised by SharedOneFileBootstrap_Tests; existing default-mode oracle smoke does not enable this protocol. Whole-path mapped fuzz qualification remains a later-slice gate."
     },
+    "FileMountOverride": {
+      "gate": "advisory",
+      "reason": "Test-only seam that makes one child process see a sidecar as a file mount; exercised by SharedSidecarMount_Tests (the real mount-namespace theory needs no seam). Fuzz targets do not simulate mount namespaces."
+    },
     "CoordinationPath": {
       "gate": "advisory",
       "reason": "Test-only seam that redirects one child process's -shm to simulate a per-namespace bind mount; exercised by SharedOneFileSplitCoordination_Tests. Fuzz targets do not simulate split mount namespaces."

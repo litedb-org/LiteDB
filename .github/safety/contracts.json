@@ -362,6 +362,11 @@
           "test": "LiteDB.Tests/Engine/TransactionHandleCooperativeWait_Tests.cs#Callback_conflicting_independent_work_refuses_without_aborting_holder",
           "model": "exception",
           "proves": "Executing handle callback refuses conflicting independent handle/ordinary writes before waiting, retains caught-refusal owner state and commits only outer rows."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Real_mount_namespace_with_its_own_sidecar_is_refused",
+          "model": "exception",
+          "proves": "A Shared participant that would reach its own WAL (a file bind in a private mount namespace) is refused instead of opening without the live participant's acknowledged WAL-only commit; that commit survives a cold reopen."
         }
       ],
       "gaps": [
@@ -2166,6 +2171,27 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_follows_a_rebuild_to_the_new_data_inode",
           "proves": "After a sole-participant one-file Rebuild installs a new data inode, the live authority's coordination binding is on the new inode before admission is shared again: another coordination file is refused there, the same one is accepted, and rows survive."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Windows_probe_waits_out_a_peer_trial_lock_but_refuses_a_held_byte",
+          "proves": "Windows: a peer's transient trial lock in the coordination domain is retried (bounded), while a byte that stays held is still refused."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Process_whose_sidecar_is_a_separate_file_mount_is_refused",
+          "proves": "A participant whose WAL, -shm or -lock is a separate file mount is refused at authority open before any DMS decision; the live participant's WAL-only commit survives."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Real_mount_namespace_with_its_own_sidecar_is_refused",
+          "proves": "Linux, real private mount namespace (sudo unshare -m) with a file bind-mounted over the WAL, -lock or -shm next to a live participant: refused; before the fix the WAL case opened and did not see the acknowledged WAL-only row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedSidecarMount_Tests.cs#Wal_created_under_the_authority_is_checked_when_it_is_created",
+          "proves": "A Shared WAL created after authority open is inspected at creation and refused if it is a file mount."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held",
+          "model": "exception",
+          "proves": "A rebuild whose replacement faults before the binding is re-claimed on the new inode closes without unlocking the new file (Windows UnlockFileEx 158) and preserves the committed rows."
         }
       ],
       "gaps": [
