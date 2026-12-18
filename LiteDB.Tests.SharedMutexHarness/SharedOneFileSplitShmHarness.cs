@@ -17,7 +17,7 @@ internal static class SharedOneFileSplitShmHarness
         SharedEngine engine = null;
         try
         {
-            engine = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+            engine = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true, SharedLinger = 0 });
             // The authority may attach lazily: the first query is part of opening.
             var ids = new List<int>();
             using (var reader = engine.Query("docs", new Query()))

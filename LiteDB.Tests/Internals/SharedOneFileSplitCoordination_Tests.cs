@@ -35,7 +35,7 @@ namespace LiteDB.Internals
 
         private SharedEngine OpenAttached()
         {
-            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true, SharedLinger = 0 });
             try
             {
                 using (var reader = engine.Query("docs", new Query())) while (reader.Read()) { }
@@ -126,7 +126,7 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void Coordination_binding_follows_a_rebuild_to_the_new_data_inode()
         {
-            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true, SharedLinger = 0 });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
             var table = engine.MappedReaderTable;
