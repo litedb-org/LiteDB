@@ -37,7 +37,19 @@ namespace LiteDB
 
         /// <summary>Test hook: behave as if no C library could be bound (file syncs go through Flush(true)).</summary>
         internal static volatile bool SimulateRuntimeSync;
+
+        /// <summary>
+        /// Test hook, consulted once per native attempt (open, fsync, F_FULLFSYNC) on this path: true makes
+        /// that attempt fail with EINTR instead of calling the C library.
+        /// </summary>
+        internal static Func<string, bool> SimulateInterrupt;
 #endif
+
+        // EINTR means "nothing happened, try again", but a signal storm (or a handler that keeps
+        // re-arming) must not hold the WAL writer, checkpoint or close forever. Past this budget
+        // the interruption is a failed sync: the caller's write-failure path stops the database.
+        internal const int InterruptAttempts = 1000;
+        internal static readonly TimeSpan InterruptBudget = TimeSpan.FromSeconds(10);
 
         internal static void FlushToDisk(FileStream stream)
         {
@@ -70,7 +82,7 @@ namespace LiteDB
 
             // Push managed buffers to the OS, then sync the descriptor ourselves.
             stream.Flush(false);
-            var errno = Sync(stream.SafeFileHandle, fsync, fcntl);
+            var errno = Sync(stream.SafeFileHandle, stream.Name, fsync, fcntl);
             if (errno != 0) throw new FileSyncException(stream.Name, errno, _bsd);
         }
 
@@ -83,7 +95,7 @@ namespace LiteDB
             if (_windows) RandomAccess.FlushToDisk(handle);
             else if (NativeLibc.TryGet(out var fsync, out var fcntl))
             {
-                var errno = Sync(handle, fsync, fcntl);
+                var errno = Sync(handle, path, fsync, fcntl);
                 if (errno != 0) throw new FileSyncException(path, errno, _bsd);
             }
             else throw FileSyncException.Unavailable(path);
@@ -143,21 +155,18 @@ namespace LiteDB
             if (RuntimeSyncSimulated || !NativeLibc.TryGetDirectorySync(out var open, out var fsync, out var close))
                 throw FileSyncException.Unavailable(directory);
 
-            int descriptor;
-            while ((descriptor = open(directory, O_RDONLY)) < 0)
-            {
-                var errno = Marshal.GetLastWin32Error();
-                if (errno != EINTR) throw new FileSyncException(directory, errno, _bsd);
-            }
+            var descriptor = -1;
+            var opened = Retry(directory, () => descriptor = open(directory, O_RDONLY));
+            if (opened != 0) throw new FileSyncException(directory, opened, _bsd);
             try
             {
-                var failure = Retry(() => fsync(descriptor));
+                var failure = Retry(directory, () => fsync(descriptor));
                 if (failure != 0) throw new FileSyncException(directory, failure, _bsd);
             }
             finally { close(descriptor); }
         }
 
-        private static int Sync(Microsoft.Win32.SafeHandles.SafeFileHandle handle, NativeLibc.FsyncCall fsync, NativeLibc.FcntlCall fcntl)
+        private static int Sync(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path, NativeLibc.FsyncCall fsync, NativeLibc.FcntlCall fcntl)
         {
             var added = false;
             try
@@ -169,10 +178,10 @@ namespace LiteDB
                     // Fall back to fsync only where F_FULLFSYNC is unsupported (some file
                     // systems and handles). A genuine device error must not be hidden by an
                     // fsync that may only reach the drive's write cache.
-                    var full = Retry(() => fcntl(fd, F_FULLFSYNC));
+                    var full = Retry(path, () => fcntl(fd, F_FULLFSYNC));
                     if (full != ENOTSUP_BSD && full != EOPNOTSUPP_BSD && full != EINVAL && full != ENOTTY) return full;
                 }
-                return Retry(() => fsync(fd));
+                return Retry(path, () => fsync(fd));
             }
             finally
             {
@@ -180,14 +189,32 @@ namespace LiteDB
             }
         }
 
-        private static int Retry(Func<int> call)
+        // Runs a native call that returns -1 and sets errno on failure. Returns 0 on success, else the
+        // errno; EINTR only once the interruption budget (attempts or monotonic time) is spent.
+        internal static int Retry(string path, Func<int> call)
         {
-            while (true)
+            long started = 0;
+            for (var attempt = 1; ; attempt++)
             {
-                if (call() == 0) return 0;
-                var errno = Marshal.GetLastWin32Error();
+                int errno;
+                if (Interrupted(path)) errno = EINTR;
+                else if (call() >= 0) return 0;
+                else errno = Marshal.GetLastWin32Error();
                 if (errno != EINTR) return errno;
+                if (attempt == 1) started = System.Diagnostics.Stopwatch.GetTimestamp();
+                else if (attempt >= InterruptAttempts || System.Diagnostics.Stopwatch.GetTimestamp() - started >=
+                    (long)(InterruptBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency))
+                    return EINTR;
             }
+        }
+
+        private static bool Interrupted(string path)
+        {
+#if DEBUG || TESTING
+            return SimulateInterrupt?.Invoke(path) == true;
+#else
+            return false;
+#endif
         }
 
     }
@@ -202,7 +229,9 @@ namespace LiteDB
         private const int ENOTSUP_LINUX = 95;
 
         internal FileSyncException(string path, int errno, bool bsd)
-            : base($"Device sync of '{path}' failed (errno {errno}).", errno)
+            : base(errno == 4
+                ? $"Device sync of '{path}' failed: interrupted (EINTR) beyond the retry budget."
+                : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
             IsUnsupported = errno == EINVAL || errno == EROFS ||

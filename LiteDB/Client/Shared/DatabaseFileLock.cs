@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
@@ -11,11 +12,22 @@ namespace LiteDB.Client.Shared
     /// or flock (used by the runtime for FileStream sharing). Darwin's OFD and
     /// flock locks interact, so its byte ranges live on a separate persistent inode.
     /// </summary>
+    /// <summary>Another opener holds an incompatible native admission lock.</summary>
+    internal sealed class AdmissionConflictException : IOException
+    {
+        internal AdmissionConflictException(string message) : base(message) { }
+        internal AdmissionConflictException(string message, int hresult) : base(message, hresult) { }
+    }
+
     internal sealed class DatabaseFileLock : IDisposable
     {
         internal const long Admission = long.MaxValue - 4096;
         internal const long Family = Admission + 1;
         private const long ReadOnlyDirect = Admission + 2;
+        // Held (shared) by every Shared participant, never by a Direct opener. Read-only Direct
+        // openers share Admission with each other and probe only this byte (D-24); a writable
+        // Direct opener holds Admission exclusively, which already refuses them.
+        internal const long SharedParticipant = Admission + 5;
         private readonly SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
         internal string Identity { get; }
@@ -46,20 +58,45 @@ namespace LiteDB.Client.Shared
 
         internal void Admit(bool shared)
         {
-            if (!DatabaseFileIdentity.Windows && ReadOnly && !shared)
+            if (ReadOnly && !shared)
             {
-                // Publish the marker before probing other shared admissions. A
-                // racing Shared opener publishes Admission before probing the marker:
-                // at least one refuses, and neither can publish an incompatible core.
-                this.Lock(ReadOnlyDirect, exclusive: false);
+                // Read-only Direct openers coexist (D-24): each holds Admission shared, which a
+                // writable Direct opener's exclusive lock refuses, and vice versa. Publish the
+                // marker before probing for Shared participants. A racing Shared opener publishes
+                // SharedParticipant before probing the marker: at least one refuses.
+                this.Mark(ReadOnlyDirect);
                 this.Lock(Admission, exclusive: false);
-                if (this.Conflicts(Admission)) throw new IOException("Another native admission is active.");
+                if (this.Settled(SharedParticipant)) throw new AdmissionConflictException("A Shared participant holds the database.");
             }
             else
             {
                 this.Lock(Admission, exclusive: !shared);
-                if (shared && !DatabaseFileIdentity.Windows && this.Conflicts(ReadOnlyDirect))
-                    throw new IOException("A read-only Direct admission is active.");
+                if (!shared) return;
+                this.Mark(SharedParticipant);
+                if (this.Settled(ReadOnlyDirect)) throw new AdmissionConflictException("A read-only Direct admission is active.");
+            }
+        }
+
+        // Windows has no lock query: Conflicts takes the range for a moment, so a concurrent
+        // probe of the same byte (another opener's) can fail a marker lock or a probe briefly.
+        // Only a holder that persists across a few attempts is a participant.
+        private void Mark(long offset)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { this.Lock(offset, exclusive: false); return; }
+                catch (IOException error) when (DatabaseFileIdentity.Windows && attempt < 4 &&
+                    error.HResult == unchecked((int)0x80070021)) { Thread.Sleep(1 + attempt); }
+            }
+        }
+
+        private bool Settled(long offset)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                if (!this.Conflicts(offset)) return false;
+                if (!DatabaseFileIdentity.Windows || attempt == 4) return true;
+                Thread.Sleep(1 + attempt);
             }
         }
 
@@ -142,6 +179,10 @@ namespace LiteDB.Client.Shared
         internal static IOException Error(string operation)
         {
             var code = Marshal.GetLastWin32Error();
+            // A refused non-blocking lock: EAGAIN/EACCES (Unix) or ERROR_LOCK_VIOLATION (Windows).
+            if (operation == "LockFileEx" ? code == 33 : operation == "fcntl OFD lock" && (code == (Darwin ? 35 : 11) || code == 13))
+                return new AdmissionConflictException(operation + " was refused (native error " + code + "): another opener holds an incompatible lock.",
+                    DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
             return new IOException(operation + " failed (native error " + code + "). " +
                 "Database admission requires working OS locks on a supported local filesystem.",
                 DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));

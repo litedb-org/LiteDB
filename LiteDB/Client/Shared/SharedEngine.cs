@@ -38,7 +38,7 @@ namespace LiteDB
         {
             _settings = settings.Clone();
             _settings.SharedMode = true;
-            if (NativeAdmission.IsFile(_settings)) NativeAdmission.Normalize(_settings);
+            NativeAdmission.NormalizeShared(_settings);
             // Bind reopens, mutex and snapshot registry to one construction-time path.
             if (_settings.Filename != ":memory:" && _settings.Filename != ":temp:")
                 _settings.Filename = Path.GetFullPath(_settings.Filename);
@@ -76,7 +76,7 @@ namespace LiteDB
                 throw new PlatformNotSupportedException("Shared mode is not supported in platforms that do not implement named mutex.", ex);
             }
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited);
-            if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+            _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
         }
 
         /// <summary>

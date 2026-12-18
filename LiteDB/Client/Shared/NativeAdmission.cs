@@ -54,7 +54,48 @@ namespace LiteDB.Client.Shared
             settings.Filename = canonical;
         }
 
-        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true)
+        /// <summary>
+        /// Why this process cannot take native admission for <paramref name="filename"/> on this
+        /// platform, or null. Checked before any native call: callers then open without admission (D-23).
+        /// </summary>
+        internal static string PlatformFailure(string filename)
+        {
+            if (!DatabaseFileIdentity.PlatformSupported)
+                return "unsupported platform (" + RuntimeInformation.OSDescription + ", " + RuntimeInformation.ProcessArchitecture + ")";
+#if DEBUG || TESTING
+            if (DatabaseFileIdentity.UnsupportedPlatform?.Invoke(System.IO.Path.GetFullPath(filename)) == true) return "unsupported platform (test)";
+#endif
+            return null;
+        }
+
+        internal const string UnqualifiedStorage = "unqualified storage";
+
+        // A legacy Shared file on an unsupported platform opens without native admission (D-23).
+        internal static void NormalizeShared(EngineSettings settings)
+        {
+            if (!IsFile(settings)) return;
+            settings.NativeAdmissionOff = PlatformFailure(settings.Filename);
+            if (settings.NativeAdmissionOff == null) Normalize(settings);
+        }
+
+        // Unqualified storage keeps the legacy Shared protocol without native admission (D-23).
+        internal static NativeAdmission OpenShared(EngineSettings settings)
+        {
+            if (!IsFile(settings) || settings.NativeAdmissionOff != null) return null;
+            var admission = Open(settings, shared: true, allowUnqualified: true);
+            if (admission == null) settings.NativeAdmissionOff = UnqualifiedStorage;
+            else settings.NativeAdmitted = true;
+            return admission;
+        }
+
+        /// <summary>
+        /// Takes native admission. With <paramref name="allowUnqualified"/>, a volume that is not
+        /// qualified for native admission returns null instead of refusing: the caller opens without
+        /// native admission, as dev and 5.x did (D-23). Without it such a volume is refused, and a
+        /// file that does not exist yet is not created.
+        /// </summary>
+        internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
+            bool allowUnqualified = false)
         {
             if (!normalized) Normalize(settings);
             using var pathGate = shared ? EnterPath(settings.Filename) : null;
@@ -74,7 +115,9 @@ namespace LiteDB.Client.Shared
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
                         RebuildRecovery.EnsureAvailable(settings);
-                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename);
+                        // Qualify the directory first: a refused create must not leave an empty file.
+                        DatabaseVolumePolicy.RequireNativeDirectory(settings.Filename);
+                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false);
                     }
                     if (Entries.TryGetValue(file.Identity, out var entry))
                     {
@@ -97,9 +140,18 @@ namespace LiteDB.Client.Shared
                     file = null;
                     return new NativeAdmission(entry);
                 }
+                catch (UnqualifiedStorageException) when (allowUnqualified)
+                {
+                    return null;
+                }
+                catch (AdmissionConflictException ex)
+                {
+                    throw new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " + ex.Message, ex);
+                }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
-                    throw new IOException("Database admission refused: another process owns incompatible Direct/Shared access, or native locking failed. " + ex.Message, ex);
+                    // No other process is involved: say what failed, never "another process".
+                    throw new IOException("Database admission refused: " + ex.Message, ex);
                 }
                 finally { file?.Dispose(); }
             }
@@ -161,6 +213,9 @@ namespace LiteDB.Client.Shared
         // fences openers across the missing-name interval, and both inodes are locked.
         internal static Replacement LockReplacement(EngineSettings settings, string candidate)
         {
+            // D-23: a file open without native admission has no entry to rekey, and its platform
+            // may not support the native calls below. Rebuild installs as it did before v6.
+            if (settings.NativeAdmissionOff != null) return new Replacement(null, null, null);
             var path = EnterPath(settings.Filename);
             DatabaseFileLock replacement = null;
             Entry upgraded = null;
@@ -264,7 +319,7 @@ namespace LiteDB.Client.Shared
                     if (Published) error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
                     throw;
                 }
-                finally { _path.Dispose(); }
+                finally { _path?.Dispose(); }
             }
         }
     }
