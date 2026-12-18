@@ -76,15 +76,25 @@ namespace LiteDB.Internals
             var table = engine.MappedReaderTable;
             var before = table.Authority.Map.Load(SharedMemoryLayout.CommittedVersion);
             var hits = 0;
+            var synced = false;
+            var syncedBeforePublish = false;
+            var stages = new System.Collections.Generic.List<string>();
             NativeFileSync.SimulateErrno = path =>
             {
-                if (path != files.Log || !unsupported) return 0;
+                if (path != files.Log) return 0;
+                if (!unsupported) { synced = true; return 0; }
                 hits++;
                 return RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 45 : 95;
+            };
+            SharedMemoryReaderTable.PublicationStage = stage =>
+            {
+                lock (stages) stages.Add(stage);
+                if (stage == "opt-out-repair-version") syncedBeforePublish = synced;
             };
             try
             {
                 db.Commit().Should().BeTrue(); // documented weaker commit remains usable
+                lock (stages) stages.Should().NotContain("commit-version", "a cache-only commit never takes the durable publication");
                 if (unsupported) hits.Should().BeGreaterThan(0);
                 table.Authority.Map.Load(SharedMemoryLayout.CommittedVersion).Should().Be(before);
                 Fenced(table);
@@ -93,10 +103,22 @@ namespace LiteDB.Internals
                 ((Action)files.WriteIsFree).Should().Throw<IOException>("the retained core still excludes native WRITE");
                 retained.RequestRelease(force: false);
                 retained.WaitReleased();
-                Fenced(table); // handoff must not turn an unproven sync into a durable publication
+                if (unsupported)
+                {
+                    Fenced(table); // handoff must not turn an unproven sync into a durable publication
+                }
+                else
+                {
+                    // Q1 (owner decision 2026-12-17): the opted-out commit is advertised only after the
+                    // writer's own verified WAL sync at tenure end, never while it is cache-only.
+                    lock (stages) stages.Should().Contain("writer-opted-out").And.Contain("opt-out-repair-end");
+                    syncedBeforePublish.Should().BeTrue("the version is published only after the log sync");
+                    table.Authority.Map.Load(SharedMemoryLayout.CommittedVersion).Should().BeGreaterThan(before);
+                    Quiet(table);
+                }
                 files.WriteIsFree();
             }
-            finally { NativeFileSync.SimulateErrno = null; }
+            finally { NativeFileSync.SimulateErrno = null; SharedMemoryReaderTable.PublicationStage = null; }
             // A fresh protected open must make its own real barrier, even when the
             // preceding engine recorded degraded durability in process state.
             db.Timeout.Should().BeGreaterThan(TimeSpan.Zero);
