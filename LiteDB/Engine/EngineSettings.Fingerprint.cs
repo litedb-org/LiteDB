@@ -95,6 +95,10 @@ namespace LiteDB.Engine
                 engineManaged ? (object)this.SharedWriterTenure : null,
                 this.BypassDirectHost,
                 engineManaged ? (object)this.SharedMode : null,
+                // Engine-written native admission state (D-23): never set on a caller's settings, but a
+                // connection is only matched under the same admission state.
+                this.NativeAdmitted,
+                this.NativeAdmissionOff,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
 #endif
@@ -111,6 +115,7 @@ namespace LiteDB.Engine
             nameof(SharedOneFileOverride), nameof(SharedOneFile), nameof(SharedTruncateWithPeersOverride), nameof(SharedTruncateWithPeers),
             nameof(SharedMemorySize), nameof(SharedProcessCapacity), nameof(SharedGenerationCapacity), nameof(SharedReadSnapshot),
             nameof(CloseCheckpointPages), nameof(CheckpointEachCommit), nameof(SharedWriterTenure), nameof(BypassDirectHost), nameof(SharedMode),
+            nameof(NativeAdmitted), nameof(NativeAdmissionOff),
 #if DEBUG || TESTING
             nameof(CheckpointDrainMilliseconds),
 #endif
