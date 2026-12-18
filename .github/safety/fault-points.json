@@ -1905,6 +1905,27 @@
       ]
     },
     {
+      "name": "SimulateInterrupt",
+      "protocol": "file and directory sync (EINTR retry budget)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_file_sync_is_bounded_and_reported_as_a_failed_sync",
+          "model": "exception",
+          "proves": "An fsync/F_FULLFSYNC that keeps returning EINTR stops within the attempt budget with a failed (not unsupported) FileSyncException, and the next sync succeeds."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_directory_open_is_bounded_and_reported_as_a_failed_sync",
+          "model": "exception",
+          "proves": "A directory open that keeps returning EINTR stops within the attempt budget with a failed FileSyncException."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/NativeFileSync_Tests.cs#Repeated_EINTR_on_a_commit_sync_fails_the_commit_and_keeps_acknowledged_data",
+          "model": "exception",
+          "proves": "A commit whose log sync keeps returning EINTR fails through the write-failure path instead of hanging; acknowledged commits survive a reopen."
+        }
+      ]
+    },
+    {
       "name": "SimulatePosixDelete",
       "protocol": "shared file handles",
       "evidence": [
@@ -2127,7 +2148,8 @@
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
     "BeforeMaintenanceRelease": "Observes successful Direct maintenance after facade services refresh and before releasing its per-host lease, outside the registry/native gates. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release forces a second-thread attach refusal and exception cleanup; no persistent transition is added.",
     "ReplacementStage": "Observes each in-memory native identity rekey step under NativeAdmission.Gate; no persistent transition is added. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release attempts reentrant attachment before rekey, after old identity removal, after replacement assignment and after publication. Other-thread admission cannot interleave within this gate.",
-    "UnsupportedVolume": "Overrides native volume qualification for fail-closed admission capability testing; no fallback is enabled.",
+    "UnsupportedPlatform": "Treats this process as a platform without native admission for one path (D-23); opens then take the no-admission path that real unsupported platforms take. No fault is injected and no persistent transition is added. DirectHostSafety_Tests.Unsupported_platform_creates_opens_and_rebuilds_without_native_admission covers Direct create/open/rebuild and Shared legacy.",
+    "UnsupportedVolume": "Overrides native volume qualification for one path. Direct and legacy Shared opens then run without native admission (D-23), and NativeAdmission.Open without allowUnqualified refuses before creating a file; DirectHostSafety_Tests covers both. No fault is injected and no persistent transition is added.",
     "WaitingForClose": "Interleaving observer: a close found another thread's engine teardown running and is about to wait for it; it never injects a fault or changes persistent state."
   },
   "unhookedTransitions": [

@@ -82,23 +82,29 @@ namespace LiteDB.Engine
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _settings = settings;
-            if (!settings.BypassDirectHost && !settings.SharedMode && NativeAdmission.IsFile(settings))
+            string admissionOff = null;
+            if (!settings.BypassDirectHost && !settings.SharedMode && NativeAdmission.IsFile(settings) &&
+                (admissionOff = NativeAdmission.PlatformFailure(settings.Filename)) == null)
             {
                 try
                 {
                     _directReadTransform = settings.ReadTransform;
                     _host = DirectProcessHost.Attach(settings.Clone());
-                    _settings = _host.Settings;
-                    try
+                    if (_host == null) admissionOff = NativeAdmission.UnqualifiedStorage;
+                    else
                     {
-                        this.CopyHostServices();
-                        _lifetime = new DirectFacadeLifetime(_host, _monitor);
-                    }
-                    catch
-                    {
-                        _host.Release(_monitor);
-                        _host = null;
-                        throw;
+                        _settings = _host.Settings;
+                        try
+                        {
+                            this.CopyHostServices();
+                            _lifetime = new DirectFacadeLifetime(_host, _monitor);
+                        }
+                        catch
+                        {
+                            _host.Release(_monitor);
+                            _host = null;
+                            throw;
+                        }
                     }
                 }
                 catch (IOException error) when (settings.ReadOnly &&
@@ -108,8 +114,18 @@ namespace LiteDB.Engine
                         "File '{0}' does not exist and cannot be created in read-only mode.", settings.Filename);
                 }
             }
-            else
+            if (_host == null)
             {
+                if (admissionOff != null)
+                {
+                    // D-23: unqualified storage or platform. Open as dev and 5.x did, without native
+                    // admission or a process host: the path a custom DataStream engine takes. The
+                    // runtime's file-sharing locks remain (best effort). $database reports it.
+                    _directReadTransform = null;
+                    settings = settings.Clone();
+                    settings.NativeAdmissionOff = admissionOff;
+                    _settings = settings;
+                }
                 _sharedAdmission = settings.SharedAdmission?.Retain();
                 this.OpenWithReadOnlyFallback(settings);
             }

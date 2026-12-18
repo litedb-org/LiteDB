@@ -46,7 +46,7 @@ namespace LiteDB
             _settings.TransactionOwner = new TransactionOwnerToken();
             _settings.SharedMode = true;
             ValidateOneFileSettings(_settings);
-            if (NativeAdmission.IsFile(_settings)) NativeAdmission.Normalize(_settings);
+            NativeAdmission.NormalizeShared(_settings);
             // Bind reopens, mutex and snapshot registry to one construction-time path.
             NativeAdmission.NormalizeSharedNamespace(_settings);
             _settings.SharedDurability = new SharedDurabilityState();
@@ -84,7 +84,7 @@ namespace LiteDB
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited);
             try
             {
-                if (NativeAdmission.IsFile(_settings)) _settings.SharedAdmission = _admission = NativeAdmission.Open(_settings, shared: true);
+                _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
                 _readers = _readers ?? CreateReaderRegistry(_settings);
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
