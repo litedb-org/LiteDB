@@ -1099,6 +1099,14 @@
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileWalHeld_Tests.cs#Held_WAL_is_reported_once_per_doubling_with_file_sizes_age_and_process",
           "proves": "Event 3 of LiteDB.Shared is raised once at four checkpoint sizes with file, sizes, age and process id, not again until the WAL doubled, not after a truncation, and again for a new reader; switched off it is never raised."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Process_reaching_another_coordination_file_is_refused_while_a_participant_is_live",
+          "proves": "Split coordination files for one data file (B1-14-1): the second authority is refused in either order before any DMS decision, map allocation or storage validation; data stays readable and the binding is released on close."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedOneFileSplitCoordination_Tests.cs#Coordination_binding_claims_before_probing_and_is_released_with_its_authority",
+          "proves": "A foreign coordination byte on the data inode refuses authority open; a live authority makes a foreign claim and an in-process binding of another coordination file fail; the binding is released with its authority while admission stays open."
         }
       ],
       "gaps": [
