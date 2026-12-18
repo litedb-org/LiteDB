@@ -138,7 +138,7 @@ namespace LiteDB.Internals
             Report(result);
             result.Ok.Should().BeTrue(result.Line);
             result.Outcome.Should().Be("acquired", "the idle process left on the request");
-            result.Milliseconds.Should().BeLessThan(5000, "the drain checkpoints a WAL below the close threshold within the request's bound");
+            result.Milliseconds.Should().BeLessThan(5000, "the idle process leaves within the request's bound");
             SpinWait.SpinUntil(() => parked.Table.Closed, TimeSpan.FromSeconds(10)).Should().BeTrue();
             parked.Engine.Disposed.Should().BeTrue("the parked connection left with its participant");
             // The requester holds bootstrap and DMS while it waits, so the drain leaves the synced WAL (design 3.5):
@@ -146,6 +146,72 @@ namespace LiteDB.Internals
             Closed(requester);
             LogEmpty.Should().BeTrue();
             DataFileAlone().Should().BeEquivalentTo(new[] { "1=saved", "10=saved" });
+        }
+
+        // Review M5/F1: a coordinated mismatch whose content words never moved is foreign, WAL stamp or not. Here the
+        // data file is rewritten in place while the files are probed, and another process holds the writer and
+        // commits nothing while they are compared: the drain must neither open storage over the changed files nor
+        // retire the authority, and the synced WAL stays exactly as the opted-out writer left it.
+        [OneFileFact]
+        public void A_foreign_change_next_to_a_writer_that_commits_nothing_never_opens_storage_over_the_WAL()
+        {
+            Seed();
+            var parked = this.Write(durable: false, 10);
+            parked.Table.Idle.Should().BeTrue();
+            LogEmpty.Should().BeFalse();
+            var wal = File.ReadAllBytes(Log);
+            var data = File.ReadAllBytes(Filename);
+            var peer = StartPeer(0);
+            var final = new System.Collections.Generic.List<string>();
+            bool? rewritten = null;
+            var writing = false;
+            SharedIdleStamp.IdleStampStage = (stage, _) =>
+            {
+                if (stage == "probing" && rewritten == null)
+                {
+                    try
+                    {
+                        // In place, same identity and bytes, a new write time: a copy tool touched the data file.
+                        Thread.Sleep(20);
+                        using var stream = new FileStream(Filename, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                        stream.Write(data, 0, data.Length);
+                        stream.Flush(true);
+                        rewritten = true;
+                    }
+                    catch (Exception error) when (WindowsFileRelease.IsWindows && (error is IOException || error is UnauthorizedAccessException))
+                    {
+                        rewritten = false;
+                    }
+                }
+                // The probe has seen the difference. Now another process holds the writer and commits nothing.
+                if (stage != "validate" || writing || rewritten != true) return;
+                writing = true;
+                peer.Do("open");
+                peer.Do("begin");
+            };
+            SharedMemoryFinalClose.FinalCloseStage = stage =>
+            {
+                final.Add(stage);
+                if (stage != "begin" || !writing) return;
+                writing = false;
+                peer.Do("rollback");
+                peer.Do("close");
+                peer.Exit();
+            };
+            try { LiteDatabase.ReleaseIdle(Filename); }
+            finally
+            {
+                SharedIdleStamp.IdleStampStage = null;
+                SharedMemoryFinalClose.FinalCloseStage = null;
+            }
+            parked.Table.Closed.Should().BeTrue();
+            if (rewritten != true) return; // Windows refused the rewrite itself.
+            final.Should().Contain("exclusive", "the drain was alone by the time it closed");
+            final.Should().NotContain("write", "no content word moved: the difference is foreign and storage is never opened, WAL stamp or not");
+            final.Should().NotContain("retired", "a foreign drain leaves the authority as it is");
+            File.ReadAllBytes(Log).Should().Equal(wal, "the opted-out writer's synced WAL stays for the next opener");
+            // The next opener replays it: nothing is lost.
+            DocsNow().Should().BeEquivalentTo(new[] { "1=saved", "10=saved" });
         }
 
         [OneFileFact]

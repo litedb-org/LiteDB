@@ -253,10 +253,10 @@ left its WAL unsynced for the next open to sync and re-read.
   and the opener bootstraps cold. A WAL at the threshold is checkpointed at `Dispose`
   as before, so the WAL an adopted request re-reads stays small.
 - **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
-  The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (it completes the file when it leaves), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
+  The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
   Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring.
-  For that connection `.db` is complete at that release, not when `Dispose`
-  returns: the drain of a participant that went idle with WAL content opens storage
+  In that case `.db` is complete at that release for that connection, not when
+  `Dispose` returns: the drain of a participant that went idle with WAL content opens storage
   and checkpoints, as the final close of the deferred step would have. Before Q1 the
   same connection never completed `.db` at all (its fence refused every checkpoint
   until the next protected opener). Durable connections, requests that committed
