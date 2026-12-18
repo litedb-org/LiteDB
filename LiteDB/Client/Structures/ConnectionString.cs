@@ -251,11 +251,14 @@ namespace LiteDB
                 firstKey.Equals("auto-rebuild", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("reject invalid local time", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("durable commits", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("checkpoint syncs", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("collation", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("transaction pages", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared linger", StringComparison.OrdinalIgnoreCase) ||
+                // Reserved, read by no build (docs/shared-one-file-linger.md): an option name, never a filename.
+                firstKey.Equals("shared linger checkpoint", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared one file", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared memory size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared process capacity", StringComparison.OrdinalIgnoreCase) ||

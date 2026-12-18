@@ -43,6 +43,8 @@ namespace LiteDB.Tests.Database
             ("shared memory size", nameof(ConnectionString.SharedMemorySize), "2MB", "2097152"),
             ("shared process capacity", nameof(ConnectionString.SharedProcessCapacity), "8", "8"),
             ("shared generation capacity", nameof(ConnectionString.SharedGenerationCapacity), "16", "16"),
+            ("shared linger", nameof(ConnectionString.SharedLinger), "250", "250"),
+            ("checkpoint syncs", nameof(ConnectionString.CheckpointSyncs), "2", "2"),
         };
 
         [Theory]
@@ -69,6 +71,18 @@ namespace LiteDB.Tests.Database
 
             settings.Should().BeSubsetOf(Rows.Select(row => row.Property),
                 "every connection-string setting needs a bare key=value row, so a key missing from the option-name list fails here");
+        }
+
+        [Fact]
+        public void Reserved_Shared_Linger_Checkpoint_Is_An_Option_Name_With_No_Effect()
+        {
+            // docs/shared-one-file-linger.md reserves the key and no build reads it. The bare form must
+            // still name an option, so a later build that reads it cannot change what the string means.
+            var reserved = new ConnectionString("shared linger checkpoint=true");
+
+            reserved.Filename.Should().BeEmpty();
+            reserved["shared linger checkpoint"].Should().Be("true");
+            reserved.ToString().Should().Be(new ConnectionString().ToString(), "the key changes no setting");
         }
 
         [Fact]
@@ -103,6 +117,8 @@ namespace LiteDB.Tests.Database
                 "shared memory size" => connection.SharedMemorySize,
                 "shared process capacity" => connection.SharedProcessCapacity,
                 "shared generation capacity" => connection.SharedGenerationCapacity,
+                "shared linger" => connection.SharedLinger,
+                "checkpoint syncs" => connection.CheckpointSyncs,
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "add the key to Read"),
             };
             return Convert.ToString(value, CultureInfo.InvariantCulture);
