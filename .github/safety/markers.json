@@ -173,11 +173,10 @@
       "kind": "situation",
       "paths": ["LiteDB/Client/Shared/SharedIdleStamp.cs"],
       "targets": [
-        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted"
+        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted",
+        "shared"
       ],
       "doc": "docs/shared-one-file-linger.md",
-      "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
       "reason": "Q2: a connection that opted out of durable commits goes idle next to the WAL its tenure synced and published; the stamp covers that WAL."
     },
     {
@@ -189,7 +188,7 @@
       ],
       "doc": "docs/shared-one-file-linger.md",
       "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
+      "gateReason": "xUnit does not record markers. The shared fuzz target lingers next to an opted-out WAL and adopts it every round, but nothing changes the WAL between: the focused Q2 tests force the mismatch.",
       "reason": "Q2: the WAL at the path differs from the one the idle stamp covers (identity, length, times, first or last page): the parked connection is never adopted."
     },
     {
@@ -198,11 +197,10 @@
       "paths": ["LiteDB/Client/Shared/SharedEngine.Linger.cs"],
       "targets": [
         "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#Opted_out_write_requests_linger_next_to_their_synced_WAL_and_are_adopted",
-        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#A_killed_holder_of_a_synced_WAL_loses_no_commit"
+        "LiteDB.Tests/Internals/SharedLingerOptedOutLog_Tests.cs#A_killed_holder_of_a_synced_WAL_loses_no_commit",
+        "shared"
       ],
       "doc": "docs/shared-one-file-linger.md",
-      "gate": "advisory",
-      "gateReason": "xUnit does not record markers and PR fuzz smoke does not open connections with DurableCommits = false; the focused Q2 tests force each branch.",
       "reason": "Q2: the opted-out last writable leaver of a small WAL defers the idle checkpoint to its participant's drain."
     },
     {
