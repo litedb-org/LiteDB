@@ -18,7 +18,11 @@ namespace LiteDB.Client.Shared
     /// That content is synced (the quiet fence proves its last writer published it,
     /// and a mapped writer publishes only after a sync), and the stamp then also
     /// covers the WAL: identity, length, times and its first and last page, whose
-    /// frame trailers carry the salt. Any difference is a mismatch, never a reuse. Identity alone cannot see an in-place
+    /// frame trailers carry the salt. Any difference in what is compared is a mismatch,
+    /// never a reuse; data pages after the first 16 KiB and WAL pages between the first
+    /// and last are not read, so an external same-length rewrite of only those within one
+    /// timestamp tick is not seen (docs/shared-one-file-linger.md, "What the stamp compares").
+    /// Coordinated peers always move a content word. Identity alone cannot see an in-place
     /// overwrite; the logical header page carries the WAL salt that every truncation
     /// rotates. For an encrypted file the physical first page is a preamble written
     /// once per database, so the stamp also covers the encrypted logical header page.

@@ -22,8 +22,11 @@ S1–S8.
   core end at `Dispose`; the parked connection keeps settings, mutex handles,
   native admission and cached file handles only.
 - **Nothing is trusted blindly.** Every reuse validates the files at the path
-  against a stamp taken when the participant went idle (identity, length, times,
-  the first 16 KiB, the `-shm` identity and the content words).
+  against a stamp taken when the participant went idle: data-file identity,
+  length, modification and change time and its first 16 KiB, the `-shm` identity
+  and the content words; with WAL content (opted-out connections), also the WAL's
+  identity, length, times and its first and last 8 KiB. The stamp does not read
+  the rest of either file ("What the stamp compares" below).
 - **An idle process does not stay in anyone's way.** A commit by another process
   or a waiting exclusive requester ends the idle state at the next 20 ms tick.
 - **Opt out** with `shared linger=0` (`SharedLinger = 0` on `ConnectionString` or
@@ -67,7 +70,7 @@ An idle participant closes, and its files are released, when any of these happen
 | Copy or back up `.db` alone | complete when the last connection to leave was writable; check `-log` when a read-only process may have been the last. With `DurableCommits=false`, the last writer's changes reach `.db` when the lingering participant is released: call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file |
 | Check whether that is true | `-log` absent or empty means `.db` alone is complete. A non-empty `-log` means a checkpoint failed, did not run, or another process is still attached; the cause is on the `LiteDB.Shared` event source (event 1 `IdleCheckpointFailed`, event 2 `IdleCheckpointSkipped` with a reason). A caller that needs a hard guarantee calls `Checkpoint()`, which throws normally |
 | Copy `.db` and `-log` together | `-log` is empty or absent. Nothing changes the files later, unless another process committed in the meantime; then the idle process finishes that work within a tick |
-| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not (the stamp mismatches; the idle participant is dropped without touching storage). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation; after a killed holder, open the database once and call `Checkpoint()` before restoring |
+| Overwrite in place, restore, template reset | the next open sees the new content, encrypted or not: the replacement changes the identity, the length, the first 16 KiB or the modification and change time, so the stamp mismatches and the idle participant is dropped without touching storage. An external rewrite that keeps all of these is not seen ("What the stamp compares" below). With `DurableCommits=false` call `ReleaseIdle(file)` first: a lingering non-durable writer's `-log` holds commits not yet in `.db`, and the next open would replay them over a restore of the same WAL generation; after a killed holder, open the database once and call `Checkpoint()` before restoring |
 | Delete and recreate | the next open sees the new file |
 | Delete a stray `-log` | nothing is lost: it is empty (with `DurableCommits = false` it can hold synced commits until the participant is released: call `ReleaseIdle` first; after a killed holder, open the database once instead) |
 | `File.Delete`, `File.Move`, `File.Replace`, exclusive open by another tool, `Directory.Delete` on Windows | can be refused for up to the interval, for at most 8 databases per process: call `ReleaseIdle` or `ReleaseAllIdle` first, or set `shared linger=0` (the Windows side effect below) |
@@ -210,7 +213,8 @@ truncation rotates), `-shm` identity, and the content words (committed version,
 structural, reuse and reset epochs). The checksum marker is read from the
 logical header, through the decrypting stream for encrypted files. Every reuse
 of an idle participant and its drain compare the files at the path with the
-stamp. A moved content word is a coordinated mismatch: the participant drains
+stamp; no other bytes of the data file are read (see "What the stamp compares"
+below). A moved content word is a coordinated mismatch: the participant drains
 through the existing final close and the opener bootstraps fresh. The writer
 epoch and fence are not compared, so another process attaching or holding
 tenure without committing does not end the idle state. Any other difference, a
@@ -228,6 +232,37 @@ to this one, so its WAL is checkpointed and truncated here instead of being
 retired over. A difference the probe finds while a coordinated writer holds the
 tenure, or after the content words moved, is a coordinated mismatch, not a
 foreign one.
+
+#### What the stamp compares
+
+| File | Compared | Not read |
+| --- | --- | --- |
+| data file | identity, length, modification time, change time (Unix `st_ctim`, Windows `ChangeTime`), the first 16 KiB (plain header page, or an encrypted file's preamble and encrypted header page) | every page after the first 16 KiB |
+| `-shm` | identity | its bytes (the content words are read from the mapping) |
+| `-log`, empty stamp | that it is still empty or absent | nothing else |
+| `-log`, stamp with WAL content (Q2) | identity, length, modification time, change time, the first and the last 8 KiB of the file | every byte between them |
+| mapped content words | committed version, structural, reuse and reset epochs | the writer epoch, the fence and the writer owner (checked only as "no writer now") |
+
+Coordinated peers cannot change the files without moving a content word: a commit
+publishes a new committed version, a checkpoint or other structural change moves
+the structural epoch, a slot reuse or an opted-out repair moves the reuse epoch,
+and a lower version (recovery, rebuild) moves the reset epoch. A writer still at
+work holds the tenure or an odd fence, which validation treats as a coordinated
+mismatch. So a coordinated peer never leaves a stale idle participant behind,
+whatever bytes it changed.
+
+The residual is an **external, uncoordinated rewrite**: a process outside the
+protocol, a restore tool or a fault that rewrites a page after the first 16 KiB
+of the data file, or WAL bytes between its first and last 8 KiB, keeping the file
+identity and length and the compared pages, within one tick of the file system's
+timestamps (or restoring both times afterwards; Windows lets a caller set
+`ChangeTime`). That change is not detected, and the idle participant is reused
+with caches from before it. It is an external-mutation or corruption case, of the
+same class as changing files under an open database, which is unsupported, not a
+coordinated-peer case. Page and WAL checksums still detect damaged
+bytes when a page is read from storage, and substituting files is out of scope
+for v6 (D-07, [page and WAL checksums](page-and-wal-checksums.md#threat-model)).
+Call `ReleaseIdle(file)` before replacing or restoring a file in place.
 
 ### Opted-out connections (Q1 and Q2, owner decision 2026-12-17)
 
@@ -248,9 +283,10 @@ left its WAL unsynced for the next open to sync and re-read.
   50 pages), defers the idle checkpoint (stage `skip:deferred`). Its tenure ends with
   the Q1 repair, so the fence is quiet and the WAL synced when it parks. The stamp
   then also records the WAL: identity, length, modification and change time, and its
-  first and last page (every frame trailer carries the WAL salt). Every reuse and
-  drain compares them as well; any difference is a mismatch, as for the data file,
-  and the opener bootstraps cold. A WAL at the threshold is checkpointed at `Dispose`
+  first and last 8 KiB (every frame trailer carries the WAL salt). Every reuse and
+  drain compares them as well; any difference in them is a mismatch, as for the
+  data file, and the opener bootstraps cold. The bytes between them are not read
+  ("What the stamp compares" below). A WAL at the threshold is checkpointed at `Dispose`
   as before, so the WAL an adopted request re-reads stays small.
 - **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
   The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
