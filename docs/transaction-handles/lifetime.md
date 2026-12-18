@@ -14,8 +14,24 @@ contract: explicit database disposal is required.
 
 Database close refuses new ordinary and handle calls, cancels pending begins,
 rolls back idle handles, and drains executing calls before releasing storage.
-Close from the handle's own callback throws before changing close state. Close
-can wait for application callbacks indefinitely. A begin published before close
+Close from the handle's own callback throws before changing close state.
+
+The wait for executing calls and pending begins is bounded like the final close
+of a Shared connection: 10 s (`TransactionHandles.CloseCallWait`, the same value
+as `DisposeCallWait`). An application callback that never returns (a lazy input,
+a custom stream) therefore cannot hang `Dispose`. Past the bound `Dispose`
+returns without an error and raises the `LiteDB.Shared` warning event 5
+`DisposeHandleCallOverdue` (file name, milliseconds waited), for every connection
+type. No call is abandoned: the engine stays open under it, and when it returns
+a background thread rolls its handle back and releases the engine as `Dispose`
+would have. Until then the files stay open, so an exclusive open of the same
+file is refused, and a failure of that later close reaches no caller. A later
+`Dispose` waits for that thread within the same bound and raises event 5 again
+if it is still waiting. Disposing a caller-owned engine directly
+(`disposeOnClose:false`, then `engine.Dispose()`) still drains its executing
+handle calls without a bound: closing storage under a running call is not safe.
+
+A begin published before close
 is owned and settled by close; a begin still pending when close wins throws
 ObjectDisposedException after releasing its acquisition. Bound readers are
 invalidated and drained before rollback. With disposeOnClose:false, database

@@ -8,8 +8,19 @@ four device syncs. `Checkpoint Syncs=4|2|1` (connection string) or
 | Mode | Syncs | Power loss / OS crash | Process crash | Media damage to synced WAL | Default |
 | --- | --- | --- | --- | --- | --- |
 | 4 | WAL, footer, data, header salt | safe | safe | open refused | yes |
-| 2 | WAL+footer, data | safe (same states as 4) | safe | **weaker**: see below | no |
-| 1 | data only | **unsafe**: can corrupt the file | safe | not covered | no, explicit opt-in |
+| 2 | WAL+footer, data | safe (same states as 4) | safe | **weaker**: see below | no, experimental opt-in |
+| 1 | data only | **unsafe**: can corrupt the file | safe | not covered | no, experimental opt-in |
+
+**Modes 2 and 1 are experimental** (decision D-03 in [v6 decisions](v6-decisions.md)).
+Choosing either also needs `Checkpoint Syncs Experimental=true` in the connection
+string (`ConnectionString.CheckpointSyncsExperimental` or
+`EngineSettings.CheckpointSyncsExperimental`). Without it, parsing the connection
+string, or opening an engine whose settings choose mode 2 or 1, throws an
+`ArgumentException` that names the opt-in key. Mode 4, the default, needs no
+opt-in; the opt-in itself changes nothing in mode 4. The modes stay experimental
+at least until a device-level power-cut campaign (D-09) and one release of field
+use: mode 2 is weaker than 4 against media damage (below), and older pre-release
+v6 builds mishandle an interrupted mode-2 copy ("Older pre-release v6 builds" below).
 
 Choosing mode 2 accepts one trade-off. Against power loss it is as safe as mode
 4. Against media damage to WAL bytes that were already synced, it is weaker when
@@ -220,11 +231,13 @@ file can be restored or rebuilt. It is never chosen implicitly.
   Direct host mismatch; file-backed reopen.
 - CI job `checkpoint-modes` runs the crash, power-loss and fault suites (about
   2,500 tests selected by class name, in sessions under the 300 s limit) with
-  `LITEDB_TEST_CHECKPOINT_SYNCS=2`. Only `TESTING` builds honor it, only for the
-  value 2, and only for engines that choose no mode; mode 1 is never enabled
-  implicitly. The job fails closed: its first session runs
-  `CheckpointSyncsEnvironment_Tests`, which asserts that such an engine reports
-  `checkpointSyncs == 2`, and `check_trx_executed.py` fails any session whose TRX
+  `LITEDB_TEST_CHECKPOINT_SYNCS=2` and the experimental opt-in
+  `LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL=true`. Only `TESTING` builds honor
+  them, only for the value 2, and only for engines that choose no mode; mode 1 is
+  never enabled implicitly, and without the opt-in variable the forced mode is
+  refused like an explicit one. The job fails closed: its first session runs
+  `CheckpointSyncsEnvironment_Tests`, which asserts that the opt-in is set and
+  that such an engine reports `checkpointSyncs == 2`, and `check_trx_executed.py` fails any session whose TRX
   did not complete, executed no test, or did not pass every test. Tests of the
   four-sync barriers pin `CheckpointSyncs=4` and have mode-2 counterparts.
 - `DamagedRedoAfterACopyStartedFromAFlaggedHeader_FailsClosed` starts from a
