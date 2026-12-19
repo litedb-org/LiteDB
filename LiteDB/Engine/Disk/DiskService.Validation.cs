@@ -122,11 +122,18 @@ namespace LiteDB.Engine
                         (type <= (byte)PageType.Schema && (id == 0) == (type == (byte)PageType.Header)))
                         EnsureLegacyWalPageFormat(page, tail);
                 }
-                if (length < WalChecksum.FrameSize) return;
+                // The first trailer's magic and position are its first 32 bytes.
+                if (length < PAGE_SIZE + WalChecksum.TrailerIdentityBytes) return;
                 var frame = new byte[WalChecksum.FrameSize];
                 log.Position = 0;
-                log.ReadRequired(frame, 0, frame.Length);
-                if (WalChecksum.IsFrame(frame, 0))
+                // An incomplete frame reads only through the trailer's position: an encrypted log
+                // torn inside an AES block cannot be read up to its plaintext length.
+                var wholeFrame = length >= WalChecksum.FrameSize;
+                log.ReadRequired(frame, 0, wholeFrame ? frame.Length : PAGE_SIZE + WalChecksum.TrailerIdentityBytes);
+                // The trailer survives a cleared marker, even cut short. Legacy replay alone would
+                // refuse its slot only when its random salt and CRC fail legacy page checks, and
+                // would discard an incomplete one.
+                if ((wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame))
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
                         "WAL frames of a converted database while its data file still has the legacy (v5) header, so the " +
                         "conversion's header never reached the device. Replaying those frames would corrupt the data file. " +
