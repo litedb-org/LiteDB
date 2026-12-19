@@ -222,6 +222,7 @@ namespace LiteDB.Tests.Engine
                 Action open = () => { using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true }); };
                 var refusal = open.Should().Throw<IOException>().Which;
                 refusal.Message.Should().Contain("qualified local filesystem").And.NotContain("another process");
+                refusal.Message.Should().Contain("Shared One File=true").And.Contain("legacy Shared coordination");
                 File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
                 using (var legacy = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }))
                 {

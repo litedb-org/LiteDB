@@ -134,7 +134,8 @@ namespace LiteDB.Client.Shared
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
                     // No other process is involved: say what failed, never "another process".
-                    throw new IOException("Database admission refused: " + ex.Message, ex);
+                    throw new IOException("Database admission refused: " +
+                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? OneFileUnqualified : ex.Message), ex);
                 }
                 finally { file?.Dispose(); }
             }
