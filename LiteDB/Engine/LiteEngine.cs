@@ -441,6 +441,8 @@ namespace LiteDB.Engine
         /// </summary>
         public int Checkpoint()
         {
+            this.ValidatePublicDispatch();
+            this.RefuseHandleMaintenance();
             // A fatal failure tears down the shared monitor; surface its cause before accessing it.
             _state.Validate();
             if (_host != null)
@@ -470,12 +472,16 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
+            this.ValidatePublicDispatch();
+            this.RefuseHandleMaintenance();
+            this.RefuseDisposeInsideHandleCall();
             this.Dispose(true);
             GC.SuppressFinalize(this);
         }
 
         protected virtual void Dispose(bool disposing)
         {
+            if (disposing) _monitor?.DrainHandleCalls();
             if (_host == null) this.Close();
             else _lifetime?.Dispose();
         }

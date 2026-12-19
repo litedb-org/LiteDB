@@ -138,10 +138,16 @@ namespace LiteDB
                 this.ReconcileTransaction();
                 if (ReportLost(this.TakeLostTransaction(), commit)) return false;
                 if (!_transactionRunning || _engine == null) return false;
+                // Read the core once: a retained result released on another thread can
+                // reconcile after the inner completion and close it (_engine = null).
+                var engine = _engine;
+                if (engine == null) return false;
                 try
                 {
                     this.AtOwnershipStage(commit ? "before-commit" : "before-rollback");
-                    return commit ? _engine.Commit() : _engine.Rollback();
+                    var result = commit ? engine.Commit() : engine.Rollback();
+                    this.ObserveHandleTimeout(engine.HandleTimeout);
+                    return result;
                 }
                 catch
                 {
@@ -375,16 +381,28 @@ namespace LiteDB
         private void ReconcileTransaction(bool waitForStopped = true)
         {
             TransactionClaim claim;
-            lock (_transactionEnd)
+            bool stopped;
+            lock (_useLock)
             {
-                if (!ReferenceEquals(_transactionThread, Thread.CurrentThread)) return;
-                // Read once: Dispose past its bound can detach the core concurrently.
-                var engine = _engine;
-                if (!_transactionRunning || engine == null ||
-                    (!engine.StorageUncertain && engine.HasActiveTransaction)) return;
-                claim = this.ClaimTransaction();
+                // A retained reader's Dispose can run after its Read triggered
+                // deferred teardown. Hold the same gate as core detachment, so
+                // checking the core and ending its transaction form one transition.
+                // _transactionEnd stays the leaf lock inside it.
+                lock (_transactionEnd)
+                {
+                    if (!ReferenceEquals(_transactionThread, Thread.CurrentThread)) return;
+                    var engine = _engine;
+                    if (!_transactionRunning || engine == null) return;
+                    stopped = engine.StorageUncertain;
+                    if (!stopped && engine.HasActiveTransaction) return;
+                    claim = this.ClaimTransaction();
+                }
+                this.ReleaseClaim(claim, releaseHold: true, waitForStopped: false);
             }
-            this.ReleaseClaim(claim, releaseHold: true, waitForStopped);
+            // Holder teardown takes _useLock. Never wait for it while owning that
+            // gate, or while the caller still owes the retained Read admission.
+            if (stopped && waitForStopped && claim.Running && claim.Use?.CanWaitFrom(Thread.CurrentThread) == true)
+                claim.Use.WaitReleased();
         }
 
         #endregion

@@ -94,7 +94,8 @@ namespace LiteDB.Internals
         // in one there; elsewhere the waits block (the counter works). Every production waiting site, each
         // against a main mutex another thread holds for 100 ms: the cancellable turnstile wait (operations,
         // pins), the timed helper (admission, bootstrap), SharedMainMutex.TryEnter (final close, open
-        // validation without a slot, mapped rebuild recovery) and SharedMainMutex.TryEnterQueued (attach).
+        // validation without a slot, mapped rebuild recovery), SharedMainMutex.TryEnterQueued (attach) and
+        // the turnstile's waits within a transaction's budget, with or without a begin token.
         // The turnstile and SharedMainMutex take <db>-lock after the mutex on Unix, as in production.
         [Fact]
         public void Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks()
@@ -135,7 +136,15 @@ namespace LiteDB.Internals
                     ["cancellable"] = Count(() => { turnstile.WaitCancellable(main, () => false); turnstile.Release(main); }),
                     ["timed"] = Count(() => { SharedNamedMutexWait.WaitOne(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); }),
                     ["TryEnter"] = Count(() => { direct.TryEnter(TimeSpan.FromSeconds(20), out _).Should().BeTrue(); direct.Exit(); }),
-                    ["TryEnterQueued"] = Count(() => { direct.TryEnterQueued(turn, TimeSpan.FromSeconds(20), out _).Should().BeTrue(); direct.Exit(); })
+                    ["TryEnterQueued"] = Count(() => { direct.TryEnterQueued(turn, TimeSpan.FromSeconds(20), out _).Should().BeTrue(); direct.Exit(); }),
+                    // Phase 4: a transaction's wait budget, alone and with a begin cancellation token.
+                    ["budget"] = Count(() => { turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), CancellationToken.None); turnstile.Release(main); }),
+                    ["budget+token"] = Count(() =>
+                    {
+                        using var begin = new CancellationTokenSource();
+                        turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), begin.Token);
+                        turnstile.Release(main);
+                    })
                 };
                 var report = string.Join(", ", counts.Select(pair => pair.Key + " " + pair.Value));
                 _output.WriteLine($"polls={SharedNamedMutexWait.PollsByDefault} blocking timed WaitOne calls: {report}");

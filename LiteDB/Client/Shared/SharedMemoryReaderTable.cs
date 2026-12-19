@@ -21,6 +21,7 @@ namespace LiteDB.Client.Shared
         private readonly NativeAdmission _admission;
         internal NativeAdmission Admission => _admission;
         internal readonly EngineSettings Settings;
+        internal TimeSpan HandleTimeout = TimeSpan.FromSeconds(60);
         // Access is per facade (default protocol: read-only and writable facades share
         // one table), so the first facade's captured ReadOnly cannot decide the final
         // close. Once a writable facade attached, its acknowledged commits may still be
@@ -165,6 +166,7 @@ namespace LiteDB.Client.Shared
                             }
                             core = new LiteEngine(coreSettings);
                             captured.Collation = new Collation(core.Pragma(Pragmas.COLLATION).AsString);
+                            table.HandleTimeout = core.HandleTimeout;
                             if (writable)
                             {
                                 core.SyncSharedRecovery();
