@@ -23,10 +23,14 @@ namespace LiteDB.Client.Shared
     {
         internal const long Admission = long.MaxValue - 4096;
         internal const long Family = Admission + 1;
-        private const long ReadOnlyDirect = Admission + 2;
+        internal const long ReadOnlyDirect = Admission + 2;
         // Keep legacy family and Phase 1 read-only marker offsets stable.
         // The mapped family must not publish a read-only Direct marker.
         internal const long MappedFamily = Admission + 3;
+        // Windows only. Every admission passes this byte (shared, without waiting), and a holder that
+        // converts its own shared admission to exclusive holds it exclusively: Windows cannot convert a
+        // range lock in place, and no admission may start while the conversion has dropped Admission.
+        internal const long Pending = Admission + 4;
         // Held (shared) by every Shared participant, never by a Direct opener. Read-only Direct
         // openers share Admission with each other and probe only this byte (D-24); a writable
         // Direct opener holds Admission exclusively, which already refuses them.
@@ -61,23 +65,30 @@ namespace LiteDB.Client.Shared
 
         internal void Admit(bool shared)
         {
-            if (ReadOnly && !shared)
+            var readOnlyDirect = ReadOnly && !shared;
+            // Windows only: every admission passes Pending (shared, without waiting), which a
+            // holder converting its own shared admission to exclusive holds exclusively.
+            var pending = DatabaseFileIdentity.Windows;
+            if (pending && !this.TryLock(Pending, exclusive: false))
+                throw Busy("Another native admission is converting; retry opening.");
+            try
             {
                 // Read-only Direct openers coexist (D-24): each holds Admission shared, which a
                 // writable Direct opener's exclusive lock refuses, and vice versa. Publish the
                 // marker before probing for Shared participants. A racing Shared opener publishes
                 // SharedParticipant before probing the marker: at least one refuses.
-                this.Mark(ReadOnlyDirect);
-                this.Lock(Admission, exclusive: false);
-                if (this.Settled(SharedParticipant)) throw new AdmissionConflictException("A Shared participant holds the database.");
+                if (readOnlyDirect) this.Mark(ReadOnlyDirect);
+                this.Lock(Admission, exclusive: !shared && !readOnlyDirect);
             }
-            else
+            finally { if (pending) this.Unlock(Pending); }
+            if (readOnlyDirect)
             {
-                this.Lock(Admission, exclusive: !shared);
-                if (!shared) return;
-                this.Mark(SharedParticipant);
-                if (this.Settled(ReadOnlyDirect)) throw new AdmissionConflictException("A read-only Direct admission is active.");
+                if (this.Settled(SharedParticipant)) throw new AdmissionConflictException("A Shared participant holds the database.");
+                return;
             }
+            if (!shared) return;
+            this.Mark(SharedParticipant);
+            if (this.Settled(ReadOnlyDirect)) throw new AdmissionConflictException("A read-only Direct admission is active.");
         }
 
         // Windows has no lock query: Conflicts takes the range for a moment, so a concurrent
@@ -142,16 +153,46 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
-            if (!DatabaseFileIdentity.Windows)
+            if (!DatabaseFileIdentity.Windows && !EmulatesLockingProbe)
                 return this.UnixLock(offset, WriteLock, query: true, length: length) != UnlockLock;
-            var position = Position(offset);
-            if (!LockFileEx(_handle, 3, 0, (uint)length, (uint)(length >> 32), ref position))
+            if (!DatabaseFileIdentity.Windows)
             {
-                if (Marshal.GetLastWin32Error() == 33) return true;
-                throw Error("LockFileEx probe");
+                // TESTING only: test by taking the range, as Windows must.
+                if (this.UnixLock(offset, WriteLock, false, length, allowConflict: true) == -1) return true;
             }
-            this.Unlock(offset, length);
+            else
+            {
+                // Windows has no lock query: the probe holds a free range for a moment.
+                var position = Position(offset);
+                if (!LockFileEx(_handle, 3, 0, (uint)length, (uint)(length >> 32), ref position))
+                {
+                    if (Marshal.GetLastWin32Error() == 33) return true;
+                    throw Error("LockFileEx probe");
+                }
+            }
+            try { ProbeHolds(offset); }
+            finally { this.Unlock(offset, length); }
             return false;
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Test hook: runs on the probing thread while a probe that takes the range holds it.</summary>
+        [ThreadStatic] internal static Action<long> ProbeHeld;
+        /// <summary>Test switch: on Linux and macOS, probe on this thread by taking the range, as on Windows.</summary>
+        [ThreadStatic] internal static bool EmulateLockingProbe;
+        private static bool EmulatesLockingProbe => EmulateLockingProbe;
+#else
+        private static bool EmulatesLockingProbe => false;
+#endif
+
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void ProbeHolds(long offset)
+        {
+#if DEBUG || TESTING
+            if (ProbeHeld == null) return;
+            LiteDB.Utils.Reachability.FaultPoint("ProbeHeld");
+            ProbeHeld(offset);
+#endif
         }
 
         // Only documented lock conflicts mean busy. Other errors must propagate;
@@ -214,10 +255,26 @@ namespace LiteDB.Client.Shared
                 DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
         }
 
+        // A lock conflict, with the HResult a refused native lock has on this platform.
+        internal static IOException Busy(string message) =>
+            new AdmissionConflictException(message, DatabaseFileIdentity.Windows ? unchecked((int)0x80070021) : unchecked((int)0x80131620));
+
         public void Dispose()
         {
-            if (_lockHandle != _handle) _lockHandle?.Dispose();
-            _handle.Dispose();
+            try
+            {
+                // A process forked from this one shares our open file descriptions,
+                // and an OFD lock lasts until every copy is closed. Unlock first so
+                // a child that has not exec'd (or never will) keeps none of ours.
+                if (!DatabaseFileIdentity.Windows && _lockHandle != null && !_lockHandle.IsClosed)
+                    this.UnixLock(0, UnlockLock, query: false, length: 0);
+            }
+            catch (IOException) { /* Closing still releases this process's copy. */ }
+            finally
+            {
+                if (_lockHandle != _handle) _lockHandle?.Dispose();
+                _handle.Dispose();
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]

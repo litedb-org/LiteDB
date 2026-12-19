@@ -30,8 +30,11 @@ namespace LiteDB.Tests.Engine
 
         private string Filename => Path.Combine(_directory, "test.db");
 
+        // The lease-file path: its pins end after their idle limit. A one-file core keeps its tenure
+        // (main and the lock file) while idle; SharedOneFileLockFileSites_Tests and
+        // SharedOneFileMutexStoreProcess_Tests cover that path.
         private SharedEngine Open(SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default) =>
-            new SharedEngine(new EngineSettings { Filename = this.Filename, SharedMutexNameStrategy = strategy });
+            new SharedEngine(new EngineSettings { Filename = this.Filename, SharedMutexNameStrategy = strategy, SharedOneFile = false });
 
         [Fact]
         public void Unix_file_databases_use_a_lock_file_and_windows_keeps_the_machine_wide_mutex()
@@ -174,6 +177,30 @@ namespace LiteDB.Tests.Engine
             enter.Should().Throw<IOException>().Which.Message.Should().Contain(path).And.Contain("create")
                 .And.Contain("Pre-create '" + path + "'").And.Contain("readable by every account").And.Contain("create rights");
             lockFile.IsHeld.Should().BeFalse();
+        }
+
+        // A read-only mount (EROFS) is the other permission failure the read-only fallback accepts
+        // (DatabaseLockFile.IsPermissionFailure). .NET raises it as an IOException whose HResult is
+        // the errno. Its refusal names the remedy that works on such a mount; other I/O errors keep
+        // the generic requirement.
+        [Fact]
+        public void A_create_refused_by_a_read_only_file_system_names_the_remedy()
+        {
+            if (Windows) return;
+            var path = this.Filename + "-lock";
+            var lockFile = new SharedLockFile(path, p => throw new IOException("Read-only file system : '" + p + "'", 30));
+
+            Action enter = () => lockFile.Enter(block: true);
+
+            var message = enter.Should().Throw<IOException>().Which.Message;
+            message.Should().Contain("read-only file system").And.Contain("Pre-create '" + path + "'")
+                .And.Contain("before mounting it read-only").And.Contain("mount it writable");
+            lockFile.IsHeld.Should().BeFalse();
+            File.Exists(path).Should().BeFalse();
+
+            var failing = new SharedLockFile(path, p => throw new IOException("Input/output error : '" + p + "'", 5));
+            Action other = () => failing.Enter(block: true);
+            other.Should().Throw<IOException>().Which.Message.Should().Contain("could not be created").And.NotContain("Pre-create");
         }
 
         [Fact]

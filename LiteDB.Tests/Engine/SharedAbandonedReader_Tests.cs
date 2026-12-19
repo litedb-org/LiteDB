@@ -30,7 +30,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             try
@@ -57,7 +57,7 @@ namespace LiteDB.Tests.Engine
                 engine.Dispose();
                 Collect();
                 finalized.Should().Be(0);
-                using (var writer = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared }))
+                using (var writer = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = file.Filename, Connection = ConnectionType.Shared }))
                 {
                     Verify(writer);
                     writer.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1, ["value"] = "peer" });
@@ -75,7 +75,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var weak = Abandon(engine);
             Collect();
             weak.IsAlive.Should().BeFalse();
@@ -95,7 +95,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             var weak = Abandon(engine);
             using (var live = engine.Query("docs", new Query()))
             {
@@ -120,7 +120,7 @@ namespace LiteDB.Tests.Engine
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = file.Filename });
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var weak = Abandon(engine);
@@ -139,11 +139,15 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void Collected_transaction_reader_does_not_change_open_cursors_under_its_owner()
+        public void Collected_transaction_reader_does_not_change_open_cursors_under_its_owner() =>
+            OpenCursorsUnderOwner(oneFile: false);
+
+        // Shared by the lease-file row above and the one-file row in SharedOneFileAbandonedReader_Tests.
+        internal static void OpenCursorsUnderOwner(bool oneFile)
         {
             using var file = new TempFile();
             Seed(file.Filename);
-            using var engine = new SharedEngine(new EngineSettings { Filename = file.Filename });
+            using var engine = new SharedEngine(new EngineSettings { SharedOneFile = oneFile, Filename = file.Filename });
             engine.BeginTrans().Should().BeTrue();
             engine.Insert("other", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             var users = typeof(SharedEngine).GetField("_databaseUsers", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -153,6 +157,13 @@ namespace LiteDB.Tests.Engine
             // must not let the reaper release the result before this test's baseline.
             var held = Hold(engine, out var weak);
             var idle = Users() - 1;
+            // A one-file reader runs under the connection's mapped pin and is not counted in
+            // _databaseUsers (Users() stays idle + 1 throughout), so the user count alone does not
+            // show its release. Its cleanup frees the resource root only after the reader's
+            // disposal (the cursor removal) and the release have both run.
+            var cleanup = typeof(SharedDataReader).GetField("_cleanup", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(held[0]);
+            var root = cleanup.GetType().GetField("_root", BindingFlags.Instance | BindingFlags.NonPublic);
+            bool Released() => !((System.Runtime.InteropServices.GCHandle)root.GetValue(cleanup)).IsAllocated;
             // The owner thread is inside an enumeration of its transaction's open cursors
             // (the abandoned one and this one) when the reaper disposes the abandoned cursor.
             var cursors = new List<string>();
@@ -162,7 +173,7 @@ namespace LiteDB.Tests.Engine
                 held[0] = null;
                 Collect();
                 weak.IsAlive.Should().BeFalse();
-                SpinWait.SpinUntil(() => Users() == idle + 1, TimeSpan.FromSeconds(5))
+                SpinWait.SpinUntil(() => Released() && Users() == idle + 1, TimeSpan.FromSeconds(5))
                     .Should().BeTrue("the reaper must have released the abandoned result while the owner enumerates");
                 Action read = () => { while (open.Read()) cursors.Add(open.Current["collection"].AsString); };
                 read.Should().NotThrow("off-thread cleanup must not modify a list its transaction's thread is reading");

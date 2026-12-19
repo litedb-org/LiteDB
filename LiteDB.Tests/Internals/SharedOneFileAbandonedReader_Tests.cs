@@ -180,6 +180,10 @@ namespace LiteDB.Internals
             reopened.GetCollection("other").Count().Should().Be(0);
         }
 
+        [OneFileFact]
+        public void Collected_mapped_transaction_reader_does_not_change_open_cursors_under_its_owner() =>
+            SharedAbandonedReader_Tests.OpenCursorsUnderOwner(oneFile: true);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static WeakReference Abandon(SharedEngine engine, Result kind, Func<WaitCallback, object, bool> dispatch)
         {

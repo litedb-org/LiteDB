@@ -132,6 +132,58 @@ namespace LiteDB.Internals
             db.GetCollection("docs").Count().Should().Be(1);
         }
 
+        [OneFileFact]
+        public void Coordination_binding_follows_a_rebuild_to_the_new_data_inode()
+        {
+            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            var table = engine.MappedReaderTable;
+            var before = table.Admission.Identity;
+            db.Rebuild();
+            table.Admission.Identity.Should().NotBe(before, "rebuild installs a new data inode");
+            // A process reaching the new inode through another coordination file is still refused.
+            using (var foreign = new DatabaseFileLock(this.Filename, readOnly: true, create: false))
+            {
+                foreign.Identity.Should().Be(table.Admission.Identity);
+                Action other = () => DatabaseCoordinationLock.Claim(foreign, "other-namespace-shm");
+                other.Should().Throw<IOException>().WithMessage("*coordination split*");
+                foreign.Unlock(DatabaseCoordinationLock.Claim(foreign, table.Authority.Locks.Identity));
+            }
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
+            db.GetCollection("docs").Query().ToEnumerable().Select(d => d["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3 });
+        }
+
+        /// <summary>
+        /// A replacement that faults after the entry moved to the new inode but before the binding
+        /// was re-claimed there (here: the path claim throws) leaves the new file without the byte.
+        /// Closing must not unlock a byte that file never held: Windows UnlockFileEx fails (158).
+        /// </summary>
+        [OneFileFact]
+        public void Faulted_replacement_closes_without_unlocking_a_byte_the_new_file_never_held()
+        {
+            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            var entry = engine.MappedReaderTable.Admission.RegistryKey;
+            NativeAdmission.ReplacementStage = (path, stage) =>
+            {
+                if (path == entry.Path && stage == "replacement-published") throw new IOException("injected path claim failure");
+            };
+            try
+            {
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<Exception>();
+            }
+            finally { NativeAdmission.ReplacementStage = null; }
+            entry.Faulted.Should().BeTrue();
+            entry.CoordinationFile.Should().NotBeSameAs(entry.File, "the new file never got the coordination byte");
+            Action close = () => { db.Dispose(); engine.Dispose(); };
+            close.Should().NotThrow();
+            using var cold = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = this.Filename }));
+            cold.GetCollection("docs").Query().ToEnumerable().Select(d => d["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2 });
+        }
+
         /// <summary>
         /// Windows has no lock query: <c>Conflicts</c> takes a trial exclusive lock, so a peer probing
         /// the domain at the same moment (different server-container silos are not serialized by the

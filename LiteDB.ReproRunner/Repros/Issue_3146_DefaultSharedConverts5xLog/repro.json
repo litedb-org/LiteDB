@@ -1,0 +1,28 @@
+{
+  "id": "Issue_3146_DefaultSharedConverts5xLog",
+  "title": "Default writable Shared open refuses a 5.x database with a leftover log",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/pull/3146"
+  ],
+  "failingSince": "0.0.0-knownbad.5a4786c65ac5",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REFUSAL_VERIFIED"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 2,
+      "logContains": "FIXED_VERIFIED"
+    }
+  }
+}
