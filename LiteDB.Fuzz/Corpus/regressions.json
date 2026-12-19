@@ -295,6 +295,14 @@
       "inputHash": "D0DB72BC061717B565A50ADC30258A9DC0466E3098886854D849B36482E55350",
       "traceHash": "988E12D617061293206E0AC548847C4FADA71F235616835BCB4307CDAFAC28E3",
       "reason": "2048-dimension dot-product churn whose non-exhaustive random-target Top-K missed the best vector at step 291 with every structural check intact. The target no longer asserts recall of such a query (issue #3156); every exhaustive query stays exact and no delete or update hides a neighbour."
+    },
+    {
+      "target": "vector",
+      "seed": 1736574946,
+      "count": 275,
+      "inputHash": "708C049DCE2680FE161085FA6106E87A7E985024449C70E95BAEAB71E23B8D08",
+      "traceHash": "0618E196925C65C0C75114FC3B74DE4977DEE2866EDC048A81A6A6FB1D45B1B5",
+      "reason": "256-dimension Euclidean churn (nightly 49734970217): the delete at step 275 hid former neighbour 2, which a bounded query found before, without counting it. Deletion re-linked only the neighbours its pair analysis called exposed; it must check every former neighbour once the mutation is done (issue #3156)."
     }
   ]
 }

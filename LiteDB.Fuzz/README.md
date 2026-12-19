@@ -58,7 +58,10 @@ new semantic coverage feeds future runs rather than being report-only. Only the
 entries a campaign replays are kept (the strongest per target/seed, at most eight per
 target), and input prefixes no longer referenced are deleted. Retained
 entries keep the longest interesting prefix for each target/seed together with
-duration mode, exact recorded input prefix, and input/trace hashes. Targets with persistent state also
+duration mode, exact recorded input prefix, and input/trace hashes. A prefix ends where
+the step after the retained ones starts; draws a target makes after its step loop (the
+vector target's final validation) continue the recorded xorshift chain on replay and are
+counted as `inputTailWords` in `run.json` (#3172). Running out inside a step still fails. Targets with persistent state also
 preserve database/WAL files. Replay a failure
 without remembering the original command:
 

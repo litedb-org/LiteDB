@@ -22,7 +22,15 @@ evidence, not an ordinary crash path on storage that honors sync.
 The known-bad dev commit `9bd4c583a` opens both (exit 0). The candidate must refuse every open with
 `INVALID_DATABASE` and keep both files byte-for-byte (exit 1). Anything else exits 2 and cannot count as a proof.
 
+The known-bad package `0.0.0-knownbad.9bd4c583ac37` is not published. For a local run, first pack the pinned commit
+into a local feed and point restore at it (see
+[regression proofs](../../../docs/rules/safety-evidence.md#regression-proofs); the CI proof workflow prepares this
+feed itself). Run from the repository root:
+
 ```bash
+python3 .github/scripts/regression_proof.py pack-known-bad \
+  --commit 9bd4c583ac37828b69468bd016a7f534a233d4af --feed /tmp/litedb-knownbad-feed
+export RestoreAdditionalProjectSources=/tmp/litedb-knownbad-feed
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -c Release -- \
   run Issue_3124_ConvertedWalClearedMarker --ci
 ```

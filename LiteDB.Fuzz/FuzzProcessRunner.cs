@@ -22,7 +22,10 @@ internal static class FuzzProcessRunner
         {
             if (!allocatedDuration.HasValue)
             {
-                // A count-bound run is one epoch: the same budget gate, before it starts.
+                // A count-bound run is one epoch: the same budget gates, before it starts. A corpus replay
+                // queued behind others must not start once its duration campaign's deadline has passed.
+                if (DateTimeOffset.UtcNow >= campaignDeadline)
+                    return new[] { TimeStop(target, options, worker) };
                 if (BudgetReached(options, target, worker))
                     return new[] { BudgetStop(target, options) };
                 var result = await RunCoreAsync(target, options, worker, 0, null, options.InputFile);
@@ -111,8 +114,8 @@ internal static class FuzzProcessRunner
     {
         lock (ConsoleLock)
         {
-            Console.WriteLine($"TIME BUDGET {options.Duration:c} spent before {target.Name} worker {worker} " +
-                "could start an epoch.");
+            Console.WriteLine($"TIME BUDGET spent before {target.Name} seed={options.Seed} worker {worker} " +
+                "could start.");
         }
         return BudgetStop(target, options);
     }

@@ -10,7 +10,9 @@ namespace LiteDB.Fuzz.Tests;
 /// <c>--duration</c> is the whole campaign's wall-clock budget. The nightly sizes its job limit by it, and the
 /// retained-corpus replay used to run after the shards had spent the budget (24-30+ minutes on the nightly),
 /// which cancelled both nightly shards at their 180-minute job limit.
+/// Its campaigns and capped shards wait for the static process slots, so no other test may hold them meanwhile.
 /// </summary>
+[Collection(CampaignBudgetCollection.Name)]
 public sealed class CampaignBudget_Tests
 {
     [Fact]
@@ -94,4 +96,77 @@ public sealed class CampaignBudget_Tests
         Assert.True(starved.BudgetStopped);
         Assert.True(starved.BlocksBuild);
     }
+
+    [Fact]
+    public async Task A_count_bound_campaign_queues_its_shards_before_the_corpus_replay()
+    {
+        using var root = new ScratchDirectory();
+        // One retained replay per process slot (about three seconds each): replayed first, they would hold
+        // every slot and the shard would start only after one of them finished.
+        var corpusSeeds = Enumerable.Range(0, FuzzProcessRunner.MaxParallelism).Select(index => 101 + 2 * index).ToArray();
+        WriteCoverageCorpus(root.Path, corpusSeeds.Select(seed => new FuzzCorpusCase(
+            BudgetFillerSelfTestFuzzer.TargetName, seed, 60, "retained by an earlier campaign")));
+
+        Assert.Equal(0, await Program.Main(new[]
+        {
+            "--target", BudgetFillerSelfTestFuzzer.TargetName, "--seed", "3", "--count", "4",
+            "--max-artifact-mb", "0", "--artifact-dir", root.Path
+        }));
+
+        var runs = ReadRuns(root.Path);
+        var corpus = runs.Where(run => corpusSeeds.Contains(run.Seed)).ToList();
+        var shard = Assert.Single(runs, run => run.Seed == 3);
+        Assert.Equal(corpusSeeds.Length, corpus.Count);
+        Assert.All(corpus, run => Assert.Equal(60, run.Steps));
+        Assert.True(shard.Started < corpus.Min(run => run.Finished),
+            "the count-bound shard waited behind the corpus replay");
+    }
+
+    [Fact]
+    public async Task A_corpus_replay_queued_past_the_campaign_deadline_does_not_start()
+    {
+        using var root = new ScratchDirectory();
+        // Two more retained replays (about five seconds each) than process slots: the first batch fills
+        // every slot, and the rest get theirs only after the 2-second budget is spent.
+        var corpusSeeds = Enumerable.Range(0, FuzzProcessRunner.MaxParallelism + 2).Select(index => 101 + 2 * index).ToArray();
+        WriteCoverageCorpus(root.Path, corpusSeeds.Select(seed => new FuzzCorpusCase(
+            BudgetFillerSelfTestFuzzer.TargetName, seed, 100, "retained by an earlier campaign")));
+
+        var clock = Stopwatch.StartNew();
+        // Cases that never replayed leave the campaign failed, like a shard left no time.
+        Assert.Equal(1, await Program.Main(new[]
+        {
+            "--target", BudgetFillerSelfTestFuzzer.TargetName, "--seed", "3", "--duration", "2s",
+            "--max-artifact-mb", "0", "--artifact-dir", root.Path
+        }));
+        clock.Stop();
+
+        var runs = ReadRuns(root.Path);
+        // Only the first batch started, and each of those replayed its exact count.
+        var corpus = runs.Where(run => corpusSeeds.Contains(run.Seed)).ToList();
+        Assert.Equal(FuzzProcessRunner.MaxParallelism, corpus.Count);
+        Assert.All(corpus, run => Assert.Equal(100, run.Steps));
+        Assert.DoesNotContain(runs, run => run.Seed == 3);
+        Assert.False(File.Exists(Path.Combine(root.Path, FuzzArtifacts.CorpusCompleteFile)),
+            "a campaign that left corpus cases unreplayed marked its corpus complete");
+        // One batch of about five seconds, never a second one.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5 + 4), $"campaign took {clock.Elapsed}");
+    }
+
+    private static void WriteCoverageCorpus(string root, IEnumerable<FuzzCorpusCase> cases) =>
+        File.WriteAllLines(Path.Combine(root, "coverage-corpus.jsonl"),
+            cases.Select(item => System.Text.Json.JsonSerializer.Serialize(item)));
+
+    private static List<(int Seed, long Steps, DateTimeOffset Started, DateTimeOffset Finished)> ReadRuns(string root) =>
+        Directory.EnumerateFiles(root, "run.json", SearchOption.AllDirectories)
+            .Select(path => JsonDocument.Parse(File.ReadAllText(path)).RootElement)
+            .Select(run => (run.GetProperty("seed").GetInt32(), run.GetProperty("steps").GetInt64(),
+                run.GetProperty("startedUtc").GetDateTimeOffset(), run.GetProperty("finishedUtc").GetDateTimeOffset()))
+            .ToList();
+}
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CampaignBudgetCollection
+{
+    public const string Name = "Campaign budget";
 }
