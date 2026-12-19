@@ -237,6 +237,33 @@ namespace LiteDB.Tests.Engine
         }
 #endif
 
+        // D-23 with phase 4: a Direct connection without native admission still serves
+        // transaction handles (commit and rollback).
+        [Fact]
+        public void Transaction_handles_work_without_native_admission()
+        {
+            var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
+            using (AdmissionTestHooks.UnsupportedVolume(canonical))
+            using (var db = new LiteDatabase(Filename))
+            {
+                AdmissionOff(db).Should().Be(NativeAdmission.UnqualifiedStorage);
+                using (var tx = db.BeginTransaction())
+                {
+                    tx.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    tx.Commit();
+                }
+                using (var tx = db.BeginTransaction())
+                {
+                    tx.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                    tx.Rollback();
+                }
+                db.GetCollection("docs").Count().Should().Be(1);
+            }
+            using var cold = new LiteDatabase(Filename);
+            Assert.NotNull(cold.GetCollection("docs").FindById(1));
+            Assert.Null(cold.GetCollection("docs").FindById(2));
+        }
+
         private static string Admission(LiteDatabase db) => db.GetCollection("$database").FindAll().Single()["nativeAdmission"].AsString;
 
         private static string AdmissionOff(LiteDatabase db)

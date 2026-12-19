@@ -111,6 +111,7 @@ namespace LiteDB
                 {
                     _readCache = mapped.Table.ReadCache;
                     _localTransactions = mapped.Table.LocalTransactions;
+                    Interlocked.Exchange(ref _handleTimeoutTicks, mapped.Table.HandleTimeout.Ticks);
                 }
 #endif
             }
@@ -197,7 +198,7 @@ namespace LiteDB
 #if DEBUG || TESTING
                     if (SimulateOpenEngine != null) return SimulateOpenEngine();
 #endif
-                    return new LiteEngine(settings ?? _settings);
+                    return new LiteEngine(settings ?? this.RetainedCoreSettings());
                 }
                 catch (IOException ex) when (recoveredAbandonedOwner && IsWindowsLockViolation(ex) && attempt < retries)
                 {
@@ -379,7 +380,16 @@ namespace LiteDB
 
         protected virtual void Dispose(bool disposing)
         {
-            if (!disposing) return;
+            if (!disposing)
+            {
+                // Never block the finalizer on a holder or storage close. The pin's
+                // close callbacks are weak: a pin (even idle, after the last handle
+                // completed or a plain write) still owns the core and mapped WRITE.
+                // Only this facade's cleanup releases them before main.
+                if (_handleLease != null || _pin != null)
+                    ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
+                return;
+            }
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();

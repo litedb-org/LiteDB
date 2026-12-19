@@ -21,6 +21,7 @@ namespace LiteDB.Client.Shared
             internal bool Shared, OneFile;
             internal volatile bool Faulted;
             internal int References;
+            internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();
             // The one-file coordination identity this process's authorities hold bound on File.
             internal string Coordination;
             internal long CoordinationPoint;

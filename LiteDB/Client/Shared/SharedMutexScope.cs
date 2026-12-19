@@ -33,7 +33,7 @@ namespace LiteDB.Client.Shared
             abandoned = false;
             try
             {
-                if (block) _turnstile.WaitCancellable(_mutex, Cancelled);
+                if (block) Engine.TransactionWaitBudget.Block(() => _turnstile.WaitCancellable(_mutex, Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20)), CancellationToken.None, Cancelled));
                 else if (!_turnstile.TryWait(_mutex)) return false;
             }
             catch (AbandonedMutexException) { abandoned = true; }
