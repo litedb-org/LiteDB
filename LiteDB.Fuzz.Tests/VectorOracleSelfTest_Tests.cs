@@ -1,4 +1,5 @@
 using LiteDB.Fuzz.SelfTests;
+using LiteDB.Fuzz.Targets;
 using Xunit;
 
 namespace LiteDB.Fuzz.Tests;
@@ -30,6 +31,24 @@ public sealed class VectorOracleSelfTest_Tests : IDisposable
         // A query that explores fewer candidates than there are vectors asserts no recall.
         VectorOracleSelfTest.Query(context, split, 36, 4);
         VectorOracleSelfTest.Query(context, this.Fixture(VectorRingFixture.Shape.Closed), 36, 19);
+    }
+
+    [Fact]
+    public void Exhaustive_query_accepts_a_tie_the_engine_breaks_in_float_precision()
+    {
+        using var context = new FuzzContext("vector", 0, 1, null, Path.Combine(_root, "oracle"));
+        // Seed 1775876377 step 30896 (3-D Euclidean, Top-19 of 73): ids 27 and 12 lie 2e-8 apart in double
+        // precision, and the engine, subtracting float32 components, orders them the other way (6e-8).
+        // The oracle used a 1e-9 tie tolerance and failed although the result is exact to the engine's
+        // precision. 18 closer vectors, then the two candidates for the 19th place.
+        var closer = Enumerable.Range(1, 18).Select(i => i * 0.06).ToArray();
+        const double id27 = 1.258497557059, id12 = 1.258497576884;
+        var live = closer.Concat(new[] { id27, id12, 1.26674, 1.27443 }).ToArray();
+        VectorExactOracle.Verify(context, 19, live, closer.Append(id12));
+        // A vector missed by more than the score tolerance still fails.
+        var failure = Assert.Throws<FuzzFailureException>(() =>
+            VectorExactOracle.Verify(context, 19, live, closer.Append(1.26674)));
+        Assert.Equal("VECTOR_VECTOREXACTORACLE_L17", failure.FailureId);
     }
 
     [Fact]
