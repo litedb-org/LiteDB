@@ -1886,6 +1886,18 @@
         "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_platform_creates_opens_and_rebuilds_without_native_admission",
         "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Refused_create_leaves_no_file_and_names_no_other_process"
       ]
+    },
+    {
+      "id": "rc6b-sidecar-mount-seam-tests-linux-only",
+      "kind": "conditional-attribute",
+      "subjects": [
+        "LiteDB.Internals.SharedSidecarMount_Tests.Process_whose_sidecar_is_a_separate_file_mount_is_refused",
+        "LiteDB.Internals.SharedSidecarMount_Tests.Wal_created_under_the_authority_is_checked_when_it_is_created"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "On Linux, a Shared participant whose -log, -lock or -shm is a separate file mount is refused at authority open, and a WAL created later under the authority is checked when it is created. Both seam tests still run on every qualified Linux leg.",
+      "reason": "The sidecar mount check is Linux-only by design: SharedSidecarMounts uses the Linux statx mount ID (with the mountinfo fallback) and returns on other platforms, because only Linux has per-process mount namespaces. On Windows and macOS the check is documented as not applicable (macOS has no per-process mount namespaces; a split -shm on Windows is still refused by DatabaseCoordinationLock, and sharing a database between process-isolated Windows containers is unsupported). SidecarMountFact/SidecarMountTheory keep the OneFile qualification and add only the Linux condition. The skip was reviewed and found sound in review round r-rc6, part B (B1).",
+      "decision": "docs/shared-mode-safety.md#cross-process-exclusion-on-unix"
     }
   ]
 }
