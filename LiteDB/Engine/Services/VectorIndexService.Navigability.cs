@@ -5,48 +5,6 @@ namespace LiteDB.Engine
 {
     internal sealed partial class VectorIndexService
     {
-        // Connectivity alone does not keep a removed node's neighbourhood
-        // searchable. When the removed node was the only short link between two
-        // of its neighbours, they stay connected through an arbitrarily long
-        // detour that a best-first search never follows: every detour node is
-        // farther from the target than the candidates it already holds.
-        // A former neighbour is exposed to that when the search could not step
-        // from it towards another former neighbour, or back: no remaining or
-        // planned neighbour is closer. Reads at most M nodes and M*M vectors and
-        // compares M*(M-1)/2 pairs; the caller queries only the exposed ones.
-        // Vectors do not change while a node is removed, so every step of one
-        // repair shares one cache: a vector is read once, not once per search.
-        private List<PageAddress> FindExposedNeighbors(VectorIndexMetadata metadata, IReadOnlyList<PageAddress> seeds,
-            PageAddress removed, IReadOnlyList<(PageAddress Left, PageAddress Right)> bridges,
-            Dictionary<PageAddress, float[]> cache)
-        {
-            var exposed = new List<PageAddress>();
-            if (seeds.Count < 2) return exposed;
-            var links = seeds.ToDictionary(seed => seed,
-                seed => this.GetNode(seed).GetNeighbors(0).Where(x => x != removed && !x.IsEmpty).ToList());
-            foreach (var bridge in bridges)
-            {
-                if (links.TryGetValue(bridge.Left, out var left)) left.Add(bridge.Right);
-                if (links.TryGetValue(bridge.Right, out var right)) right.Add(bridge.Left);
-            }
-            double Distance(PageAddress left, PageAddress right) => NormalizeDistance(ComputeDistance(
-                this.GetVector(metadata, left, cache), this.GetVector(metadata, right, cache), metadata.Metric, out _));
-            bool Stuck(PageAddress from, PageAddress to, double direct) =>
-                !links[from].Any(next => Distance(next, to) < direct);
-            for (var i = 0; i < seeds.Count; i++)
-            {
-                for (var j = i + 1; j < seeds.Count; j++)
-                {
-                    var direct = Distance(seeds[i], seeds[j]);
-                    if (!Stuck(seeds[i], seeds[j], direct) && !Stuck(seeds[j], seeds[i], direct)) continue;
-                    if (!exposed.Contains(seeds[i])) exposed.Add(seeds[i]);
-                    if (!exposed.Contains(seeds[j])) exposed.Add(seeds[j]);
-                }
-            }
-            _snapshot.Safepoint();
-            return exposed;
-        }
-
         // The query a caller would run for this node's own vector: root descent,
         // then the level-zero search at the default exploration factor.
         private List<NodeDistance> SearchOwnVector(VectorIndexMetadata metadata, PageAddress address,

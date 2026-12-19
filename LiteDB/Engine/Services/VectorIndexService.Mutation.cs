@@ -1,3 +1,5 @@
+using System;
+
 namespace LiteDB.Engine
 {
     internal sealed partial class VectorIndexService
@@ -18,9 +20,11 @@ namespace LiteDB.Engine
                 return;
             }
 
-            this.Delete(metadata, dataBlock);
+            var witnesses = this.RemoveExisting(metadata, dataBlock);
             if (this.IsRepairDeferred(metadata)) return;
             this.Insert(metadata, dataBlock, vector);
+            // The insert can drop links too: judge the old vector's neighbours after both halves.
+            this.SettleWitnesses(metadata, witnesses);
         }
 
         public void Delete(VectorIndexMetadata metadata, PageAddress dataBlock)
@@ -31,12 +35,14 @@ namespace LiteDB.Engine
                 this.RetryDeferredRepair(metadata, dataBlock);
                 return;
             }
-            if (!this.TryFindNode(metadata, dataBlock, out var address, out var node))
-            {
-                return;
-            }
+            this.SettleWitnesses(metadata, this.RemoveExisting(metadata, dataBlock));
+        }
 
-            this.RemoveNode(metadata, address, node);
+        private PageAddress[] RemoveExisting(VectorIndexMetadata metadata, PageAddress dataBlock)
+        {
+            return this.TryFindNode(metadata, dataBlock, out var address, out var node)
+                ? this.RemoveNode(metadata, address, node)
+                : Array.Empty<PageAddress>();
         }
 
     }
