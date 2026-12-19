@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "version": 1,
+      "id": "v6-p1-wal-write-path",
+      "targets": [
+        "wal",
+        "power-loss",
+        "shared"
+      ],
+      "reason": "v6 phase 1 rewrites the WAL write path (coalesced final-frame padding 525b34397 with no equal-length SetLength, fewer length queries a09f65e97, extent reservation 439e4c882, grouped commits b1213234a, the process-owned Direct host 496798767). For the same recorded input this changes the I/O event the wal fault schedule fires on (dev fires log.SetLength(73728) at wal 922047339 step 26), the WAL crash phases power-loss commits at (extra wal-page-after-write/before-write transactions), and the engine stack in shared children's FailFast output. Replayed on the same dev corpus (run 49718142507): dev base 18891d78f 0 drift; phase 1 drifts in all 8 retained wal and power-loss cases and 6 of 8 shared cases, every one passing all oracles.",
+      "decision": "docs/fuzz-generation-contracts.md"
+    }
+  ]
+}

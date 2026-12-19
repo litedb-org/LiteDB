@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -10,6 +12,12 @@ namespace LiteDB.Tests.Issues
     public class NativeFileSyncCollection
     {
         public const string Name = "NativeFileSync";
+
+        internal static string CanonicalPath(string filename) => DatabaseFileIdentity.CanonicalPath(filename);
+
+        internal static string LogPath(string filename) => FileHelper.GetLogFile(CanonicalPath(filename));
+
+        internal static string DirectoryPath(string filename) => Path.GetDirectoryName(CanonicalPath(filename));
     }
 
     /// <summary>
@@ -138,6 +146,84 @@ namespace LiteDB.Tests.Issues
 
             using var reopened = new LiteDatabase(file.Filename);
             reopened.GetCollection("rows").Count().Should().BeGreaterOrEqualTo(10);
+        }
+
+        // FR-AA: a native sync that keeps returning EINTR must not retry forever while the WAL
+        // writer, checkpoint or close holds its locks. The budget ends in a failed sync (not
+        // "cannot sync"), which the write-failure path reports and stops on.
+        [UnixFact]
+        public void Repeated_EINTR_on_a_file_sync_is_bounded_and_reported_as_a_failed_sync()
+        {
+            using var file = new TempFile();
+            using var stream = new FileStream(file.Filename, FileMode.OpenOrCreate, FileAccess.ReadWrite);
+            stream.WriteByte(1);
+            var attempts = 0;
+            NativeFileSync.SimulateInterrupt = path => path == stream.Name && ++attempts > 0;
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Action sync = () => stream.FlushToDisk();
+                var failure = sync.Should().Throw<FileSyncException>().Which;
+                failure.Errno.Should().Be(4, "EINTR");
+                failure.IsUnsupported.Should().BeFalse("an interrupted sync failed; the storage can sync");
+                attempts.Should().BeInRange(2, NativeFileSync.InterruptAttempts);
+                clock.Elapsed.Should().BeLessThan(NativeFileSync.InterruptBudget + TimeSpan.FromSeconds(20));
+            }
+            finally { NativeFileSync.SimulateInterrupt = null; }
+            stream.FlushToDisk();
+        }
+
+        [UnixFact]
+        public void Repeated_EINTR_on_a_directory_open_is_bounded_and_reported_as_a_failed_sync()
+        {
+            var directory = Path.GetTempPath();
+            var attempts = 0;
+            NativeFileSync.SimulateInterrupt = path => path == directory && ++attempts > 0;
+            try
+            {
+                Action sync = () => NativeFileSync.SyncDirectory(directory);
+                var failure = sync.Should().Throw<FileSyncException>().Which;
+                failure.Errno.Should().Be(4);
+                failure.IsUnsupported.Should().BeFalse();
+                attempts.Should().BeInRange(2, NativeFileSync.InterruptAttempts);
+            }
+            finally { NativeFileSync.SimulateInterrupt = null; }
+            NativeFileSync.SyncDirectory(directory);
+        }
+
+        [UnixFact]
+        public void Repeated_EINTR_on_a_commit_sync_fails_the_commit_and_keeps_acknowledged_data()
+        {
+            using var file = new TempFile();
+            var failing = false;
+            NativeFileSync.SimulateInterrupt = path => failing && IsLog(path);
+            try
+            {
+                var db = new LiteDatabase(file.Filename);
+                try
+                {
+                    var rows = db.GetCollection("rows");
+                    rows.Insert(Documents(0, 10));
+                    failing = true;
+                    Action insert = () => rows.Insert(Documents(10, 10));
+                    var failure = insert.Should().Throw<Exception>("an unsynced commit must not be acknowledged as durable").Which;
+                    Chain(failure).OfType<FileSyncException>().Should().Contain(error => error.Errno == 4);
+                }
+                finally
+                {
+                    failing = false;
+                    try { db.Dispose(); } catch (LiteException) { } catch (IOException) { }
+                }
+            }
+            finally { NativeFileSync.SimulateInterrupt = null; }
+
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.GetCollection("rows").Count().Should().BeGreaterOrEqualTo(10);
+        }
+
+        private static System.Collections.Generic.IEnumerable<Exception> Chain(Exception error)
+        {
+            for (; error != null; error = error.InnerException) yield return error;
         }
 
         [Fact]

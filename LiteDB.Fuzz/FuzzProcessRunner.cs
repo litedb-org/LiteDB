@@ -14,7 +14,8 @@ internal static class FuzzProcessRunner
     private static readonly object CorpusLock = new();
 
     internal static async Task<IReadOnlyList<RunResult>> RunEpochsAsync(
-        IFuzzTarget target, FuzzOptions options, int worker, TimeSpan? allocatedDuration = null)
+        IFuzzTarget target, FuzzOptions options, int worker, TimeSpan? allocatedDuration = null,
+        DateTimeOffset? campaignDeadline = null)
     {
         await ProcessSlots.WaitAsync();
         try
@@ -32,11 +33,19 @@ internal static class FuzzProcessRunner
 
             var results = new List<RunResult>();
             var deadline = DateTimeOffset.UtcNow + allocatedDuration.Value;
-            for (var epoch = 0; DateTimeOffset.UtcNow < deadline; epoch++)
+            // A shard that waited for its slot behind overrunning epochs ends with the campaign, so the
+            // overruns do not add up past the total budget.
+            if (campaignDeadline < deadline) deadline = campaignDeadline.Value;
+            for (var epoch = 0; ; epoch++)
             {
                 var remaining = deadline - DateTimeOffset.UtcNow;
                 var duration = remaining < options.EpochDuration ? remaining : options.EpochDuration;
-                if (duration < TimeSpan.FromMilliseconds(100)) break;
+                if (duration < TimeSpan.FromMilliseconds(100))
+                {
+                    // A shard that never ran must not count as a passed campaign.
+                    if (epoch == 0) results.Add(TimeStop(target, options, worker));
+                    break;
+                }
                 if (BudgetReached(options, target, worker))
                 {
                     // A shard that never ran must not count as a passed campaign.
@@ -82,6 +91,31 @@ internal static class FuzzProcessRunner
 
     private static RunResult BudgetStop(IFuzzTarget target, FuzzOptions options) =>
         new(target.Name, options.Seed, options.ArtifactDirectory, Passed: false, BudgetStopped: true);
+
+    /// <summary>
+    /// Finished corpus replays keep their exemption until the campaign ends: their bytes never make the
+    /// pre-epoch gate refuse a shard, as when they replayed after the shards. Replayed first, their output
+    /// (about 2 GB on a v6 nightly-equivalent run) otherwise counted as retained and budget-stopped every shard.
+    /// </summary>
+    internal static void KeepOutOfArtifactBudget(FuzzOptions options, IEnumerable<RunResult> corpusResults)
+    {
+        var budget = FuzzArtifactBudget.For(options, MaxParallelism);
+        if (budget == null) return;
+        var root = Path.GetFullPath(options.ArtifactDirectory);
+        foreach (var result in corpusResults.Where(result => Directory.Exists(result.Directory) &&
+            !string.Equals(Path.GetFullPath(result.Directory).TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal)))
+            budget.Register(result.Directory, exempt: true);
+    }
+
+    private static RunResult TimeStop(IFuzzTarget target, FuzzOptions options, int worker)
+    {
+        lock (ConsoleLock)
+        {
+            Console.WriteLine($"TIME BUDGET {options.Duration:c} spent before {target.Name} worker {worker} " +
+                "could start an epoch.");
+        }
+        return BudgetStop(target, options);
+    }
 
     private static bool BudgetReached(FuzzOptions options, IFuzzTarget target, int worker)
     {

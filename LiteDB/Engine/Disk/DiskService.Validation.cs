@@ -7,18 +7,18 @@ namespace LiteDB.Engine
     internal partial class DiskService
     {
         // The header ValidateExistingData read, recovered and validated; nothing can write
-        // the header before LiteEngine.Open reads it (same engine, still opening).
-        private byte[] _openingHeader;
+        // the header before LiteEngine.Open takes it (same engine, still opening).
+        private HeaderPage _openingHeader;
 
         /// <summary>
-        /// The opening header already read and validated by this disk service, once;
-        /// null afterwards (and for new files), when callers read it with ReadFull.
+        /// The opening header already read, parsed and validated by this disk service;
+        /// null after transfer (and for new files). No bytes survive a cold reopen.
         /// </summary>
-        internal PageBuffer TakeOpeningHeader()
+        internal HeaderPage TakeOpeningHeader()
         {
-            var bytes = _openingHeader;
+            var header = _openingHeader;
             _openingHeader = null;
-            return bytes == null ? null : new PageBuffer(bytes, 0, 0) { Position = 0, Origin = FileOrigin.Data, ShareCounter = 0 };
+            return header;
         }
 
         private HeaderPage ValidateExistingData()
@@ -42,11 +42,13 @@ namespace LiteDB.Engine
 
                 // Validate identity and the complete header before permitting any repair.
                 this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE));
-                _openingHeader = (byte[])bytes.Clone();
-                var header = new HeaderPage(new PageBuffer(bytes, 0, 0));
+                // Read-only journal recovery retains an immutable redo image for
+                // disk reads. WAL replay may mutate the engine header in place.
+                var opening = ReferenceEquals(bytes, _recoveredHeader) ? (byte[])bytes.Clone() : bytes;
+                _openingHeader = new HeaderPage(new PageBuffer(opening, 0, 0) { Position = 0, Origin = FileOrigin.Data, ShareCounter = 0 });
                 // Only a valid legacy header can meet the WAL of its own conversion.
                 if (!ChecksumsEnabled) this.RejectConvertedWal();
-                return header;
+                return _openingHeader;
             }
             finally
             {
@@ -122,11 +124,18 @@ namespace LiteDB.Engine
                         (type <= (byte)PageType.Schema && (id == 0) == (type == (byte)PageType.Header)))
                         EnsureLegacyWalPageFormat(page, tail);
                 }
-                if (length < WalChecksum.FrameSize) return;
+                // The first trailer's magic and position are its first 32 bytes.
+                if (length < PAGE_SIZE + WalChecksum.TrailerIdentityBytes) return;
                 var frame = new byte[WalChecksum.FrameSize];
                 log.Position = 0;
-                log.ReadRequired(frame, 0, frame.Length);
-                if (WalChecksum.IsFrame(frame, 0))
+                // An incomplete frame reads only through the trailer's position: an encrypted log
+                // torn inside an AES block cannot be read up to its plaintext length.
+                var wholeFrame = length >= WalChecksum.FrameSize;
+                log.ReadRequired(frame, 0, wholeFrame ? frame.Length : PAGE_SIZE + WalChecksum.TrailerIdentityBytes);
+                // The trailer survives a cleared marker, even cut short. Legacy replay alone would
+                // refuse its slot only when its random salt and CRC fail legacy page checks, and
+                // would discard an incomplete one.
+                if ((wholeFrame && WalChecksum.IsFrame(frame, 0)) || WalChecksum.HasFirstFrameTrailer(frame))
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
                         "WAL frames of a converted database while its data file still has the legacy (v5) header, so the " +
                         "conversion's header never reached the device. Replaying those frames would corrupt the data file. " +

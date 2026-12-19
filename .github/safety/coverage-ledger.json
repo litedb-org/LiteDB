@@ -51,6 +51,109 @@
       ]
     },
     {
+      "id": "p1-cpu-delete-additive-safety",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "All existing WAL/group/fault safety partitions execute unchanged; delete result, rollback, page cursor, snapshot and recovery safety receive additional hosted coverage.",
+      "reason": "Adds a separate delete-focused test step and TRX on every existing platform/runtime, including when the earlier WAL step failed. No existing filter, threshold, timeout or assertion is weakened."
+    },
+    {
+      "id": "p1-mapper-additive-safety-filter",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Retain all existing WAL, group commit, recovery and lifetime tests while verifying mapper contracts.",
+      "reason": "Adds the entire mapper namespace to the existing non-WAL safety partition; no prior selector or partition is removed."
+    },
+    {
+      "id": "p1-padding-noop-truncate-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "WalPadding.Pad skips equal-length SetLength, removing modeled before/after-truncate events and changing the number of recorded PRNG words. These stream-backed targets never use the combined FileStream write. Re-pin both input and trace hashes at unchanged seeds/counts after all target oracles completed; retain every old hash in previousHashes and the unchanged deterministic recovery guards. No oracle, expected-failure classification or actual persistent transition is removed.",
+      "decision": "docs/wal-padding-corpus-disposition.md"
+    },
+    {
+      "id": "p1-padding-noop-truncate-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "WalPadding.Pad skips equal-length SetLength, removing modeled before/after-truncate events and changing the number of recorded PRNG words. These stream-backed targets never use the combined FileStream write. Re-pin both input and trace hashes at unchanged seeds/counts after all target oracles completed; retain every old hash in previousHashes and the unchanged deterministic recovery guards. No oracle, expected-failure classification or actual persistent transition is removed.",
+      "decision": "docs/wal-padding-corpus-disposition.md"
+    },
+    {
+      "id": "p1-padding-noop-truncate-compact-crash-2937",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "compact-crash:2937:64"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; compact interruption exposes only whole original/new transactions with stable membership through checkpoint.",
+      "reason": "WalPadding.Pad skips equal-length SetLength, removing modeled before/after-truncate events and changing the number of recorded PRNG words. These stream-backed targets never use the combined FileStream write. Re-pin both input and trace hashes at unchanged seeds/counts after all target oracles completed; retain every old hash in previousHashes and the unchanged deterministic recovery guards. No oracle, expected-failure classification or actual persistent transition is removed.",
+      "decision": "docs/wal-padding-corpus-disposition.md"
+    },
+    {
+      "id": "p1-padding-compatibility-script",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-vector-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released engines must refuse newer WAL-bearing files without changing data or WAL bytes; the current engine must recover every acknowledged document across padding alignment boundaries.",
+      "reason": "Prepends padding-create, released LiteDB 5.0.21 padding refusal, and padding-verify to the existing compatibility chain. Adds eight fixtures (plain/encrypted at 1, 127, 128 and 129 acknowledged commits); retains every existing compatibility invocation and assertion."
+    },
+    {
+      "id": "p1-padding-compatibility-current",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Current/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released engines must refuse newer WAL-bearing files without changing data or WAL bytes; the current engine must recover every acknowledged document across padding alignment boundaries.",
+      "reason": "Adds padding-create and padding-verify dispatch to WalPaddingCompatibility. Captures aligned WAL-bearing plain/encrypted files before writer disposal at 1, 127, 128 and 129 commits, then checks every document payload through two recovery/checkpoint opens after legacy refusal. Existing dispatcher paths remain intact."
+    },
+    {
+      "id": "p1-padding-compatibility-legacy",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Legacy/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released engines must refuse newer WAL-bearing files without changing data or WAL bytes; the current engine must recover every acknowledged document across padding alignment boundaries.",
+      "reason": "Adds padding dispatch for eight plain/encrypted WAL fixtures at 1, 127, 128 and 129 acknowledged commits. Reuses the existing Refuse oracle against actual LiteDB 5.0.21 for read, write, rebuild and upgrade; each refusal checks byte-identical data and WAL. Existing reclaim and other modes retain their checks."
+    },
+    {
+      "id": "p1-same-job-benchmark-comparison-budget",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/benchmark-gate.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Benchmark verdicts require complete measurement sets, unchanged owner thresholds and independently verified candidate identities; partial or subset measurements cannot pass the Phase 1 gate.",
+      "reason": "Optional baseline_ref adds same-job v5/before/after evidence with a 23-minute measurement budget and 29-minute job limit. Default jobs retain their existing rounds, timeouts, workloads and verdicts. Incomplete comparisons fail evidence validation; explicit scenario subsets are report-only. Synthetic comparison tests verify shared-v5 identity, separate before/after binaries, rotating order, bounds and subset verdict refusal. No product tests or safety assertions are removed."
+    },
+    {
+      "id": "p1-benchmark-range-verdicts-and-macos-rounds",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/benchmark-gate.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Complete alternating A/B round sets and unchanged owner thresholds are required before judging performance; ambiguous high-spread measurements cannot pass.",
+      "reason": "macOS increases from six to ten rounds with a 24-minute measurement budget and 29-minute job limit (the original hosted macOS jobs took 6–7 minutes). Partial sets still fail validation; Linux/Windows retain six rounds and their existing job limits. The old unconditional-noise expectation is replaced with clear range-bound pass/fail, ambiguous noise, threshold-boundary and fivefold-regression tests. No product tests, safety assertions or fault coverage change."
+    },
+    {
       "id": "ci-split-engine-capacity",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -235,6 +338,66 @@
       "reason": "Adds the six production compatibility scenarios and the Python harness timeout/cleanup guards to the existing compatibility job. No existing case or oracle changes."
     },
     {
+      "id": "p1-windows-slow-baseline-measurement-budget",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/benchmark-gate.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Complete same-job baseline/candidate/v5 comparison at unchanged operation counts, six rounds (ten macOS), correctness checks, identity validation and ratio/noise thresholds.",
+      "reason": "Optional workflow_dispatch slow_comparison extends only performance measurement deadlines for comparisons: phase1 Windows net8 baseline exceeded 360 seconds in round 1 after durable 4-writer workload. Default budgets and test timeouts stay unchanged; incomplete results still fail. This permits collecting every existing scenario instead of accepting partial rounds."
+    },
+    {
+      "id": "p1-handle-safety-complete-partitions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Execute every case in the original additive safety filter with unchanged 300-second per-session timeout, assertions and existing skip inventory.",
+      "reason": "The original combined session exceeded 300 seconds on Windows net8 and net10 with no assertion failures and varying completion counts. Three disjoint filters retain the exact original union, place group/lifecycle/native-sync cases first, and give each partition its own unchanged session budget. Every partition runs and any nonzero exit fails the job."
+    },
+    {
+      "id": "p1-handle-safety-vstest-predicate-syntax",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Execute every case in the original additive safety filter with unchanged 300-second per-session timeout, assertions and existing skip inventory.",
+      "reason": "Express the same disjoint partition complement using VSTest supported !~ predicates. Every original case remains in exactly one partition, with unchanged assertions and session timeout."
+    },
+    {
+      "id": "p1-integrate-add-delete-safety",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "All existing WAL safety partitions, assertions, timeouts and runtime legs remain exercised.",
+      "reason": "Integrates the additional primary-key delete differential, rollback, reader snapshot and WAL-failure recovery partition from the delete candidate. Every pre-existing partition remains unchanged; the added partition fails the job on any test failure."
+    },
+    {
+      "id": "p1-integrate-baseline-update-guard-tree",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-update-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Candidate retains all merged update/delete tests and index/vector fuzz; historical phase1 comparison executes the same nine update guards from the accepted update candidate.",
+      "reason": "Restore the accepted update test tree only after all candidate tests and fuzz complete, alongside unchanged phase1 production source. The integrated delete guards reference a new internal helper absent from the historical production library and otherwise prevent baseline compilation. No candidate filter, assertions, rounds or runtime legs change; original baseline update guards remain byte-identical."
+    },
+    {
+      "id": "p1-bench-budget-windows-comparison",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/benchmark-gate.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Complete all six Windows rounds, every scenario, identity/correctness check and unchanged ratio/noise evaluation; stalled children still fail.",
+      "reason": "Runs 42372017467 attempts 1/2 exhausted the default 23-minute total budget with 245–482 second complete Windows rounds. Automatically use the existing capped 55-minute comparison budget on Windows (65-minute job cap); retain the default 360-second per-child deadline. Six maximum observed rounds need 48.2 minutes. Synthetic harness tests cover child timeout and total exhaustion; no product or safety-test timeout changes."
+    },
+    {
       "id": "hnswc-external-pinned-fixture-transport",
       "kind": "fixture-changed",
       "subjects": [
@@ -354,6 +517,114 @@
       "invariant": "A refused 5.0.21 WAL conversion leaves the data file, the WAL and every pre-existing file byte-for-byte unchanged and creates no other file.",
       "reason": "Shared mode on Unix now creates a persistent empty <database>-lock with its first mutex acquisition, before the refusal. The check ignores only a new, empty file named exactly <database under test>-lock (a coordination artifact like -readers); a non-empty lock file, any other new file (including an empty unexpected.db-lock) and any change to existing bytes still fail.",
       "decision": "https://github.com/litedb-org/LiteDB/pull/3163#issuecomment-7647026906"
+    },
+    {
+      "id": "p1-mvcc-internals-session-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method still runs in exactly one partition on every leg with the runtime/hook guards; each VSTest session keeps its 300-second limit.",
+      "reason": "Evidence is from phase 4: windows-2022 x86 .NET 10 (PR CI 49684883528 on 5dabb709b, job 153059606856) aborted mvcc (317/403 cases, 4m52s) and internals (431/453, 4m48s) at the 300 s session limit with no failure; other x86 legs already needed 134-200 s. The limit is kept. mvcc is split into mvcc-killed-reclaimer (one heavy theory), mvcc-process (the rest of the two process classes) and its complement; internals into internals-wal (WalCombined/EncryptedWal, the filter phase 5 uses) and its complement. Each slice is the old filter AND a prefix; each complement is the old filter AND NOT those prefixes. Verifier and an independent matcher: 0 methods not in exactly one partition for old and new tables; old mvcc 56 == 1+6+49 on phases 1-5 (the same mvcc set); old internals 253 == 14+239 on phases 1-3 (293 on phase 4, see p4-internals-handles-session), so on phases 1-3 the split is preventive; VSTest's filter selection matches and includes TestHost_Tests. No test, case, assertion or timeout changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
+      "id": "nightly-fuzz-total-budget-step-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Both nightly shards run every target for the 150-minute budget with unchanged seeds, workers, epochs, coverage guidance, corpus replay, triage, issue filing and artifact upload; the job keeps its 180-minute limit.",
+      "reason": "Adds a 170-minute limit to the nightly fuzz step only (no limit is raised or removed). The harness now counts the retained-corpus replay inside --duration (it ran after the budget and took 24-30+ minutes, so the job limit cancelled both shards on dev nights 49447963987, 49199501773 and 49057092802 before triage, corpus save and a complete upload). If the harness still overruns, the step fails at 170 minutes, the night is red, and the post steps keep 10 minutes of the job limit to triage and upload."
+    },
+    {
+      "id": "nightly-fuzz-repin-triage-report",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-fuzz-finding-triage.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Fuzz finding normalization, registry statuses, triage actions, the blocking count and the dropped-corpus report stay as tested.",
+      "reason": "Only adds a test: the run summary now also reports retained corpus cases re-pinned after a declared generation-contract change (count, change ids, targets) and adds nothing when none were re-pinned. No existing test or assertion changed."
+    },
+    {
+      "id": "v6-p1-retained-corpus-repin",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "retained:wal",
+        "retained:power-loss",
+        "retained:shared"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Every retained interesting case keeps its recorded input and input pin and must pass every oracle of its target on replay; permanent regressions.json pins are unchanged; any drift not covered by a declared generation-contract change still fails.",
+      "reason": "v6 phase 1 changes the engine's WAL I/O sequence, which the wal, power-loss and shared targets trace (fault-schedule event counts, power-cut phase hits, child output), so retained cases recorded on dev fail CORPUS_TRACE_CONTRACT_DRIFT although their replay passes every oracle (24 cases from dev nightly 48919918965 on v6/phase5 run 49508753181). Contract 1 in LiteDB.Fuzz/Corpus/generation-contracts.json lets each such case replay once without its trace pin and re-pins only a passing replay, keeping the old hash in PreviousTraceHashes and listing it in interesting-corpus-repinned.jsonl and the run summary. No case is dropped.",
+      "decision": "docs/fuzz-generation-contracts.md",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/RetainedCorpusRepin_Tests.cs#Every_other_drift_still_fails_and_nothing_is_re_pinned"
+      ]
+    },
+    {
+      "id": "p1-bulk-insert-limit-owner-decision",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/Ab5021Benchmarks/gate.json",
+        ".github/scripts/test_benchmark_gate.py"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/issues/3145",
+      "invariant": "Benchmark verdicts compare complete same-job measurement sets against the checked-in limits; every other Phase 1 limit, round count and noise rule stays unchanged.",
+      "reason": "Owner decision 2026-12-16, litedb-org/LiteDB#3145: bulk_insert_100k (DurableCommits=false vs 5.0.21) is gated at 1.20x instead of 1.10x. The generic verdict-mechanics tests keep their original values on full_scan_3x100k (still 1.10), and new tests pin the inclusive, failing, lower-bound-equality and macOS bounds of the bulk row at 1.20."
+    },
+    {
+      "id": "v6-final-d24-read-only-direct-coexists",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_Direct_excludes_writable_and_read_only_process_modes_until_last_release"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "A read-only Direct process excludes writable Direct and every Shared process (read-only or writable) across processes, survives unrelated descriptor close and non-final facade release, and admits a fresh writable process only after final release.",
+      "reason": "D-24: read-only Direct processes coexist, as in 5.0.21. The renamed test keeps every other refusal of the old one and now requires the read-only Direct child to open; a new test opens the same database read-only in two processes. Writable Direct and Shared still refuse read-only Direct (Writable_process_modes_exclude_read_only_Direct, unchanged).",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Two_processes_open_the_same_database_read_only",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Writable_process_modes_exclude_read_only_Direct"
+      ]
+    },
+    {
+      "id": "v6-final-d24-contract-evidence-renamed",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "reader-snapshot"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "reader-snapshot keeps executable evidence that read-only Direct is excluded by writable Direct and Shared participants in other processes.",
+      "reason": "The evidence entry follows the renamed test (D-24 admits read-only Direct next to read-only Direct); the same contract now also lists the two-process read-only test and the D-23 unqualified-storage tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Read_only_Direct_excludes_writable_and_Shared_process_modes_until_last_release",
+        "LiteDB.Tests/Internals/DirectHostReadOnlyAdmission_Tests.cs#Two_processes_open_the_same_database_read_only"
+      ]
+    },
+    {
+      "id": "v6-final-d23-unqualified-storage-opens",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Unsupported_native_volume_fails_before_storage_initialization"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23/D-24 (delegated by the owner to the orchestrator, 2026-12-18), recorded in docs/v6-decisions.md on phase 5; final review FR-FA F1/F2",
+      "invariant": "A volume native admission does not qualify never yields native admission, and admission that refuses such a volume does so before creating the database file.",
+      "reason": "D-23: Direct and legacy Shared no longer refuse unqualified storage or platforms; they open without native admission, as dev and 5.0.21 did, and $database reports it. The old test pinned the refusal and the empty file it left. The new tests open, checkpoint, rebuild and reopen without native admission, cover the platform case, and keep the refusal (now without a file and without the misleading 'another process' text) where admission is required.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_native_volume_creates_and_opens_without_native_admission",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_platform_creates_opens_and_rebuilds_without_native_admission",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Refused_create_leaves_no_file_and_names_no_other_process"
+      ]
     }
   ]
 }

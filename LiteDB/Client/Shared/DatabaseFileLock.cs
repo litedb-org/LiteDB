@@ -1,0 +1,233 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace LiteDB.Client.Shared
+{
+    /// <summary>Another opener holds an incompatible native admission lock.</summary>
+    internal sealed class AdmissionConflictException : IOException
+    {
+        internal AdmissionConflictException(string message) : base(message) { }
+        internal AdmissionConflictException(string message, int hresult) : base(message, hresult) { }
+    }
+
+    /// <summary>
+    /// Handle-owned locks outside the database address space. OFD locks deliberately
+    /// do not use POSIX process locks (closing ANY descriptor would release those),
+    /// or flock (used by the runtime for FileStream sharing). Darwin's OFD and
+    /// flock locks interact, so its byte ranges live on a separate persistent inode.
+    /// </summary>
+    internal sealed class DatabaseFileLock : IDisposable
+    {
+        internal const long Admission = long.MaxValue - 4096;
+        internal const long Family = Admission + 1;
+        private const long ReadOnlyDirect = Admission + 2;
+        // Held (shared) by every Shared participant, never by a Direct opener. Read-only Direct
+        // openers share Admission with each other and probe only this byte (D-24); a writable
+        // Direct opener holds Admission exclusively, which already refuses them.
+        internal const long SharedParticipant = Admission + 5;
+        private readonly SafeFileHandle _handle;
+        private readonly SafeFileHandle _lockHandle;
+        internal string Identity { get; }
+        internal string Path { get; }
+        internal bool ReadOnly { get; }
+
+        internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false)
+        {
+            _handle = DatabaseFileIdentity.Open(filename, readOnly, create);
+            ReadOnly = readOnly;
+            try
+            {
+                Identity = DatabaseFileIdentity.Read(_handle);
+                Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
+                if (qualify) DatabaseVolumePolicy.IsNative(_handle, Path, allowFallback: false);
+                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly) : _handle; }
+                catch (Exception error) when (Darwin && readOnlyFallback &&
+                    DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
+                {
+                    // With no writable data mode bits, stable OS permissions fence
+                    // writers. The data-inode read lock preserves read-only access
+                    // without creating state in an unwritable database directory.
+                    _lockHandle = _handle;
+                }
+            }
+            catch { _handle.Dispose(); throw; }
+        }
+
+        internal void Admit(bool shared)
+        {
+            if (ReadOnly && !shared)
+            {
+                // Read-only Direct openers coexist (D-24): each holds Admission shared, which a
+                // writable Direct opener's exclusive lock refuses, and vice versa. Publish the
+                // marker before probing for Shared participants. A racing Shared opener publishes
+                // SharedParticipant before probing the marker: at least one refuses.
+                this.Mark(ReadOnlyDirect);
+                this.Lock(Admission, exclusive: false);
+                if (this.Settled(SharedParticipant)) throw new AdmissionConflictException("A Shared participant holds the database.");
+            }
+            else
+            {
+                this.Lock(Admission, exclusive: !shared);
+                if (!shared) return;
+                this.Mark(SharedParticipant);
+                if (this.Settled(ReadOnlyDirect)) throw new AdmissionConflictException("A read-only Direct admission is active.");
+            }
+        }
+
+        // Windows has no lock query: Conflicts takes the range for a moment, so a concurrent
+        // probe of the same byte (another opener's) can fail a marker lock or a probe briefly.
+        // Only a holder that persists across a few attempts is a participant.
+        private void Mark(long offset)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { this.Lock(offset, exclusive: false); return; }
+                catch (IOException error) when (DatabaseFileIdentity.Windows && attempt < 4 &&
+                    error.HResult == unchecked((int)0x80070021)) { Thread.Sleep(1 + attempt); }
+            }
+        }
+
+        private bool Settled(long offset)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                if (!this.Conflicts(offset)) return false;
+                if (!DatabaseFileIdentity.Windows || attempt == 4) return true;
+                Thread.Sleep(1 + attempt);
+            }
+        }
+
+        internal void Lock(long offset, bool exclusive)
+        {
+            SharedCoordinationFile.Observe(this.Path, exclusive ? "mode-exclusive-lock" : "mode-shared-lock");
+            if (DatabaseFileIdentity.Windows)
+            {
+                var position = Position(offset);
+                if (!LockFileEx(_handle, exclusive ? 3u : 1u, 0, 1, 0, ref position))
+                    throw Error("LockFileEx");
+            }
+            else this.UnixLock(offset, exclusive ? WriteLock : ReadLock, query: false);
+        }
+
+        internal void Unlock(long offset, long length = 1)
+        {
+            if (DatabaseFileIdentity.Windows)
+            {
+                var position = Position(offset);
+                if (!UnlockFileEx(_handle, 0, (uint)length, (uint)(length >> 32), ref position)) throw Error("UnlockFileEx");
+            }
+            else this.UnixLock(offset, UnlockLock, query: false, length: length);
+        }
+
+        internal void Downgrade(long offset)
+        {
+            // OFD conversion is atomic. Windows permits a shared lock over this
+            // handle's exclusive lock; its first unlock then removes the exclusive
+            // layer, leaving the shared lock continuously held.
+            this.Lock(offset, exclusive: false);
+            if (DatabaseFileIdentity.Windows) this.Unlock(offset);
+        }
+
+        // Only used for ranges this handle does not own, under the admission mutex.
+        // F_OFD_GETLK works on read-only descriptors, unlike a trial write lock.
+        internal bool Conflicts(long offset, long length = 1)
+        {
+            if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+            if (!DatabaseFileIdentity.Windows)
+                return this.UnixLock(offset, WriteLock, query: true, length: length) != UnlockLock;
+            var position = Position(offset);
+            if (!LockFileEx(_handle, 3, 0, (uint)length, (uint)(length >> 32), ref position))
+            {
+                if (Marshal.GetLastWin32Error() == 33) return true;
+                throw Error("LockFileEx probe");
+            }
+            this.Unlock(offset, length);
+            return false;
+        }
+
+        private static bool Darwin => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+        private static short ReadLock => Darwin ? (short)1 : (short)0;
+        private static short WriteLock => Darwin ? (short)3 : (short)1;
+        private static short UnlockLock => 2;
+
+        private short UnixLock(long offset, short type, bool query, long length = 1)
+        {
+            int result;
+            short actual;
+            do
+            {
+                if (Darwin)
+                {
+                    var value = new DarwinFlock { Start = offset, Length = length, Type = type };
+                    result = DatabaseUnixNative.Api.LockDarwin(_lockHandle, query ? 92 : 90, ref value);
+                    actual = value.Type;
+                }
+                else
+                {
+                    var value = new LinuxFlock { Start = offset, Length = length, Type = type };
+                    result = DatabaseUnixNative.Api.LockLinux(_lockHandle, query ? 36 : 37, ref value);
+                    actual = value.Type;
+                }
+            } while (result < 0 && Marshal.GetLastWin32Error() == 4); // EINTR
+            if (result < 0) throw Error("fcntl OFD lock");
+            return actual;
+        }
+
+        internal static IOException Error(string operation)
+        {
+            var code = Marshal.GetLastWin32Error();
+            // A refused non-blocking lock: EAGAIN/EACCES (Unix) or ERROR_LOCK_VIOLATION (Windows).
+            if (operation == "LockFileEx" ? code == 33 : operation == "fcntl OFD lock" && (code == (Darwin ? 35 : 11) || code == 13))
+                return new AdmissionConflictException(operation + " was refused (native error " + code + "): another opener holds an incompatible lock.",
+                    DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
+            return new IOException(operation + " failed (native error " + code + "). " +
+                "Database admission requires working OS locks on a supported local filesystem.",
+                DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
+        }
+
+        public void Dispose()
+        {
+            if (_lockHandle != _handle) _lockHandle?.Dispose();
+            _handle.Dispose();
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct LinuxFlock
+        {
+            internal short Type, Whence;
+            internal long Start, Length;
+            internal int Pid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct DarwinFlock
+        {
+            internal long Start, Length;
+            internal int Pid;
+            internal short Type, Whence;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Overlapped
+        {
+            internal IntPtr Internal, InternalHigh;
+            internal uint Offset, OffsetHigh;
+            internal IntPtr Event;
+        }
+
+        private static Overlapped Position(long offset) => new Overlapped
+            { Offset = (uint)offset, OffsetHigh = (uint)(offset >> 32) };
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool LockFileEx(SafeFileHandle handle, uint flags, uint reserved,
+            uint length, uint lengthHigh, ref Overlapped position);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool UnlockFileEx(SafeFileHandle handle, uint reserved,
+            uint length, uint lengthHigh, ref Overlapped position);
+    }
+}
