@@ -99,27 +99,37 @@ internal static class Program
             .ToList();
         // Only retained interesting cases are re-pinned after a declared generation-contract change.
         var stale = corpusCases.Select(item => interesting.Contains(item) ? FuzzCorpusRepin.StaleContract(item) : null).ToList();
-        var corpusRuns = corpusCases.Select((corpusCase, index) => FuzzProcessRunner.RunEpochsAsync(
-            selected.Single(item => item.Name == corpusCase.Target), FuzzOptions.FromCorpus(corpusCase,
-                options.ArtifactDirectory, options.MaxArtifactBytes, pinTrace: stale[index] == null), 0)).ToList();
-        (TimeSpan? allocatedDuration, DateTimeOffset? campaignDeadline) = (null, null);
+        var campaignDeadline = campaignStarted + options.Duration;
+        // A replay that gets its slot after the campaign deadline does not start; one already running
+        // replays its exact count.
+        List<Task<IReadOnlyList<RunResult>>> corpusRuns = null;
+        List<Task<IReadOnlyList<RunResult>>> StartCorpusRuns() => corpusRuns = corpusCases.Select(
+            (corpusCase, index) => FuzzProcessRunner.RunEpochsAsync(selected.Single(item => item.Name == corpusCase.Target),
+                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes,
+                    pinTrace: stale[index] == null), 0,
+                campaignDeadline: campaignDeadline)).ToList();
+        var corpusResults = Array.Empty<RunResult>();
+        TimeSpan? allocatedDuration = null;
         if (options.Duration.HasValue)
         {
             // --duration is the whole campaign's wall-clock budget, and the nightly sizes its job limit by it,
             // so the corpus replay is part of it. Replayed after the shards, outside the budget, it took
             // 24-30+ minutes and pushed the 150-minute nightly past its 180-minute job limit.
-            FuzzProcessRunner.KeepOutOfArtifactBudget(options, (await Task.WhenAll(corpusRuns)).SelectMany(result => result));
-            campaignDeadline = campaignStarted + options.Duration.Value;
+            corpusResults = (await Task.WhenAll(StartCorpusRuns())).SelectMany(result => result).ToArray();
+            FuzzProcessRunner.KeepOutOfArtifactBudget(options, corpusResults);
             var left = campaignDeadline.Value - DateTimeOffset.UtcNow;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
             allocatedDuration = TimeSpan.FromTicks(left.Ticks * parallel / requestedRuns);
             Console.WriteLine($"CORPUS REPLAY {corpusCases.Count} case(s) in {DateTimeOffset.UtcNow - campaignStarted:c}; " +
                 $"{left:c} left, {allocatedDuration.Value:c} per target/worker shard");
         }
-        var shardRuns = selected.SelectMany(target => Enumerable.Range(0, options.Workers)
+        var runs = selected.SelectMany(target => Enumerable.Range(0, options.Workers)
             .Select(worker => FuzzProcessRunner.RunEpochsAsync(target, options, worker, allocatedDuration,
                 campaignDeadline))).ToList();
-        var results = (await Task.WhenAll(shardRuns.Concat(corpusRuns))).SelectMany(result => result).ToArray();
+        // A count-bound campaign queues its shards first, as before, and replays the corpus after them.
+        if (!options.Duration.HasValue) runs.AddRange(StartCorpusRuns());
+        var results = (await Task.WhenAll(runs)).SelectMany(result => result).Concat(corpusResults).ToArray();
+        // A replay stopped at the campaign deadline did not pass, so it is not re-pinned.
         FuzzCorpusRepin.Apply(options.ArtifactDirectory,
             corpusCases.Select((item, index) => (item, stale[index], corpusRuns[index].Result)));
         // Passed duration epochs were already merged and pruned as they finished.

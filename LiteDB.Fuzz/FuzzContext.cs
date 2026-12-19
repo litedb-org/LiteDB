@@ -103,8 +103,11 @@ internal sealed class FuzzContext : IDisposable
 
     internal bool Next()
     {
-        if (_steps >= Count && _deadline == DateTimeOffset.MaxValue) return false;
-        if (DateTimeOffset.UtcNow >= _deadline) return false;
+        if (_steps >= Count && _deadline == DateTimeOffset.MaxValue || DateTimeOffset.UtcNow >= _deadline)
+        {
+            Input.EndSteps();
+            return false;
+        }
         // The previous step passed, so its scratch databases are no longer evidence.
         DeleteStepFiles();
         _steps++;
