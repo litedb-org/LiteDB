@@ -6,12 +6,16 @@ namespace LiteDB.Engine
 {
     internal sealed partial class VectorIndexService
     {
-        private void RemoveNode(VectorIndexMetadata metadata, PageAddress address, VectorIndexNode node)
+        // Removes the node and returns its witnesses: the former level-zero
+        // neighbours a query finds now. The caller settles them once the whole
+        // mutation is done (an update inserts the new vector first), because
+        // either half can take away the path a witness was found through.
+        private PageAddress[] RemoveNode(VectorIndexMetadata metadata, PageAddress address, VectorIndexNode node)
         {
             if (!this.CertifyIncomingLinks(address))
             {
                 this.DeferRepair(metadata);
-                return;
+                return Array.Empty<PageAddress>();
             }
             node = this.GetNode(address);
             var seeds = node.GetNeighbors(0).ToArray();
@@ -19,13 +23,15 @@ namespace LiteDB.Engine
             if (bridges == null)
             {
                 this.DeferRepair(metadata);
-                return;
+                return Array.Empty<PageAddress>();
             }
-            // Each exposed neighbour a query finds now is a witness: the same
-            // query must still find it once the node is gone.
+            // Every former neighbour a query finds now is a witness: the same
+            // query must still find it once the mutation is done. Exposure
+            // (FindExposedNeighbors) predicts which ones lose their path through
+            // the removed node, but a new root or the insert of an update can
+            // hide any of them (#3156), so none is left unchecked.
             var vectors = new Dictionary<PageAddress, float[]>();
-            var witnesses = this.FindExposedNeighbors(metadata, seeds, address, bridges, vectors)
-                .Where(seed => this.FindsOwnValue(metadata, seed, vectors)).ToArray();
+            var witnesses = seeds.Where(seed => this.FindsOwnValue(metadata, seed, vectors)).ToArray();
 #if DEBUG || TESTING
             if (SkipNeighborRepair) witnesses = Array.Empty<PageAddress>();
 #endif
@@ -74,16 +80,33 @@ namespace LiteDB.Engine
 
             // Reconnection may safepoint and evict the original node buffer.
             this.ReleaseNode(metadata, this.GetNode(address));
+            return witnesses;
+        }
 
-            // Re-link every witness the removal hid. One that no candidate can
-            // take may still be reached through a later re-link, so judge at the end.
-            var unlinked = witnesses.Where(witness => !this.FindsOwnValue(metadata, witness, vectors) &&
-                !this.Relink(metadata, witness, vectors)).ToArray();
+        // Re-link every witness the mutation hid. A re-link can drop a link
+        // another witness was found through, so a pass that re-linked anything
+        // is followed by one more; the count is judged at the end. Reads its
+        // vectors afresh: an update can reuse the removed node's slot.
+        private void SettleWitnesses(VectorIndexMetadata metadata, IReadOnlyList<PageAddress> witnesses)
+        {
+            if (witnesses.Count == 0 || this.IsRepairDeferred(metadata)) return;
+            var vectors = new Dictionary<PageAddress, float[]>();
+            var relinked = true;
+            for (var pass = 0; pass < 2 && relinked; pass++)
+            {
+                relinked = false;
+                foreach (var witness in witnesses)
+                {
+                    if (this.FindsOwnValue(metadata, witness, vectors)) continue;
+                    this.Relink(metadata, witness, vectors);
+                    relinked = true;
+                }
+            }
             // A hidden vector lowers recall for that vector only; the graph stays
             // valid, reciprocal and connected. Report it instead of deferring the
             // whole index to exact scans, as for vectors hidden by other causes.
             // The transaction collects them: only a commit counts and reports.
-            var hidden = unlinked.Count(witness => !this.FindsOwnValue(metadata, witness, vectors));
+            var hidden = relinked ? witnesses.Count(witness => !this.FindsOwnValue(metadata, witness, vectors)) : 0;
             if (hidden > 0) _snapshot.AddVectorRelinkFailures(this.GetRepairIndex(metadata).Name, hidden);
         }
 

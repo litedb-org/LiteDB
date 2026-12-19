@@ -134,27 +134,33 @@ Connectivity is not enough for search. A best-first search abandons a path once 
 result list (32 candidates by default) holds only closer vectors. Former neighbours
 that stay connected only through a long detour are therefore never returned again,
 not even for their own value, although every link is valid and reciprocal. Deletion
-checks for that. A former neighbour is *exposed* when the search could not step
-from it towards another former neighbour, or back, because no remaining neighbour
-is closer. Each exposed neighbour is queried for its own vector before and after
-the removal: root descent, then the default 32-candidate level-zero search. The
-query finds it when its results contain the node, or eight candidates at least as
-close (equal vectors, or larger dot products): a bounded top-k of up to eight can
-then legitimately return those instead. A neighbour found before and hidden
-afterwards is linked the way insertion links a new node: to the closest candidate
-its own query reaches, with the insertion rules for full neighbour lists. Each such
-link is checked by the query, because making room in a full candidate can drop the
-link the query reached it through; an attempt that does not make the neighbour
-findable is undone, including the links dropped for it, before the next candidate
-is tried. The pair analysis reads at most M nodes and M*M vectors; each exposed
-neighbour costs two queries, and a re-link at most 32 candidates with two link
-attempts and one query each. This work is outside the connectivity budget. All of
-it shares one vector cache.
+checks for that. Every former level-zero neighbour is queried for its own vector
+before the removal: root descent, then the default 32-candidate level-zero search.
+The query finds it when its results contain the node, or eight candidates at least
+as close (equal vectors, or larger dot products): a bounded top-k of up to eight can
+then legitimately return those instead. The neighbours found are the witnesses. They
+are queried again when the whole mutation is done: after the removal for a delete,
+and after the insert of the new vector for an update, because that insert can drop
+links too (#3156). Before #3156 only neighbours the pair analysis called *exposed*
+were checked, and an update checked them before its insert; a new root or the insert
+then hid unchecked ones. A witness found before and hidden afterwards is linked the
+way insertion links a new node: to the closest candidate its own query reaches, with
+the insertion rules for full neighbour lists. Each such link is checked by the
+query, because making room in a full candidate can drop the link the query reached
+it through; an attempt that does not make the neighbour findable is undone,
+including the links dropped for it, before the next candidate is tried. A re-link
+can still drop a link another witness was found through, so a pass that re-linked
+anything is followed by one more, and the count is taken at the end. Each witness
+costs one query before and one after (at most M = 8 of each), a re-link at most 32
+candidates with two link attempts and one query each. This work is outside the
+connectivity budget.
 Measured on hosted runners against the same code without this check (64
 dimensions, median per operation over five rounds of 100): deletes and updates
 are 5% to 34% slower at 10,000 vectors and 7% to 71% slower at 1,000; at 2,000
-vectors of 2,048 dimensions, 17% to 42%. Decision: this cost is accepted; it is to
-be re-measured when deletion is reworked under #3156.
+vectors of 2,048 dimensions, 17% to 42%. Decision: this cost is accepted. Those
+figures predate #3156, which queries every former neighbour (up to eight queries
+before and eight after) instead of only the exposed ones; they have not been
+re-measured.
 
 This maintains one property: **a delete or update does not hide a neighbour of the
 removed vector that a bounded query found before.** It is not a promise that every
