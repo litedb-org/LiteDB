@@ -70,7 +70,14 @@ namespace LiteDB.Client.Shared
         /// Take the lock while the caller owns the named mutex. Blocking waits for a holder
         /// in another mutex domain; otherwise returns false when one holds it.
         /// </summary>
-        internal bool Enter(bool block)
+        internal bool Enter(bool block) => this.Enter(block ? Timeout.InfiniteTimeSpan : TimeSpan.Zero);
+
+        /// <summary>
+        /// Take the lock while the caller owns the named mutex, waiting at most
+        /// <paramref name="timeout"/> (<see cref="Timeout.InfiniteTimeSpan"/>: no limit) for a holder in
+        /// another mutex domain. False when that holder kept it; the caller then gives the mutex back.
+        /// </summary>
+        internal bool Enter(TimeSpan timeout)
         {
             lock (_sync)
             {
@@ -81,6 +88,7 @@ namespace LiteDB.Client.Shared
             Bind(out var open, out var flock, out var close);
             var descriptor = this.OpenDescriptor(open);
             var wait = TimeSpan.FromMilliseconds(1);
+            var waited = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 while (true)
@@ -89,7 +97,8 @@ namespace LiteDB.Client.Shared
                     var errno = Marshal.GetLastWin32Error();
                     if (errno == EINTR) continue;
                     if (errno != WouldBlock) throw this.Failure("flock", errno);
-                    if (!block)
+                    var left = timeout == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : timeout - waited.Elapsed;
+                    if (left <= TimeSpan.Zero)
                     {
                         close(descriptor);
                         return false;
@@ -97,7 +106,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                     if (wait.Ticks == TimeSpan.TicksPerMillisecond) Volatile.Read(ref Contended)?.Invoke(_path);
 #endif
-                    Thread.Sleep(wait);
+                    Thread.Sleep(wait < left ? wait : left);
                     if (wait < MaxPoll) wait = TimeSpan.FromTicks(wait.Ticks * 2);
                 }
             }

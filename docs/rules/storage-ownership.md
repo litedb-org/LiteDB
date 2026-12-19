@@ -19,6 +19,8 @@ stop unsafe continuation, and make detected corruption visible.
   ownership of their call or streamed result. A new blocking Shared acquisition
   path must check the thread's executing frames (`SharedCallFrames`) before it
   waits, so a callback cannot wait on ownership only its own return releases.
+  Check before taking snapshot-cache lifetime locks too: expiry can hold that
+  lock while closing native admission retained by the callback.
   Work outside a public call that can reach user code under the mutex (result
   disposal, pin and owner-exit cleanup, dispose checkpoints) needs a frame too.
   Refuse only for frames that execute; idle owners stay waitable (#3073).
@@ -95,3 +97,8 @@ Every Shared result that escapes with a cursor needs that owner, including one
 served from a connection's cached snapshot (`SharedCachedAbandonedReader_Tests`).
 The worker disposes a cursor away from its transaction's thread, so whatever that
 disposal touches in the transaction (its open-cursor list) must be synchronized.
+
+Process-wide participants must not publish user callback targets through retained
+settings or cached cores. Preserve opening compatibility without strongly retaining
+those targets. Suppress ExecutionContext flow when starting Shared infrastructure
+timers or threads; their lifetime must not capture a caller's AsyncLocal state.

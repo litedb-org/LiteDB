@@ -363,7 +363,11 @@ namespace LiteDB.Engine
             }
 
             this.ReleaseCommitSnapshots();
-            _disk.CompleteCommitTicket(_transPages.CommitTicket);
+            if (_transPages.CommitTicket != 0)
+            {
+                _disk.CompleteCommitTicket(_transPages.CommitTicket);
+                _disk.PublishDurableCommit(_walIndex.CurrentReadVersion);
+            }
 
             // Only a durably committed transaction counts and reports vectors its deletes could not
             // re-link. On the group-commit path the ticket wait above is the durable log flush.

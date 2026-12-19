@@ -18,9 +18,16 @@ namespace LiteDB.Client.Shared
         {
             internal DatabaseFileLock File;
             internal string Path;
-            internal bool Shared;
+            internal bool Shared, OneFile;
             internal volatile bool Faulted;
             internal int References;
+            // The one-file coordination identity this process's authorities hold bound on File.
+            internal string Coordination;
+            internal long CoordinationPoint;
+            // The admission file that holds CoordinationPoint. A faulted replacement can leave File
+            // pointing at a new inode that never got the byte; Windows refuses to unlock it (158).
+            internal DatabaseFileLock CoordinationFile;
+            internal int CoordinationUsers;
         }
 
         private NativeAdmission(Entry entry) { _entry = entry; }
@@ -54,6 +61,16 @@ namespace LiteDB.Client.Shared
             settings.Filename = canonical;
         }
 
+        internal static void NormalizeSharedNamespace(EngineSettings settings)
+        {
+            if (settings.Filename == ":memory:" || settings.Filename == ":temp:") return;
+            settings.Filename = System.IO.Path.GetFullPath(settings.Filename);
+            // Caller FileStreams use the same mutex namespace as physical-file peers,
+            // including parents reached through a symlink (Darwin /var, for example).
+            if (settings.DataStream is FileStream || settings.LogStream is FileStream)
+                settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
+        }
+
         /// <summary>Takes native admission. With <paramref name="allowUnqualified"/> an unqualified volume returns
         /// null and the caller opens without it, as dev and 5.x did (D-23); otherwise it refuses before creating a file.</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
@@ -83,7 +100,7 @@ namespace LiteDB.Client.Shared
                     }
                     if (Entries.TryGetValue(file.Identity, out var entry))
                     {
-                        if (entry.Shared != shared || !string.Equals(entry.Path, settings.Filename,
+                        if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                             throw new IOException("Incompatible local Direct/Shared access or database alias.");
                         if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
@@ -93,11 +110,15 @@ namespace LiteDB.Client.Shared
                     }
                     file.Admit(shared);
                     RebuildRecovery.EnsureAvailable(settings);
-                    if (shared) DatabasePathLock.Claim(file, settings.Filename);
+                    if (shared)
+                    {
+                        DatabasePathLock.Claim(file, settings.Filename);
+                        ClaimFamily(file, settings.SharedOneFile);
+                    }
                     using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: !shared && settings.ReadOnly))
                         if (probe.Identity != file.Identity || !probe.Conflicts(DatabaseFileLock.Admission))
                             throw new IOException("Filesystem did not enforce native database admission.");
-                    entry = new Entry { File = file, Path = settings.Filename, Shared = shared, References = 1 };
+                    entry = new Entry { File = file, Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1 };
                     Entries.Add(file.Identity, entry);
                     file = null;
                     return new NativeAdmission(entry);
@@ -113,10 +134,19 @@ namespace LiteDB.Client.Shared
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
                     // No other process is involved: say what failed, never "another process".
-                    throw new IOException("Database admission refused: " + ex.Message, ex);
+                    throw new IOException("Database admission refused: " +
+                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? OneFileUnqualified : ex.Message), ex);
                 }
                 finally { file?.Dispose(); }
             }
+        }
+
+        private static void ClaimFamily(DatabaseFileLock file, bool oneFile)
+        {
+            // Claim before probing: unlike concurrent claimants cannot both pass.
+            file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
+            if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
         }
 
         internal NativeAdmission Retain()
@@ -149,6 +179,54 @@ namespace LiteDB.Client.Shared
                 if (--entry.References != 0) return;
                 Entries.Remove(entry.File.Identity);
                 entry.File.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Bind a one-file authority's coordination file to this process's admission of the data
+        /// file (<see cref="DatabaseCoordinationLock"/>). Held until the authority closes, and moved
+        /// with the admission when a replacement installs a new data inode.
+        /// </summary>
+        internal static IDisposable BindCoordination(string identity, string coordination)
+        {
+            lock (Gate)
+            {
+                if (!Entries.TryGetValue(identity, out var entry) || !entry.Shared)
+                    throw new IOException("Shared coordination has no matching native admission; retry opening.");
+                if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
+                if (entry.CoordinationUsers > 0)
+                {
+                    // Our own description never conflicts with itself: compare in process.
+                    if (entry.Coordination != coordination) throw DatabaseCoordinationLock.Split(entry.Path);
+                }
+                else
+                {
+                    entry.CoordinationPoint = DatabaseCoordinationLock.Claim(entry.File, coordination);
+                    entry.CoordinationFile = entry.File;
+                    entry.Coordination = coordination;
+                }
+                entry.CoordinationUsers++;
+                return new CoordinationBinding(entry);
+            }
+        }
+
+        private sealed class CoordinationBinding : IDisposable
+        {
+            private Entry _entry;
+            internal CoordinationBinding(Entry entry) { _entry = entry; }
+            public void Dispose()
+            {
+                var entry = Interlocked.Exchange(ref _entry, null);
+                if (entry == null) return;
+                lock (Gate)
+                {
+                    if (--entry.CoordinationUsers != 0) return;
+                    entry.Coordination = null;
+                    var holder = entry.CoordinationFile;
+                    entry.CoordinationFile = null;
+                    // A closed admission, or a replaced file, released its locks with its descriptor.
+                    if (entry.References > 0 && holder != null && holder == entry.File) holder.Unlock(entry.CoordinationPoint);
+                }
             }
         }
 
@@ -261,6 +339,14 @@ namespace LiteDB.Client.Shared
                                     // Read-only Direct probes this byte (D-24); exclusive admission still fences openers.
                                     _replacement.Lock(DatabaseFileLock.SharedParticipant, false);
                                     DatabasePathLock.Claim(_replacement, _entry.Path);
+                                    ClaimFamily(_replacement, _entry.OneFile);
+                                    // Live authorities keep their coordination file: bind it to the
+                                    // new inode before admission is shared again.
+                                    if (_entry.CoordinationUsers > 0)
+                                    {
+                                        _entry.CoordinationPoint = DatabaseCoordinationLock.Claim(_replacement, _entry.Coordination);
+                                        _entry.CoordinationFile = _replacement;
+                                    }
                                     _replacement.Downgrade(DatabaseFileLock.Admission);
                                 }
                                 return;

@@ -67,7 +67,7 @@ namespace LiteDB.Tests.Engine
                 foreach (var pair in Field<Dictionary<int, int>>(engine, "_admitted")) admitted.Add($"T{pair.Key}x{pair.Value}");
                 return (locked ? "" : "(read without its lock) ") +
                     $"transactionRunning={Field<bool>(engine, "_transactionRunning")}, " +
-                    $"transactionThread=T{Field<int>(engine, "_transactionThreadId")}, " +
+                    $"transactionThread=T{Field<Thread>(engine, "_transactionThread")?.ManagedThreadId ?? 0}, " +
                     $"databaseUsers={Field<int>(engine, "_databaseUsers")}, " +
                     $"admittedCalls={Field<int>(engine, "_admittedCalls")} [{string.Join(", ", admitted)}], " +
                     $"mutexWaiters={Field<int>(engine, "_mutexWaiters")}, " +

@@ -9,6 +9,38 @@
     "situation": "the situation a fuzz target exists to reach"
   },
   "faultPointGates": {
+    "OwnershipStage": {
+      "gate": "advisory",
+      "reason": "Focused SharedOneFile terminal, teardown callback and writable fallback tests force these exception boundaries. Generic default-mode fuzz does not install this instance hook; whole-path mapped fuzz remains a later-slice qualification gate."
+    },
+    "WriteRetry": {
+      "gate": "advisory",
+      "reason": "Focused SharedOneFileRetryHandoff tests force real abandoned-thread conflicts and native byte release/timeout. Default-mode fuzz does not enable ABI-2 or retain dead-thread native handles."
+    },
+    "BeforeTransactionRegistration": {
+      "gate": "advisory",
+      "reason": "Deterministic mapped and legacy retry tests install this exception hook; default-mode fuzz does not inject failed registration. Cross-process mapped retry coverage retains complete cold payload/index/sentinel oracles."
+    },
+    "BootstrapStage": {
+      "gate": "advisory",
+      "reason": "Dormant Linux x64 ABI-2 opt-in is exercised by SharedOneFileBootstrap_Tests; existing default-mode oracle smoke does not enable this protocol. Whole-path mapped fuzz qualification remains a later-slice gate."
+    },
+    "AllocateFile": {
+      "gate": "advisory",
+      "reason": "Dormant Linux x64 ABI-2 opt-in is exercised by SharedOneFileBootstrap_Tests; existing default-mode oracle smoke does not enable this protocol. Whole-path mapped fuzz qualification remains a later-slice gate."
+    },
+    "MapFile": {
+      "gate": "advisory",
+      "reason": "Dormant Linux x64 ABI-2 opt-in is exercised by SharedOneFileBootstrap_Tests; existing default-mode oracle smoke does not enable this protocol. Whole-path mapped fuzz qualification remains a later-slice gate."
+    },
+    "FileMountOverride": {
+      "gate": "advisory",
+      "reason": "Test-only seam that makes one child process see a sidecar as a file mount; exercised by SharedSidecarMount_Tests (the real mount-namespace theory needs no seam). Fuzz targets do not simulate mount namespaces."
+    },
+    "CoordinationPath": {
+      "gate": "advisory",
+      "reason": "Test-only seam that redirects one child process's -shm to simulate a per-namespace bind mount; exercised by SharedOneFileSplitCoordination_Tests. Fuzz targets do not simulate split mount namespaces."
+    },
     "wal-before-ticket-completion": {
       "gate": "advisory",
       "reason": "GroupCommitUnsupported_Tests forces unsupported grouped sync and pauses tickets at completion; fuzz smoke does not force this capability downgrade and xUnit marker counts are not collected."
@@ -37,9 +69,49 @@
     "wal-before-batch-flush": {
       "gate": "advisory",
       "reason": "Deterministic WalWriteFailureWindow_Tests exercise actual I/O faults here; the generic oracle smoke does not force legacy WAL rebasing or every safepoint boundary."
+    },
+    "PublicationStage": {
+      "gate": "advisory",
+      "reason": "Dormant ABI-2 Linux x64 path has focused live-authority process-death, exception and forced-prefix tests; mapped power-loss fuzz and other architecture qualification remain later-slice gates."
+    },
+    "wal-before-failed-append-truncate": {
+      "gate": "advisory",
+      "reason": "Deterministic SharedOneFileWriteFailures_Tests inject append/cleanup failures; the default-mode fuzz smoke does not force these failure paths."
+    },
+    "wal-after-failed-append-truncate": {
+      "gate": "advisory",
+      "reason": "Deterministic SharedOneFileWriteFailures_Tests inject append/cleanup failures; the default-mode fuzz smoke does not force these failure paths."
+    },
+    "AdmissionStage": {
+      "gate": "advisory",
+      "reason": "Linux x64 opt-in warm admission has forced xUnit interleavings; existing default-mode fuzz smoke does not enable ABI 2. Whole-path mapped fuzz/platform qualification remains slice 10."
     }
   },
   "markers": [
+    {
+      "name": "maintenance:shared-opt-out-fence-repaired",
+      "kind": "maintenance",
+      "paths": ["LiteDB/Client/Shared/SharedMemoryWriter.cs"],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Writer_repairs_a_fence_only_its_opted_out_commits_set",
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Long_lived_opted_out_writer_checkpoints_past_the_pragma",
+        "shared"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "reason": "A mapped writer whose fence only its opted-out commits set syncs its WAL and directory and publishes, at tenure end or before a checkpoint (Q1)."
+    },
+    {
+      "name": "refusal:shared-opt-out-repair-declined",
+      "kind": "refusal",
+      "paths": ["LiteDB/Engine/Services/WalIndexService.OptOutRepair.cs"],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedOneFileOptOutRepair_Tests.cs#Fence_with_any_other_reason_stays_for_protected_recovery"
+      ],
+      "doc": "docs/shared-one-file-prototype.md",
+      "gate": "advisory",
+      "gateReason": "Forced by the listed xUnit theory (a racing opted-out commit, an unsupported sync); xUnit does not record markers. The shared fuzz target reaches the opted-out repair every round but forces neither a racing commit nor a refused sync.",
+      "reason": "The self-repair of an opted-out fence leaves it for protected recovery: the sync degraded, or another commit or reason fenced after the repair read its serial."
+    },
     {
       "name": "refusal:direct-attach-during-maintenance",
       "kind": "refusal",
@@ -637,7 +709,8 @@
         "LiteDB/Client/Shared/SharedEngine.Calls.cs"
       ],
       "targets": [
-        "LiteDB.Tests/Engine/SharedPeerReaderCallback_Tests.cs#Peer_write_from_retaining_reader_callback_is_refused"
+        "LiteDB.Tests/Engine/SharedPeerReaderCallback_Tests.cs#Peer_write_from_retaining_reader_callback_is_refused",
+        "LiteDB.Tests/Internals/SharedOneFileRekey_Tests.cs#Legacy_rebuild_callback_refuses_peer_read_before_waiting_for_snapshot_cache"
       ],
       "doc": "docs/shared-mode-safety.md",
       "gate": "advisory",
@@ -648,6 +721,7 @@
       "name": "refusal:shared-rebuild-with-open-readers",
       "kind": "refusal",
       "paths": [
+        "LiteDB/Client/Shared/SharedEngine.Maintenance.cs",
         "LiteDB/Client/Shared/SharedEngine.cs"
       ],
       "targets": [

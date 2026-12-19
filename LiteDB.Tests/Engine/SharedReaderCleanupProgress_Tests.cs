@@ -131,7 +131,7 @@ namespace LiteDB.Tests.Engine
 
         private static int ReaderCount(SharedEngine engine)
         {
-            var readers = (Dictionary<int, int>)Field(typeof(SharedEngine), "_localReaders").GetValue(engine);
+            var readers = (Dictionary<Thread, int>)Field(typeof(SharedEngine), "_localReaders").GetValue(engine);
             lock (readers) return readers.Values.Sum();
         }
     }

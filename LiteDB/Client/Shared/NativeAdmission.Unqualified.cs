@@ -23,6 +23,12 @@ namespace LiteDB.Client.Shared
 
         internal const string UnqualifiedStorage = "unqualified storage";
 
+        // The remedy for a refused explicit one-file open: the legacy protocol needs no native admission.
+        internal const string OneFileRemedy = "Remove Shared One File=true from the connection string to open with legacy Shared coordination.";
+
+        internal const string OneFileUnqualified = "one-file Shared (Shared One File=true) needs a qualified local filesystem, " +
+            "and this storage is not qualified (network storage and volumes of unknown locality are not). " + OneFileRemedy;
+
         // A legacy Shared file on an unsupported platform opens without native admission (D-23).
         internal static void NormalizeShared(EngineSettings settings)
         {
@@ -32,10 +38,14 @@ namespace LiteDB.Client.Shared
         }
 
         // Unqualified storage keeps the legacy Shared protocol without native admission (D-23).
+        // Shared one-file requires native admission and refuses there, before creating a file.
         internal static NativeAdmission OpenShared(EngineSettings settings)
         {
-            if (!IsFile(settings) || settings.NativeAdmissionOff != null) return null;
-            var admission = Open(settings, shared: true, allowUnqualified: true);
+            if (!IsFile(settings)) return null;
+            if (settings.NativeAdmissionOff != null && settings.SharedOneFile)
+                throw new System.PlatformNotSupportedException("SharedOneFile requires native database admission: " + settings.NativeAdmissionOff + ". " + OneFileRemedy);
+            if (settings.NativeAdmissionOff != null) return null;
+            var admission = Open(settings, shared: true, allowUnqualified: !settings.SharedOneFile);
             if (admission == null) settings.NativeAdmissionOff = UnqualifiedStorage;
             else settings.NativeAdmitted = true;
             return admission;

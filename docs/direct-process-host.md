@@ -130,9 +130,11 @@ database pages. Writable Direct takes an exclusive admission lock; Shared takes
 a shared lock and a shared Shared-participant marker at admission + 5.
 Read-only Direct (Windows with GENERIC_READ only) first takes a shared read-only
 Direct marker at admission + 2, then a shared admission lock, then probes the
-Shared-participant marker. Shared publishes its marker before probing the
-read-only Direct marker. A racing incompatible pair therefore cannot both
-succeed. Read-only Direct processes coexist with one another, as in 5.0.21
+Shared-participant marker. Both legacy and mapped Shared publish their marker
+before probing the read-only Direct marker, then claim their family byte
+(admission + 1 for legacy, + 3 for mapped) before checking the opposite family.
+Neither family claim overlaps either marker. A racing incompatible pair
+therefore cannot both succeed. Read-only Direct processes coexist with one another, as in 5.0.21
 (D-24); a writable Direct or a Shared participant still refuses them, and they
 refuse both. Unix probes use OFD_GETLK, which ignores the prober's own locks.
 Windows has no lock query: a probe takes the byte for a moment, so a probe or
@@ -187,8 +189,9 @@ facade; new attachment is refused until owners release and a fresh engine opens.
 Read-only metadata getters can still read the live host after their facade is
 disposed; transaction operations and maintenance reject that disposed owner.
 
-The experimental coordinator continues its existing admission protocol; it is
-not converted into the Direct pool. Old LiteDB binaries do not participate in
+The experimental coordinator shares this native admission layer, but retains its
+own participant registry, mapping and result leases outside the Direct pool.
+Its internal cores bypass Direct host attachment. Old LiteDB binaries do not participate in
 this native protocol. Unix advisory locks do not exclude arbitrary applications
 that ignore them. Windows/macOS runtime execution and device/power-cut testing
 must be supplied separately from the Linux process tests.

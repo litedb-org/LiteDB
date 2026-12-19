@@ -204,9 +204,11 @@ namespace LiteDB.Tests.Engine
             db.BeginTrans().Should().BeTrue();
             db.GetCollection("docs").Insert(Row(2000));
             db.Commit().Should().BeTrue();
-            var child = new LiteDB.Internals.MvccProcess("insert-progress", Filename, Password(encrypted), "3000");
+            var child = new LiteDB.Internals.MvccProcess("insert-progress-ready", Filename, Password(encrypted), "3000");
             LiteDB.Internals.RetryWriteWatchdog.Run(child, async () =>
             {
+                await child.Expect("ready");
+                child.Send("continue");
                 await LiteDB.Internals.RetryWriteWatchdog.Wait(child, 3000, 20);
                 await child.Finish();
             });
