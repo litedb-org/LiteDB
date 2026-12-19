@@ -407,19 +407,33 @@ namespace LiteDB
         protected virtual void Dispose(bool disposing)
         {
             if (!disposing) return;
-            // Past its bound the close hands the engine release to the thread that finishes it.
-            if (!_transactionHandles.Close(this.ReleaseAfterClose, _closeName)) return;
-            if (_disposeOnClose) _engine.Dispose();
+            // Closing from inside an executing handle operation is refused before any state changes:
+            // the database stays open and usable (phase 4).
+            _transactionHandles.ThrowIfClosingFromHandleCall();
+            Exception failure = null;
+            // False past the close's bound: the thread that finishes the close then releases the engine.
+            var settled = false;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
+            catch (Exception error) { failure = error; settled = true; throw; }
+            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
         }
 
-        // A close that passed its bound. Nobody observes its failure and a later Dispose returns
-        // without releasing, so the engine is released even when settling the handles failed;
-        // an engine dispose error is attached to that failure.
         private void ReleaseAfterClose(Exception failure)
         {
-            if (!_disposeOnClose) return;
+            if (_disposeOnClose) this.ReleaseEngine(failure);
+        }
+
+        // The engine is released even when settling the transaction handles threw (Shared linger design
+        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
+        // database; the settling failure stays the one reported.
+        private void ReleaseEngine(Exception failure)
+        {
             if (failure == null) { _engine.Dispose(); return; }
-            try { _engine.Dispose(); }
+            try
+            {
+                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
+                else _engine.Dispose();
+            }
             catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
         }
     }

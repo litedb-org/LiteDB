@@ -85,11 +85,13 @@ namespace LiteDB
         /// holder finishes the close when it can, and until then the participant stays attached.
         /// The holder thread itself is skipped: it can never wait for its own release.
         /// </summary>
-        private void AwaitPinsReleased(SharedMutexPin deferred = null)
+        private void AwaitPinsReleased(SharedMutexPin deferred = null, TimeSpan spent = default)
         {
             var pins = new List<SharedMutexPin>();
             if (deferred != null) pins.Add(deferred);
-            var waited = Stopwatch.StartNew();
+            // spent: what a refused park of this release already waited; the bound is one for both.
+            var clock = Stopwatch.StartNew();
+            TimeSpan Waited() => clock.Elapsed + spent;
             var current = Thread.CurrentThread;
             var overdue = false;
             lock (_useLock)
@@ -98,7 +100,7 @@ namespace LiteDB
                 // references back; a pin they already got closes like any other and is noted.
                 while (this.OthersAcquiring(current))
                 {
-                    var left = DisposeCallWait - waited.Elapsed;
+                    var left = DisposeCallWait - Waited();
                     if (left <= TimeSpan.Zero) { overdue = true; break; }
                     Monitor.Wait(_useLock, left);
                 }
@@ -107,15 +109,15 @@ namespace LiteDB
             }
             if (overdue)
             {
-                this.ReportCloseOverdue(waited.Elapsed);
+                this.ReportCloseOverdue(Waited());
                 return;
             }
             foreach (var pin in pins)
             {
                 if (pin.IsHolder(current)) continue;
-                var remaining = DisposeCallWait - waited.Elapsed;
+                var remaining = DisposeCallWait - Waited();
                 if (pin.WaitEnded(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero)) continue;
-                this.ReportCloseOverdue(waited.Elapsed);
+                this.ReportCloseOverdue(Waited());
                 return;
             }
         }

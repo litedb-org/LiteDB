@@ -46,7 +46,7 @@ namespace LiteDB.Tests.Engine
             // This thread keeps the writer ownership: the worker's write waits for it.
             db.BeginTrans().Should().BeTrue();
             var owner = Environment.CurrentManagedThreadId;
-            var engine = SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
+            var engine = DatabaseEngine.Of(db);
             var clock = new ManualClock();
             // The window runs out only once the worker waits for the writer, after its readiness step.
             AdvanceWhen(() => SharedWriterWatchdog.Field<int>(engine, "_mutexWaiters") > 0, clock, TimeSpan.FromSeconds(2));
@@ -166,7 +166,7 @@ namespace LiteDB.Tests.Engine
         public void Owner_dispose_blocked_by_the_stalled_worker_still_returns_the_evidence()
         {
             using var db = Open();
-            var engine = (SharedEngine)SharedWriterWatchdog.Field<ILiteEngine>(db, "_engine");
+            var engine = DatabaseEngine.Shared(db);
             using var stalled = new ManualResetEventSlim(false);
             using var entered = new ManualResetEventSlim(false);
             var clock = new ManualClock();

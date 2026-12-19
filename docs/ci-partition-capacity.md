@@ -479,6 +479,45 @@ sessions run in shard 1 (the shard boundary is unchanged), on every modern leg, 
 the partition table is shared. The 300-second limit, tests, cases and assertions are
 unchanged; each new session adds the two repeated host-guard results.
 
+## macOS Intel shared-process and internals split
+
+Full CI [49284012063](https://github.com/litedb-org/LiteDB/actions/runs/49284012063)
+(`handles_qualification=true`, candidate `50137ff1afe7e2affd7cbdbfd25a632a066f52f3`)
+aborted two sessions at the 300-second limit on `macos-15-intel`, with no failure.
+`shared-process` stopped after 169 cases on .NET 10 and 137 on .NET 9, and `internals`
+after 537 of 615 cases on .NET 9. Each aborted session had about 292 s of test work,
+and the last result came 0.07 to 3.4 s before the abort. That is capacity, not a stall.
+The .NET 8 leg completed `shared-process` (202 cases) in 290.4 s and `internals` in
+223.4 s, so neither session has headroom on Intel.
+
+As 5c999400f split `shared`, each slice is the old filter AND one list of class
+prefixes, and the complement is the old filter AND NOT every prefix:
+
+| Session | Class prefixes | Methods | Intel work, net8 / net9 estimate (s) |
+| --- | --- | ---: | ---: |
+| shared-process-truncate | SharedOneFileTruncate | 11 | 64.8 / 98.7 |
+| shared-process-storage | SharedStorageProcess, SharedSlotGenerations, SharedOneFileLegacyConversionProcess | 7 | 82.1 / 120.0 |
+| shared-process-linger-tenure | SharedLinger, SharedWriterTenure, SharedOneFileBootstrap | 33 | 54.0 / 71.3 |
+| shared-process | complement | 39 | 89.6 / 116.3 |
+| internals-handles | TransactionHandle | 40 | 84.6 / 107.0 |
+| internals-wal | WalCombined, EncryptedWal | 14 | 62.2 / 100.7 |
+| internals | complement | 240 | 76.6 / 122.3 |
+
+The net9 estimate uses measured work for the classes the aborted run reached. For the
+rest it uses net8 work times the net9/net8 ratio of the classes both runs completed
+(1.40 for shared-process, 1.46 for internals).
+
+Proof: the verifier reports 3623 methods, 0 not in exactly one partition, for both
+the old 33 sessions and the new 38. Old shared-process has 90 methods (11 + 7 + 33 + 39);
+old internals has 294 (40 + 14 + 240). No other method changes session, and VSTest's
+`/TestCaseFilter` selection matches each new filter. The guards run in every session,
+because the runner adds `TestHost_Tests` to each filter. The new slices sit next to
+their complements, so the Windows shard boundary (`shared-maintenance-crash-death`)
+still splits the same tests. The timing fixture
+[p5-intel-process-internals-capacity.json](../.github/scripts/fixtures/p5-intel-process-internals-capacity.json)
+holds this run's class aggregates. The capacity test fails on the old table (six
+samples over 180 s) and passes on the new one. No timeout, test or assertion changes.
+
 ## Windows x86 mvcc and internals split
 
 On phase 4 (5dabb709b), PR CI [49684883528](https://github.com/litedb-org/LiteDB/actions/runs/49684883528)

@@ -42,7 +42,8 @@ namespace LiteDB.Internals
             }
             for (var repeat = 0; repeat < 2; repeat++)
             {
-                using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true, Password = password });
+                // Linger 0: each repeat must reopen cold after a full close, not adopt the previous repeat's parked participant.
+                using var engine = new SharedEngine(new EngineSettings { Filename = Filename, SharedOneFile = true, SharedLinger = 0, Password = password });
                 using var db = new LiteDatabase(engine, disposeOnClose: false);
                 db.GetCollection("docs").FindById(1)["value"].AsString.Should().Be("acknowledged");
                 Assert.Null(db.GetCollection("docs").FindById(2));
@@ -50,7 +51,7 @@ namespace LiteDB.Internals
             }
             await MvccProcess.Run("direct-host-direct-open", Filename, password);
         }
-        public void Dispose() => Directory.Delete(_directory, true);
+        public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
     }
 }
 #endif

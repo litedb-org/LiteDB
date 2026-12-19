@@ -1769,6 +1769,11 @@
           "test": "LiteDB.Tests/Regressions/WalWriteFailureWindow_Tests.cs#Failure_publishes_stop_before_a_queued_writer_can_confirm",
           "model": "exception",
           "proves": "Actual stream flush/rewrite failures at this boundary publish terminal stop before queued confirmation, preserve WAL bytes on later attempts, and recover the seeded document twice from saved files."
+        },
+        {
+          "test": "LiteDB.Tests/Regressions/LegacyWalRebase_Tests.cs#Torn_legacy_transaction_id_rewrite_stops_before_followup_wal_and_keeps_confirmed_data",
+          "model": "exception",
+          "proves": "Asserts both named hook increments, torn legacy rewrite refusal, stopped followup writer and recovered acknowledged data."
         }
       ],
       "gap": "Exception and forced writer interleaving evidence; this new marker has no process-death or modeled-power-loss campaign claim."
@@ -1782,6 +1787,11 @@
           "test": "LiteDB.Tests/Regressions/WalWriteFailureWindow_Tests.cs#Failure_publishes_stop_before_a_queued_writer_can_confirm",
           "model": "exception",
           "proves": "Actual stream flush/rewrite failures at this boundary publish terminal stop before queued confirmation, preserve WAL bytes on later attempts, and recover the seeded document twice from saved files."
+        },
+        {
+          "test": "LiteDB.Tests/Regressions/LegacyWalRebase_Tests.cs#Torn_legacy_transaction_id_rewrite_stops_before_followup_wal_and_keeps_confirmed_data",
+          "model": "exception",
+          "proves": "Asserts both named hook increments, torn legacy rewrite refusal, stopped followup writer and recovered acknowledged data."
         }
       ],
       "gap": "Exception and forced writer interleaving evidence; this new marker has no process-death or modeled-power-loss campaign claim."
@@ -2538,7 +2548,7 @@
     },
     {
       "name": "FinalCloseStage",
-      "protocol": "Mapped Shared final checkpoint, retirement and native release",
+      "protocol": "Mapped Shared final checkpoint, retirement and native release (admission-release: before a closing participant releases native admission)",
       "evidence": [
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileCloseCompletion_Tests.cs#Closed_requires_completed_final_storage_and_native_release",
@@ -2557,9 +2567,321 @@
           "via": [
             "LiteDB.Tests.SharedMutexHarness/SharedOneFileMaintenanceHarness.cs"
           ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerWorker_Tests.cs#Worker_survives_a_drain_that_throws_and_serves_the_next_one",
+          "model": "exception",
+          "proves": "A non-I/O exception escaping an idle drain's final close on the worker does not end the thread or the process: the participant is released, the cap stops counting it, and the next drain on the same lane runs."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Rebuild_waits_until_the_leaving_process_released_its_native_admission",
+          "model": "interleaving",
+          "proves": "Held at 'admission-release' (slot, DMS and bootstrap mutex released, native admission still held), a drain started by an exclusive request keeps a maintenance requester in another process out until native admission is released; Rebuild then succeeds."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_retries_through_the_release_tail_after_the_last_idle_peer_left",
+          "model": "process-death",
+          "via": ["LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"],
+          "proves": "An idle child held at 'admission-release' and killed there: the Direct requester retries through the release tail and acquires once the child's admission is gone; no data is lost."
         }
       ],
       "gap": "Linux x64 modern runtimes; no device reset or whole-path modeled power-loss claim."
+    },
+    {
+      "name": "IdleStampStage",
+      "protocol": "Shared linger idle stamp: before a validation reads anything (validating), and after each file probe at idle entry (capture) or before reuse or drain (validate)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_idle_entry_closes_synchronously",
+          "model": "exception",
+          "proves": "An unreadable header at idle entry never lets the participant linger; it closes synchronously and a Direct reopen reads the committed row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Failed_probe_at_reuse_is_a_mismatch_and_its_drain_opens_no_storage",
+          "model": "exception",
+          "proves": "An unreadable header at reuse is a foreign mismatch: a fresh participant is bootstrapped, the old drain never reaches final close, and the data is intact."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerContainment_Tests.cs#Unexpected_probe_failure_never_leaves_the_participant_closing",
+          "model": "exception",
+          "proves": "An unexpected exception at capture or validate never leaves the participant closing; the next open completes within a bound."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerStampComponents_Tests.cs#Reuse_refuses_when_one_probed_field_differs",
+          "model": "exception",
+          "proves": "Each probed field changed alone refuses reuse."
+        }
+      ]
+    },
+    {
+      "name": "ParkingStage",
+      "protocol": "Shared linger connection parking (slice S6): the last Dispose's stamp is captured and the participant is not yet idle (stamped), the connection is parked (parked), and each refusal (refused:reason)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerParking_Tests.cs#Opener_between_stamp_and_park_keeps_the_disposing_connection_from_parking",
+          "model": "interleaving",
+          "proves": "An opener that attaches between the stamp and the idle entry keeps the disposing connection from parking: it is disposed for real, never parked under a live database, and the opener's own connection parks later."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLeaseLateDispose_Tests.cs#Late_dispose_past_its_wait_leaves_the_connection_the_first_release_parks",
+          "model": "interleaving",
+          "proves": "FR-FB-1: a second Dispose that times out after DisposeCallWait while the first release is held at the parked stage returns without disposing; the parked connection stays live and the next opener adopts it and reads every row."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLeaseLateDispose_Tests.cs#Late_dispose_past_its_wait_leaves_a_connection_another_database_adopted",
+          "model": "interleaving",
+          "proves": "FR-FB-1: with the first release held at the stamped stage, a late Dispose that times out never disposes the connection that the first release then parks and another database adopts."
+        }
+      ]
+    },
+    {
+      "name": "LeaseStage",
+      "protocol": "Shared connection lease (linger slice S5): a call counted in flight before it reads the released flag, a call admitted past the check before it reaches the connection, and the first release after it set the flag and before it reads the in-flight count",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_admitted_before_the_release_makes_the_release_real",
+          "model": "interleaving",
+          "proves": "A call through a captured collection that passed the lease check before the database was disposed makes the release see it in flight and dispose the connection for real; the call then meets the disposed connection and its write is absent after reopen."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_counted_before_the_release_is_refused_and_the_release_is_real",
+          "model": "interleaving",
+          "proves": "A call counted before the release but checked after it is refused without reaching the connection, and the release disposes the connection for real."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedConnectionLease_Tests.cs#P2_call_after_the_release_flag_is_refused_before_it_reaches_the_connection",
+          "model": "interleaving",
+          "proves": "A call arriving after the release set its flag is refused before it reaches the connection; the release finds nothing in flight."
+        }
+      ],
+      "gap": "In-process interleavings only. No parking exists yet (S6): every release disposes the connection."
+    },
+    {
+      "name": "IdleCheckpointStage",
+      "protocol": "Shared linger idle checkpoint in Dispose: each skip decision, the checkpoint being due (before the writer tenure is entered), inside the entered tenure before and after the checkpoint, and after a caught failure",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Kill_during_the_idle_checkpoint_loses_no_acknowledged_commit",
+          "model": "process-death",
+          "proves": "A real child killed inside Dispose at the step's entry, at each of the six cuts of the checkpoint it runs, and after the checkpoint: two cold reopens read every acknowledged row and the data file alone is complete afterwards.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failed_idle_checkpoint_is_reported_and_never_thrown",
+          "model": "exception",
+          "proves": "An I/O or other failure before a data page write, after one, and after the salt rotation: Dispose does not throw, IdleCheckpointFailed is raised, -log stays non-empty, the participant does not linger and two cold reopens read every commit.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Failure_outside_the_checkpoint_is_caught_and_the_close_is_the_ordinary_one",
+          "model": "exception",
+          "proves": "An exception inside the entered tenure before the checkpoint is caught and reported; the ordinary synchronous final close then truncates.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Peer_that_takes_the_writer_before_the_step_enters_is_never_waited_for",
+          "model": "interleaving",
+          "proves": "A second process attaches after the step found no other process and holds the writer in an explicit transaction: Dispose returns without waiting for it, does not throw, and the participant does not linger.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Writer_that_leaves_next_to_an_idle_process_completes_the_data_file",
+          "model": "interleaving",
+          "proves": "A second process held after its idle checkpoint next to a peer that is only idle has already completed the data file; the peer's tick then drains it while the writer is still attached, and the writer's final close, alone by then, empties the WAL.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        }
+      ],
+      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close (unhookedTransitions). The mapped whole path has no modelled power-loss claim."
+    },
+    {
+      "name": "SweepStage",
+      "protocol": "Shared linger post-detach sweep: after the final close detached, holding the bootstrap mutex, at an attached peer, and before and after the cold open and final close that empty the WAL",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Kill_during_the_sweep_leaves_the_wal_to_the_next_opener",
+          "model": "process-death",
+          "proves": "A real child killed after its detach, holding the bootstrap mutex before and after its probe, and after the sweep: the next opener takes the abandoned mutex, recovers every commit and truncates.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_waits_for_a_sweep_that_is_about_to_give_up",
+          "model": "interleaving",
+          "proves": "A peer's sweep that saw this process attached still holds the bootstrap mutex while this process detaches: this sweep waits for it and empties the WAL.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs",
+            "LiteDB.Tests.SharedMutexHarness/SharedOneFileLingerHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_failure_is_reported_and_never_thrown",
+          "model": "exception",
+          "proves": "An I/O or other exception inside the sweep is caught and reported, the participant is released, the bootstrap mutex is free and the next opener truncates.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_never_opens_a_different_file_that_took_the_name",
+          "model": "interleaving",
+          "proves": "A different file placed at the path between the final close and the sweep is never opened or written.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerSweep_Tests.cs#Sweep_that_meets_a_dms_holder_after_its_probe_attaches_once_and_never_nests",
+          "model": "interleaving",
+          "proves": "A holder of shared DMS that appears after the sweep's probe: the cold participant attaches once, does not truncate, does not sweep again, and the bootstrap mutex is released.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerDutyFixture.cs"
+          ]
+        }
+      ],
+      "gap": "Process death and exceptions only. The sweep does no I/O of its own: its storage work is the existing bootstrap and final close (FinalCloseStage, BootstrapStage)."
+    },
+    {
+      "name": "TenureReleaseStage",
+      "protocol": "Shared writer tenure holder thread, after the main mutex was released and before the tenure's participant reference is (the release that can run the participant's final close)",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Dispose_waits_for_a_tenure_of_its_own_that_is_still_releasing",
+          "model": "interleaving",
+          "proves": "With the holder held at this point, Dispose of the connection does not return until the holder resumes, with linger on or off (phase 5 waits for its releasing pins in both)."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_from_inside_a_call_does_not_wait_and_the_call_waits_for_the_releasing_tenure",
+          "model": "interleaving",
+          "proves": "A Dispose from inside a call returns while the holder is held; the call that carries it returns only after the holder resumes."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerGate_Tests.cs#Dispose_stops_waiting_for_a_releasing_tenure_at_its_bound_and_reports",
+          "model": "interleaving",
+          "proves": "With the holder held beyond the bound, Dispose returns at its bound (DisposeCallWait), does not throw and raises DisposeCloseOverdue, with no linger skip reason; the final close then runs on the holder thread."
+        }
+      ],
+      "gap": "Interleaving only. The hook runs inside a try on the holder thread: a throwing hook becomes the pin's close error, never an unhandled exception."
+    },
+    {
+      "name": "TickerStage",
+      "protocol": "Shared linger process-wide idle ticker and drain worker: each participant's evaluation, after the last evaluation before the re-arm decision, the hand-over to the drain worker, the drain on the worker, and the cap's choice of the oldest",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Registration_between_the_last_evaluation_and_the_rearm_decision_expires_on_time",
+          "model": "interleaving",
+          "proves": "A participant that becomes idle after the callback's last evaluation and before its re-arm decision is covered by the re-armed timer and expires on time; an empty set disarms."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Participant_whose_evaluation_throws_drains_and_the_others_are_unaffected",
+          "model": "exception",
+          "proves": "An exception in one participant's evaluation drains that participant; the process survives, another participant stays idle until its own deadline and the ticker keeps running."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Held_coordinated_drain_does_not_delay_another_participants_drain",
+          "model": "interleaving",
+          "proves": "With a coordinated drain held on the worker, an unchanged participant whose deadline passed drains on its own lane within the overdue bound."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_no_worker_can_take_runs_where_it_was_started",
+          "model": "exception",
+          "proves": "When the hand-over to the worker fails, the drain runs on the thread that started it, the participant closes and no worker is left with a queued participant."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Cap_counts_drains_that_have_not_finished",
+          "model": "interleaving",
+          "proves": "With the evicted oldest's drain held on the worker, a tenth participant does not linger: 8 idle and one drain hold resources (I9); once the drain finishes idle entries are accepted again."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Drain_that_finds_moved_words_on_the_unchanged_lane_hands_the_lane_over",
+          "model": "interleaving",
+          "proves": "A drain queued as unchanged whose content words moved while it was held opens storage only after handing the unchanged lane to a new thread; a clean participant queued behind it drains and a Direct open of it succeeds while that checkpoint is held."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerWorker_Tests.cs#Lane_handed_over_while_empty_serves_a_drain_queued_later",
+          "model": "interleaving",
+          "proves": "A drain that hands the unchanged lane over while nothing is queued behind it leaves the lane free: a participant that expires while that drain's checkpoint is held drains on a new thread."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Idle_entry_racing_an_eviction_never_makes_ten_hold_resources",
+          "model": "interleaving",
+          "proves": "A participant that becomes idle while the cap's eviction of the oldest is between leaving the idle set and counting its drain is refused: at most 8 idle and one drain hold resources."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Writer_that_leaves_next_to_an_idle_process_completes_the_data_file",
+          "model": "interleaving",
+          "proves": "With this process's tick held at the idle participant's evaluation, another process's commit is forced before, inside and after that process's Dispose: the first tick after the hold drains the participant on its moved content words, the data file alone is complete when the writer's Dispose returns, and the WAL is empty once both have detached.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerRemoteCommit_Tests.cs#Stamp_voided_by_a_remote_commit_drains_within_one_tick",
+          "model": "interleaving",
+          "proves": "A commit by another process while the tick is held voids the stamp: the first evaluation after the hold queues the coordinated drain, which finishes and truncates that commit.",
+          "via": [
+            "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+          ]
+        }
+      ],
+      "gap": "In-process interleavings and exceptions only. A drain is the existing final close and sweep (FinalCloseStage, SweepStage); the ticker writes only the idle marker of its own process block."
+    },
+    {
+      "name": "ExclusiveRequestStage",
+      "protocol": "Shared linger exclusive handoff requester: after the first refusal, holding the bootstrap mutex and shared DMS before the map is read, with a Ready map kept (bootstrap released), after each increment of the exclusive sequence, and each retry in the release tail",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Waiting_requester_does_not_hold_the_direct_host_registry",
+          "model": "interleaving",
+          "proves": "While a Direct requester waits for a lingering peer that never ticks (seen at the 'requested' stage), a Direct open of another database in the same process completes: the wait holds no process-wide lock; the requester is refused at its deadline."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Requester_holding_its_mapping_never_lets_a_bootstrap_shrink_the_file",
+          "model": "interleaving",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedExclusiveRequestHarness.cs"
+          ],
+          "proves": "With the requester held at 'mapped' (Ready map, shared DMS), the idle process leaves without retiring the authority and a Shared opener asking for a smaller capacity attaches to the live authority: the coordination file keeps its length and the requester is then refused as in use."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerExclusiveRaces_Tests.cs#Opener_arriving_while_a_requester_meets_a_retired_authority_succeeds",
+          "model": "interleaving",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedExclusiveRequestHarness.cs"
+          ],
+          "proves": "With the requester held at 'refused' while the idle process retires the authority, and at 'dms' while a Shared opener arrives, the requester keeps no map that is not Ready (outcome no-authority) and the opener succeeds."
+        }
+      ],
+      "gap": "Cross-process schedules are forced in the requester child; the requester's own crash is X4 (killed while waiting)."
+    },
+    {
+      "name": "AttachStage",
+      "protocol": "Shared participant registry attach: after an idle participant passed validation and before it is retained, and after it was retained",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs#Tick_at_the_deadline_between_validation_and_lease_leaves_the_opener_leased_or_cold",
+          "model": "interleaving",
+          "proves": "A tick at the deadline between an opener's validation and its lease either finds the participant leased (nothing closes) or closes it first, and the opener then waits for that close and attaches cold."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Reopen_while_the_idle_participant_drains_goes_cold_without_an_error",
+          "model": "interleaving",
+          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends; the writable and the read-only opener go cold without an error."
+        }
+      ],
+      "gap": "In-process interleavings only; the attach itself is unchanged by linger slice S3a."
     }
   ],
   "observers": {
@@ -2596,9 +2918,10 @@
     "WaitObserved": "Observes the mapped holder sample, pressure recheck, native wait and return to force wake interleavings and inspect the actual timeout/error; no persistent mutation.",
     "NativeWakeStage": "Observes a Darwin timeout post and native wait return so SharedPlatformWake_Tests.Native_backend_opens_peer_handles_and_recreates_a_retired_authority can force a queued callback to retain the semaphore until it drains; no persistent mutation.",
     "BeforeMaintenanceRelease": "Observes successful Direct maintenance after facade services refresh and before releasing its per-host lease, outside the registry/native gates. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release forces a second-thread attach refusal and exception cleanup; no persistent transition is added.",
-    "ConversionWindow": "Interleaving observer: runs on the converting thread where a shared native admission is converted to exclusive (ExclusiveOffline, LockReplacement); on Windows that point is inside the unlock/relock window. SharedAdmissionConversionWindow_Tests starts a Direct and a read-only Direct admission there (native and in a child process) and asserts both are refused; it injects no fault and changes no persistent state.",
+    "ConversionWindow": "Interleaving observer: runs on the converting thread where a shared native admission is converted to exclusive (ExclusiveOffline, LockReplacement, TryProbeExclusive); on Windows that point is inside the unlock/relock window. SharedAdmissionConversionWindow_Tests starts a Direct and a read-only Direct admission there (native and in a child process) and asserts both are refused; it injects no fault and changes no persistent state.",
     "ReplacementStage": "Observes each in-memory native identity rekey step under NativeAdmission.Gate; no persistent transition is added. DirectProcessHostRekey_Tests.Facade_rebuild_keeps_admission_at_every_rekey_stage_and_until_maintenance_release attempts reentrant attachment before rekey, after old identity removal, after replacement assignment and after publication. Other-thread admission cannot interleave within this gate.",
-    "WaitingForClose": "Interleaving observer: a close found another thread's engine teardown running and is about to wait for it; it never injects a fault or changes persistent state."
+    "WaitingForClose": "Interleaving observer: a close found another thread's engine teardown running and is about to wait for it; it never injects a fault or changes persistent state.",
+    "Clock": "Injectable clock of the Shared linger idle ticker (design 9.3: the tick and the clock must be injectable). It moves deadlines, not state: a due participant still leaves the idle state only through the ticker's evaluation (TickerStage)."
   },
   "unhookedTransitions": [
     {

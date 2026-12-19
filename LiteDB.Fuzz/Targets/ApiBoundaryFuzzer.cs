@@ -77,7 +77,7 @@ internal sealed class ApiBoundaryFuzzer : IFuzzTarget
     /// <summary>The capacity scenario's per-operation bound: single-document file operations on a fresh database.</summary>
     private static readonly TimeSpan CapacityDeadline = TimeSpan.FromSeconds(15);
 
-    private static void Names(FuzzContext context, LiteDatabase db)
+    internal static void Names(FuzzContext context, LiteDatabase db)
     {
         var perStep = "under_score_" + context.Steps;
         var names = new[] { "MiXeD", perStep, new string('n', 60) + context.Steps % 10 };

@@ -161,7 +161,14 @@ handle usable after reverting identity. Typed/BSON CRUD, indexes, vector queries
 Include, deferred readers and collection metadata are bound. SQL, file storage,
 drop/rename, maintenance and pragma mutation remain outside the handle surface.
 Only `$cols` and `$indexes` are supported system collection inputs. Statement
-errors terminate the handle; they cannot fall back to an automatic transaction.
+errors other than the refusals below terminate the handle; they cannot fall back
+to an automatic transaction.
+Refusals made before a statement changes anything leave the handle `Active` with
+its earlier writes, and a later `Commit` commits them: an unsupported capability
+(`TransactionCapabilityException`, for example `Into` an external `$file`), a
+write on a read-only handle (`IOException`), and a wait refused because it
+would wait for the handle's own executing call (`InvalidOperationException`). Check `State`,
+or call `Rollback`, when abandoning the earlier work after such an error.
 Commit reflects the configured durability contract, including the weaker
 `DurableCommits=false` guarantee.
 

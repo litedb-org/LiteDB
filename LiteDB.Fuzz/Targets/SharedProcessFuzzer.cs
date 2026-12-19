@@ -62,8 +62,8 @@ internal class SharedProcessFuzzer : IFuzzTarget
                 File.AppendAllText(Path.Combine(context.DirectoryPath, "processes.jsonl"),
                     System.Text.Json.JsonSerializer.Serialize(new { round = rounds, worker, process.Id }) + Environment.NewLine);
                 context.Trace("spawn", new { round = rounds, worker, crashAt });
-                // Mapped WAL truncation requires exclusive mapping ownership. Starting
-                // peers first makes clear hooks unreachable even while WRITE is held.
+                // Peer snapshots and transitional mapped slots can defer checkpoints.
+                // Admit checkpoint crash cuts before peers so every hook is reachable.
                 // Other cuts retain the original concurrent admission schedule.
                 if (worker == 0 && !_legacy && RequiresExclusiveCheckpointStart(crashAt))
                     await WaitForExit(process);
@@ -155,11 +155,24 @@ internal class SharedProcessFuzzer : IFuzzTarget
         using (var engine = new SharedEngine(new Engine.EngineSettings { Filename = database, SharedOneFile = true, DurableCommits = false }))
         using (var db = new LiteDatabase(engine))
             db.GetCollection("rows").Upsert(new BsonDocument { ["_id"] = 1, ["value"] = value });
+        // Q2: an opted-out write request lingers next to the WAL its tenure synced, the next request with the
+        // same settings adopts the parked connection while the stamp (WAL included) still matches, and the
+        // release of the idle participant completes the data file.
+        var lingering = new ConnectionString
+        {
+            Filename = database, Connection = ConnectionType.Shared, SharedOneFile = true, DurableCommits = false, SharedLinger = 1000
+        };
+        using (var db = new LiteDatabase(lingering)) db.GetCollection("rows").Upsert(new BsonDocument { ["_id"] = 2, ["value"] = value });
+        using (var db = new LiteDatabase(lingering))
+            context.Check(db.GetCollection("rows").FindById(2)?["value"].AsInt32 == value, "A lingering opted-out commit was not visible to the next request.");
+        LiteDatabase.ReleaseIdle(database);
         using (var reopen = new LiteDatabase(new SharedEngine(new Engine.EngineSettings { Filename = database, SharedOneFile = true })))
         {
             var row = reopen.GetCollection("rows").FindById(1);
             context.Check(row != null && row["value"].AsInt32 == value,
                 "An opted-out commit was lost when its writer tenure ended.");
+            context.Check(reopen.GetCollection("rows").FindById(2)?["value"].AsInt32 == value,
+                "A lingering opted-out commit was lost when its idle participant was released.");
         }
         context.Trace("opted-out", new { value });
         return true;
@@ -256,7 +269,7 @@ internal class SharedProcessFuzzer : IFuzzTarget
     }
 
     internal static bool RequiresExclusiveCheckpointStart(int position) =>
-        position == 25 || position == 26; // checkpoint-before-clear / checkpoint-after-clear
+        position >= 21 && position <= 26; // checkpoint-before-page-write through checkpoint-after-clear
 
     private static async Task WaitForExit(Process process)
     {

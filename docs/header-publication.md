@@ -50,6 +50,9 @@ checkpoint closes the engine; a failed repair preserves the recovery record for
 another open. Semantic-error marker writes also retain a header recovery copy.
 Rebuild's reader uses the same journal selection and WAL verification rules.
 
+`Checkpoint Syncs=2|1` replaces steps 1–4 with one WAL barrier (none in mode 1)
+and one data barrier; see [checkpoint modes](checkpoint-modes.md).
+
 ## Automatic v8/v9 conversion
 
 After recovering/checkpointing the legacy WAL and syncing both files, cutover

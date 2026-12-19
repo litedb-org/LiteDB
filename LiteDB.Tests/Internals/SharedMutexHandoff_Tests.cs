@@ -97,6 +97,14 @@ namespace LiteDB.Internals
         // validation without a slot, mapped rebuild recovery), SharedMainMutex.TryEnterQueued (attach) and
         // the turnstile's waits within a transaction's budget, with or without a begin token.
         // The turnstile and SharedMainMutex take <db>-lock after the mutex on Unix, as in production.
+        // Shared linger's sites too: the idle step's one tenure reacquisition (a pin holder's wait within
+        // the isolated 250 ms budget, with the disposal check), and the post-detach sweep's 2 s wait for the
+        // bootstrap mutex. Its other waits are covered above (an idle drain's final close and the sweep's
+        // cold close take main through SharedMainMutex.TryEnter, the cold open through the timed helper);
+        // its bootstrap tries are WaitOne(0), one non-blocking try that registers no timed waiter.
+        // Its exclusive handoff (S4): a requester that is not a participant waits for the bootstrap
+        // mutex within its 5 s deadline; a maintenance requester only tries it (WaitOne(0)) between
+        // its retries, and its DMS and admission locks are non-blocking tries.
         [Fact]
         public void Waits_never_block_in_a_timed_WaitOne_where_named_mutexes_are_file_locks()
         {
@@ -144,7 +152,18 @@ namespace LiteDB.Internals
                         using var begin = new CancellationTokenSource();
                         turnstile.WaitCancellable(main, TimeSpan.FromSeconds(20), begin.Token);
                         turnstile.Release(main);
-                    })
+                    }),
+                    // Linger: the pin holder's wait as the idle step's reacquisition makes it (SharedMutexPin.Hold:
+                    // the isolated budget's remaining time, the begin token, the disposal check).
+                    ["linger-reacquire"] = Count(() =>
+                    {
+                        using (new LiteDB.Engine.TransactionWaitBudget(TimeSpan.FromSeconds(20), isolated: true))
+                            turnstile.WaitCancellable(main, LiteDB.Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20)),
+                                CancellationToken.None, () => false);
+                        turnstile.Release(main);
+                    }),
+                    ["linger-sweep-bootstrap"] = Count(() => { SharedLogSweep.WaitForBootstrap(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); }),
+                    ["linger-exclusive-request-bootstrap"] = Count(() => { SharedExclusiveRequest.WaitForBootstrap(main, TimeSpan.FromSeconds(20)).Should().BeTrue(); main.ReleaseMutex(); })
                 };
                 var report = string.Join(", ", counts.Select(pair => pair.Key + " " + pair.Value));
                 _output.WriteLine($"polls={SharedNamedMutexWait.PollsByDefault} blocking timed WaitOne calls: {report}");

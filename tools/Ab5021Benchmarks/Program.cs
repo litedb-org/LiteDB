@@ -42,6 +42,7 @@ internal static class Program
                 assemblySha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly.Location))),
                 sourceCommit = Environment.GetEnvironmentVariable("BENCHMARK_HARNESS_SHA"),
                 candidateCommit = Environment.GetEnvironmentVariable("BENCHMARK_CANDIDATE_SHA"),
+                checkpointSyncs = Environment.GetEnvironmentVariable("BENCHMARK_CHECKPOINT_SYNCS") is { Length: > 0 } syncs ? syncs : "default",
                 durableWriterComparison = "v6 scaling only: v5 has no per-commit device-sync setting",
                 seed = 5021,
                 inheritedGcNormalization = "Collect/WaitForPendingFinalizers/Collect before every scenario timer",

@@ -11,8 +11,9 @@ namespace LiteDB.Engine
             ISet<uint> expectedTransactions = null)
         {
             if (WalPadding.TrailingBytes(length) != 0) throw new PageChecksumException(FileOrigin.Log, length);
-            var salt = new byte[16];
-            Buffer.BlockCopy(header, WalChecksum.SaltPosition, salt, 0, salt.Length);
+            // A live engine knows the generation in use; recovery selects it as LoadChecksums does.
+            var salt = expected?.Salt ?? WalGeneration.Select(new BufferSlice(header, 0, PAGE_SIZE), stream,
+                length / WalChecksum.FrameSize * PAGE_SIZE);
             var checksums = new WalChecksum();
             checksums.Reset(salt);
             var crc = uint.MaxValue;

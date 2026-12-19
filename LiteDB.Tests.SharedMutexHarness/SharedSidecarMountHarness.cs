@@ -22,7 +22,7 @@ internal static class SharedSidecarMountHarness
         SharedEngine engine = null;
         try
         {
-            engine = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true });
+            engine = new SharedEngine(new EngineSettings { Filename = filename, SharedOneFile = true, SharedLinger = 0 });
             var ids = new List<int>();
             using (var reader = engine.Query("docs", new Query()))
                 while (reader.Read()) ids.Add(reader.Current["_id"].AsInt32);

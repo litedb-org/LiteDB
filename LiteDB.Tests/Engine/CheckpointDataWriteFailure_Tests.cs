@@ -31,9 +31,20 @@ namespace LiteDB.Tests.Engine
             var positions = new List<long>();
             engine.SimulateDataWriteFail = page => positions.Add(page.Position);
 
+            var mode = db.GetCollection("$database").FindAll().Single()["checkpointSyncs"].AsInt32;
+
             var pages = engine.Checkpoint();
 
             pages.Should().BeGreaterThan(LaterWrite, "the failing cases need a later page to fail");
+            if (mode != 4)
+            {
+                // Two- and one-sync copies write page 0 first (copy flag) and last (next salt),
+                // through the same hook (docs/checkpoint-modes.md).
+                positions.Should().HaveCount(pages + 2);
+                positions.First().Should().Be(0);
+                positions.Last().Should().Be(0);
+                positions = positions.Skip(1).Take(pages).ToList();
+            }
             positions.Should().HaveCount(pages, "each backfilled data page passes the hook once");
             positions.Should().OnlyHaveUniqueItems().And.OnlyContain(position => position % PAGE_SIZE == 0);
             CommittedRows.Verify(db, false);

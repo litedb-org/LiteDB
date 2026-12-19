@@ -43,6 +43,8 @@ namespace LiteDB.Tests.Database
             ("shared memory size", nameof(ConnectionString.SharedMemorySize), "2MB", "2097152"),
             ("shared process capacity", nameof(ConnectionString.SharedProcessCapacity), "8", "8"),
             ("shared generation capacity", nameof(ConnectionString.SharedGenerationCapacity), "16", "16"),
+            ("shared linger", nameof(ConnectionString.SharedLinger), "250", "250"),
+            ("checkpoint syncs experimental", nameof(ConnectionString.CheckpointSyncsExperimental), "true", "True"),
         };
 
         [Theory]
@@ -60,6 +62,29 @@ namespace LiteDB.Tests.Database
             Read(new ConnectionString(key.ToUpperInvariant() + " = " + value), key).Should().Be(expected, "keys are case-insensitive");
         }
 
+        // Settings whose bare form has its own test below.
+        private static readonly string[] CoveredBelow = { nameof(ConnectionString.CheckpointSyncs) };
+
+        [Fact]
+        public void Bare_Checkpoint_Syncs_Is_An_Option_And_Experimental_Modes_Need_The_Opt_In()
+        {
+            // Mode 4 needs no opt-in: the bare form applies it and names no file.
+            var four = new ConnectionString("checkpoint syncs=4");
+            four.Filename.Should().BeEmpty("`checkpoint syncs=4` is an option, not a filename");
+            four.CheckpointSyncs.Should().Be(4);
+
+            // A bare experimental mode is read as the option, so it is refused, naming the opt-in key (D-03).
+            foreach (var bare in new[] { "checkpoint syncs=2", "Checkpoint Syncs = 1" })
+            {
+                Action parse = () => new ConnectionString(bare);
+                parse.Should().Throw<ArgumentException>().WithMessage("*Checkpoint Syncs Experimental=true*");
+            }
+
+            var two = new ConnectionString("checkpoint syncs=2;checkpoint syncs experimental=true");
+            two.CheckpointSyncs.Should().Be(2);
+            two.Filename.Should().BeEmpty();
+        }
+
         [Fact]
         public void Every_Public_Setting_Has_A_Bare_Key_Row()
         {
@@ -67,8 +92,20 @@ namespace LiteDB.Tests.Database
                 .Where(property => property.CanWrite && property.GetIndexParameters().Length == 0)
                 .Select(property => property.Name);
 
-            settings.Should().BeSubsetOf(Rows.Select(row => row.Property),
+            settings.Should().BeSubsetOf(Rows.Select(row => row.Property).Concat(CoveredBelow),
                 "every connection-string setting needs a bare key=value row, so a key missing from the option-name list fails here");
+        }
+
+        [Fact]
+        public void Reserved_Shared_Linger_Checkpoint_Is_An_Option_Name_With_No_Effect()
+        {
+            // docs/shared-one-file-linger.md reserves the key and no build reads it. The bare form must
+            // still name an option, so a later build that reads it cannot change what the string means.
+            var reserved = new ConnectionString("shared linger checkpoint=true");
+
+            reserved.Filename.Should().BeEmpty();
+            reserved["shared linger checkpoint"].Should().Be("true");
+            reserved.ToString().Should().Be(new ConnectionString().ToString(), "the key changes no setting");
         }
 
         [Fact]
@@ -103,6 +140,8 @@ namespace LiteDB.Tests.Database
                 "shared memory size" => connection.SharedMemorySize,
                 "shared process capacity" => connection.SharedProcessCapacity,
                 "shared generation capacity" => connection.SharedGenerationCapacity,
+                "shared linger" => connection.SharedLinger,
+                "checkpoint syncs experimental" => connection.CheckpointSyncsExperimental,
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "add the key to Read"),
             };
             return Convert.ToString(value, CultureInfo.InvariantCulture);

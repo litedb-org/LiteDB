@@ -6,6 +6,18 @@ Rebuild/maintenance, see [Shared coordination deployment](shared-one-file-protot
 Stop and upgrade old executables before deployment; versions without native family
 admission cannot safely participate alongside current clients.
 
+**Scope.** This guide describes the mapped reads of the legacy (ABI-1) Shared
+coordination: `Shared One File=false`, and the targets and volumes that fall back
+to it. Default one-file (ABI-2) connections do not use the status page, the
+`-shared-*` files or the per-connection fallback below. A default one-file open
+whose `-shm` attach fails (access denied, a sharing violation, an unknown or
+damaged map) throws from the constructor; there is no connection to inspect and
+no protected-read fallback. The one exception is a default read-only open that
+cannot create or open the coordination files for lack of permission (including
+a read-only file system): it uses protected legacy reads, as 5.0.21 did. Fix the
+reported cause and reopen; never delete `-shm` while a participant is alive. See
+[Shared coordination deployment](shared-one-file-prototype.md).
+
 On .NET 8+, repeated Shared queries can retain a read-only engine and use a small
 memory-mapped status page to avoid reopening under the database mutex. Writers
 publish changes to that page; cached readers briefly yield while a writer is
