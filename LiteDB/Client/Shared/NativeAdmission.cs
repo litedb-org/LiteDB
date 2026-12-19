@@ -179,7 +179,8 @@ namespace LiteDB.Client.Shared
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
                     // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
-                    var refusal = new IOException("Database admission refused: " + ex.Message, ex);
+                    var refusal = new IOException("Database admission refused: " +
+                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? OneFileUnqualified : ex.Message), ex);
                     throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
                 }
                 finally { file?.Dispose(); }
