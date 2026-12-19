@@ -21,7 +21,7 @@ namespace LiteDB.Internals
         private readonly HashSet<string> _childReaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         internal MvccProcess(string mode, string filename, string password, string value = null, bool disableFileLocking = false, bool disableMappedReads = false,
-            string testingHook = null, string mutexStore = null)
+            string testingHook = null, bool? truncateWithPeers = null, string mutexStore = null)
         {
             _filename = filename;
             _existingReaders = new HashSet<string>(ReaderFiles(), StringComparer.OrdinalIgnoreCase);
@@ -41,6 +41,7 @@ namespace LiteDB.Internals
             start.Environment["DOTNET_ROLL_FORWARD"] = "Disable";
             if (disableFileLocking) start.Environment["DOTNET_SYSTEM_IO_DISABLEFILELOCKING"] = "1";
             if (disableMappedReads) start.Environment["LITEDB_DISABLE_SHARED_MAPPED_READS"] = "1";
+            if (truncateWithPeers.HasValue) start.Environment["LITEDB_TEST_TRUNCATE_WITH_PEERS"] = truncateWithPeers.Value ? "1" : "0";
             if (mutexStore != null)
             {
                 // Serviced runtimes (8.0.32, 9.0.21, 10.0.13, 11) keep user-scoped named
@@ -110,7 +111,7 @@ namespace LiteDB.Internals
             // parent/peer survives. In those scenarios probe only the child's private leases.
             if (sharedFilesRemainOpen) return _childReaders.ToArray();
             var controls = new[] { _filename + "-shared-live", _filename + "-shared-state", _filename + "-shared-disabled" };
-            var paths = new List<string> { _filename, FileHelper.GetLogFile(_filename) };
+            var paths = new List<string> { _filename, FileHelper.GetLogFile(_filename), _filename + "-shm" };
             paths.AddRange(controls);
             paths.AddRange(ReaderFiles());
             foreach (var control in controls)

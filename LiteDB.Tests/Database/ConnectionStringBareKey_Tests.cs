@@ -39,7 +39,7 @@ namespace LiteDB.Tests.Database
             ("reject invalid local time", nameof(ConnectionString.RejectInvalidLocalTime), "true", "True"),
             ("collation", nameof(ConnectionString.Collation), "en-US/IgnoreCase", "en-US/IgnoreCase"),
             ("durable commits", nameof(ConnectionString.DurableCommits), "false", "False"),
-            ("shared one file", nameof(ConnectionString.SharedOneFile), "true", "True"),
+            ("shared one file", nameof(ConnectionString.SharedOneFile), "false", "False"),
             ("shared memory size", nameof(ConnectionString.SharedMemorySize), "2MB", "2097152"),
             ("shared process capacity", nameof(ConnectionString.SharedProcessCapacity), "8", "8"),
             ("shared generation capacity", nameof(ConnectionString.SharedGenerationCapacity), "16", "16"),
@@ -98,7 +98,8 @@ namespace LiteDB.Tests.Database
                 "reject invalid local time" => connection.RejectInvalidLocalTime,
                 "collation" => connection.Collation,
                 "durable commits" => connection.DurableCommits,
-                "shared one file" => connection.SharedOneFile,
+                // The effective default depends on the platform; the override is what the string set.
+                "shared one file" => connection.SharedOneFileOverride,
                 "shared memory size" => connection.SharedMemorySize,
                 "shared process capacity" => connection.SharedProcessCapacity,
                 "shared generation capacity" => connection.SharedGenerationCapacity,

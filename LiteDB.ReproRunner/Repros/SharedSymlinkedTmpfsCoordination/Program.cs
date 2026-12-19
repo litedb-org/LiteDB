@@ -54,12 +54,21 @@ internal static class Program
     // True when the open connection created the mapped coordination state file.
     private static bool Coordinated(string filename)
     {
-        using var db = new LiteDatabase(new ConnectionString { Filename = filename, Connection = ConnectionType.Shared });
+        using var db = new LiteDatabase(LeaseFileShared(filename));
         var docs = db.GetCollection("docs");
         docs.Insert(new BsonDocument { ["_id"] = 1, ["value"] = 7 });
         for (var i = 0; i < 3; i++) Require(docs.FindById(1)["value"].AsInt32 == 7, "Wrong row");
         return File.Exists(filename + "-shared-state");
     }
+
+    /// <summary>
+    /// <c>&lt;db&gt;-shared-state</c> belongs to the lease-file Shared protocol. Builds whose default is
+    /// one-file coordination select it only with "shared one file=false"; the known-bad build has
+    /// no such key and ignores it, as it ignores any unknown key. The connection-string form
+    /// compiles against both.
+    /// </summary>
+    private static ConnectionString LeaseFileShared(string path) =>
+        new ConnectionString("connection=shared;shared one file=false") { Filename = path };
 
     private static void Require(bool condition, string message)
     {

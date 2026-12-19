@@ -145,6 +145,25 @@ namespace LiteDB.Internals
             db.GetCollection("sentinel").FindAll().Should().BeEquivalentTo(new[] { Row(42, 9) });
         }
 
+        [OneFileFact]
+        public void Last_opted_out_close_completes_the_data_file()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var settings = files.Settings;
+            settings.DurableCommits = false;
+            using (var engine = new SharedEngine(settings))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+                db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
+            // The writer repaired its opted-out fence, so the final close checkpointed and emptied the
+            // WAL, as 5.0.21's close did; before, the WAL waited behind the fence for the next opener.
+            (File.Exists(files.Log) ? new FileInfo(files.Log).Length : 0).Should().Be(0);
+            // The data file alone holds the commit: copy it without any WAL and open the copy.
+            var copy = Path.Combine(Path.GetDirectoryName(files.Filename), "alone.db");
+            File.Copy(files.Filename, copy);
+            using var alone = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = copy }));
+            Verify(alone, 1);
+        }
+
         public static IEnumerable<object[]> RepairCuts => new[]
         {
             "opt-out-repair-before-sync", "opt-out-repair-begin", "opt-out-repair-version", "opt-out-repair-reuse",
@@ -169,6 +188,50 @@ namespace LiteDB.Internals
             using var engine = new SharedEngine(files.Settings);
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             var table = engine.MappedReaderTable;
+            for (var repeat = 0; repeat < 2; repeat++) { Verify(db, 1); db.Checkpoint(); Quiet(table); }
+        }
+
+        [OneFileFact]
+        public void A_commit_racing_the_checkpoint_repair_keeps_the_fence_and_the_WAL()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var settings = files.Settings;
+            settings.DurableCommits = false;
+            using var engine = new SharedEngine(settings);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var table = engine.MappedReaderTable;
+            db.BeginTrans().Should().BeTrue();
+            db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
+            db.Commit().Should().BeTrue();
+            var retained = engine.Pin;
+            retained.Should().NotBeNull("a cache-only commit retains its writable core");
+            Fenced(table);
+            var state = State(Core(engine));
+            var raced = 0;
+            var stages = new List<string>();
+            var log = new FileInfo(files.Log).Length;
+            // An opted-out commit fences after the checkpoint's repair read its serial and version.
+            state.AtCrashPoint = stage => { if (stage == "opt-out-repair-before-sync" && raced++ == 0) table.FenceOptedOut(); };
+            SharedMemoryReaderTable.PublicationStage = stage => { lock (stages) stages.Add(stage); };
+            try
+            {
+                // The writer refuses that repair, so the fenced scan refuses the checkpoint too: nothing is
+                // published, backfilled or truncated, and the WAL stays behind the fence.
+                engine.Checkpoint().Should().Be(0);
+                raced.Should().Be(1, "the checkpoint attempted its repair");
+                lock (stages) stages.Should().NotContain("opt-out-repair-end");
+                Fenced(table);
+                new FileInfo(files.Log).Length.Should().BeGreaterThanOrEqualTo(log, "a refused checkpoint truncates nothing");
+                // The tenure end repairs with the current serial.
+                retained.RequestRelease(force: false);
+                retained.WaitReleased();
+                Quiet(table);
+            }
+            finally
+            {
+                state.AtCrashPoint = null;
+                SharedMemoryReaderTable.PublicationStage = null;
+            }
             for (var repeat = 0; repeat < 2; repeat++) { Verify(db, 1); db.Checkpoint(); Quiet(table); }
         }
 

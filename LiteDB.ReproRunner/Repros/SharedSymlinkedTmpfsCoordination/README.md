@@ -16,6 +16,14 @@ longer enumerates mounts. That enumeration is also what crashed processes on
 workflow runs on Linux only, so that crash is guarded by
 `SharedConcurrentOpen_Tests` in the macOS CI jobs instead.
 
+Every connection pins the lease-file Shared protocol (`shared one file=false`), whose mapped
+state file `<db>-shared-state` is what the repro observes. Under phase 3's one-file default no
+such file is ever created, so the positive control failed and the repro exited 2. The
+known-bad build has no one-file protocol and ignores the unknown key, so it runs the same
+lease-file protocol as before and there is no meaningful one-file variant of this repro. The
+one-file default's volume selection through a symlinked tmpfs directory is guarded by
+`SharedOneFileDefaultAvailability_Tests.Default_volume_selection_uses_canonical_path`.
+
 Controls: a database in the qualified directory must attach coordination, and the
 same tmpfs directory spelled by its real path must not, in both states.
 Known-bad: dev commit `e80e43e6ed1d` (exit 0). Candidate: exit 1. Unexpected

@@ -282,7 +282,10 @@ jobs:
       - name: Extract build artifacts
         run: tar -xzf tests-build-macos.tar.gz
 
-      - name: Run all test partitions with verified runtime and architecture
+      # macOS needs 31-38 min for all partitions and slow hosts exceeded the 40-min step
+      # limit (docs/ci-partition-capacity.md). As on Windows, two steps with the unchanged
+      # limit run disjoint halves; the second runs even after a failure of the first.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -291,7 +294,19 @@ jobs:
           ./scripts/run-ci-tests.ps1
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Upload test partition results
         if: always()
@@ -406,7 +421,10 @@ jobs:
           (Get-Item $executable).VersionInfo | Format-List FileVersion, ProductVersion
           "LITEDB_SHARED_PROCDUMP=$executable" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Run all test partitions with verified runtime and architecture
+      # Windows x64 needs about 41 min for all partitions. Two steps, each with the unchanged
+      # 40-min limit, run disjoint halves (docs/ci-partition-capacity.md); the second runs
+      # even after a failure of the first so every partition reports a result.
+      - name: Run test partitions shard 1 of 2 with verified runtime and architecture
         shell: pwsh
         timeout-minutes: 40
         env:
@@ -416,7 +434,20 @@ jobs:
           -RuntimeMajor ${{ matrix.item.runtimeMajor }}
           -Framework "${{ matrix.item.framework }}"
           -Architecture "${{ matrix.arch }}"
-          -PartitionSuite
+          -PartitionSuite -PartitionShard 1/2
+
+      - name: Run test partitions shard 2 of 2 with verified runtime and architecture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 40
+        env:
+          LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture "${{ matrix.arch }}"
+          -PartitionSuite -PartitionShard 2/2
 
       - name: Verify Windows x86 dump and storage-volume contracts
         if: matrix.os == 'windows-latest' && matrix.arch == 'x86' && matrix.item.runtimeMajor == 8
@@ -480,16 +511,18 @@ jobs:
           if-no-files-found: warn
 
   test-windows-framework:
-    name: Test (Windows ${{ matrix.framework }})
+    name: Test (Windows ${{ matrix.framework }} ${{ matrix.session }})
     runs-on: windows-2022
-    # The Framework runner still executes the complete assembly in one xunit
-    # console session. Keep its full coverage while allowing the measured
-    # Windows net481 duration and 40% capacity headroom (see the capacity doc).
+    # The Framework runner (xunit.console) runs the assembly in three sessions, one
+    # job each with the unchanged job limit: engine, query+issues+regressions, and
+    # the complement of those four namespaces, so every test runs in exactly one
+    # session (see the capacity doc).
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         framework: ${{ fromJson(inputs.tier == 'full' && '["net462","net481"]' || '["net481"]') }}
+        session: [engine, query-issues-regressions, complement]
     env:
       XUNIT_RUNNER_VERSION: 2.9.2
       LITEDB_EXPECTED_RUNTIME_MAJOR: '4'
@@ -522,24 +555,52 @@ jobs:
           LITEDB_EVIDENCE_MATRIX: ${{ toJSON(matrix) }}
         run: |
           $framework = '${{ matrix.framework }}'
+          $session = '${{ matrix.session }}'
           $runner = Join-Path $env:USERPROFILE ".nuget\packages\xunit.runner.console\$env:XUNIT_RUNNER_VERSION\tools\$framework\xunit.console.exe"
           $assembly = "LiteDB.Tests\bin\Release\$framework\LiteDB.Tests.dll"
-          $results = "LiteDB.Tests\TestResults\TestResults-$framework.xml"
+          $results = "LiteDB.Tests\TestResults\TestResults-$framework-$session.xml"
+          # Each named session includes whole namespaces; the complement excludes every one
+          # of them with the same matcher, so the sessions are disjoint and their union is
+          # the whole assembly, new namespaces included (verifier: docs/ci-partition-capacity.md).
+          $sessions = [ordered]@{
+            'engine' = @('LiteDB.Tests.Engine')
+            'query-issues-regressions' = @('LiteDB.Tests.QueryTest', 'LiteDB.Tests.Issues', 'LiteDB.Tests.Regressions')
+          }
+          if ($session -eq 'complement') {
+            $filters = @($sessions.Values | ForEach-Object { $_ } | ForEach-Object { '-nonamespace'; $_ })
+          }
+          elseif ($sessions.Contains($session)) {
+            $filters = @($sessions[$session] | ForEach-Object { '-namespace'; $_ })
+          }
+          else { throw "Unknown Framework session $session" }
+          # Like every x64 partition (run-ci-tests.ps1 adds |FullyQualifiedName~TestHost_Tests), every
+          # session proves the runtime and architecture it ran on. xunit.console ANDs filter kinds, so a
+          # session without the Engine namespace runs TestHost_Tests in a second, guard-only pass.
+          $guardClass = 'LiteDB.Tests.Engine.TestHost_Tests'
+          $guardResults = $null
+          if (!($session -eq 'engine')) { $guardResults = "LiteDB.Tests\TestResults\TestResults-$framework-$session-host-guard.xml" }
           New-Item -ItemType Directory -Force (Split-Path $results) | Out-Null
           # Record what this leg tested for the Safety evidence job.
           [ordered]@{
             schemaVersion = 1; job = $env:GITHUB_JOB; matrix = ($env:LITEDB_EVIDENCE_MATRIX | ConvertFrom-Json)
             sha = (git rev-parse HEAD); tree = (git rev-parse 'HEAD^{tree}'); buildSha = (git rev-parse HEAD)
             framework = $framework; format = 'xunit'; discovery = $null
-            partitions = [ordered]@{ all = "TestResults-$framework.xml" }
+            partitions = $(if ($guardResults) { [ordered]@{ $session = "TestResults-$framework-$session.xml"; 'host-guard' = (Split-Path $guardResults -Leaf) } } else { [ordered]@{ $session = "TestResults-$framework-$session.xml" } })
           } | ConvertTo-Json -Depth 8 | Set-Content 'LiteDB.Tests\TestResults\evidence-leg.json' -Encoding utf8
 
-          & $runner $assembly -nologo -xml $results
+          if ($guardResults) {
+            Write-Host "Framework session $session`: runtime/architecture guard pass (xunit.console -class $guardClass)"
+            & $runner $assembly -nologo -xml $guardResults -class $guardClass
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          Write-Host "Framework session $session`: xunit.console $($filters -join ' ')"
+          & $runner $assembly -nologo -xml $results @filters
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           [xml]$report = Get-Content $results
           $total = [int]$report.assemblies.assembly.total
-          if ($total -eq 0) { throw "The $framework runner discovered zero tests." }
+          if ($total -eq 0) { throw "The $framework $session session discovered zero tests." }
 
       - name: Upload test results
         if: always()

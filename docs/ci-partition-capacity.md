@@ -37,6 +37,47 @@ previous completed `net481` run leaves 1,021 seconds, or 48.6%. This is a timeou
 capacity guard, not a claim that the Framework suite is fast; future growth or
 another cancellation should trigger a dedicated xunit partitioning change.
 
+### Framework sessions (supersedes the single session above)
+
+That growth came. On phase 3 the single session needed 28.6 min (net462, CI
+[49041620946](https://github.com/litedb-org/LiteDB/actions/runs/49041620946)) to
+29.4 min (CI [49004953417](https://github.com/litedb-org/LiteDB/actions/runs/49004953417))
+of the 35-minute job; on phase 4 the net462 job was cancelled at the limit after
+all 6,383 cases had passed in 1,989 s (CI
+[49041626827](https://github.com/litedb-org/LiteDB/actions/runs/49041626827),
+job 150849158357). The limit stays. Each Framework leg now runs as three jobs
+(matrix `framework` x `session`), each with the unchanged 35-minute job limit:
+
+| session | xunit.console filter | net462 test time, phase 3 / phase 4 |
+|---|---|---|
+| `engine` | `-namespace LiteDB.Tests.Engine` | 550 s / 781 s |
+| `query-issues-regressions` | `-namespace` LiteDB.Tests.QueryTest, .Issues, .Regressions | 649 s / 727 s |
+| `complement` | `-nonamespace` for each of those four | 419 s / 479 s |
+
+The named sessions include whole namespaces and the complement excludes every one
+of them with the same xunit matcher, so the sessions are disjoint and their union
+is the whole assembly; a new namespace lands in the complement. Written as the
+runner's clauses (`FullyQualifiedName~LiteDB.Tests.Engine.`, ...; the complement as
+the conjunction of `!~` clauses), the exhaustive verifier of `run-ci-tests.ps1`
+reports 3,222 methods with 0 not in exactly one session. Applied to the base
+net462 results, the split puts 1,271 + 3,449 + 1,622 = 6,342 cases (phase 3) and
+1,462 + 3,301 + 1,619 = 6,382 cases (phase 4) each in exactly one session. Each
+job declares its one session in `evidence-leg.json`, and `ci-evidence.json` lists
+`session` as a leg dimension, so Safety evidence requires a clean, nonempty result
+from every framework x session job.
+
+Every leg must also prove its runtime and architecture with
+`TestHost_Tests.RequestedRuntimeAndArchitecture_AreActuallyRunning`. On the x64 legs
+every VSTest partition adds `|FullyQualifiedName~TestHost_Tests`; xunit.console ANDs
+filter kinds, so the `query-issues-regressions` and `complement` jobs run
+`-class LiteDB.Tests.Engine.TestHost_Tests` in a second, guard-only pass with its own
+result file, declared as partition `host-guard` (the `engine` session contains the
+class already). As on x64, the verifier evaluates the session filters only, without
+the guard addition: each method, `TestHost_Tests` included, belongs to exactly one
+session, and the guard pass reruns that class on purpose in every other session. No test, case, assertion or timeout changes.
+With about 4-5 minutes of build per job, the largest phase 4 session uses about
+18 of 35 minutes.
+
 The new filters regroup each TRX result using its TestDefinitions class/method
 name and VSTest's case-insensitive FullyQualifiedName matching. Sum the recorded
 result durations for each new slice, excluding the two repeated TestHost guards.
@@ -223,6 +264,146 @@ missing-result controls reject each of the six additional partition names.
 The largest measured local sessions are engine-shared at 185.3 seconds on net8
 and 185.6 seconds on net10; these Linux spans do not predict Windows wall times.
 
+
+## Phase 3 mapped Shared capacity
+
+Run [40521868246](https://github.com/litedb-org/LiteDB/actions/runs/40521868246)
+used the same `shared` session for 684 non-process cases plus two host guards.
+Linux x64 .NET 8 completed 358 cases totaling **288.907 seconds** before the
+300-second session abort; its last completion was 9.55 seconds before abort.
+ARM64 .NET 8/9/10 completed 449/395/473 cases, totaling
+**298.096/296.187/298.118 seconds**, with their last completions only
+0.35/2.37/0.43 seconds before the session finished. These are serial test-work
+sums from TRX results, not time spent waiting for a single unfinished operation.
+The complete x64 .NET 9/10 sessions passed 686 results with
+**258.727/268.930 seconds** of test work. The failed sessions exhausted their
+cumulative budget while still progressing; they do not establish a futex deadlock.
+This classification is limited to those aborts and does not rule out other races.
+
+Regrouping each TRX result by its TestDefinitions class/method (not its display
+name or theory arguments) preserves every case. The new sessions select:
+
+| Session | Complete net9/net10 case count, excluding guards | Maximum retained test-work seconds |
+| --- | ---: | ---: |
+| shared-maintenance-crash | 68 | 130.228 |
+| shared-final-close | 37 | 51.473 |
+| shared-rebuild | 48 | 53.620 |
+| shared-writer-tenure | 63 | 20.290 |
+| shared (complement) | 468 | 94.988 |
+
+The maxima include the partial failed Linux sessions. The complement and tenure
+were not fully reached in those sessions; their complete measurements come from
+x64 net9/net10. These sums estimate capacity, not future wall times. Fresh hosted
+qualification must complete every session, including the unchanged process and
+legacy Shared classes. No session timeout, assertion, fault cut or concurrency
+is relaxed. The existing exhaustive discovery verifier and evidence manifests
+include all 22 sessions; four new sessions add eight repeated host-guard results.
+
+Shared filters also enable VSTest's blame-hang collector with a **120-second
+per-test inactivity timeout** and mini dumps. The unchanged 300-second session
+limit still catches cumulative exhaustion. Sequence XML and dump files are
+uploaded with each leg's TRX artifacts, including failures, so a genuinely stalled
+operation has diagnostic evidence instead of only an unnamed host abort.
+
+The mapped macOS integration also exceeded the 300-second session limit on Intel
+.NET 8 in `SharedOneFileMaintenanceCrash_Tests`: 57 results passed before the
+abort, with no failed assertion and 13 expected results missing. Its 68 selected
+cases now use separate death (42), repeated recovery (14), and rollback (12)
+sessions. Full CI uses a complement for rollback and future theories; macOS
+qualification discovers the existing theory methods and runs guards in every
+session. All crash cuts, per-case repetitions and the 300-second limit remain.
+
+## Windows x64 shared complement split
+
+The `shared` complement above grew with later Phase 3 classes. In Full CI
+[48947830329](https://github.com/litedb-org/LiteDB/actions/runs/48947830329)
+(and its base run 48923890952), Windows x64 executed 640 cases in that session.
+The .NET 10 legs completed only 615 (windows-latest) and 622 (windows-2022) cases,
+with 289 s and 297 s of test work, before the 300-second session abort. None
+failed. The .NET 8 and .NET 9 legs finished with 228-268 s of test work. WAL
+truncation next to peers adds about 41 s more (TruncateLeases, TruncateRestored,
+Truncate, TruncateFence, TruncateBackoff, EmptyLog and WalHeld, measured on
+windows-latest x64 .NET 8 in run 48928767989).
+
+The session is therefore split into three slices and a complement. Each slice is
+the old `shared` filter AND one list of class prefixes. The complement is the old
+filter AND NOT every prefix. Their union is the old selection, so classes added
+later still land in the complement. Estimates use the windows-2022 x64 .NET 10
+TRX of 48947830329 plus the truncation classes above:
+
+| Session | Class prefixes (`LiteDB.Internals.`) | Estimated test work |
+| --- | --- | ---: |
+| shared-reuse-recovery | SharedOneFileProductionReuse, SharedOneFileReuse, SharedOneFileRecoveryCuts, SharedOneFileConversionPowerLoss, SharedOneFileReplacementReplay, SharedOneFileEnvelopeCut | ~80 s |
+| shared-warm-readers | SharedOneFileWarm, SharedOneFileAbandoned, SharedOneFileTenureAbandonedReader, SharedReaderCleanup | ~70 s |
+| shared-truncate-dispose | SharedOneFileTruncate, SharedOneFileWalHeld, SharedOneFileEmptyLog, SharedOneFileDisposeCompletion, SharedDisposeCompletion, SharedOneFileMaintenance (crash classes stay in their sessions) | ~95 s |
+| shared (complement) | everything else of the old selection | ~110 s |
+
+On the integration tree, the runner's exhaustive verifier reports 3,176 discovered
+methods, with 0 that are not in exactly one partition, for both the old 25-session
+table and the new 28-session table. The old `shared` session had 266 methods. The
+new sessions hold 14 + 45 + 55 + 152 = 266 of them, the same set, and no other
+test changes session. VSTest's own `/TestCaseFilter` selection
+(`/ListFullyQualifiedTests`) matches the verifier for each new filter. The
+300-second limit, assertions and cases are unchanged. Each new session adds the
+two repeated host-guard results.
+
+## Windows step shards and the remaining split
+
+With every shared session completing, the 28 partitions take about 41 minutes on
+windows-latest x64, but the step that runs them is limited to 40 minutes. On
+e0938a5d9, CI [48969662739](https://github.com/litedb-org/LiteDB/actions/runs/48969662739)
+(.NET 10) and Full CI [48969665545](https://github.com/litedb-org/LiteDB/actions/runs/48969665545)
+(.NET 8) passed every partition up to `remaining`, then the step limit expired in
+`remaining`. The .NET 10 leg of that Full CI finished at 40.1 minutes. The limit
+is kept, so a slowdown in the tests stays visible.
+
+- `remaining` is split. `remaining-regressions` holds `LiteDB.Tests.Regressions.`
+  (about 80 s of the 131 s of test work on windows-latest x64 .NET 8 in 48947830329),
+  and the complement `remaining` holds everything else. The verifier reports 3,176
+  methods with 0 problems. The old `remaining` had 524 discovered entries; the new
+  sessions hold 116 + 410 of them, the same set, and no other test changes session.
+  VSTest's own filter selection matches.
+- `run-ci-tests.ps1 -PartitionSuite -PartitionShard i/2` runs only shard `i`.
+  Shard 1 runs the partitions before `shared-maintenance-crash-death` (15 sessions);
+  shard 2 runs that one and the rest (14). Every shard still runs the exhaustive
+  verifier and writes the complete `evidence-leg.json`, so the Safety evidence job
+  requires a result for every partition. The Windows test job runs the shards as
+  two steps, each with the unchanged 40-minute limit. The second step runs even
+  after the first fails. The macOS test job uses the same two steps (below); Linux
+  and ARM64 still run all partitions in one step.
+
+Wall times on windows-latest x64 .NET 8 in 48969665545 put shard 1 at about
+1,230 s and shard 2 at about 1,220 s, plus about one minute of verification
+each: roughly 21-22 of 40 minutes per step. The runner tests check that the two
+shards are disjoint, that their union is every declared partition, and that a
+shard spec not matching the configured count is refused.
+
+## macOS step shards
+
+On macos-latest the full-tier test jobs took 31-38 minutes once the Phase 3
+partitions were added (15-18 minutes on Phases 1 and 2), and slow hosts then exceeded the 40-minute
+step limit with no failed test: CI
+[49638137428](https://github.com/litedb-org/LiteDB/actions/runs/49638137428) (.NET 10)
+and [49638134342](https://github.com/litedb-org/LiteDB/actions/runs/49638134342)
+(.NET 8, .NET 10) timed out while partitions were still running, and the Safety
+evidence job failed only on the missing results. The limit is kept. The macOS test
+job now runs `-PartitionShard 1/2` and `2/2` as two steps with the same boundary
+and arguments as Windows, each limited to 40 minutes, and the second runs after a
+failure of the first. The upload, the artifact name and `evidence-leg.json` stay
+the same, so the Safety evidence job still requires one result for every partition.
+
+Per-partition wall times from the step logs of the 18 macOS legs in 49472674681,
+49472678100, 49507929699, 49638134342, 49638137428 and 49639271439, with verification
+counted in each shard, put shard 1 at 12-19 minutes and shard 2 at 14-20 minutes.
+The slowest host (49638134342 .NET 10) needed 24.7 minutes for shard 1. On the three
+timed-out legs, shard 2 had reached 16-22 minutes when the limit expired, with one to
+three of `internals`, `remaining-regressions` and `remaining` left (2-6 minutes on
+those hosts), so it would have needed at most about 29 minutes. A runner test checks
+that each workflow job running the partition suite runs it unsharded, or runs every
+shard exactly once with otherwise identical arguments, a limit of at most 40 minutes
+and the later shards set to run after a failure, and that the Windows and macOS
+jobs are sharded.
+
 ## Windows x86 mvcc and internals split
 
 On phase 4 (5dabb709b), PR CI [49684883528](https://github.com/litedb-org/LiteDB/actions/runs/49684883528)
@@ -258,3 +439,12 @@ old `internals` 253 = 14 + 239). No other method changes session. VSTest's own
 `TestHost_Tests`, so each new session still runs the runtime and hook guards. The new
 sessions run in shard 2 next to the old ones. The 300-second limit, tests, cases and
 assertions are unchanged.
+
+From phase 3 on, the runner gives every session whose filter contains `Shared` the
+120-second per-test blame hang timeout instead of 240 s. The `mvcc-process` and `mvcc`
+filters name `MvccSharedProcess_Tests`, so those two sessions now use 120 s, where the
+old `mvcc` session used 240 s. `mvcc-killed-reclaimer` keeps 240 s, and the internals
+sessions already used 120 s. The longest single cases in 143 hosted mvcc TRX files
+(CI 49507922142, 49472674681, 49507929699, 49684883528 and Full CI 49718261176) are
+24.1 s in `mvcc-process` and 13.5 s in `mvcc`, both on the slow windows-2022 x86 leg, and
+28.3 s in `mvcc-killed-reclaimer`. A case that stalls for 120 s still fails, with a dump.

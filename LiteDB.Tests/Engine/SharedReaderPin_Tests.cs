@@ -44,7 +44,7 @@ namespace LiteDB.Tests.Engine
         /// </summary>
         private SharedEngine Open(bool expire = false)
         {
-            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename });
+            var engine = new SharedEngine(new EngineSettings { SharedOneFile = false, Filename = this.Filename });
             if (!expire)
             {
                 engine.PinIdleLimit = Forever;
@@ -287,8 +287,23 @@ namespace LiteDB.Tests.Engine
 
             await Task.Run(reader.Dispose);
 
-            File.Exists(this.LogFilename).Should().BeFalse();
+            File.Exists(this.LogFilename).Should().BeFalse("the last reader's cleanup checkpoints the WAL ({0})", this.CleanupState(engine));
             this.WriteFromAnotherInstance();
+        }
+
+        /// <summary>
+        /// Diagnostics for a WAL left after the last reader: the cleanup is best effort and
+        /// silent, so report its recorded outcomes with the state it depends on.
+        /// </summary>
+        private string CleanupState(SharedEngine engine)
+        {
+            var log = new FileInfo(this.LogFilename);
+            var readers = this.Filename + "-readers";
+            var listing = Directory.Exists(readers)
+                ? string.Join(", ", Directory.GetFiles(readers).Select(path => Path.GetFileName(path) + ":" + new FileInfo(path).Length))
+                : "absent";
+            return $"log length {(log.Exists ? log.Length.ToString() : "absent")}, pin {(engine.Pin == null ? "none" : "live")}, " +
+                $"ending pins {engine.EndingPinCount}, readers [{listing}], cleanup [{engine.ReaderCleanupOutcomes}]";
         }
 
         [Fact]

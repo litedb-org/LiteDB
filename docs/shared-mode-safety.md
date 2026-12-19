@@ -80,13 +80,13 @@ holder thread, the checkpoint after the last leased reader, owner-exit cleanup a
 disposing the connection. An uncaught refusal aborts the outer operation like any
 exception from its callback.
 
-Only executing work is refused. A same-thread wait on an idle owner of another
-connection still waits: an idle pin ends for the waiter, and a result left open can
-be disposed on any thread. An open explicit transaction is idle too, but only its
-own thread can complete it, so a same-thread write through another connection
-waits until that connection is disposed elsewhere; see
-[#3073](https://github.com/litedb-org/LiteDB/issues/3073). Waits that cross
-threads (a callback waiting for another thread's call) are not detected.
+Only executing work is refused. A same-thread wait on an idle reader or pin of
+another connection still waits: it can end for the waiter, and a result left open
+can be disposed on any thread. An open explicit transaction is different: a write
+through another connection on its owning thread throws
+`LiteException.SAME_THREAD_TRANSACTION` immediately. Reads retain their existing semantics. Waits that cross threads (a callback
+waiting for another thread's call) are not detected. Legacy transactions remain
+thread-bound; do not use `await` between `BeginTrans` and `Commit`/`Rollback`.
 
 Each operation opens and closes an engine. Its close checkpoints only once the
 WAL holds 50 pages (or the CHECKPOINT pragma if smaller), so between operations
@@ -142,10 +142,12 @@ that opens the same file, whatever its account, runtime version or mount
 namespace. Within one mutex domain the lock is always free when the mutex is
 acquired, so it adds two system calls and no waiting. Windows keeps its
 machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
-The mapped one-file path takes the database mutex directly (without the turnstile)
-for its open-time validation; that acquisition takes the same lock file in the
-same order within its existing timeout, so a peer in another mutex domain makes them wait or time out exactly
-like a peer holding the mutex.
+The mapped one-file path takes the database mutex outside an operation for its
+open-time validation (the first opener directly, an attaching opener queued at
+the turnstile), its final close and mapped rebuild recovery; those acquisitions
+take the same lock file in the same order within their existing timeouts, so a
+peer in another mutex domain makes them wait or time out exactly like a peer
+holding the mutex.
 
 Deployment requirements on Unix:
 
@@ -161,14 +163,17 @@ Deployment requirements on Unix:
   connection disposal) skips its checkpoint instead, leaving the WAL for the next
   open. Do not delete or replace the file while any participant is alive: a new
   inode would split the participants again.
-- This includes **read-only** connections: a reader without the lock could read
-  beside a writer of another mutex domain, so a read-only account that cannot
-  create files in the directory is refused while `<database>-lock` is missing. The
+- This includes **read-only** connections (the default read-only fallback of a
+  data-only copy too): a reader without the lock could read beside a writer of
+  another mutex domain (native admission does not fence a legacy-family writer), so
+  a read-only account that cannot create files in the directory, or any account on
+  a read-only file system, is refused while `<database>-lock` is missing. The
   refusal names the file and the remedy: pre-create `<database>-lock` as an empty
   file readable by every account that shares the database (for example
   `touch test.db-lock && chmod 0444 test.db-lock`, or `0644` when a writer owns it),
-  or grant create rights in the directory. An existing lock file is always used
-  and needs read access only.
+  or grant create rights in the directory; on a read-only mount (`EROFS`), pre-create
+  the file before mounting the file system read-only, or mount it writable. An
+  existing lock file is always used and needs read access only.
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no

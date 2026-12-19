@@ -57,11 +57,16 @@ namespace LiteDB
 
             // Any thread may dispose the owner's last reader and so end its pin.
             var pin = _pin;
-            if (pin != null && ReferenceEquals(pin.Owner, owner))
+            if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
                 pin.RequestRelease(force: false);
-                if (!pin.CanWaitFrom(Thread.CurrentThread)) return;
+                if (!pin.CanWaitFrom(Thread.CurrentThread))
+                {
+                    this.NoteReaderCleanup("pin-left-to-holder");
+                    return;
+                }
                 pin.WaitReleased();
+                this.NoteReaderCleanup("pin-released");
             }
             this.CheckpointAfterLastReader();
         }
@@ -80,28 +85,45 @@ namespace LiteDB
         /// </summary>
         private T WriteDatabase<T>(Func<T> write, bool scoped = false) => this.Call(() =>
         {
+            this.ThrowIfForeignLocalTransaction(writing: true);
             var pin = _pin;
-            var use = pin != null && pin.TryEnter() ? pin
+            var use = this.TryEnterPin(pin) ? pin
                 : this.CanPin() ? this.StartPin()
                 : this.OpenDatabase(scoped && this.CanScope, writing: true);
             try
             {
+                // Reused pins still validate the live authority before every
+                // write, just like OpenDatabase's ordinary ownership path.
+                if (_mappedWriterHeld) this.EnterMappedWriter();
                 this.StartWriterPressure();
                 return write();
             }
             finally
             {
-                try { this.ReconcileMappedTransaction(); }
+                try { this.ReconcileTransaction(); }
                 finally { this.CloseDatabase(use); }
             }
         });
+
+        // Every use of an existing pin is a new facade admission. Taking the
+        // operation first keeps close from racing this check; refusal returns it.
+        private bool TryEnterPin(SharedMutexPin pin)
+        {
+            if (pin == null || !pin.TryEnter()) return false;
+            try
+            {
+                lock (_useLock) this.AdmitLocked();
+                return true;
+            }
+            catch { this.CloseDatabase(pin); throw; }
+        }
 
         /// <summary>
         /// A thread iterating a leased reader pins; an ending pin of its own is
         /// replaced directly. A holder cannot acquire a mutex this thread owns.
         /// </summary>
         private bool CanPin() =>
-            !_transactionRunning && this.HasLocalReaders(Thread.CurrentThread) && !_owner.IsOwnedByCurrentThread;
+            !_transactionRunning && (this.UsesMappedTenure || this.HasLocalReaders(Thread.CurrentThread)) && !_owner.IsOwnedByCurrentThread;
 
         /// <summary>
         /// Acquire the mutex on a holder thread and open the engine for this thread.
@@ -122,12 +144,19 @@ namespace LiteDB
             // which it does only without operations in flight, so this thread is not
             // inside one of its operations either. Nothing a waiter needs is held here.
             this.WaitForMutexWaiters();
+            // From the writer request until the pin is published or given back, this thread holds
+            // participant references; Dispose ends the wait and waits for it.
+            using (this.EnterAcquiring()) return this.AcquireAndPublishPin();
+        }
+
+        private SharedMutexPin AcquireAndPublishPin()
+        {
             SharedMutexPin pin;
             // Counted while acquiring, so that another pin of this instance ends for us too.
             this.AddMutexWaiter();
             try
             {
-                pin = SharedMutexPin.Acquire(_mutex, _turnstile, this.HasMutexWaiters, this.ClosePin, this.PinIdleLimit, this.PinHoldLimit);
+                pin = this.AcquirePin();
             }
             finally
             {
@@ -146,7 +175,7 @@ namespace LiteDB
                 {
                     // Dispose reads the pin under this lock after marking itself disposed:
                     // it either sees this pin and ends it, or this start is refused.
-                    if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(SharedEngine));
+                    this.AdmitLocked();
                     _pin = pin;
                 }
                 return pin;
@@ -170,6 +199,7 @@ namespace LiteDB
             using (this.OwnershipFrame(HolderRetains))
             try
             {
+                this.AtOwnershipStage("before-tenure-close");
                 lock (_useLock)
                 {
                     // ReadTransform may run in a retained result after Query has
@@ -196,6 +226,7 @@ namespace LiteDB
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
             if (ReferenceEquals(_pin, pin)) _pin = null;
+            this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
             try
@@ -208,13 +239,43 @@ namespace LiteDB
                     var engine = _engine;
                     _engine = null;
                     var close = Stopwatch.StartNew();
-                    this.CloseRetainedCore(engine, checkpoint: !abandoned);
+                    // Q1: an ordinary end of the tenure repairs a fence only its opted-out commits set.
+                    // Dispose forces the end of a live owner's pin and is ordinary too; a dead owner,
+                    // a failed completion or a failed Rebuild (each forces it first) leaves the fence
+                    // to protected recovery. A stopped core never repairs (LiteEngine.Close checks).
+                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && pin.Owner?.IsAlive == true);
+#if (DEBUG || TESTING) && NET8_0_OR_GREATER
+                    var previous = SharedMemoryReaderTable.PublicationStage;
+                    SharedMemoryReaderTable.PublicationStage = HandoffPublication;
+#endif
+                    try
+                    {
+                        try { this.AtOwnershipStage("tenure-handoff"); }
+                        // Mapped handoff leaves committed WAL authoritative. Close storage
+                        // and publish its fence before WRITE/main release; final-reference
+                        // cleanup retains the separately protected checkpoint.
+                        finally { this.CloseRetainedCore(engine, checkpoint: !abandoned && !this.UsesMappedTenure, repair: repair); }
+                    }
+                    finally
+                    {
+#if (DEBUG || TESTING) && NET8_0_OR_GREATER
+                        SharedMemoryReaderTable.PublicationStage = previous;
+#endif
+                    }
                     _lastPinClose = close.Elapsed;
                 }
             }
             finally
             {
-                if (abandoned && _localTransactions != null) this.EndTransaction(releaseHold: false);
+                if (abandoned)
+                {
+                    // A forced end of a live owner's pin is terminal in either
+                    // Shared mode. Only a dead legacy owner retains its diagnostic
+                    // marker; its foreign-facade refusal lease still ends here.
+                    if (_localTransactions != null || _transactionThread?.IsAlive != false)
+                        this.EndTransaction(releaseHold: false);
+                    else this.ReleaseTransactionLease();
+                }
             }
         }
 
@@ -227,10 +288,19 @@ namespace LiteDB
         /// </summary>
         private void CheckpointAfterLastReader()
         {
-            if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
-            if (!this.TryEnterForCleanup(out var abandoned)) return;
+            if (_settings.ReadOnly || !LogHasContent(_settings.Filename))
+            {
+                this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
+                return;
+            }
+            if (!this.TryEnterForCleanup(out var abandoned))
+            {
+                this.NoteReaderCleanup("try-enter-failed");
+                return;
+            }
             if (abandoned)
             {
+                this.NoteReaderCleanup("abandoned-owner");
                 // Leave abandoned-owner recovery to the next ordinary open.
                 _owner.Exit();
                 return;
@@ -242,14 +312,24 @@ namespace LiteDB
                 lock (_useLock)
                 {
                     // A disposed connection's final close does this cleanup itself.
-                    if (Volatile.Read(ref _disposed) != 0) return;
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        this.NoteReaderCleanup("disposed");
+                        return;
+                    }
                     this.AdmitLocked();
                 }
-                if (_engine != null || _transactionRunning || _readers.OldestVersion().HasValue) return;
+                if (_engine != null || _transactionRunning || _readers.OldestVersion().HasValue)
+                {
+                    this.NoteReaderCleanup(_engine != null ? "engine-live" : _transactionRunning ? "transaction-running" : "live-versions");
+                    return;
+                }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
+                this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
+                this.NoteReaderCleanup("io: " + ex.GetType().Name + ": " + ex.Message);
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
@@ -273,6 +353,10 @@ namespace LiteDB
         /// </summary>
         private void CheckpointOnDispose()
         {
+            // Mapped final checkpoint belongs to the last table reference under
+            // exclusive DMS. A facade's cleanup must not reopen and bless a core
+            // whose holder just failed its close and left an uncertain fence.
+            if (_settings.SharedOneFile) return;
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename)) return;
             if (!this.TryEnterForDispose(out var abandoned)) return;
             try
@@ -326,7 +410,8 @@ namespace LiteDB
             this.OpenEngine(false, final: true, writing: true);
             var engine = _engine;
             _engine = null;
-            this.CloseRetainedCore(engine, final: true);
+            var errors = this.CloseRetainedCore(engine, final: true);
+            this.NoteFinalCloseErrors(errors);
         }
 
         private static bool LogHasContent(string filename)
