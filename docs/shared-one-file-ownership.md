@@ -97,10 +97,20 @@ before teardown starts. Stale results fail their native generation/pin check and
 cannot enter a successor core. Holder teardown waits only for retained reads;
 unrelated facade calls may already be waiting for that holder to release main.
 
-**What `Dispose` guarantees.** When the last connection's `Dispose` returns,
-within its bound, the participant's final close has finished on the calling
-thread: checkpoint and retirement as the final-close rules allow, then slot,
-DMS, mapping, native admission and every handle released. Dispose gets there by
+<a id="what-dispose-guarantees"></a>
+**What `Dispose` guarantees.** With Shared linger on (the default, 1000 ms) the
+last connection's `Dispose` parks the participant instead of closing it: it
+returns after the writable leaver's checkpoint, with no writer tenure, main
+mutex or WRITE lock held, and the final close below runs when the participant is
+released (end of the interval, `LiteDatabase.ReleaseIdle`/`ReleaseAllIdle`,
+process exit, or another process's request; see
+[Shared linger](shared-one-file-linger.md)). The rest of this section describes
+the final close itself; it is what `Dispose` waits for with `shared linger=0`,
+and what `ReleaseIdle` waits for otherwise. When the last connection's
+`Dispose` returns with linger off, within its bound, the participant's final
+close has finished on the calling thread: checkpoint and retirement as the
+final-close rules allow, then slot, DMS, mapping, native admission and every
+handle released. Dispose gets there by
 waiting, under one bound (`DisposeCallWait`, 10 s), for the connection's own
 writer work on other threads:
 
@@ -136,7 +146,8 @@ participant then stays attached until that work ends, and the final close runs
 on its thread. Meanwhile a Shared open attaches to the participant and an
 in-process Direct open is refused with a message that names this process.
 
-What the caller can rely on once the last `Dispose` returned:
+What the caller can rely on once the last `Dispose` returned with `shared linger=0`,
+or once `ReleaseIdle(filename)` returned after it:
 
 - Linux and macOS: this process holds no descriptor, mapping or OFD lock of the
   database files. An in-process or cross-process Direct open, a copy, move or
@@ -148,8 +159,8 @@ What the caller can rely on once the last `Dispose` returned:
   where they already wait for a dying holder (DMS, the first opener's WRITE, a
   slot's liveness byte for up to the 500 ms claim deadline). A Direct open does
   not wait and is refused.
-- Not covered: with Shared linger on (a later phase) the participant stays
-  attached while idle by design; the live-pin release wait (`WaitReleased`, a
+- Not covered: with Shared linger on (the default) and no `ReleaseIdle`, the
+  participant stays attached while idle by design; the live-pin release wait (`WaitReleased`, a
   forced end of the connection's own live tenure) is not bounded.
 
 Dead-owner handoff can overlap a new reserved call. Cleanup only sees the old
@@ -533,8 +544,47 @@ recover/sync a healthy core, and checkpoint according to the persisted CHECKPOIN
 rules (zero still disables automatic close checkpoints). A stopped/uncertain
 fence is left for the next ordinary opener rather than published by disposal.
 A live remote reader retains DMS and its exact WAL floor; writer disposal cannot
-retire that mapping or truncate away its view. The remote last participant later
-performs the final checkpoint.
+retire that mapping or truncate away its view. Which process completes the data
+file then depends on access, not on who leaves last:
+
+- A read-only participant never writes the database files. When it leaves last
+  it opens no core and does not checkpoint, so it cannot complete the data file.
+  It is read-only only while no writable connection of its process has joined it;
+  once one has, its final close completes the data file (W1-14-1).
+- The contract "the `.db` file alone holds every acknowledged commit when
+  `Dispose` returns" therefore belongs to the **last writable leaver**. A leaver
+  with `DurableCommits = false` and a small WAL of its own opted-out commits meets
+  it when its idle participant is released instead (Q2, docs/shared-one-file-linger.md,
+  "Opted-out connections"). The exact
+  rule, with Shared linger on (`SharedLinger > 0`; orchestrator decision after
+  review r-linger-onp5): any writable leaver (a process's last writable connection;
+  read-only connections of it may remain) whose `-log` is not empty completes `.db` when every other attached
+  process is idle, leaving (`Leaving`, process block +112) or has read-only access
+  (`ReadOnlyAccess`, +104, set by a read-only participant until it asks for the
+  writer), whether or not the leaver committed. It checkpoints through the writer
+  tenure it holds, or takes the tenure again in one attempt bounded at 250 ms when
+  it has none (a read-only process's read ends the writer's tenure). That backfills and syncs every commit up to the oldest
+  version a reader lease of any process still holds, and empties the WAL where
+  truncation is allowed (alone, or next to attached processes under the rules of
+  "WAL truncation next to attached processes": fenced lease scan, one bootstrap try).
+- While a remote reader holds a lease on a version older than the writer's last
+  commit, the commits after that version stay only in the WAL when the writer's
+  `Dispose` returns. When the lease ends, a read-only process still writes
+  nothing; the next writable open and close completes the data file. With linger
+  on, the read-only process reports that lapse as it leaves
+  (`IdleCheckpointSkipped`, reason `read-only-last-leaver`).
+- What remains as a lapse (the main ones; docs/shared-one-file-linger.md lists all,
+  each reported with its true reason): an **active writable peer** (attached, in
+  use, not read-only: no checkpoint next to a possible writer; `peer-attached`; the
+  duty is its own when it leaves only if it runs `SharedLinger > 0` on a build with
+  this rule, otherwise it lasts until the next writable open), a **held lease** as
+  above (`lease-held`), and the reacquisition not getting main within 250 ms
+  because a writable process holds the writer (`no-tenure-not-alone`). The trigger
+  is the process's last *writable* connection, so read-only connections of the same
+  process that remain do not delay it. A read-only process or connection is never
+  made to write.
+- With `SharedLinger = 0` nothing of this runs: the writer's close completes the
+  data file only when it is the last process attached.
 
 Healthy final close disables admission and clears Ready while preserving valid
 envelopes and dimensions for P2-G reuse. It releases WRITE after storage close,

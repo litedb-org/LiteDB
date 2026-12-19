@@ -43,6 +43,15 @@ namespace LiteDB.Client.Direct
             Engine = new LiteEngine(Settings);
         }
 
+        private static NativeAdmission OpenAdmission(EngineSettings settings, bool create)
+        {
+#if NET8_0_OR_GREATER
+            return Shared.SharedExclusiveRequest.Run(settings, _ => NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true));
+#else
+            return NativeAdmission.Open(settings, shared: false, normalized: true, create: create, allowUnqualified: true);
+#endif
+        }
+
         /// <summary>
         /// Attaches to this process's host for the file, or creates it. Null when the file's storage
         /// is not qualified for native admission: the caller opens without a host (D-23).
@@ -53,9 +62,18 @@ namespace LiteDB.Client.Direct
             OwnershipAssertions.RequireNotHeld(Gate, "Path admission must precede the host registry.");
 #endif
             NativeAdmission.Normalize(settings);
+#if NET8_0_OR_GREATER
+            // Wait for this process's idle Shared close before any gate or path mutex.
+            Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
+#endif
             // Existing files are fenced by native admission. Only creation needs
             // the path mutex, acquired BEFORE local gates (replacement uses that order).
             using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);
+            // The first admission is taken before the registry gate: when another process refuses it and
+            // only lingers on the database (Shared linger), the exclusive request waits for it to leave,
+            // bounded, and must not hold the process-wide host registry while it does.
+            NativeAdmission first = OpenAdmission(settings, create: path != null);
+            if (first == null) return null;
             while (true)
             {
                 DirectProcessHost waiting = null;
@@ -63,7 +81,8 @@ namespace LiteDB.Client.Direct
                 NativeAdmission.Entry openingKey = null;
                 lock (Gate)
                 {
-                    admission = NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
+                    admission = first ?? NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
+                    first = null;
                     if (admission == null) return null;
                     try
                     {

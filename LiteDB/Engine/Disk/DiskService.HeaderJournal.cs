@@ -9,7 +9,7 @@ namespace LiteDB.Engine
         private byte[] _recoveredHeader;
 
         private void BeginHeaderJournal(byte[] header, bool conversion = false, bool promotion = false,
-            uint? verifiedBody = null)
+            uint? verifiedBody = null, int barriers = 4)
         {
             // Every caller overwrites existing data or its sole header. Commit
             // fallback may lose recent transactions, but a failed sync must never
@@ -27,23 +27,32 @@ namespace LiteDB.Engine
             {
                 WalPadding.Pad(log, log.Length / WalChecksum.FrameSize * WalChecksum.FrameSize, initialize: true);
                 // A persisted footer must never depend on padding that existed
-                // only in cache when its own write reached the device.
-                SyncLogBarrier(log);
+                // only in cache when its own write reached the device. A flagged
+                // single-barrier footer is instead obsolete when its prefix differs
+                // (docs/checkpoint-modes.md).
+                if (barriers == 4) SyncLogBarrier(log);
             }
-            HeaderJournal.Write(log, header, conversion, _checksums, promotion, SyncLogBarrier, verifiedBody);
+            HeaderJournal.Write(log, header, conversion, _checksums, promotion, SyncLogBarrier, verifiedBody,
+                singleBarrier: barriers != 4);
             _checksums.JournalBytes = HeaderJournal.Size;
+            if (barriers == 1)
+            {
+                // Mode 1: the footer reaches the operating system only (process-crash safe).
+                log.Flush();
+                return;
+            }
             SyncLogBarrier(log);
             SyncLogDirectory();
         }
 
-        private void PrepareCheckpointHeader(uint? verifiedBody = null)
+        private void PrepareCheckpointHeader(uint? verifiedBody = null, int barriers = 4)
         {
             var header = new byte[PAGE_SIZE];
             var data = _dataPool.Writer.Value;
             data.Position = 0;
             data.ReadRequired(header, 0, header.Length);
             if (ChecksumsEnabled) PageChecksum.Validate(new BufferSlice(header, 0, PAGE_SIZE), 0);
-            BeginHeaderJournal(header, verifiedBody: verifiedBody);
+            BeginHeaderJournal(header, verifiedBody: verifiedBody, barriers: barriers);
         }
 
         private void RecoverHeaderJournal(ref byte[] header, Stream primary)
@@ -61,7 +70,7 @@ namespace LiteDB.Engine
                 // Unsealed conversion records followed by legacy commits: recover
                 // the whole WAL by legacy rules; conversion restarts after checkpoint.
                 if (journal.LegacyTail) return;
-                journal.ValidateCheckpointWal(reader.RawStream, published ? header : journal.Header);
+                journal.ValidateCheckpointWal(reader.RawStream, published ? header : journal.Header, published);
                 // A valid footer binds its prefix, not pages appended after it. Refuse
                 // foreign formats before repairing the primary. A prepared record's
                 // unrecognized confirmation is not proven to belong to the journal;

@@ -1,0 +1,439 @@
+# Upgrading from LiteDB 5.x to v6
+
+This guide covers the Phase 1–5 v6 stack and its migration contract. Keep an
+offline backup before the first writable v6 open: data/WAL conversion and index
+migration can make files unreadable by 5.x. Returning to 5.x requires restoring
+that backup, rather than opening the upgraded files with an old executable.
+See [format compatibility](rules/compatibility.md) and
+[index migration](release-notes.md#index-ordering-migration-format-v11).
+The product decisions behind v6, who made them and what would reopen them, are
+in the [v6 decision register](v6-decisions.md).
+
+## Default durability and performance
+
+`DurableCommits` defaults to `true`. A successful commit waits for a device
+barrier covering its WAL and dependencies; group commit can cover several
+writers with one barrier. This costs latency compared with 5.0.21's OS-cache
+acknowledgement. Prefer batching related writes in one transaction. See
+[group commit](group-commit.md) and its
+[durability tests](../LiteDB.Tests/Internals/GroupCommit_Tests.cs).
+
+Historical measurements below are **milliseconds for 5,000 single-document
+auto-commit inserts**, medians from the Phase 1 `02c862730` hosted
+[benchmark run 42381473312](https://github.com/litedb-org/LiteDB/actions/runs/42381473312).
+They describe those runners/revision, not a final-v6 guarantee. The log's
+`dev-default` means durable; `dev-os-cache` means `DurableCommits=false`.
+
+| OS/runtime | 5.0.21 | v6 durable default | v6 OS-cache opt-out |
+| --- | ---: | ---: | ---: |
+| Linux .NET 8 | 493.84 | 2257.09 | 733.18 |
+| Linux .NET 10 | 396.13 | 2480.70 | 1855.93 |
+| Windows .NET 8 | 859.56 | 28452.62 | 4887.09 |
+| Windows .NET 10 | 756.83 | 27768.60 | 4223.06 |
+| macOS .NET 8 | 566.36 | 5019.52 | 667.06 |
+| macOS .NET 10 | 472.01 | 3748.02 | 653.33 |
+
+Hosted spread was substantial (especially macOS); the run failed the Linux
+.NET 10 bulk gate at 1.158× against 1.10×, with observed bounds 0.982–1.239×.
+The [Phase 1 report](https://github.com/litedb-org/LiteDB/pull/3131) and
+[benchmark methodology](../tools/Ab5021Benchmarks/README.md) explain the scope.
+Single insert versus 5.0.21 is report-only, including with durability disabled:
+crash-recoverable checkpoints still have a cost. This is not a passed overall
+v5 performance gate; the bulk gap remains [issue 3145](https://github.com/litedb-org/LiteDB/issues/3145).
+
+To choose the earlier, weaker contract, set `durable commits=false` in the
+connection string or `DurableCommits = false` on `ConnectionString` or
+`EngineSettings`. Commits then reach the OS cache and can survive process death,
+but are not guaranteed to survive power loss. Unsupported device sync also
+uses the documented weaker contract (`$database.durableLogFlush=false`);
+actual I/O failures stop the engine. Encrypted WAL preambles require successful
+sync and have no unsupported-sync fallback. See
+[durability opt-out and diagnostics](connection-string-parsing.md#opting-out-of-durable-commits-2818),
+[device-sync behavior](release-notes.md#durable-commits-2818) and
+[downgrade tests](../LiteDB.Tests/Internals/GroupCommitUnsupported_Tests.cs).
+
+Background checkpointing is **off** ([3143](https://github.com/litedb-org/LiteDB/issues/3143));
+checkpoint protocol option B is deferred ([3134](https://github.com/litedb-org/LiteDB/issues/3134)).
+Neither decision disables ordinary automatic or explicit checkpoints.
+See [checkpoint publication](header-publication.md).
+
+Checkpoints use four device syncs by default. `Checkpoint Syncs=2` and
+`Checkpoint Syncs=1` are **experimental** (D-03): they also need
+`Checkpoint Syncs Experimental=true`, and are refused with an `ArgumentException`
+that names that key without it. Mode 2 keeps the power-loss safety of 4 but is
+weaker against media damage; mode 1 survives only a process crash. See
+[checkpoint modes](checkpoint-modes.md).
+
+### Threat model
+
+v6 recovers from crashes, power loss and torn writes on storage that honours its
+syncs, and detects damaged page and WAL bytes through their checksums. It does
+**not** defend against an operator or attacker who substitutes or splices files:
+a data file paired with another database's WAL or header journal, pages copied
+between databases, or a file restored next to a WAL that belongs to a later
+state. Data pages and WAL frames carry no database identity, so such a mix can
+pass every checksum (D-07). Keep the data file, its `-log` and its journal
+together, and replace them only as a set while no process has the database open.
+A real page and WAL identity needs a format change and is planned for v7
+([3154](https://github.com/litedb-org/LiteDB/issues/3154)); see
+[page and WAL checksums](page-and-wal-checksums.md#threat-model).
+
+## Direct connections share a process host
+
+Compatible file-backed Direct connections to one physical database share a live
+storage engine per loaded LiteDB assembly. Each facade owns its transactions;
+ordinary peer calls do not join another facade's transaction. Settings must be
+compatible, pragmas affect the shared host, and mapper state stays facade-local.
+Native admission excludes incompatible Direct/Shared participants. Hard links
+and aliases with separate WALs are refused; symlinks canonicalize. Memory,
+temporary databases and custom streams retain their separate storage path.
+See [Direct process host](direct-process-host.md) and
+[host tests](../LiteDB.Tests/Engine/DirectProcessHost_Tests.cs).
+
+Several processes can open the same database read-only in Direct mode at once,
+as in 5.0.21. A read-only Direct process is still refused while a writable
+Direct or a Shared process has the file open, and refuses both (D-24).
+
+Native admission is qualified on Windows (local NTFS/ReFS) and on x64/ARM64
+Linux (ext2/3/4, XFS, btrfs, tmpfs, overlayfs) and macOS (APFS/HFS). Elsewhere
+a file database is **not refused** (D-23): FUSE mounts, NFS, SMB/CIFS, 9p (WSL2
+`/mnt/c`), virtiofs (Docker Desktop bind mounts), ZFS, exFAT/FAT, 32-bit ARM,
+x86 Linux and other Unixes open as in 5.0.21, without native admission or a
+process host, keeping only the runtime's best-effort file-sharing locks. There,
+as in 5.0.21, nothing beyond those locks stops a second writer (another
+process, or a second connection in this process) on the same file; keep one
+writer. `$database` reports `nativeAdmission` (`on`, `off` or `none`) and the
+reason in `nativeAdmissionOff`. See
+[unqualified storage tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs).
+
+Dispose every facade deterministically. Disposing one does not close its peers;
+the final release closes storage. Readers do not keep a Direct host alive after
+all facades close. Manual checkpoint/rebuild requires one facade, so close peer
+facades first. A fatal engine failure affects all attached facades: release them
+and reopen for recovery. See [host lifetime and maintenance](direct-process-host.md#settings-and-maintenance).
+
+## Shared coordination, platforms and fallback
+
+File-backed Shared connections default to ABI-2 coordination in
+`<canonical-database>-shm` on qualified .NET 8+ Linux x64/ARM64, Windows x64 and
+macOS ARM64/x64. This is a coordination format, separate from the data/WAL
+formats. Qualified default opens no longer create the legacy `-readers` or
+`-shared-*` families. x86/.NET Framework and other unqualified targets use
+legacy coordination. Native-admitted volumes outside the mapped allowlist,
+including tmpfs/overlay, also fall back to legacy. Network, FUSE and other
+volumes that native admission does not qualify, and unqualified platforms, use
+legacy coordination without native admission (D-23); an explicit
+`Shared One File=true` is refused there. Streams/memory/temp retain legacy behavior.
+See [default policy](shared-one-file-prototype.md),
+[platform/default tests](../LiteDB.Tests/Engine/SharedOneFileDefault_Tests.cs) and
+[qualification report](https://github.com/litedb-org/LiteDB/pull/3146).
+
+Use `Shared One File=false` or `EngineSettings.SharedOneFile=false` for the v6
+legacy opt-out. Explicit `true` requires a qualified target, volume and physical
+file; it refuses unsupported requests rather than silently falling back.
+Legacy coordination remains frozen in v6 and is scheduled for removal in v7.
+All participants must select the same family and canonical identity. ABI-2
+facades must match the settings listed in the
+[Shared contract](shared-one-file-prototype.md); automatic default selection
+allows read-only/writable facades to coexist, whereas explicit ABI-2 opt-in
+retains strict ReadOnly matching. See
+[default availability guards](../LiteDB.Tests/Engine/SharedOneFileDefaultAvailability_Tests.cs).
+
+### Offline upgrade procedure
+
+1. Stop **every** application, service, worker and tool using the database,
+   including idle facades and outstanding readers. Replace all old executables
+   before reopening. Concurrent mixed old/new deployments are unsupported;
+   older binaries may not implement native admission. On Linux and macOS a
+   5.0.21 Shared process and a v6 Shared process use different named mutexes and
+   do not exclude each other at all: running them together can lose acknowledged
+   commits without any error. See
+   [offline transition](shared-one-file-prototype.md#offline-coordination-transition).
+2. Preserve an offline backup of the data file and its matching WAL. A checkpoint
+   can leave a nonempty WAL while readers exist; a data-only backup requires
+   writer/checkpoint exclusion and a verified empty WAL. Otherwise capture the
+   pair in one filesystem snapshot. Never copy the two live files independently.
+   See [backup rules](release-notes.md#snapshot-aware-checkpoints-format-v13).
+3. Check target/runtime/volume qualification and agree on default versus legacy
+   opt-out across all participants. Provide directory permissions and space for
+   coordination, WAL and index migration. See
+   [Shared policy](shared-one-file-prototype.md) and
+   [index migration budget](release-notes.md#index-ordering-migration-format-v11).
+4. Open once writable with v6 and the selected Shared settings. Default mapped
+   admission automatically validates and retires recognised ABI-1 remnants under
+   exclusive native admission and exclusive DMS (the mapped liveness lock).
+   Retirement never writes data/WAL and never forces a rebuild. Normal storage
+   recovery and index conversion follow. See
+   [retirement implementation](../LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs).
+5. If admission fails, close remaining participants or correct the reported
+   permissions/I/O problem, then retry. Each retirement deletion is independently
+   retryable, including after another interrupted retry. Unknown names, formats,
+   capabilities or symbolic links are preserved and refused: investigate them,
+   never force-delete sidecars to bypass admission. See
+   [offline upgrade tests](../LiteDB.Tests/Internals/SharedOfflineUpgrade_Tests.cs).
+6. Verify application documents and indexed lookups, close, then reopen with all
+   v6 participants using the same protocol/settings. Keep the original backup
+   for rollback. Sequential reuse by native-admission-aware legacy clients is
+   supported after all mapped clients close (subject to data-format compatibility);
+   the next mapped open repeats remnant retirement. This does not permit a
+   concurrent mixed-version rollout. See [offline transition](shared-one-file-prototype.md#offline-coordination-transition).
+
+A default read-only open with legacy remnants stays on protected legacy access
+without retiring them; close it before the writable mapped transition. Explicit
+ABI-2 read-only selection refuses retirement. Rebuild/mapped maintenance needs
+the **only participant**: close other processes, idle facades and query results.
+Refusals include `IOException`, `PlatformNotSupportedException` and
+`InvalidOperationException`; many have no LiteDB numeric code. The table below
+distinguishes these from coded storage/transaction errors. See
+[Shared contract](shared-one-file-prototype.md) and
+[maintenance guards](../LiteDB/Client/Shared/SharedMemoryMaintenance.cs).
+
+## Migrate to transaction handles
+
+Legacy `BeginTrans`, database `Commit` and database `Rollback` remain callable
+but are obsolete (CS0618). Replace the boolean begin with `using var transaction
+= db.BeginTransaction()`, obtain **every** transactional collection/query from
+that handle, and complete the handle itself. Ordinary database collections stay
+independent. `ILiteDatabase` providers need the optional
+`ILiteTransactionProvider` capability; unsupported providers refuse before
+starting work. See [API and migration details](transaction-handles.md).
+
+Each C# block in this guide is a complete program compiled with warnings as
+errors and executed by the [Phase 4 compatibility runner](../scripts/test-transaction-handle-compatibility.py).
+This example commits on another thread only after the preceding call returns;
+thread handoff is sequential, not concurrent use.
+
+```csharp
+using System;
+using System.Threading;
+using LiteDB;
+
+using var db = new LiteDatabase(":memory:");
+using (var transaction = db.BeginTransaction())
+{
+    var rows = transaction.GetCollection("orders");
+    rows.Insert(new BsonDocument { ["_id"] = 1, ["status"] = "paid" });
+    Exception failure = null;
+    var worker = new Thread(() =>
+    {
+        try { transaction.Commit(); }
+        catch (Exception error) { failure = error; }
+    });
+    worker.Start();
+    worker.Join();
+    if (failure != null) throw failure;
+    if (transaction.State != LiteTransactionState.Committed) throw new Exception("Commit failed");
+}
+using (var transaction = db.BeginTransaction())
+    transaction.GetCollection("orders").Insert(new BsonDocument { ["_id"] = 2 });
+if (db.GetCollection("orders").Count() != 1) throw new Exception("Dispose must roll back");
+Console.WriteLine("PASS documentation examples");
+```
+
+Dispose active handles to roll back; dispose bound readers before commit.
+Overlapping/reentrant calls are rejected and completed bound objects cannot be
+reused. Dropping a reference or ending the creator thread does not release an
+active handle retained by a live database. There is no inactivity auto-rollback,
+async API or ambient flow. SQL, file storage, drop/rename, maintenance and pragma
+mutation are outside the handle API. See
+[lifetime](transaction-handles/lifetime.md) and
+[binding tests](../LiteDB.Tests/Engine/TransactionHandleBinding_Tests.cs).
+
+**Q1: throw 141.** A peer `BeginTransaction()` behind this thread's legacy
+transaction throws `SAME_THREAD_TRANSACTION` immediately. Same-thread conflicting
+legacy-owner operations always refuse; there is no wait opt-in. Complete legacy
+work on its owning thread first. Two independent handles instead use cooperative
+waits and can time out (120); do not wait for yourself without another thread
+able to complete the holder. See [rules and executable Q1 example](transaction-handles.md).
+
+**Q2: reserve the writer.** A Shared handle reserves writer ownership throughout
+its active lifetime, even if it only reads. Other writers wait according to
+`Timeout`/`TIMEOUT`. Keep handles short. The following program checks timeout
+and peer progress after rollback; its temporary directory is application-owned.
+See [Shared tenure tests](../LiteDB.Tests/Internals/TransactionHandleSharedTenure_Tests.cs).
+
+```csharp
+using System;
+using System.IO;
+using LiteDB;
+
+var directory = Path.Combine(Path.GetTempPath(), "litedb-migration-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(directory);
+try
+{
+    var connection = new ConnectionString
+    {
+        Filename = Path.Combine(directory, "shared.db"),
+        Connection = ConnectionType.Shared
+    };
+    using var db = new LiteDatabase(connection);
+    using var peer = new LiteDatabase(connection);
+    peer.Timeout = TimeSpan.FromSeconds(1);
+    using (var transaction = db.BeginTransaction())
+    {
+        _ = transaction.GetCollection("orders").Count();
+        try
+        {
+            using var blocked = peer.BeginTransaction();
+            throw new Exception("Expected timeout behind read-only work");
+        }
+        catch (LiteException error) when (error.ErrorCode == LiteException.LOCK_TIMEOUT) { }
+        transaction.Rollback();
+    }
+    using (var next = peer.BeginTransaction()) next.Commit();
+    Console.WriteLine("PASS documentation examples");
+}
+finally
+{
+    Directory.Delete(directory, true);
+}
+```
+
+### Commit uncertainty
+
+With durability enabled and supported, returned `Commit()` acknowledges the full
+transaction. A crash after durable WAL confirmation but before return can still
+recover it committed. `State == Indeterminate` after a failure means establish
+the outcome by recovery/readback before retrying; use an application operation
+identifier to avoid duplicates. State can also be Indeterminate while Commit is
+in flight: it does not permit reuse. A dead process cannot report a state.
+Unacknowledged work at the confirmation/barrier boundary can recover completely
+present or absent; it must never recover partially. Process death preserves OS
+cache and is distinct from power loss. See [commit contract](transaction-handles.md)
+and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_Tests.cs).
+
+## Breaking changes and fixes
+
+| Change | Application fix | Evidence/details |
+| --- | --- | --- |
+| Durable default increases commit latency | Batch writes; choose `DurableCommits=false` only with its weaker guarantee | [Durability](#default-durability-and-performance) |
+| Group commit (unencrypted file-backed Direct engines and one-file Shared writers on .NET 8+): concurrent durable commits share one device sync; readers see a commit only after its sync, and a write call (also a no-op count or an existing index) returns only after the commits it depends on are durable | Nothing, unless code expected to read another thread's commit before that thread's `Commit` returned | [Group commit](group-commit.md) |
+| Shared protocol/participant lifetime changes | Stop/upgrade all executables offline, align family/settings; close every participant for maintenance | [Shared migration](#offline-upgrade-procedure) |
+| One-file Shared connections linger after the last `Dispose` (`shared linger`, default 1000 ms): the process keeps its participant, its open files and one parked connection, so per-request open/dispose stays fast | Before deleting, moving or replacing the files call `LiteDatabase.ReleaseIdle(filename)` or `ReleaseAllIdle()`, required on Windows where the open files refuse `File.Delete` for up to the interval; check that `-log` is absent or empty before copying `.db` alone; in mixed .NET Framework/netstandard2.0 deployments set `shared linger=0` on the .NET 8+ side; `shared linger=0` restores synchronous close. The key `shared linger checkpoint` is reserved | [Release notes](release-notes.md#shared-linger-on-by-default-v6-migration-note), [linger](shared-one-file-linger.md) |
+| `DurableCommits=false` one-file Shared writers linger next to their synced WAL (Q2, owner decision 2026-12-17): With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). Durable connections are unchanged | Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file; nothing is lost if the process is killed (the next opener replays the synced WAL) | [Linger, opted-out connections](shared-one-file-linger.md#opted-out-connections-q1-and-q2-owner-decision-2026-12-17) |
+| `LiteDatabase.Dispose` waits up to 10 s for transaction handle calls still executing on other threads (a lazy input or custom stream that blocks); past the bound it returns, raises `DisposeHandleCallOverdue` (event 5, every connection type) and the handle's rollback and the engine release finish on a background thread when the call returns | Do not block in callbacks of handle calls; watch event 5; until the call returns the files stay open and an exclusive open is refused | [Handle lifetime](transaction-handles/lifetime.md), [events](release-notes.md#litedbshared-diagnostic-events) |
+| Last Shared `Dispose` of a process waits (up to 10 s) for the final close; past the bound it returns and raises `DisposeCloseOverdue` (event 3). A call blocked on the writer when its connection is disposed throws `ObjectDisposedException`. With linger on (default) `Dispose` parks the participant and the final close runs at its release | Treat `ObjectDisposedException` from calls racing `Dispose` as expected; call `ReleaseIdle(filename)` (or set `shared linger=0`) before relying on closed files; watch event 3 | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note), [guarantees](shared-one-file-ownership.md#what-dispose-guarantees) |
+| Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
+| Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
+| Direct and Shared exclude each other across processes through native admission on qualified storage; read-only Direct processes coexist (D-24). On unqualified storage or platforms (network, FUSE, 9p, virtiofs, ZFS, exFAT/FAT, 32-bit ARM, x86 Linux, other Unixes) the file opens as in 5.0.21 without native admission (D-23) | Nothing, unless several writers shared one file on such storage: keep one writer there; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md) |
+| Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
+| Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |
+| A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader or enumerate it to its end before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |
+| With default one-file Shared, a read through another connection on the thread that owns a legacy explicit transaction throws `InvalidOperationException` when it must acquire the database (a cold query, `FindById`, `Count`); it still works on a snapshot that connection already holds | Complete the transaction first, or read through the owning connection | [Same-thread work](shared-mode-safety.md#connection-identity-and-lifetime) |
+| Pre-existing `ILiteEngine.EnsureVectorIndex` ABI break for 5.0.21-compiled implementers | Recompile implementers/decorators and implement/forward the vector member; unchanged client callers are a separate tested case | [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
+| Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback; read-only legacy access can use `legacy index scan=true` | [Formats](rules/compatibility.md) |
+| Exact numeric equality and corrected index ordering | Use one numeric type per field; compare decimal fields with decimal parameters, and resolve unique collisions before migration | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
+| LINQ lifted `<`, `<=`, `>`, `>=` are false when either operand is null; 5.0.21 returned null rows for `x.N < 5` because BSON null sorts below numbers | Add `\|\| x.N == null` where the old rows were wanted. Nullable `==`/`!=`, SQL, raw `BsonExpression` text and stored index expressions keep total-order null comparison | [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons), [tests](../LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs) |
+| Mapper clones (every database opened without its own mapper clones `BsonMapper.Global`) keep `RegisterIdAttribute`/`RegisterIgnoreAttribute`/`UseDataAnnotations` registrations; a registered ID also keeps `_id` for interface queries. Not in 5.0.21; v6 prereleases lost them for entities not yet mapped on Global | Nothing for 5.x code. Documents a prerelease wrote with a fallback `_id` or an ignored member stay as written: rewrite them | [Clone tests](../LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs), [interface tests](../LiteDB.Tests/Mapper/RegisteredIdInterface_Tests.cs) |
+| Damaged vector index metadata is refused (999) instead of silently changing the metric or skipping index maintenance | Run `Rebuild`, then recreate the reported vector index | [Troubleshooting](#troubleshooting) |
+| `BsonValue` copies CLR containers and hashes their contents | Mutate the BSON container itself; avoid mutating values used as hash keys | [BSON behavior](release-notes.md#bsonvalue-clr-collection-compatibility) |
+| Caller streams remain caller-owned | Dispose streams after database disposal; retain data and log together when using a writable caller log | [Stream ownership](release-notes.md#stream-ownership-change) |
+| Raw equals-sign paths and unknown single `key=value` inputs are filenames | Use a `ConnectionString` object for arbitrary paths; verify option spelling | [Parsing](connection-string-parsing.md) |
+| Checkpoint can retain WAL | Verify empty WAL under exclusion before data-only backup, or snapshot the pair | [Checkpoint/backup](release-notes.md#snapshot-aware-checkpoints-format-v13) |
+
+### Behaviour changes from the phase fix rounds
+
+Listed here until the tables above absorb them; details are in the release notes.
+
+| Change | Application fix | Details |
+| --- | --- | --- |
+| A named or SQL unique `EnsureIndex` on an existing non-unique index of that name throws 135 (`INDEX_ALREADY_EXIST`) instead of returning false; so does a scalar ensure on a vector index of that name | Drop the index first to change it | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| A filename with a custom `TempStream` or `LogStream` goes through Direct host admission and must present the same stream instances as other openers of the file | Share the stream instances, or open with a custom `DataStream` for an independent engine | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared native admission and is refused next to a live Direct connection | Do not mix Direct and Shared on one file | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| A Shared explicit transaction discarded by a storage failure (also one another thread's read caused) makes the owner's `Commit` throw that failure; `Rollback` returns false | Treat the exception as "writes lost"; dispose and reopen before retrying | [Release notes](release-notes.md#shared-explicit-transactions-after-a-storage-failure-v6-migration-note) |
+| One-file Shared checkpoints empty the WAL next to attached processes; only an open read keeps it (`WalHeldByReader` event) | Dispose results and cursors promptly | [Release notes](release-notes.md#the-wal-while-several-processes-have-the-database-open) |
+| Unix Shared mode takes an exclusive flock on a persistent empty `<database>-lock` with every mutex acquisition | Give every account read access; move or delete it with the database only after all participants closed | [Cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix) |
+| A Unix read-only Shared open in a directory the account cannot write, or on a read-only file system, is refused unless `<database>-lock` exists (5.0.21 and earlier v6 builds read there through the legacy read-only fallback without creating a file) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights; on a read-only mount, pre-create it before mounting the file system read-only, or mount it writable | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
+| A default read-only Shared open whose one-file coordination files cannot be created or opened for lack of permission, or on a read-only file system, falls back to protected legacy reads (as dev did); any other one-file attach failure throws from the constructor, with no fallback | On Unix also provide `<database>-lock` (row above); otherwise fix the reported cause and reopen | [Mapped reads scope](shared-mapped-operations.md), [default policy](shared-one-file-prototype.md) |
+| A stopped 5.x database whose WAL is not empty converts on the first writable open, including the default Shared open when it is the only participant. It is refused with 120 (`LOCK_TIMEOUT`) while another connection may still read the WAL, and with 103 when the WAL is invalid or belongs to another database; neither file changes | Stop every 5.x process and keep the WAL beside the data file; never delete the WAL to get past a refusal | [Legacy WAL conversion](release-notes.md#legacy-wal-conversion-5x-files) |
+
+### API, mapper and package changes since 5.0.21
+
+These come from the dev line. Recompile every assembly that references LiteDB:
+binaries compiled against 5.0.21 can fail with `MissingMethodException`.
+
+| Change | Application fix | Details |
+| --- | --- | --- |
+| `ILiteQueryable.Select` returns `ILiteQueryable<K>` | Recompile callers; custom `ILiteQueryable` implementations change the return type | [Release notes](release-notes.md#api-mapper-and-package-changes-since-5021-v6-migration-note) |
+| `Query.OrderBy` is a `List<QueryOrder>`; `Query.Order` removed | `query.OrderBy.Add(new QueryOrder(expression, order))` | same |
+| `EntityMapper(Type)` gained an optional `CancellationToken` | Recompile callers | same |
+| `BsonMapper.BuildAddEntityMapper` removed; an override compiled against 5.0.21 still loads but is silently never called | Move customisations to `GetIdMember`, `ResolveMember`, `Entity<T>()` or the new `SerializeObject`/`DeserializeObject` overrides | same |
+| Every database opened without its own mapper uses a copy of `BsonMapper.Global` taken at the open; in 5.0.21 `db.Mapper` was Global itself. Changes to Global after the open, or through `db.Mapper`, no longer reach other databases | Configure `BsonMapper.Global` before opening any database, or pass the same mapper to every `LiteDatabase` that must share it | same |
+| A `BsonMapper` subclass in `BsonMapper.Global` is cloned as a plain `BsonMapper`, silently dropping its overrides | Pass the mapper to `LiteDatabase`, or override `CreateCloneInstance()` | same |
+| Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys are the exception: still written with the current culture, read as invariant (known open bug; under de-DE they read back wrong) | Rewrite those keys to the invariant spelling before upgrading | same |
+| Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id` | Mark the id with `[BsonId]` or `Entity<T>().Id(...)` | same |
+| Constructor-bound members (`[BsonCtor]`, or the parameterized constructor picked for a type without a parameterless one, such as a record) are not set again when the constructor's value `Equals` the stored one | Make `Equals` compare the full state, or keep the constructor argument | same |
+| No strong-name signature | Recompile signed .NET Framework plugins and applications against v6 | same |
+| Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET | same |
+
+### Diagnostic events
+
+Shared mode reports what does not fail a call on the `EventSource` named
+`LiteDB.Shared`: 1 `IdleCheckpointFailed`, 2 `IdleCheckpointSkipped` (both .NET 8+
+with linger on), 3 `DisposeCloseOverdue` (all builds) and 4 `WalHeldByReader`
+(.NET 8+). Ids are stable. Subscribe with an `EventListener` or `dotnet-trace`
+where a non-empty `-log` after `Dispose`, a slow last `Dispose` or a growing WAL
+matters. See the [event table](release-notes.md#litedbshared-diagnostic-events).
+
+## Troubleshooting
+
+Numeric constants below are defined in [LiteException](../LiteDB/Utils/LiteException.cs).
+Use the exception message as well as its type/code; admission errors often have
+**no** LiteDB error code.
+
+| Error | Typical migration trigger | Action and supporting contract |
+| --- | --- | --- |
+| 103 `INVALID_DATABASE` | Invalid legacy WAL/header relationship or unsupported input | Preserve data/WAL together, investigate; do not force conversion. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
+| 103 `INVALID_DATABASE` ("log file holds WAL frames of a converted database or an unsupported page format while its data file still has the legacy (v5) header", or "A modern header journal ... cannot repair this primary header") | Data file restored from a pre-upgrade backup beside the newer WAL, a WAL copied from another database, a lost synced write of the cutover header, or a damaged data-file header the journal cannot verify. Refused before replay, repair or truncation; neither file changes | Keep both files. Restore data file and WAL as one pair from the same backup or filesystem snapshot; never delete the WAL to get past the refusal. [Format guards](../LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs), [residual](#known-limits-and-remaining-release-work) |
+| 0 (message-specific) | Read-only index migration required, or migration capacity exceeds LIMIT_SIZE | Open writable once, use read-only legacy scan, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
+| 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
+| 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
+| 138 `UNSUPPORTED_FILE_VERSION` | Unsupported data-file version | Preserve files and use an engine supporting that version; do not force a downgrade. [Formats](rules/compatibility.md) |
+| 139 `REBUILD_INCOMPLETE` | Interrupted replacement/rebuild | Retain recovery files and follow reported recovery instructions. [Publication](header-publication.md) |
+| 140 `CHECKSUM_MISMATCH` | Damaged checksummed data | Preserve evidence and restore a verified backup; do not suppress integrity validation. [Checksums](page-and-wal-checksums.md) |
+| 141 `SAME_THREAD_TRANSACTION` | Peer conflicts with this thread's legacy owner (including Q1) | Complete owner on its thread before peer work. [Ownership](transaction-handles.md) |
+| `IOException` (no numeric code) | Mixed admission families, live participant during retirement, unknown/aliased remnants, failed deletion, unsupported native volume or terminal I/O failure | Read message/inner exception. Close participants; correct I/O; retry only recognised offline transition. Never delete unknown remnants. [Admission](../LiteDB/Client/Shared/NativeAdmission.cs), [retirement](../LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs) |
+| `PlatformNotSupportedException` (no numeric code) | Explicit mapped request on unsupported target/volume | Use qualified storage/runtime or the v6 legacy opt-out. [Platform policy](shared-one-file-prototype.md) |
+| `InvalidOperationException` (no numeric code) | Incompatible host settings, maintenance with peers, overlapping/completed handle use | Align settings, close peers/results, serialize handle calls. [Host](direct-process-host.md), [handles](transaction-handles.md) |
+| 999 `INVALID_DATAFILE_STATE` ("Vector index ... has no usable metadata ... Rebuild the database before querying or writing") | A collection page's vector section is checksum-valid but cannot be decoded or names the wrong slot, dimensions or metric. Earlier builds could answer a Euclidean query with cosine distance and acknowledge writes without index maintenance | Vector queries (`TopKNear`, `WhereNear`), `DropIndex` and every write to that collection refuse without changing files; other queries still work. As the only participant run `Rebuild`: it records the discarded index in `_rebuild_errors`, keeps documents and healthy indexes; then recreate the vector index. An unmigrated legacy file reports missing vector metadata at its writable open instead: open it with `Auto-Rebuild=true`. [Damage tests](../LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs), [rebuild matrix](../LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs), [format rule](rules/compatibility.md) |
+| 221 `MAPPING_ERROR` on a dictionary member | Typed dictionary keys 5.0.21 wrote in a decimal-comma culture | Rewrite the keys to the invariant spelling. [API changes](#api-mapper-and-package-changes-since-5021) |
+| `MissingMethodException`; `TypeLoadException` naming a custom `ILiteQueryable` implementation; `FileLoadException` on .NET Framework | An assembly compiled against 5.0.21 calls `Select`, `Query.OrderBy`/`Order` or `EntityMapper(Type)`, or implements `ILiteQueryable` (the `Select` return type changed); on .NET Framework any 5.0.21-compiled reference fails to bind first, because v6 has no strong name | Recompile it against v6. [API changes](#api-mapper-and-package-changes-since-5021) |
+| `ObjectDisposedException` | A call was waiting for the writer when another thread disposed its Shared connection | Expected; do not use a connection while disposing it. [Dispose](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
+| `InvalidOperationException` "Close transaction-bound readers before committing." | A reader created through the handle is still open, possibly abandoned | Dispose or finish the reader, or roll back. [Handle lifetime](transaction-handles/lifetime.md) |
+| No error: vector queries became slow; plan shows `VECTOR EXACT SCAN (REPAIR DEFERRED)`, `$indexes.vectorRepairDeferred` is true | A delete or update could not certify the graph repair within its budget (always in files above 8,192 pages); queries scan exactly, with correct results | As the only participant run `Rebuild` to restore approximate search; the state returns on the next such write above the limit ([3156](https://github.com/litedb-org/LiteDB/issues/3156)). Error 142 appears only on internal graph searches. [Vector connectivity](vector-query-compatibility.md#hnsw-graph-connectivity) |
+| `TypeLoadException` | Old `ILiteEngine` implementation lacks vector method | Recompile and implement/forward `EnsureVectorIndex`. [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
+
+## Known limits and remaining release work
+
+The [Phase 3 qualification](https://github.com/litedb-org/LiteDB/pull/3146) and
+[Phase 4 qualification](https://github.com/litedb-org/LiteDB/pull/3147) establish
+bounded runtime/platform and failure-model evidence, not arbitrary-filesystem or
+physical-device/VM power-reset qualification. Their inherited quarantines and
+reader-lease fault-model limits remain. Directory-entry persistence remains
+[3011](https://github.com/litedb-org/LiteDB/issues/3011); ambiguous legacy WAL
+ownership is [3043](https://github.com/litedb-org/LiteDB/issues/3043), and custom
+stream guarantees are bounded by [3044](https://github.com/litedb-org/LiteDB/issues/3044).
+Recovery cannot prove that a data file and a WAL/header journal belong to the
+same database: only page 0 carries identity. A data file whose header and body
+are still entirely 5.x beside a valid modern journal is refused (103) even when it
+is the same database whose header-only cutover write was lost; an ordinary crash
+on storage that honours sync does not produce this. A substituted modern data file
+with a damaged header beside a valid journal is still repaired from the journal,
+as before. Never pair files from different backups or databases. A format-level
+identity is [3154](https://github.com/litedb-org/LiteDB/issues/3154); see
+[legacy identification limits](storage-stack-safety.md#legacy-identification-limits).
+Vector indexes: a delete or update can leave a searchable neighbour unreachable
+without reporting it, and large files fall back to exact scans after deletes;
+both are [3156](https://github.com/litedb-org/LiteDB/issues/3156). Mixed old/new
+concurrent deployments are unsupported: a 5.0.21 and a v6 Shared process on
+Linux or macOS do not exclude each other, which can lose acknowledged commits
+silently; stop every old process first. Callbacks can delay database close
+indefinitely. There is no async/ambient
+transaction API in this stack. See [handle lifetime](transaction-handles/lifetime.md).
+
+Release-wide safety campaigns and final all-OS performance acceptance are tracked
+in [roadmap 3124](https://github.com/litedb-org/LiteDB/issues/3124).
+Bulk performance [3145](https://github.com/litedb-org/LiteDB/issues/3145) remains
+open; single insert is report-only; background checkpoint stays off
+([3143](https://github.com/litedb-org/LiteDB/issues/3143)); checkpoint option B
+stays deferred ([3134](https://github.com/litedb-org/LiteDB/issues/3134)).

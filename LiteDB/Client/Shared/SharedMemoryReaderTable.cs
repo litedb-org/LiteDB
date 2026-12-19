@@ -11,7 +11,7 @@ namespace LiteDB.Client.Shared
 {
     // Lifetime references are facade/result edges, never per call or per row.
     // Equal versions share one record. All distinct versions must remain visible.
-    internal sealed class SharedMemoryReaderTable : IOptOutRepairSignals
+    internal sealed partial class SharedMemoryReaderTable : IOptOutRepairSignals
     {
         private readonly object _gate = new object();
         private readonly Dictionary<int, Generation> _versions = new Dictionary<int, Generation>();
@@ -35,25 +35,36 @@ namespace LiteDB.Client.Shared
         internal bool WritableFinalClose => _writableAttached || (!Settings.ReadOnly && !Settings.ReadOnlyStorage);
         internal WeakReference<Func<string, BsonValue, BsonValue>> ReadTransform;
         internal bool HasReadTransform;
+        internal readonly SharedProtectedSnapshot ProtectedSnapshot;
         internal readonly SharedSnapshotCache ReadCache = new SharedSnapshotCache();
         internal readonly SharedMemoryReadAdmission Reads;
         internal Action ClosedCallback;
         private int _references = 1;
         private bool _closing;
-        private int _facades;
+        private int _facades, _writableFacades;
         private int _maintenanceDepth;
-        internal void AttachFacade()
+        internal void AttachFacade(bool writable = false)
         {
             lock (_gate)
             {
                 if (_maintenanceDepth != 0) throw new InvalidOperationException("Shared maintenance requires the only participant; retry after maintenance completes.");
                 _facades++;
+                if (writable) _writableFacades++;
             }
+#if NET8_0_OR_GREATER
+            // A writable connection that attaches may write: this process is no longer leaving. A read-only
+            // one never writes, so it leaves the word as it is (review r-linger-g1 F1).
+            if (writable) this.WithdrawLeaving();
+#endif
         }
-        internal void DetachFacade()
+        internal void DetachFacade(bool writable = false, bool stampRefused = false)
         {
-            lock (_gate) _facades--;
-            Release();
+            lock (_gate)
+            {
+                _facades--;
+                if (writable) _writableFacades--;
+            }
+            this.Release(stampRefused);
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
@@ -81,7 +92,9 @@ namespace LiteDB.Client.Shared
         private SharedMemoryReaderTable(SharedMemoryAuthority authority, NativeAdmission admission, EngineSettings settings)
         {
             Settings = settings;
+            if (settings.SharedLinger > 0) ReadCache.IdleLimit = TimeSpan.FromMilliseconds(settings.SharedLinger);
             Authority = authority;
+            ProtectedSnapshot = new SharedProtectedSnapshot(authority);
             _writer = new SharedMemoryWriter(authority);
             Reads = new SharedMemoryReadAdmission(authority);
             _admission = admission;
@@ -187,47 +200,80 @@ namespace LiteDB.Client.Shared
                     }
                     finally { if (held) main.Exit(); }
                 });
+                table.PublishReadOnlyAccess();
                 return table;
             }
             catch { admission.Dispose(); throw; }
         }
 
-        internal bool TryRetain()
+        // An ordinary last release passes null: the full final close, as before linger.
+        private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
+            Action<SharedFinalCloseResult, Exception> observe = null)
         {
             lock (_gate)
             {
-                while (_closing) Monitor.Wait(_gate);
-                if (_references == 0) return false;
-                _references++;
-                return true;
-            }
-        }
-
-        internal void Release()
-        {
-            lock (_gate)
-            {
-                if (--_references != 0) return;
-                _closing = true;
+                _closeThread = Thread.CurrentThread;
+                // An opener that began to inspect this participant while it was idle still reads
+                // its map, admission and files: release nothing before it has finished.
+                while (_inspecting != 0) Monitor.Wait(_gate);
             }
             // No table gate while taking the cache gate: admission takes them in
             // the reverse order. Zero references means no facade or result remains.
             try
             {
+                var close = SharedFinalCloseResult.Foreign;
+                Exception failure = null;
                 try
                 {
-                    ReadCache.Dispose();
-                    SharedMemoryFinalClose.Run(this);
+                    // A connection parked here (T3 took it out) is gone before anything is released.
+                    DisposeEvicted(Interlocked.Exchange(ref _evicted, null));
+                    try { ProtectedSnapshot.Dispose(); }
+                    finally { ReadCache.Dispose(); }
+                    // A foreign drain leaves the authority Ready with no participant,
+                    // as a crash does: the next opener validates DB and WAL itself.
+                    if (drain == SharedIdleMismatch.Foreign) Reachability.Sometimes("situation:linger-foreign-drain");
+                    else close = SharedMemoryFinalClose.Run(this, out failure, stamp, coordinated: drain == SharedIdleMismatch.Coordinated,
+                        // The sweep's cold participant keeps the linger setting, so its close is detailed too.
+                        detailed: Settings.SharedLingerMilliseconds > 0);
                 }
                 finally
                 {
                     try { Authority.Dispose(); }
-                    finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                    finally
+                    {
+                        // Detached, native admission still held: a close that was not alone
+                        // may have left WAL content to whoever detaches last (design 3.5).
+                        try
+                        {
+                            if (observe != null) observe(close, failure);
+                            else
+                            {
+                                string left = null;
+                                var sweep = close == SharedFinalCloseResult.NotAlone && sweepAllowed
+                                    ? SharedLogSweep.Run(this, out left) : SharedLogSweep.Result.None;
+                                this.ReportClose(close, failure, sweep, left);
+                            }
+                        }
+                        finally
+                        {
+                            // Slot, DMS and the bootstrap mutex are gone; native admission still held.
+                            try { SharedMemoryFinalClose.Stage("admission-release"); }
+                            finally { try { _admission.Dispose(); } finally { ClosedCallback?.Invoke(); } }
+                        }
+                    }
                 }
             }
             finally
             {
-                lock (_gate) { _closing = false; Monitor.PulseAll(_gate); }
+                lock (_gate)
+                {
+                    // A close from idle counted against the cap until its resources were released.
+                    if (_closeFromIdle) SharedIdleTicker.DrainEnded();
+                    _closeThread = null;
+                    _closing = false;
+                    _closeFromIdle = false;
+                    Monitor.PulseAll(_gate);
+                }
             }
         }
 
@@ -282,10 +328,12 @@ namespace LiteDB.Client.Shared
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
         internal void Opened(int version) => _writer.Opened(version);
         internal void Replaced(int version) => _writer.Replaced(version);
-        internal void PublishDurableCommit(int version) => _writer.Committed(version);
+        // Every commit of a mapped core is published here (WalIndexService, DiskService).
+        internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
         public void ValidateWrite() => _writer.ValidateWrite();
         public void FenceUncertain() => _writer.FenceUncertain();
-        public void FenceOptedOut() => _writer.FenceOptedOut();
+        // An opted-out commit is this process's commit too: its close reports what it leaves.
+        public void FenceOptedOut() { _committed = _optedOut = true; _writer.FenceOptedOut(); }
         public long OptedOutSerial => _writer.OptedOutSerial;
         public bool RepairOptedOut(long serial, int version) => _writer.RepairOptedOut(serial, version);
         public void StructuralBegin() => _writer.StructuralBegin();

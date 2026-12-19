@@ -60,7 +60,9 @@ namespace LiteDB.Client.Shared
                     throw new IOException("Unknown legacy coordination remnant preserved: " + shm);
             }
             using var path = NativeAdmission.EnterPath(filename);
-            using var exclusive = admission.ExclusiveOffline();
+            // A process that only lingers on the database (Shared linger) holds shared admission: it is
+            // asked to leave and waited for, bounded (design 7.4); a process in use refuses at once.
+            using var exclusive = SharedExclusiveRequest.Run(settings, _ => admission.ExclusiveOffline());
             // Darwin opens a persistent admission inode for DMS locking. Refuse
             // unknown remnants before creating it, then revalidate under DMS so
             // an independent participant cannot invalidate the deletion preflight.

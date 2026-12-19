@@ -18,6 +18,21 @@ namespace LiteDB.Engine
         internal int BackfillVersion => _backfillVersion;
 #endif
 
+        /// <summary>
+        /// Every committed version is in the data file: the WAL index is empty (truncated or never
+        /// written) or the last checkpoint backfilled up to the current read version. False after a
+        /// checkpoint that a reader lease held at an older version.
+        /// </summary>
+        internal bool DataFileComplete
+        {
+            get
+            {
+                _indexLock.TryEnterReadLock(-1);
+                try { return _index.Count == 0 || _backfillVersion >= _currentReadVersion; }
+                finally { _indexLock.ExitReadLock(); }
+            }
+        }
+
         internal int PinSnapshot(TransactionPages write = null)
         {
             _indexLock.EnterWriteLock();
@@ -246,9 +261,11 @@ namespace LiteDB.Engine
                 // WAL must be durable before its pages can reach the data file.
                 // The data flush completes before truncation can become durable.
                 var retirement = _disk.PrepareRetirement(obsolete);
+                // Two- and one-sync modes publish the next salt with the data (docs/checkpoint-modes.md).
+                var syncs = _disk.CheckpointSyncsFor(reclaim && !drain, retirement);
                 // Retirement appends witness records, invalidating the earlier byte hash.
-                _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null);
-                _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages));
+                _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null, syncs);
+                _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages), publishGeneration: syncs != 4);
                 _backfillVersion = target;
 
                 if (reclaim && peers)
@@ -277,7 +294,8 @@ namespace LiteDB.Engine
                     _disk.ClearSchemaCache();
                     _disk.Cache.Clear();
                     _disk.CheckpointStage("before-reclaim");
-                    _disk.RotateWalSalt();
+                    if (syncs == 4) _disk.RotateWalSalt();
+                    else _disk.AdvanceWalGeneration();
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("checkpoint-before-clear");
 #endif

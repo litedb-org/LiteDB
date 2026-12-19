@@ -43,6 +43,10 @@ namespace LiteDB.Tests.Engine
         // Direct storage keeps its files open exclusively until its streams close.
         private static bool Locked(string file)
         {
+            // Shared linger (on by default since S8) keeps an idle participant's files open for its interval;
+            // on Windows that refuses FileShare.None. Release it first, as the documented remedy says. Only an
+            // idle participant is released: one still referenced by a rooted facade stays open and fails here.
+            LiteDatabase.ReleaseIdle(file);
             try
             {
                 using (var stream = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None)) { }

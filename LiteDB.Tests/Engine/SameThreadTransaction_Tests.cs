@@ -111,7 +111,7 @@ namespace LiteDB.Tests.Engine
             }
             finally
             {
-                try { Directory.Delete(directory, true); }
+                try { WindowsFileRelease.DeleteDirectory(directory); }
                 catch (DirectoryNotFoundException) { }
             }
         }
@@ -142,7 +142,7 @@ namespace LiteDB.Tests.Engine
             }
             finally
             {
-                try { Directory.Delete(directory, true); }
+                try { WindowsFileRelease.DeleteDirectory(directory); }
                 catch (DirectoryNotFoundException) { }
             }
         }

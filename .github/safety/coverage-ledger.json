@@ -539,6 +539,21 @@
       "reason": "Split engine shared coordination and allocation families and shared mapped/upgrade process families into separate sessions using Windows TRX timing evidence. No tests, assertions, concurrency or failure injection are removed; the unchanged discovery verifier and per-leg evidence manifest account for every partition."
     },
     {
+      "id": "p5-intel-process-internals-split",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method runs in exactly one partition on every leg, each VSTest session keeps its 300-second limit with the runtime/architecture and test-hook guards, and the Windows shard boundary is unchanged.",
+      "reason": "macOS Intel aborted shared-process on .NET 9 and .NET 10 and internals on .NET 9 at 300 s with 0 failures (Full CI 49284012063 on 50137ff1a): about 292 s of work each, last result 0.07-3.4 s before the abort; the .NET 8 leg needed 290.4 s and 223.4 s. shared-process is split into SharedOneFileTruncate, SharedStorageProcess+SharedSlotGenerations+SharedOneFileLegacyConversionProcess, SharedLinger+SharedWriterTenure+SharedOneFileBootstrap and the complement; internals into TransactionHandle, WalCombined+EncryptedWal and the complement. Each slice is the old filter AND a prefix list, the complement the old filter AND NOT those prefixes. The verifier reports 3623 methods with 0 not in exactly one partition for the old 33 and new 38 sessions; old shared-process 90 == 11+7+33+39, old internals 294 == 40+14+240, no other method changes session, and VSTest's /TestCaseFilter selection matches each new filter. The capacity test fails on the old table and passes on the new one. No timeout, test or case changes (docs/ci-partition-capacity.md).",
+      "coveredBy": [
+        ".github/scripts/test_ci_partition_capacity.py",
+        ".github/scripts/fixtures/p5-intel-process-internals-capacity.json",
+        "docs/ci-partition-capacity.md"
+      ]
+    },
+    {
       "id": "p4-windows-x86-engine-split",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -1202,6 +1217,21 @@
       ]
     },
     {
+      "id": "p5-migration-documentation-snippets",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-transaction-handle-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The original complete transaction-handles.md program still compiles with warnings as errors and executes with the same success marker and timeout. All binary, parity, obsolete-warning and new-API checks remain.",
+      "reason": "Add both complete migration-v6.md examples to the existing runner, each compiled warning-free and executed on every compatibility OS/runtime leg. Exact block counts prevent silently omitting examples.",
+      "coveredBy": [
+        "docs/transaction-handles.md",
+        "docs/migration-v6.md",
+        ".github/workflows/transaction-handle-compatibility.yml"
+      ]
+    },
+    {
       "id": "p5-warm-lifetime-release-completion",
       "kind": "harness-changed",
       "subjects": [
@@ -1210,6 +1240,37 @@
       "disposition": "strengthened",
       "invariant": "An abandoned retired stream releases its exact generation within five seconds while the active generation and all 160 current rows remain valid; final disposal leaves no readers.",
       "reason": "Wait for the full ReleaseCached critical section, not its intermediate Readers decrement. Preserve NoInlining allocation, weak-reference death, exact live-version set, active reader count, payload and reopen assertions. Bounded GC/finalizer cycles never explicitly dispose or clear the abandoned lease; a permanent leak still fails. Windows six-leg 200-session stress retains raw results."
+    },
+    {
+      "id": "p5-harness-capacity-ipc-and-bounded-campaign",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Fuzz/Targets/ApiBoundaryFuzzer.cs",
+        "LiteDB.Fuzz/Targets/SnapshotFuzzer.cs",
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Keep all API boundary and snapshot oracles and all existing smoke/nightly/campaign legs. Full 400-step seeds and recorded-input replay must pass with identical input/trace hashes.",
+      "reason": "Keep the per-step collection names within finite collection-header capacity (since #3153 the per-step underscore name is dropped again every step and CollectionCapacity checks the header limit itself; HarnessControl_Tests asserts the bounded name set after 400 steps). Publish requests and stop files after closing their temporary handles, matching existing atomic ready/result publication. Add target/seed shards with bounded execution and process shutdown before upload; original interrupted snapshot input prefixes cannot provide full-budget replay. Existing workflow tiers and budgets remain intact. Observed original snapshot400 took81 minutes and paired replay was interrupted at365 by the combined150-minute cap. Separate original/replay subprocess budgets of150 minutes fit a330-minute job, with shutdown/upload reserve. All steps, input/hash and snapshot oracles are retained. Windows full-budget seed529471 exposed a sharing violation while opening an already-published result. Share delete access with rename and retry only native sharing/lock violations for at most15 seconds; missing files, invalid snapshot payloads and permanent locks still fail. Forced exclusive-handle tests establish transient recovery and permanent-lock rejection.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/HarnessControl_Tests.cs",
+        ".github/scripts/test_harness_campaign.py",
+        ".github/workflows/fuzz.yml"
+      ]
+    },
+    {
+      "id": "p5-harness-campaign-job-limits",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/fuzz.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing fuzz job, tier, timeout or upload setting changes; smoke, nightly, campaign and determinism legs keep their limits and retention rules.",
+      "reason": "The added manual harness tier's job has a 330-minute limit and its replay step a 310-minute limit (two 150-minute runner budgets plus shutdown/upload reserve, see p5-harness-capacity-ipc-and-bounded-campaign). Its artifact upload uses if-no-files-found: error, so a leg that produced no evidence fails instead of passing silently.",
+      "coveredBy": [
+        ".github/workflows/fuzz.yml",
+        ".github/scripts/test_harness_campaign.py"
+      ]
     },
     {
       "id": "f-p5-macos-eagain-expanded-native-error-proof",
@@ -1278,6 +1339,136 @@
       "coveredBy": [
         "LiteDB.Tests/Utils/WindowsFileRelease_Tests.cs",
         "LiteDB.Tests/Internals/SharedWriterTenureProcess_Tests.cs"
+      ]
+    },
+    {
+      "id": "p5-linger-s1-write-request-closes-synchronously",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCore_Tests.Default_retains_wal_until_expiry_then_runs_final_checkpoint"
+      ],
+      "disposition": "replaced",
+      "invariant": "Committed indexed data written through a linger-enabled connection reaches the data file through the final checkpoint and is found by a cold reopen.",
+      "reason": "Linger slice S1 (design v2 4.6, orchestrator instruction) lets only a clean participant linger. Retaining WAL content across the idle interval is the defect D1 (resurrection over a restored copy, loss after -log deletion), so the old expectation that WAL stays until expiry is removed. The renamed test asserts the synchronous final checkpoint, an absent WAL and the indexed row; the replay and loss cases are pinned by the reuse-validation tests. Review round 1 (design 4.3, I5): a clean idle drain no longer opens storage at all, so a real checkpoint at expiry now happens only after a coordinated mismatch; that path is covered by Expiry_after_a_commit_elsewhere_checkpoints_it_into_the_data_file. The clean drain's former storage open (and its deletion of an empty -log) is gone by design. Slice S2 (design v2.1 3.2): the last connection now checkpoints inside its writer tenure at Dispose and the participant lingers clean, so the covering test is Write_request_checkpoints_at_dispose_and_then_lingers (WAL absent at return, participant idle, indexed row found cold).",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_checkpoints_at_dispose_and_then_lingers",
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Older_copy_written_in_place_is_seen_and_nothing_is_replayed_over_it",
+        "LiteDB.Tests/Internals/SharedLingerReuseValidation_Tests.cs#Log_deleted_while_idle_loses_no_acknowledged_commit",
+        "LiteDB.Tests/Internals/SharedLingerReuseCases_Tests.cs#Expiry_after_a_commit_elsewhere_checkpoints_it_into_the_data_file"
+      ]
+    },
+    {
+      "id": "p5-linger-s2-write-request-checkpoints-then-lingers",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCore_Tests.Write_request_with_wal_content_closes_synchronously_with_final_checkpoint"
+      ],
+      "disposition": "replaced",
+      "invariant": "Committed indexed data written through a linger-enabled connection is in the data file, and the WAL is gone, when Dispose returns; a cold reopen finds it.",
+      "reason": "Linger slice S2 (design v2.1 3.2, orchestrator instruction) adds the idle checkpoint: a write request no longer closes synchronously, it checkpoints inside the writer tenure it holds and its participant lingers. The S1 expectation 'participant closed' is inverted on purpose; the data assertions are kept in the renamed test and the on-disk contract is asserted against a copy of the data file alone.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCore_Tests.cs#Write_request_checkpoints_at_dispose_and_then_lingers",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Write_request_leaves_a_complete_data_file_and_lingers",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_completes_the_data_file"
+      ]
+    },
+    {
+      "id": "p5-linger-onp5-writable-leaver-k6",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests.Connection_that_never_wrote_and_is_disposed_last_closes_synchronously"
+      ],
+      "disposition": "replaced",
+      "invariant": "When a writable connection that never wrote is the last one disposed and the WAL has content, the data file alone holds every commit afterwards and the WAL is gone.",
+      "reason": "Fix round after review r-linger-onp5 (orchestrator decision under the owner's delegation): any writable leaver whose -log is not empty completes the data file, whether or not it committed, and takes the writer tenure again in one attempt bounded at 250 ms when it has none. The old expectation (no tenure, so the synchronous final close truncates) is the F2 lapse and is inverted on purpose; the renamed test asserts due, reacquire, entered, checkpointed, an empty WAL, a lingering clean participant and the data file alone. The final-close path without a tenure stays covered by the CloseReport tests that hold main until the reacquisition times out.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Connection_that_never_wrote_and_is_disposed_last_completes_the_data_file",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Close_that_completes_the_file_reports_nothing",
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaver_Tests.cs#Writable_process_that_never_committed_completes_the_file_when_it_leaves_last"
+      ]
+    },
+    {
+      "id": "p5-linger-onp5-writable-leaver-not-committed",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpointConditions_Tests.Request_that_committed_nothing_since_the_participant_became_active_attempts_nothing"
+      ],
+      "disposition": "replaced",
+      "invariant": "Another process's commit that is still only in the WAL when this process's last writable connection leaves is in the data file afterwards.",
+      "reason": "Fix round after review r-linger-onp5 (F2, orchestrator decision): 'a request that committed nothing has no checkpoint due' is the rule that left the data file incomplete next to read-only processes. The renamed test keeps the scenario (the participant reused from idle, another process commits and leaves, this request commits nothing) and now asserts that its idle step completes the other process's commit and the participant lingers clean.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpointConditions_Tests.cs#Request_that_committed_nothing_since_the_participant_became_active_completes_the_data_file"
+      ]
+    },
+    {
+      "id": "p5-linger-onp5-round2-bound-theory",
+      "kind": "conditional-attribute",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerWritableLeaverBound_Tests.Writable_peer_that_takes_main_first_bounds_the_reacquisition"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The idle step's one tenure reacquisition gives up within its 250 ms bound when a writable process holds the writer, whatever wait budget the caller of Dispose has.",
+      "reason": "Fix round 2 after review r-linger-onp5-round2 (mutants D and E): the fact becomes a theory over a caller's wait budget around Dispose (none, or 30 s) so a reacquisition that joins the caller's budget instead of its own isolated one fails; the bound is asserted against a fixed 200 ms floor and 1 s limit instead of the constant. The original case is the outerBudget=false row with every assertion kept.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerWritableLeaverBound_Tests.cs#Writable_peer_that_takes_main_first_bounds_the_reacquisition"
+      ]
+    },
+    {
+      "id": "p5-linger-s3a-shared-linger-partition",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "relocated",
+      "invariant": "Every discovered test method is in exactly one partition and runs on every leg as before; the 300-second session limit and every other partition are unchanged.",
+      "reason": "The Windows x64 .NET 9 'shared' session reached the 300-second limit (Full CI 48954404751: 733 of 735 run, none failed). The LiteDB.Internals.SharedLinger* classes (about 60 s there) move from 'shared' to a new 'shared-linger' partition; tests whose names contain 'process' stay in 'shared-process'. Proof over 3021 discovered tests: 126 moved, all shared -> shared-linger; old shared = new shared + shared-linger; no other partition changed.",
+      "coveredBy": [
+        "scripts/run-ci-tests.ps1",
+        "LiteDB.Tests/Internals/SharedLingerTicker_Tests.cs"
+      ]
+    },
+    {
+      "id": "p5-linger-s5-k8-forced-schedules",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerIdleCheckpoint_Tests.Open_transaction_of_another_thread_is_discarded_as_without_linger"
+      ],
+      "disposition": "replaced",
+      "invariant": "Another thread's open transaction is discarded at Dispose on every idle path: the WAL is empty, the data file alone holds only committed rows, and the discarded row is in neither file; the idle step never runs inside a tenure still holding that transaction.",
+      "reason": "Orchestrator instructed (step p5-linger-s5, round 2), after Full CI 49162274877 job 151235968455 (ARM64 .NET 10) saw {due, reacquire, entered, checkpointed} instead of {due, skip:no-tenure}. With an exited owner the idle path depends on whether the holder's owner-exit close finished before Dispose; both outcomes are correct (CanPin refuses while the transaction is recorded; the abandoned close clears it only after closing its core; the reacquire needs main, released after that close). The test moves to its own class (file size limit) under the same name and now forces each schedule instead of racing: owner alive at the step (both linger values, same stage lists as before), close held mid-way ({due, skip:no-tenure}), close finished ({due, reacquire, entered, checkpointed}, old core closed before the step entered, fresh core, participant lingers). Every schedule keeps the original LogEmpty and data-file assertions and adds a raw-byte check of the data file and WAL. table.Closed is asserted where no idle checkpoint ran; after one the participant is clean and lingers, so Idle is asserted there instead.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerDiscardedTransaction_Tests.cs"
+      ]
+    },
+    {
+      "id": "p5-linger-s3b-read-only-drain-by-tick",
+      "kind": "conditional-attribute",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCloseReport_Tests.Idle_read_only_participant_that_drains_last_writes_nothing_and_reports_the_lapse"
+      ],
+      "disposition": "strengthened",
+      "invariant": "An idle read-only participant whose content words another writable process moved drains last without opening storage, retires the authority under exclusive DMS, runs no sweep, leaves the WAL for the next writable open and reports read-only-last-leaver, whether ReleaseIdle or the ticker starts that drain.",
+      "reason": "Linger slice S3b makes the ticker drain an idle participant at the first tick after another process moves the content words, so the original schedule (drain by ReleaseIdle after the writer left) became a race with the tick. The fact becomes a theory of two executed cases under the same OneFile gate: the tick is held at this participant's evaluation until the writer has left, then ReleaseIdle starts the drain (the original case) or the held tick does (new). Every assertion is kept for both cases; nothing is skipped.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs",
+        "LiteDB.Tests/Internals/SharedLingerTickHold.cs"
+      ]
+    },
+    {
+      "id": "p5-linger-s3b-last-writable-leaver-next-to-read-only",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerCloseReport_Tests.Writer_next_to_a_read_only_process_reports_peer_attached"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "The removed test required a writer that disposes next to an attached read-only process to skip its idle checkpoint (peer-attached) and leave the data file without its commits.",
+      "reason": "Orchestrator decision after the phase 3 integration review: the '.db alone is complete' contract belongs to the last writable leaver, and a read-only participant never writes, so the writer completes the data file next to read-only and idle processes, up to the oldest version a reader lease still holds. The replacement asserts the opposite outcome for the same schedule, with and without a reader lease of the read-only process; peer-attached stays asserted next to a peer that may write (K4 and the highest-slot test).",
+      "decision": "docs/shared-one-file-ownership.md",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Writer_next_to_a_read_only_process_completes_the_data_file",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_process_that_leaves_last_writes_nothing_and_reports_the_lapse",
+        "LiteDB.Tests/Internals/SharedLingerCloseReport_Tests.cs#Read_only_participant_joined_by_a_writer_counts_as_a_writer",
+        "LiteDB.Tests/Internals/SharedLingerIdleCheckpoint_Tests.cs#Live_peer_process_means_no_checkpoint_is_attempted_and_nothing_lingers"
       ]
     },
     {
@@ -1491,6 +1682,16 @@
       ]
     },
     {
+      "id": "p5-linger-ownership-sessions-job-limit",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/p1-handle-safety.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every WAL and ownership partition of P1 WAL handle safety keeps its filters, assertions, matrix legs and the unchanged 300-second per-session limit; only the enclosing job limit grows.",
+      "reason": "Shared linger made the ownership partition run 90 sessions (every SharedOneFile suite on its own); on Windows S8 run 49386190029 reached session 81 of 90 at the 30-minute job limit with per-test time unchanged since the last green run (0.71 s against 0.76 s). The job limit is raised from 30 to 60 minutes; no test, filter, session timeout or leg is removed or narrowed."
+    },
+    {
       "id": "p3-macos-partition-shards",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -1607,6 +1808,37 @@
       "decision": "https://github.com/litedb-org/LiteDB/issues/3145",
       "invariant": "Benchmark verdicts compare complete same-job measurement sets against the checked-in limits; every other Phase 1 limit, round count and noise rule stays unchanged.",
       "reason": "Owner decision 2026-12-16, litedb-org/LiteDB#3145: bulk_insert_100k (DurableCommits=false vs 5.0.21) is gated at 1.20x instead of 1.10x. The generic verdict-mechanics tests keep their original values on full_scan_3x100k (still 1.10), and new tests pin the inclusive, failing, lower-bound-equality and macOS bounds of the bulk row at 1.20."
+    },
+    {
+      "id": "ckpt-modes-mode2-partition",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every existing leg, partition, filter and timeout is unchanged; the crash, power-loss and fault suites additionally run with two-sync checkpoints (docs/checkpoint-modes.md).",
+      "reason": "Adds the always-run checkpoint-modes job (LITEDB_TEST_CHECKPOINT_SYNCS=2 for engines that choose no mode) and declares it for both tiers so Safety evidence requires it. No existing coverage is removed."
+    },
+    {
+      "id": "ckpt-modes-mode2-partition-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The checkpoint-modes job still runs the same class-name selection with Checkpoint Syncs=2, and the 300-second session limit of tests.runsettings is unchanged.",
+      "reason": "The single session (run 50098332663) passed 902 tests and then hit the 300-second session limit. The same selection now runs as eight sessions; a test matching two patterns runs twice."
+    },
+    {
+      "id": "ckpt-modes-fail-closed-sessions",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every Checkpoint Syncs=2 session must complete, execute at least one test and pass all of them; the 300-second session limit is unchanged.",
+      "reason": "Review r-ckpt-modes B1: a session whose filter stopped matching passed silently, and nothing proved the mode-2 hook took effect. The job now checks every TRX (check_trx_executed.py, unit-tested) and runs CheckpointSyncsEnvironment_Tests first, which asserts checkpointSyncs == 2 for engines without a mode."
     },
     {
       "id": "v6-final-d24-read-only-direct-coexists",

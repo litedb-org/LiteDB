@@ -141,11 +141,15 @@ namespace LiteDB.Tests.Issues
             var rows = WarmUp(db);
             CommitFourTransactions(db, rows);
             storage.SyncOrder.Clear();
+            var mode = db.GetCollection("$database").FindAll().Single()["checkpointSyncs"].AsInt32;
 
             db.Checkpoint();
 
             // Data pages are overwritten in place: the log that can redo them must be on the device first.
-            storage.SyncOrder.Should().Equal("log", "log", "data", "data"); // Sync padding, seal redo, then publish data and salt.
+            if (mode == 4) storage.SyncOrder.Should().Equal("log", "log", "data", "data"); // Sync padding, seal redo, then publish data and salt.
+            // docs/checkpoint-modes.md: one barrier for the WAL and its sealed redo, one for data and the next salt.
+            else if (mode == 2) storage.SyncOrder.Should().Equal("log", "data");
+            else storage.SyncOrder.Should().Equal("data");
         }
 
         // Plain files only: opening an encrypted WAL stream syncs its preamble, which

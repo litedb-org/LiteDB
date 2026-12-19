@@ -41,7 +41,7 @@ namespace LiteDB.Internals
         /// <summary>A live participant whose acknowledged row 2 exists only in the WAL.</summary>
         private (SharedEngine Engine, LiteDatabase Db) Holder()
         {
-            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true, SharedLinger = 0 });
             var db = new LiteDatabase(engine, disposeOnClose: false);
             db.Pragma(Pragmas.CHECKPOINT, 0);
             db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
@@ -52,7 +52,7 @@ namespace LiteDB.Internals
 
         private void VerifyRows(params int[] expected)
         {
-            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true });
+            using var engine = new SharedEngine(new EngineSettings { Filename = this.Filename, SharedOneFile = true, SharedLinger = 0 });
             engine.Query("docs", new Query()).ToEnumerable().Select(d => d["_id"].AsInt32).Should().BeEquivalentTo(expected);
         }
 

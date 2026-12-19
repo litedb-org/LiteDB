@@ -17,6 +17,20 @@ Keep a backup if the file must remain usable by an older engine. Read-only legac
 opens do not convert or modify either file. The `Upgrade=true` v7 rebuild path
 remains available and produces fully checksummed v10.
 
+<a id="threat-model"></a>
+**Threat model.** Checksums detect damaged bytes: torn and partial writes, lost
+or reordered unsynced writes, and media or transfer corruption of a page or a
+WAL frame. Recovery from crashes and power loss stays in scope. Substituting or
+splicing files is **out of scope** for v6 (decision D-07,
+[v6 decisions](v6-decisions.md)): a page, WAL frame or header journal carries no
+identity of the database it belongs to, so a WAL or journal paired with another
+database's data file, pages copied between databases, or an old data file
+restored next to a newer WAL can pass every checksum and recover into a state
+that was never committed. Such a mix comes from changing the files outside
+LiteDB (an operator or an attacker). Binding the data file, WAL and header journal to one
+database identity needs a format change and is planned for v7
+([3154](https://github.com/litedb-org/LiteDB/issues/3154)).
+
 Older engines reject the v10 data header before reading the new WAL layout.
 Legacy WALs retain the legacy recovery rules until conversion: checksums cannot
 retroactively verify writes made by older engines. Unknown future formats are

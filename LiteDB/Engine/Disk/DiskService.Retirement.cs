@@ -86,6 +86,15 @@ namespace LiteDB.Engine
                 PageChecksum.Validate(header, 0);
                 header[HeaderPage.P_FILE_VERSION] = Math.Max(FileVersion, HeaderPage.MVCC_FILE_VERSION);
                 pending.WriteHeader(header);
+                // A retirement root binds the generation in use: publish its salt and drop a
+                // previous chain (docs/checkpoint-modes.md). Four-sync files already match.
+                var anchor = _checksums.RedoSequence != 0 || WalGeneration.RedoSequence(header) != 0 ||
+                    !WalGeneration.HeaderSalt(header).SequenceEqual(_checksums.Salt);
+                if (anchor)
+                {
+                    Buffer.BlockCopy(_checksums.Salt, 0, header.Array, WalChecksum.SaltPosition, 16);
+                    header.Write(0u, WalGeneration.RedoSequencePosition);
+                }
                 PageChecksum.Write(header);
                 data.Position = 0;
                 CheckpointStage("retirement-before-header-write");
@@ -94,6 +103,7 @@ namespace LiteDB.Engine
                 data.FlushToDisk();
                 CheckpointStage("retirement-header-flushed");
                 FileVersion = header[HeaderPage.P_FILE_VERSION];
+                if (anchor) _checksums.Publish(_checksums.Salt, 0);
                 _checksums.Retirement = WalRetirement.Load(header, raw, _checksums);
                 _checksums.Recovered(_checksums.Sequence, pending.End);
             }

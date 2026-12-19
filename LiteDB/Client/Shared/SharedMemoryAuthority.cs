@@ -80,6 +80,22 @@ namespace LiteDB.Client.Shared
 #endif
 
         private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+
+        /// <summary>
+        /// Linger: an idle participant holds no reader, tenure or core, and never opens storage once
+        /// its files changed, so it does not hold the coordination binding (another process may then
+        /// coordinate through a replaced <c>-shm</c>). It binds again before it is used or before an
+        /// idle close opens storage.
+        /// </summary>
+        internal void ReleaseBinding() => Interlocked.Exchange(ref _binding, null)?.Dispose();
+
+        /// <summary>Bind again (claim, then probe); throws the split refusal. A no-op while bound.</summary>
+        internal void Rebind(string identity)
+        {
+            if (Volatile.Read(ref _binding) != null) return;
+            var binding = NativeAdmission.BindCoordination(identity, Locks.Identity);
+            if (Interlocked.CompareExchange(ref _binding, binding, null) != null) binding.Dispose();
+        }
         // A map this first opener resets without a reusable envelope: one left by a build with
         // other capabilities, or an interrupted publication of this build. Its wake name is retired.
         private Guid _otherBuildAuthority;
@@ -385,7 +401,7 @@ namespace LiteDB.Client.Shared
             finally
             {
                 try { Map?.Dispose(); }
-                finally { try { _file?.Dispose(); } finally { try { Locks.Dispose(); } finally { _binding?.Dispose(); } } }
+                finally { try { _file?.Dispose(); } finally { try { Locks.Dispose(); } finally { this.ReleaseBinding(); } } }
             }
             SharedMemoryFinalClose.Stage("dms-released");
             Stage("closed");

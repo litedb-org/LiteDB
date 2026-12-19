@@ -166,7 +166,7 @@ namespace LiteDB.Client.Shared
             return SharedMemoryLayout.SlotLocks + slot;
         }
 
-        private static long Liveness(int slot) => Slot(slot) - SharedMemoryLayout.SlotLocks + SharedMemoryLayout.LivenessLocks;
+        internal static long Liveness(int slot) => Slot(slot) - SharedMemoryLayout.SlotLocks + SharedMemoryLayout.LivenessLocks;
 
         public void Dispose()
         {

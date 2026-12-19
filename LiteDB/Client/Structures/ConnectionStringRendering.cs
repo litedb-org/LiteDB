@@ -105,6 +105,16 @@ namespace LiteDB
                     .Append(';');
             }
 
+            if (connection.CheckpointSyncs != 4)
+            {
+                bld.Append("Checkpoint Syncs=")
+                    .Append(connection.CheckpointSyncs.ToString(CultureInfo.InvariantCulture))
+                    .Append(';');
+            }
+
+            if (connection.CheckpointSyncsExperimental) bld.Append("Checkpoint Syncs Experimental=true;");
+
+            if (connection.SharedLinger != LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds) bld.Append("Shared Linger=").Append(connection.SharedLinger.ToString(CultureInfo.InvariantCulture)).Append(';');
             if (connection.SharedOneFileOverride.HasValue) bld.Append("Shared One File=").Append(connection.SharedOneFile ? "true;" : "false;");
             if (connection.SharedMemorySize != 0) bld.Append("Shared Memory Size=").Append(connection.SharedMemorySize.ToString(CultureInfo.InvariantCulture)).Append(';');
             if (connection.SharedProcessCapacity != 256) bld.Append("Shared Process Capacity=").Append(connection.SharedProcessCapacity.ToString(CultureInfo.InvariantCulture)).Append(';');

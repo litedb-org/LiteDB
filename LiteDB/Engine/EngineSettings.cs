@@ -15,7 +15,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// All engine settings used to starts new engine
     /// </summary>
-    public class EngineSettings
+    public partial class EngineSettings
     {
         private int? _transactionPageLimit;
 #if DEBUG || TESTING
@@ -29,6 +29,16 @@ namespace LiteDB.Engine
         // Runs before a file-backed WAL is opened only for format inspection.
         internal Action BeforeLogValidationOpen { get; set; }
 #endif
+        private int _sharedLinger = LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds;
+        /// <summary>Idle retention in milliseconds for qualified one-file Shared connections.
+        /// Defaults to 1000; 0 closes synchronously; only a clean participant lingers. Legacy Shared ignores this setting.
+        /// Files can remain open after Dispose; use LiteDatabase.ReleaseIdle before deleting them.</summary>
+        public int SharedLinger
+        {
+            get => _sharedLinger;
+            set => _sharedLinger = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+        }
+        internal int SharedLingerMilliseconds { get => SharedLinger; set => SharedLinger = value; }
         internal Func<int[]> SharedReaderVersions { get; set; }
         // Consulted only when AutoRebuild is about to rebuild an invalid-state file, while
         // the caller holds the database exclusively; null allows the rebuild.
@@ -226,6 +236,78 @@ namespace LiteDB.Engine
         /// <c>:memory:</c>, <c>:temp:</c> and non-file streams, which cannot be synced. (default: true)
         /// </summary>
         public bool DurableCommits { get; set; } = true;
+
+        /// <summary>
+        /// Device syncs per full checkpoint: 4 (default), 2 or 1. See docs/checkpoint-modes.md.
+        /// 2 and 1 are experimental and require <see cref="CheckpointSyncsExperimental"/>.
+        /// 4 syncs the WAL, its header recovery copy, the data and the new WAL salt separately.
+        /// 2 syncs the WAL with its recovery copy once and the data once; it tolerates the same power-loss
+        /// states as 4. 1 syncs only the data, like LiteDB 5.0.21: a process crash is still recovered, but a
+        /// power loss or operating system crash during a checkpoint can corrupt the file; it is refused in
+        /// Shared mode. Independent of <see cref="DurableCommits"/>. Not stored in the data file: any engine
+        /// recovers a file checkpointed in any mode. (default: 4)
+        /// </summary>
+        public int CheckpointSyncs
+        {
+            get => _checkpointSyncs ?? 4;
+            set => _checkpointSyncs = value;
+        }
+
+        // Null until set: only an unset mode follows the test-build default below.
+        private int? _checkpointSyncs;
+
+        /// <summary>
+        /// Opt in to the experimental checkpoint modes: <see cref="CheckpointSyncs"/> 2 or 1 is refused
+        /// without it. Mode 4, the default, needs no opt-in. Not stored in the data file. (default: false)
+        /// </summary>
+        public bool CheckpointSyncsExperimental { get; set; }
+
+        internal static bool IsCheckpointSyncs(int value) => value == 4 || value == 2 || value == 1;
+
+#if TESTING
+        /// <summary>
+        /// Test builds only: replaces the default mode 4 with mode 2 for engines that did not choose a mode,
+        /// so that existing crash and power-loss suites can run in mode 2 (LITEDB_TEST_CHECKPOINT_SYNCS=2).
+        /// Mode 1 is never chosen implicitly, not even by this hook.
+        /// </summary>
+        internal static int? TestDefaultCheckpointSyncs =
+            Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS") == "2" ? 2 : (int?)null;
+
+        /// <summary>The opt-in for the mode the hook above chooses (LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL=true).
+        /// Without it that mode is refused like any other, so a job that forgets the opt-in fails instead of running mode 4.</summary>
+        internal static bool TestCheckpointSyncsExperimental =
+            Environment.GetEnvironmentVariable("LITEDB_TEST_CHECKPOINT_SYNCS_EXPERIMENTAL") == "true";
+#endif
+
+        /// <summary>The validated mode a disk service uses.</summary>
+        internal int EffectiveCheckpointSyncs()
+        {
+            if (!IsCheckpointSyncs(this.CheckpointSyncs))
+                throw new ArgumentOutOfRangeException(nameof(CheckpointSyncs), this.CheckpointSyncs, "Checkpoint Syncs must be 4, 2 or 1.");
+            var mode = this.CheckpointSyncs;
+            var experimental = this.CheckpointSyncsExperimental;
+#if TESTING
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue)
+            {
+                mode = TestDefaultCheckpointSyncs.Value;
+                experimental = TestCheckpointSyncsExperimental;
+            }
+#endif
+            if (mode != 4 && !experimental) throw CheckpointSyncsExperimentalRequired(mode, nameof(CheckpointSyncsExperimental));
+            if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
+            return mode;
+        }
+
+        /// <summary>The refusal of mode 2 or 1 without the experimental opt-in (D-03).</summary>
+        internal static ArgumentException CheckpointSyncsExperimentalRequired(int mode, string parameter) => new ArgumentException(
+            $"Checkpoint Syncs={mode} is experimental. Set \"Checkpoint Syncs Experimental=true\" in the connection string " +
+            "(EngineSettings.CheckpointSyncsExperimental) to use it: mode 2 keeps the power-loss safety of 4 but is weaker " +
+            "against media damage, mode 1 survives only a process crash (docs/checkpoint-modes.md). " +
+            "The default, Checkpoint Syncs=4, needs no opt-in.", parameter);
+
+        internal static NotSupportedException SharedCheckpointSyncsRefused() => new NotSupportedException(
+            "Checkpoint Syncs=1 is not supported in Shared mode: it would remove the power-loss guarantee of every " +
+            "other connection to the file. Use 4 or 2.");
 
         /// <summary>
         /// Zone used by <see cref="RejectInvalidLocalTime"/>; null means <see cref="TimeZoneInfo.Local"/>.
