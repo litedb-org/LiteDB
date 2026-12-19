@@ -74,7 +74,9 @@ dotnet run --project LiteDB.Fuzz -c Release -f net8.0 --no-build -- \
 Common options are `--target`, `--seed`, `--count`, `--duration`, `--workers`,
 `--artifact-dir`, `--replay`, and `--coverage-guided`. A duration such as `20m`, `3h`, or `2d`
 is a total wall-clock budget shared across the selected target/worker shards; it
-does not multiply by the number of processes. Without it, count is the exact case/operation bound.
+does not multiply by the number of processes. It includes the corpus replay: with a duration,
+the permanent and retained corpus cases replay first, the shards share what is left, and every shard
+ends at the campaign deadline. Without it, count is the exact case/operation bound.
 Workers are deterministic seed shards (`seed + worker * 1,000,003`).
 Long shards are split into fresh-process epochs (30 seconds by default, configurable
 with `--epoch-duration`) whose seeds include the epoch. This bounds replay time and
@@ -269,8 +271,8 @@ The `Fuzz` workflow shards PR smoke targets across Linux x64/Arm64, Windows,
 and macOS, runs both .NET 8 and .NET 10, and varies timezone/culture without duplicating the full seed range.
 Windows also runs persistence/crash targets. A small x86/x64 .NET Framework 4.8.1
 harness executes the `netstandard2.0` BSON/index/sort paths under NLS. Scheduled
-nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget under
-execution-coverage collection, bounded by the three-hour shard timeout; the v5
+nightly jobs use a `github.run_id`-derived seed and a 150-minute total budget (retained-corpus replay
+included) under execution-coverage collection, inside a 170-minute step limit and the three-hour job limit; the v5
 differential also runs nightly. Failures are grouped by stable ID, summarized, and
 open or update one upstream issue while retaining raw artifacts. The retained corpus
 (`interesting-corpus.jsonl` with the `interesting-inputs/` its cases replay, and the coverage
