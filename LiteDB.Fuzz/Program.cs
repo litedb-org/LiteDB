@@ -95,21 +95,22 @@ internal static class Program
             .Concat(FuzzCorpus.LoadCoverage(options.ArtifactDirectory))
             .Where(item => selected.Any(target => target.Name == item.Target))
             .ToList();
-        var corpusRuns = corpusCases.Select(corpusCase => FuzzProcessRunner.RunEpochsAsync(
-            selected.Single(item => item.Name == corpusCase.Target),
-            FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0)).ToList();
+        var campaignDeadline = campaignStarted + options.Duration;
+        // A replay that gets its slot after the campaign deadline does not start; one already running
+        // replays its exact count.
+        List<Task<IReadOnlyList<RunResult>>> StartCorpusRuns() => corpusCases.Select(corpusCase =>
+            FuzzProcessRunner.RunEpochsAsync(selected.Single(item => item.Name == corpusCase.Target),
+                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0,
+                campaignDeadline: campaignDeadline)).ToList();
         var corpusResults = Array.Empty<RunResult>();
         TimeSpan? allocatedDuration = null;
-        DateTimeOffset? campaignDeadline = null;
         if (options.Duration.HasValue)
         {
             // --duration is the whole campaign's wall-clock budget, and the nightly sizes its job limit by it,
             // so the corpus replay is part of it. Replayed after the shards, outside the budget, it took
             // 24-30+ minutes and pushed the 150-minute nightly past its 180-minute job limit.
-            corpusResults = (await Task.WhenAll(corpusRuns)).SelectMany(result => result).ToArray();
-            corpusRuns.Clear();
+            corpusResults = (await Task.WhenAll(StartCorpusRuns())).SelectMany(result => result).ToArray();
             FuzzProcessRunner.KeepOutOfArtifactBudget(options, corpusResults);
-            campaignDeadline = campaignStarted + options.Duration.Value;
             var left = campaignDeadline.Value - DateTimeOffset.UtcNow;
             if (left < TimeSpan.Zero) left = TimeSpan.Zero;
             allocatedDuration = TimeSpan.FromTicks(left.Ticks * parallel / requestedRuns);
@@ -119,7 +120,8 @@ internal static class Program
         var runs = selected.SelectMany(target => Enumerable.Range(0, options.Workers)
             .Select(worker => FuzzProcessRunner.RunEpochsAsync(target, options, worker, allocatedDuration,
                 campaignDeadline))).ToList();
-        runs.AddRange(corpusRuns);
+        // A count-bound campaign queues its shards first, as before, and replays the corpus after them.
+        if (!options.Duration.HasValue) runs.AddRange(StartCorpusRuns());
         var results = (await Task.WhenAll(runs)).SelectMany(result => result).Concat(corpusResults).ToArray();
         // Passed duration epochs were already merged and pruned as they finished.
         var pending = results.Where(result => !result.Compacted).ToArray();
