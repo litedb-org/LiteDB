@@ -29,14 +29,16 @@ namespace LiteDB.Internals
 
         private static SharedConnectionLease Lease(LiteDatabase db) => DatabaseEngine.Lease(db);
 
-        // Throws once at a phase 4 handle release stage, on this thread only.
+        // Throws once at a phase 4 handle release stage, on this thread or its database close owner.
         private static void FailAt(string stage, Exception injected)
         {
             var thread = Thread.CurrentThread;
             var fired = 0;
             EngineState.SimulateProcessCrash = at =>
             {
-                if (at == stage && ReferenceEquals(Thread.CurrentThread, thread) && Interlocked.Exchange(ref fired, 1) == 0) throw injected;
+                // Database close settles its handles on a close owner thread (AS2-INPROC-03).
+                var closing = ReferenceEquals(Thread.CurrentThread, thread) || Thread.CurrentThread.Name == "LiteDB transaction handle close";
+                if (at == stage && closing && Interlocked.Exchange(ref fired, 1) == 0) throw injected;
             };
         }
 
