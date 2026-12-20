@@ -288,6 +288,10 @@ namespace LiteDB.Client.Shared
         public void FenceOptedOut() => _writer.FenceOptedOut();
         public long OptedOutSerial => _writer.OptedOutSerial;
         public bool RepairOptedOut(long serial, int version) => _writer.RepairOptedOut(serial, version);
+        public bool OptedOutLeaseVisible
+        {
+            get { lock (_gate) return _references != 0 && _writer.OptedOutLeaseVisible; }
+        }
         public void StructuralBegin() => _writer.StructuralBegin();
         public void StructuralEnd(int version) => _writer.StructuralEnd(version);
         public void SlotReused() => _writer.SlotReused();

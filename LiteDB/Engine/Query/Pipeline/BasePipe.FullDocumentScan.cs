@@ -7,8 +7,11 @@ namespace LiteDB.Engine
         /// <summary>
         /// Probe with the borrowed predicate, then decode once and filter the
         /// owning document if the prefix indicates an all-match full scan.
-        /// Rejected prefixes retain borrowed filtering. Both paths evaluate the
-        /// same ordered residuals, before INCLUDE-after and pagination.
+        /// Rejected prefixes retain borrowed filtering, and owning filtering
+        /// returns to it once rejections dominate. Both paths evaluate the same
+        /// ordered residuals, before INCLUDE-after and pagination. The borrowed
+        /// reader holds no page reference between rows, so a switch at a row
+        /// boundary crosses no loading, yielding or safepoint with a borrow.
         /// </summary>
         protected IEnumerable<BsonDocument> FilterFullDocuments(IEnumerable<IndexNode> source,
             DatafileLookup lookup, BorrowedPredicateEvaluator predicate,
@@ -27,6 +30,7 @@ namespace LiteDB.Engine
                 {
                     document = lookup.Load(node);
                     matches = this.Matches(document, filters);
+                    strategy.Observe(matches);
                 }
                 else
                 {
@@ -54,7 +58,7 @@ namespace LiteDB.Engine
                         matches = this.Matches(document, filters);
                     }
 
-                    strategy.Observe(matches);
+                    strategy.Observe(matches, !supported);
                 }
 
                 if (matches)
