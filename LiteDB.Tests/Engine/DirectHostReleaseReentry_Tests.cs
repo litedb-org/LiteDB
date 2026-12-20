@@ -210,8 +210,14 @@ namespace LiteDB.Tests.Engine
                 completing.Wait(Bound).Should().BeTrue();
                 BlockedInWait(releasing);
                 releasing.Interrupt();
+#if !NETFRAMEWORK
                 // Keep the monitor until the interrupt has hit the lifecycle wait.
                 observed.Wait(Bound).Should().BeTrue("the interrupt must reach the lifecycle wait");
+#endif
+                // .NET Framework did not deliver the interrupt to the thread blocked entering the
+                // monitor within the bound (hosted net481, run 50661500283), so there it can stay
+                // pending until the thread next blocks. Either way the release must complete and
+                // the caller must observe the interrupt, which the assertions below check.
             }
             finally
             {
