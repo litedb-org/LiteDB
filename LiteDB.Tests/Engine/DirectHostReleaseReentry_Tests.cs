@@ -195,21 +195,29 @@ namespace LiteDB.Tests.Engine
 
             // Owner cleanup must not hold the lifecycle monitor; hold it here so the release
             // blocks when it completes, then interrupt that wait.
+            using var completing = new ManualResetEventSlim();
+            using var observed = new ManualResetEventSlim();
+            DirectProcessHost.BeforeReleaseCompletion = file => { if (file == Filename) completing.Set(); };
+            DirectProcessHost.MonitorEntryInterrupted = () => { if (Thread.CurrentThread == releasing) observed.Set(); };
             var taken = false;
-            Monitor.TryEnter(lifecycle, Bound, ref taken);
-            taken.Should().BeTrue("owner rollback must run without the host lifecycle monitor");
             try
             {
+                Monitor.TryEnter(lifecycle, Bound, ref taken);
+                taken.Should().BeTrue("owner rollback must run without the host lifecycle monitor");
                 resume.Set();
-                // Let the cleanup finish and reach the lifecycle wait.
-                Thread.Sleep(300);
+                // The cleanup has returned once the release completion starts; the next wait on
+                // that thread is the lifecycle monitor this test holds.
+                completing.Wait(Bound).Should().BeTrue();
                 BlockedInWait(releasing);
                 releasing.Interrupt();
-                Thread.Sleep(100);
+                // Keep the monitor until the interrupt has hit the lifecycle wait.
+                observed.Wait(Bound).Should().BeTrue("the interrupt must reach the lifecycle wait");
             }
             finally
             {
-                Monitor.Exit(lifecycle);
+                if (taken) Monitor.Exit(lifecycle);
+                DirectProcessHost.BeforeReleaseCompletion = null;
+                DirectProcessHost.MonitorEntryInterrupted = null;
             }
             releasing.Join(Bound).Should().BeTrue();
             unexpected.Should().BeNull();

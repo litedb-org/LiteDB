@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using LiteDB;
@@ -47,6 +48,8 @@ internal static class TransactionHandleHarness
         // Safely refresh persisted TIMEOUT before contention starts.
         _ = db.Timeout;
         ILiteTransaction tx = null;
+        // The holder's pin as its commit returned, captured before "committed" is printed.
+        SharedMutexPin committedPin = null;
         Console.WriteLine("ready");
         string command;
         while ((command = Console.ReadLine()) != null)
@@ -82,12 +85,22 @@ internal static class TransactionHandleHarness
                         peer.Commit();
                     }
                     Console.WriteLine("progress"); break;
-                case "commit": tx.Commit(); Console.WriteLine("committed"); break;
+                case "commit":
+                    tx.Commit();
+                    committedPin = engine is SharedEngine ? CurrentPin(engine) : null;
+                    Console.WriteLine("committed"); break;
                 case "released":
-                    // A legacy pin ends after its holder closes the engine and releases main.
-                    var pin = (SharedMutexPin)typeof(SharedEngine).GetField("_pin", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
-                    if (pin != null && !pin.WaitEnded(TimeSpan.FromSeconds(20)))
-                        throw new TimeoutException("The idle holder did not release the shared mutex.");
+                    // A legacy pin ends after its holder closes the engine (with its checkpoint) and
+                    // releases main. The pin field is cleared when that close starts, so it cannot tell
+                    // whether the release happened: wait for the pin held at commit and for every pin
+                    // that started closing, each of which signals only after its mutex release.
+                    var pins = EndingPins(engine);
+                    if (committedPin != null) pins.Add(committedPin);
+                    var live = CurrentPin(engine);
+                    if (live != null) pins.Add(live);
+                    foreach (var pin in pins)
+                        if (!pin.WaitEnded(TimeSpan.FromSeconds(20)))
+                            throw new TimeoutException("The idle holder did not release the shared mutex.");
                     Console.WriteLine("released"); break;
                 default:
                     if (!command.StartsWith("cut:", StringComparison.Ordinal)) throw new InvalidOperationException(command);
@@ -107,5 +120,16 @@ internal static class TransactionHandleHarness
             }
         }
         return true;
+    }
+
+    private static SharedMutexPin CurrentPin(ILiteEngine engine) =>
+        (SharedMutexPin)typeof(SharedEngine).GetField("_pin", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+
+    // Pins whose holder started closing; the list is guarded by the connection's _useLock.
+    private static List<SharedMutexPin> EndingPins(ILiteEngine engine)
+    {
+        var useLock = typeof(SharedEngine).GetField("_useLock", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+        var ending = (List<SharedMutexPin>)typeof(SharedEngine).GetField("_endingPins", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+        lock (useLock) return new List<SharedMutexPin>(ending);
     }
 }
