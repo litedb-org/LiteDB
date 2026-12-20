@@ -29,6 +29,9 @@ namespace LiteDB.Client.Direct
         internal readonly EngineSettings Settings;
         internal readonly LiteEngine Engine;
         private int _references;
+        // Admitted non-final releases whose owner cleanup has not finished yet. They still
+        // count in _references, so no other release can become final before they complete.
+        private int _releasing;
         private bool _closed, _maintaining;
         private readonly NativeAdmission.Entry _registryKey;
 
@@ -147,57 +150,159 @@ namespace LiteDB.Client.Direct
 
         internal void Release(TransactionMonitor owner)
         {
+            var admitted = false;
+            this.Release(owner, ref admitted);
+        }
+
+        /// <summary>
+        /// Releases one facade. <paramref name="admitted"/> becomes true once this call owns
+        /// the release: before that point a failure (an interrupted monitor entry) changes
+        /// nothing and the caller may retry; after it, the reference is released exactly once.
+        /// </summary>
+        internal void Release(TransactionMonitor owner, ref bool admitted)
+        {
+            // A sole facade closes immediately. Otherwise reserve the release under the gate,
+            // run the owner's rollback WITHOUT the lifecycle monitor (a log callback may hold
+            // the header and dispose a sibling), and elect the final closer atomically once
+            // the last reserved cleanup completes. Final teardown therefore never runs inside
+            // an outer facade's rollback callback, which still holds its reservation.
             lock (_lifecycle)
             {
                 bool final;
                 lock (Gate)
                 {
-                    if (_closed) return;
-                    final = _references == 1;
+                    if (_closed)
+                    {
+                        admitted = true;
+                        return;
+                    }
+                    final = _references == 1 && _releasing == 0;
+                    if (final)
+                    {
+                        _closed = true;
+                        _closingThread = Thread.CurrentThread;
+                    }
+                    else
+                    {
+                        _releasing++;
+                    }
+                    admitted = true;
+                }
+                if (final)
+                {
+                    this.CloseFinal(owner);
+                    return;
+                }
+            }
+            try
+            {
+                owner?.DisposeOwner();
+            }
+            catch (Exception error)
+            {
+                Engine.StopHost(error);
+                throw;
+            }
+            finally
+            {
+                this.CompleteRelease();
+            }
+        }
+
+        // Runs after an admitted non-final cleanup. The count must be released even when
+        // the thread is interrupted while it waits for a monitor; the interrupt is restored
+        // afterwards so the caller still observes it.
+        private void CompleteRelease()
+        {
+            var interrupted = false;
+            var lifecycleTaken = false;
+            try
+            {
+                EnterUninterruptibly(_lifecycle, ref lifecycleTaken, ref interrupted);
+                bool final;
+                var gateTaken = false;
+                try
+                {
+                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
+                    --_releasing;
+                    --_references;
+                    final = _references == 0 && !_closed;
                     if (final)
                     {
                         _closed = true;
                         _closingThread = Thread.CurrentThread;
                     }
                 }
+                finally
+                {
+                    if (gateTaken) Monitor.Exit(Gate);
+                }
+                if (final) this.CloseFinal(null, counted: false);
+            }
+            finally
+            {
+                if (lifecycleTaken) Monitor.Exit(_lifecycle);
+                if (interrupted) Thread.CurrentThread.Interrupt();
+            }
+        }
+
+        // Called with the lifecycle monitor held after this thread set _closed.
+        private void CloseFinal(TransactionMonitor owner, bool counted = true)
+        {
+            var interrupted = false;
+            try
+            {
                 try
                 {
-                    try
-                    {
-                        if (final) owner?.CloseOwner();
-                        else owner?.DisposeOwner();
-                    }
-                    catch (Exception error)
-                    {
-                        Engine.StopHost(error);
-                        throw;
-                    }
+                    owner?.CloseOwner();
+                }
+                catch (Exception error)
+                {
+                    Engine.StopHost(error);
+                    throw;
+                }
+                finally
+                {
+#if DEBUG || TESTING
+                    BeforeFinalClose?.Invoke(Settings.Filename);
+#endif
+                    Engine.Dispose();
+                }
+            }
+            finally
+            {
+                var gateTaken = false;
+                try
+                {
+                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
+                    if (counted) --_references;
+                    try { _admission.Dispose(); }
                     finally
                     {
-                        if (final)
-                        {
-#if DEBUG || TESTING
-                            BeforeFinalClose?.Invoke(Settings.Filename);
-#endif
-                            Engine.Dispose();
-                        }
+                        _admission = null;
+                        Hosts.Remove(_registryKey);
                     }
                 }
                 finally
                 {
-                    lock (Gate)
-                    {
-                        --_references;
-                        if (final)
-                        {
-                            try { _admission.Dispose(); }
-                            finally
-                            {
-                                _admission = null;
-                                Hosts.Remove(_registryKey);
-                            }
-                        }
-                    }
+                    if (gateTaken) Monitor.Exit(Gate);
+                    if (interrupted) Thread.CurrentThread.Interrupt();
+                }
+            }
+        }
+
+        private static void EnterUninterruptibly(object gate, ref bool taken, ref bool interrupted)
+        {
+            while (true)
+            {
+                try
+                {
+                    Monitor.Enter(gate, ref taken);
+                    return;
+                }
+                catch (ThreadInterruptedException)
+                {
+                    interrupted = true;
                 }
             }
         }
