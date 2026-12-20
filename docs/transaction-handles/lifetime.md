@@ -16,10 +16,21 @@ Database close refuses new ordinary and handle calls, cancels pending begins,
 rolls back idle handles, and drains executing calls before releasing storage.
 Close from the handle's own callback throws before changing close state.
 
-The wait for executing calls and pending begins is bounded like the final close
-of a Shared connection: 10 s (`TransactionHandles.CloseCallWait`, the same value
-as `DisposeCallWait`). An application callback that never returns (a lazy input,
-a custom stream) therefore cannot hang `Dispose`. Past the bound `Dispose`
+The wait for executing calls, pending begins and idle-handle rollbacks is
+bounded like the final close of a Shared connection: 10 s
+(`TransactionHandles.CloseCallWait`, the same value as `DisposeCallWait`). An
+application callback that never returns (a lazy input, a custom stream) therefore
+cannot hang `Dispose`, and neither can an idle handle's rollback that waits for a
+commit blocked in such a callback.
+
+When any handle or pending begin is registered, `Dispose` settles them on a close
+owner thread ("LiteDB transaction handle close") and the disposing thread only
+waits for it within the bound. Idle-handle rollbacks therefore run on that thread,
+even when they finish well within the bound: a caller-supplied stream or log
+callback that such a rollback triggers is invoked on the close owner thread, not
+on the thread that called `Dispose`. Thread-affine streams and thread-local
+diagnostics must not assume the disposing thread. With no handle and no pending
+begin registered, no thread is started. Past the bound `Dispose`
 returns without an error and raises the `LiteDB.Shared` warning event 5
 `DisposeHandleCallOverdue` (file name, milliseconds waited), for every connection
 type. No call is abandoned: the engine stays open under it, and when it returns
