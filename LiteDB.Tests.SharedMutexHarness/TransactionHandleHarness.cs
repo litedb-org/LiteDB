@@ -83,6 +83,12 @@ internal static class TransactionHandleHarness
                     }
                     Console.WriteLine("progress"); break;
                 case "commit": tx.Commit(); Console.WriteLine("committed"); break;
+                case "released":
+                    // A legacy pin ends after its holder closes the engine and releases main.
+                    var pin = (SharedMutexPin)typeof(SharedEngine).GetField("_pin", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+                    if (pin != null && !pin.WaitEnded(TimeSpan.FromSeconds(20)))
+                        throw new TimeoutException("The idle holder did not release the shared mutex.");
+                    Console.WriteLine("released"); break;
                 default:
                     if (!command.StartsWith("cut:", StringComparison.Ordinal)) throw new InvalidOperationException(command);
                     var cut = command.Substring(4);

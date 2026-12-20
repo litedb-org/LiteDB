@@ -36,6 +36,10 @@ namespace LiteDB.Internals
                 waiter.Send("begin"); await waiter.Expect("attempting"); await waiter.Expect("timeout");
                 if (!readOnly) { holder.Send("write"); await holder.Expect("written"); }
                 holder.Send("commit"); await holder.Expect("committed");
+                // A legacy holder releases main only after it closes its engine (a
+                // checkpoint after the write), which a slow runner can stretch past the
+                // waiter's 1 s TIMEOUT. A mapped holder yields only to a waiter's pressure.
+                if (!mapped) { holder.Send("released"); await holder.Expect("released"); }
                 waiter.Send("begin"); await waiter.Expect("attempting"); await waiter.Expect("begun");
                 waiter.Send("commit"); await waiter.Expect("committed");
                 holder.Send("close"); waiter.Send("close");
