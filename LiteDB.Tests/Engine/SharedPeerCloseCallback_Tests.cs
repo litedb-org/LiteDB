@@ -95,6 +95,11 @@ namespace LiteDB.Tests.Engine
                 // A user callback: even a one-row read then streams under a lease instead of buffering.
                 ReadTransform = (_, value) => value
             }));
+            // As OpenOuter: the production limits (100 ms idle, 1 s hold) let a slow runner
+            // end the pin before the callback is armed. Its close then overlaps the anchor's
+            // disposal, whose best-effort cleanup only tries the mutex, and nothing writes.
+            outer.PinIdleLimit = Forever;
+            outer.PinHoldLimit = Forever;
             var peer = this.OpenPeer(this.Filename, encrypted, out var peerEngine);
             var called = 0;
             Exception refusal = null;

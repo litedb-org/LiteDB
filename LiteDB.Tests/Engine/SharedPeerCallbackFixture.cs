@@ -25,7 +25,7 @@ namespace LiteDB.Tests.Engine
     public abstract class SharedPeerCallbackFixture : IDisposable
     {
         protected static readonly TimeSpan Prompt = TimeSpan.FromSeconds(10);
-        private static readonly TimeSpan Forever = TimeSpan.FromMinutes(10);
+        protected static readonly TimeSpan Forever = TimeSpan.FromMinutes(10);
         private readonly string _directory;
         private readonly List<IDisposable> _open = new List<IDisposable>();
         private bool _retain;
