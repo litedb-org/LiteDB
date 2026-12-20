@@ -13,8 +13,10 @@ and a facade reference count. This keeps pending facade finalizers from
 allowing a second core while the old streams remain open. Finalizers enqueue
 release to a normal-thread reaper; they never wait for storage teardown.
 A cold-path registry gate publishes closing/maintenance and reference changes.
-Per-host serialization runs owner cleanup, final close and maintenance outside
-that gate, so one file's slow teardown does not block unrelated files. Same-file
+Per-host serialization runs final close and maintenance outside that gate, so
+one file's slow teardown does not block unrelated files. A non-final facade's
+owner cleanup (its rollback) runs without the per-host lifecycle monitor, so a log
+callback of that rollback may dispose a sibling facade without a deadlock. Same-file
 openers wait for final close outside the registry gate; recursive opening from
 that closing thread refuses. The entry and native admission survive until
 engine disposal finishes. New-host construction still uses the registry gate.
@@ -48,7 +50,22 @@ rejects same-thread reentrant foreign work by default instead of allowing
 thread-recursive collection locks to admit two writers.
 
 Disposing a non-last facade rolls back its own idle transaction on the current thread;
-it does not dispose a peer's transaction. Last dispose uses the engine-close transaction cleanup. Disposing an idle write transaction
+it does not dispose a peer's transaction. Last dispose uses the engine-close transaction cleanup.
+
+The final close is elected once, by whichever release completes last. A sole
+facade closes at once. Otherwise each release reserves itself, runs its owner
+cleanup and then decrements; the release that leaves no reference and no reserved
+cleanup runs the final close (and its checkpoint). Concurrent sibling disposals are
+therefore not serialised: a `Dispose` that does not perform the final close can
+return before another thread's release of the same host has finished, including
+its final close. An open of the same file in that window either attaches to the
+still-live host (the other release then no longer leaves the last reference, so it
+does not close) or, once that release was elected final, waits for the final close
+and then opens fresh, as after any last close. A sibling disposed from inside an outer release's
+rollback callback never runs the final close inside that callback: the outer
+release keeps its reservation until its cleanup returns.
+
+Disposing an idle write transaction
 from another thread stops the host and throws rather than leaving a
 thread-owned write lock on a still-running host. Operations concurrent with
 disposal of their own facade remain unsupported, by the connection lifetime contract.
