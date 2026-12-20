@@ -26,6 +26,12 @@ namespace LiteDB.Engine
         /// False changes nothing: the fence stays for a later repair or the next protected opener.
         /// </summary>
         bool RepairOptedOut(long serial, int version);
+        /// <summary>
+        /// A positive hint read while only opted-out commits fence the publication: a live reader
+        /// lease is visible. False (none seen, another fence reason, unreadable) decides nothing, and
+        /// the fence is not changed either way.
+        /// </summary>
+        bool OptedOutLeaseVisible { get; }
     }
 
     /// <summary>

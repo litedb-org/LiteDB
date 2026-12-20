@@ -1,8 +1,10 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Client.Shared;
@@ -143,6 +145,67 @@ namespace LiteDB.Internals
             for (var id = 1000; id < 1160; id++) docs.FindById(id)["value"].AsInt32.Should().Be(id);
             docs.Find(Query.EQ("value", 0)).Count().Should().Be(160);
             db.GetCollection("sentinel").FindAll().Should().BeEquivalentTo(new[] { Row(42, 9) });
+        }
+
+        [OneFileFact]
+        public void Held_lease_skips_the_repair_sync_of_non_waiting_attempts()
+        {
+            using var files = new SharedOneFilePublicationFixture();
+            var settings = files.Settings;
+            settings.DurableCommits = false;
+            using var engine = new SharedEngine(settings);
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using var readers = new SharedEngine(settings);
+            engine.PinIdleLimit = engine.PinHoldLimit = TimeSpan.FromMinutes(10);
+            var table = engine.MappedReaderTable;
+            var backoff = Field<EngineSettings>(engine, "_settings").CheckpointBackoff;
+            var now = Stopwatch.Frequency;
+            backoff.Timestamp = () => now;
+            db.CheckpointSize = 0;
+            var docs = db.GetCollection("docs");
+            docs.Update(Row(1, 1)).Should().BeTrue();
+            // Another connection holds a reader lease; this thread's own reader pins one tenure.
+            using var reader = readers.Query("docs", new Query());
+            reader.Read().Should().BeTrue();
+            var anchor = engine.Query("docs", new Query());
+            anchor.Read().Should().BeTrue();
+            docs.Update(Row(1, 2)).Should().BeTrue();
+            var core = Core(engine);
+            core.Should().NotBeNull();
+            var syncs = 0;
+            State(core).AtCrashPoint = stage =>
+            {
+                if (stage == "opt-out-repair-before-sync") Interlocked.Increment(ref syncs);
+            };
+            try
+            {
+                db.CheckpointSize = 1;
+                // The frozen clock allows one waiting attempt: it repairs, then keeps the WAL for the leases.
+                // Setting the pragma is itself a commit over the threshold; start from a clear back-off.
+                backoff.Reset();
+                Interlocked.Exchange(ref syncs, 0);
+                var waiting = backoff.WaitingAttempts;
+                docs.Update(Row(1, 3)).Should().BeTrue();
+                backoff.WaitingAttempts.Should().Be(waiting + 1);
+                Volatile.Read(ref syncs).Should().Be(1, "the waiting attempt repairs before its checkpoint work");
+
+                for (var value = 4; value <= 8; value++) docs.Update(Row(1, value)).Should().BeTrue();
+                Core(engine).Should().BeSameAs(core, "the commits share one tenure");
+                backoff.WaitingAttempts.Should().Be(waiting + 1, "every later commit made a non-waiting attempt");
+                Volatile.Read(ref syncs).Should().Be(1, "a non-waiting attempt under a visible lease skips the repair sync");
+                Fenced(table);
+
+                var seen = 1;
+                while (reader.Read()) seen++;
+                seen.Should().Be(160, "the held reader keeps its snapshot");
+                reader.Dispose();
+                anchor.Dispose();
+                EndTenure(engine);
+                Volatile.Read(ref syncs).Should().Be(2, "the end of the tenure repairs the fence the skips left");
+            }
+            finally { State(core).AtCrashPoint = null; anchor.Dispose(); }
+            Quiet(table);
+            for (var repeat = 0; repeat < 2; repeat++) { Verify(db, 8); db.Checkpoint(); Quiet(table); }
         }
 
         public static IEnumerable<object[]> RepairCuts => new[]
