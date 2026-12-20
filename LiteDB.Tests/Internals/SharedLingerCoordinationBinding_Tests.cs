@@ -64,12 +64,27 @@ namespace LiteDB.Internals
         /// file is live, the drain must leave the WAL alone instead of checkpointing under that
         /// process's readers.
         /// </summary>
+        /// <remarks>
+        /// The ticker drains an idle participant at its first tick (20 ms) after the content words
+        /// moved, and that drain binds and opens storage. Left running, it races the split process:
+        /// it either finishes before that process opens (the drain below then has nothing left to
+        /// check) or still holds the binding when it opens (the split process is then refused, as
+        /// it must be). The ticker is held at this participant's evaluation until the drain below
+        /// has run, so that drain is the only one, and it runs while the split process is live.
+        /// </remarks>
         [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task Idle_drain_does_not_open_storage_while_another_coordination_file_is_live(bool otherWrites)
         {
-            using (var engine = new SharedEngine(this.Lingering)) Rows(engine).Should().Equal(1);
+            SharedMemoryReaderTable table;
+            using (var engine = new SharedEngine(this.Lingering))
+            {
+                Rows(engine).Should().Equal(1);
+                table = engine.MappedReaderTable;
+            }
+            table.Idle.Should().BeTrue("a clean read request lingers");
+            using var hold = new SharedLingerTickHold(table);
             // A peer on the same -shm commits next to the idle participant: its content words move,
             // so the idle drain will open storage. (The process below recovers that WAL itself.)
             await MvccProcess.Run("one-file-linger-change", this.Filename, null);
@@ -84,11 +99,14 @@ namespace LiteDB.Internals
                 if (otherWrites) File.Exists(log).Should().BeTrue("row 3 is in the WAL under the other process's reader");
                 var existed = File.Exists(log);
                 before = existed ? new FileInfo(log).Length : -1;
+                table.Idle.Should().BeTrue("the held ticker has not drained it");
                 // Drain now: content moved, so it would open storage and checkpoint.
                 var stages = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 SharedMemoryFinalClose.FinalCloseStage = stages.Enqueue;
                 try { LiteDatabase.ReleaseAllIdle(); }
                 finally { SharedMemoryFinalClose.FinalCloseStage = null; }
+                table.Closed.Should().BeTrue("this drain closed the idle participant");
+                hold.Release();
                 stages.Should().NotContain("opened", "an idle drain opens no storage next to another coordination file");
                 File.Exists(log).Should().Be(existed, "the drain must not checkpoint while the other coordination file is live");
                 (existed ? new FileInfo(log).Length : -1).Should().Be(before);
