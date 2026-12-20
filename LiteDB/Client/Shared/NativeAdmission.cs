@@ -275,9 +275,11 @@ namespace LiteDB.Client.Shared
                     {
                         if (DatabaseFileIdentity.Windows) entry.File.Unlock(DatabaseFileLock.Admission);
                         try { entry.File.Lock(DatabaseFileLock.Admission, true); }
-                        catch
+                        catch (Exception error)
                         {
                             if (DatabaseFileIdentity.Windows) entry.File.Lock(DatabaseFileLock.Admission, false);
+                            if (readOnlyDirect && error is AdmissionConflictException)
+                                throw new AdmissionConflictException("Database replacement requires all other processes closed: another process holds native database admission.", error.HResult);
                             throw;
                         }
                         upgraded = entry;
