@@ -40,8 +40,8 @@ namespace LiteDB.Client.Direct
 
         public void Dispose()
         {
-            try { this.ReleaseCore(); }
-            finally { GC.SuppressFinalize(this); }
+            this.ReleaseCore();
+            GC.SuppressFinalize(this);
         }
 
         ~DirectFacadeLifetime()
@@ -64,7 +64,19 @@ namespace LiteDB.Client.Direct
         private void ReleaseCore()
         {
             var host = Interlocked.Exchange(ref _host, null);
-            if (host != null) host.Release(Owner);
+            if (host == null) return;
+            var admitted = false;
+            try
+            {
+                host.Release(Owner, ref admitted);
+            }
+            finally
+            {
+                // A failure before the host admitted this release (an interrupted monitor
+                // entry) changed nothing: keep the pointer so a retry or the finalizer
+                // releases the reference exactly once. After admission the host owns it.
+                if (!admitted) Volatile.Write(ref _host, host);
+            }
         }
     }
 }
