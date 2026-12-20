@@ -25,6 +25,7 @@ namespace LiteDB
         private HandleCallLifetime _storageCall;
         private TransactionMonitor _storageMonitor;
         private bool _closing, _disposed;
+        private readonly HandleCallScope _calls = new HandleCallScope();
         internal LiteTransaction(LiteEngine engine, BsonMapper mapper, TransactionHandles handles)
         {
             _handles = handles;
@@ -155,13 +156,14 @@ namespace LiteDB
             }
         }
 
-        internal T Run<T>(Func<T> action, Action validate = null)
+        internal T Run<T>(Func<T> action, Action validate = null) => Run(action, HandleCallScope.Invoke, validate);
+        internal T Run<TState, T>(TState state, Func<TState, T> action, Action validate = null)
         {
             Enter();
             // Child lifetime misuse is an admission refusal, not a statement failure.
             try { validate?.Invoke(); }
             catch { Exit(); throw; }
-            return RunCore(action);
+            return RunCore(state, action);
         }
 
         /// <summary>
@@ -182,7 +184,7 @@ namespace LiteDB
                 _executing = Thread.CurrentThread;
             }
             try { EnterStorageCall(); EnterShared(); } catch { Exit(); throw; }
-            RunCore(() => { release(); return true; });
+            RunCore(release, HandleCallScope.Invoke);
         }
 
         private void DisposeDeferred()
@@ -195,17 +197,17 @@ namespace LiteDB
             }
         }
 
-        private T RunCore<T>(Func<T> action)
+        private T RunCore<TState, T>(TState state, Func<TState, T> action)
         {
             try
             {
-                using var budget = new TransactionWaitBudget(_transaction.Engine.HandleTimeout);
-                using var binding = TransactionContext.Enter(_transaction);
+                using var budget = _calls.Budget(_transaction.Engine.HandleTimeout);
+                using var binding = _calls.Bind(_transaction);
                 try
                 {
                     _transaction.Engine.ThrowIfHandleUnavailable();
                     if (!TransactionIntact) throw new InvalidOperationException("The handle transaction has been lost.");
-                    var result = action();
+                    var result = action(state);
                     DisposeDeferred();
                     return result;
                 }
@@ -226,15 +228,17 @@ namespace LiteDB
             !_transaction.Aborted;
 
         // Only composed client operations may dispatch internally. Public wrappers always use Run.
-        internal T Dispatch<T>(Func<T> action, bool authorizeEngine = true)
+        internal T Dispatch<T>(Func<T> action, bool authorizeEngine = true) => Dispatch(action, HandleCallScope.Invoke, authorizeEngine);
+        internal T Dispatch<TState, T>(TState state, Func<TState, T> action, bool authorizeEngine = true)
         {
             lock (_gate)
                 if (!ReferenceEquals(_executing, Thread.CurrentThread))
                     throw new InvalidOperationException("A bound engine call requires its transaction operation.");
-            using var binding = TransactionContext.Enter(_transaction);
-            if (!authorizeEngine) return action();
+            // Inside this handle's own call the thread is already bound to the context: no second frame.
+            using var binding = TransactionContext.IsBound(_transaction) ? null : TransactionContext.Enter(_transaction);
+            if (!authorizeEngine) return action(state);
             using var dispatch = TransactionContext.Dispatch(_transaction.Engine);
-            return action();
+            return action(state);
         }
 
         private void ReleaseResources(Exception cause = null)
@@ -259,6 +263,7 @@ namespace LiteDB
             {
                 _outcome = _transaction.Outcome;
                 _transaction = null;
+                _calls.Release();
                 _handles = null;
                 _client = null;
                 lock (_gate) _deferred = null;
