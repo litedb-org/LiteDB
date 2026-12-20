@@ -108,22 +108,50 @@ namespace LiteDB.Engine
             }
         }
 
-        internal static IDisposable Enter(TransactionContext context) => new Binding(context);
+        internal static IDisposable Enter(TransactionContext context) => new Binding(context).Push();
+
+        /// <summary>
+        /// A binding frame allocated once and pushed by <see cref="Enter(IDisposable)"/> per call.
+        /// Only for an owner whose calls never nest in themselves (one transaction handle's calls,
+        /// which refuse overlap and reentry), so the frame is on the thread's chain at most once.
+        /// </summary>
+        internal static IDisposable CreateFrame(TransactionContext context) => new Binding(context);
+
+        internal static IDisposable Enter(IDisposable frame) => ((Binding)frame).Push();
+
+        /// <summary>
+        /// The calling thread is bound to <paramref name="context"/> with no dispatch ticket: a nested
+        /// binding of the same context would push a redundant frame and restore the same state.
+        /// </summary>
+        internal static bool IsBound(TransactionContext context) =>
+            ReferenceEquals(_current, context) && _ticket == null && ReferenceEquals(_frames?.Context, context);
 
         private sealed class Binding : IDisposable
         {
-            internal readonly Binding PreviousFrame = _frames;
+            internal Binding PreviousFrame;
             internal readonly TransactionContext Context;
-            private readonly TransactionContext _previous = _current;
-            private readonly Ticket _previousTicket = _ticket;
-            internal Binding(TransactionContext context)
+            private TransactionContext _previous;
+            private Ticket _previousTicket;
+            internal Binding(TransactionContext context) => Context = context;
+            internal Binding Push()
             {
-                Context = context;
+                PreviousFrame = _frames;
+                _previous = _current;
+                _previousTicket = _ticket;
                 _frames = this;
-                _current = context;
+                _current = Context;
                 _ticket = null;
+                return this;
             }
-            public void Dispose() { _frames = PreviousFrame; _current = _previous; _ticket = _previousTicket; }
+            public void Dispose()
+            {
+                _frames = PreviousFrame;
+                _current = _previous;
+                _ticket = _previousTicket;
+                PreviousFrame = null;
+                _previous = null;
+                _previousTicket = null;
+            }
         }
 
         internal static DispatchScope Dispatch(LiteEngine engine) => new DispatchScope(engine);

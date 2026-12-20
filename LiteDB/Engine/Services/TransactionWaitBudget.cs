@@ -9,8 +9,8 @@ namespace LiteDB.Engine
     internal sealed class TransactionWaitBudget : IDisposable
     {
         [ThreadStatic] private static TransactionWaitBudget _current;
-        private readonly TransactionWaitBudget _previous;
-        private readonly TransactionWaitBudget _budget;
+        private TransactionWaitBudget _previous;
+        private TransactionWaitBudget _budget;
         private TimeSpan _timeout;
         private TimeSpan _spent;
 
@@ -18,12 +18,27 @@ namespace LiteDB.Engine
 
         /// <param name="isolated">The scope has its own budget instead of joining the caller's: a bound that
         /// must hold whatever the calling thread is doing (Shared linger's tenure reacquisition in Dispose).</param>
-        internal TransactionWaitBudget(TimeSpan timeout, bool isolated)
+        internal TransactionWaitBudget(TimeSpan timeout, bool isolated) => this.Begin(timeout, isolated);
+
+        private TransactionWaitBudget() { }
+
+        /// <summary>
+        /// A budget whose owner calls <see cref="Begin"/> for each operation instead of allocating
+        /// one. Only for an owner whose operations never nest in themselves (one transaction
+        /// handle's calls, which refuse overlap and reentry), so the instance is on the thread's
+        /// budget chain at most once.
+        /// </summary>
+        internal static TransactionWaitBudget Reusable() => new TransactionWaitBudget();
+
+        /// <summary>Start a fresh operation budget on this thread; dispose to end it.</summary>
+        internal TransactionWaitBudget Begin(TimeSpan timeout, bool isolated = false)
         {
             _previous = _current;
             _budget = isolated ? this : _previous?._budget ?? this;
             _timeout = timeout;
+            _spent = TimeSpan.Zero;
             _current = this;
+            return this;
         }
 
         internal static TimeSpan Timeout(TimeSpan fallback) => _current?._budget._timeout ?? fallback;
@@ -116,7 +131,12 @@ namespace LiteDB.Engine
             }
         }
 
-        public void Dispose() => _current = _previous;
+        public void Dispose()
+        {
+            _current = _previous;
+            _previous = null;
+            _budget = null;
+        }
     }
 
     internal sealed class TransactionWaitRefusedException : InvalidOperationException
