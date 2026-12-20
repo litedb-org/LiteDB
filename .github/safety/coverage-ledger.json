@@ -364,6 +364,16 @@
       "disposition": "strengthened",
       "invariant": "Both nightly shards run every target for the 150-minute budget with unchanged seeds, workers, epochs, coverage guidance, corpus replay, triage, issue filing and artifact upload; the job keeps its 180-minute limit.",
       "reason": "Adds a 170-minute limit to the nightly fuzz step only (no limit is raised or removed). The harness now counts the retained-corpus replay inside --duration (it ran after the budget and took 24-30+ minutes, so the job limit cancelled both shards on dev nights 49447963987, 49199501773 and 49057092802 before triage, corpus save and a complete upload). If the harness still overruns, the step fails at 170 minutes, the night is red, and the post steps keep 10 minutes of the job limit to triage and upload."
+    },
+    {
+      "id": "ci-split-engine-shared-query-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
     }
   ]
 }
