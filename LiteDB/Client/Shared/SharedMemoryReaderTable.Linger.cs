@@ -344,16 +344,18 @@ namespace LiteDB.Client.Shared
         /// would run idle work under a read-cache gate (I11) and take a second participant's
         /// cache gate inside the first one's.
         /// </summary>
-        internal void EvictForCap(long interval)
+        /// <returns>False when the cap's entry is stale: this participant no longer has that idle interval.</returns>
+        internal bool EvictForCap(long interval)
         {
             SharedIdleStamp stamp;
             lock (_gate)
             {
-                if (!_idle || _idleInterval != interval) return;
+                if (!_idle || _idleInterval != interval) return false;
                 stamp = this.BeginIdleClose();
             }
             Reachability.Sometimes("situation:linger-cap-evicted");
             SharedIdleTicker.Queue(this, stamp, this.Unchanged(stamp));
+            return true;
         }
 
         /// <summary>A drain that began from idle (T3 already happened): validate, then close.</summary>

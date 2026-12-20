@@ -78,6 +78,47 @@ namespace LiteDB.Internals
             SpinWait.SpinUntil(() => SharedIdleTicker.Draining == 0, TimeSpan.FromSeconds(10)).Should().BeTrue();
         }
 
+        // AS2-INPROC-07: the cap's eviction of the oldest is interrupted while it waits for that
+        // participant's gate (an opener inspecting it holds the gate). The eviction never began,
+        // so the participant must stay registered: the ticker is what closes it at its deadline.
+        [OneFileFact]
+        public void Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker()
+        {
+            var tables = new List<SharedMemoryReaderTable>();
+            for (var i = 0; i < SharedIdleTicker.Cap; i++) tables.Add(Request(Other("db" + i + ".db")));
+            var victim = tables[0];
+            SharedIdleTicker.Count.Should().Be(SharedIdleTicker.Cap);
+            using var cap = new ManualResetEventSlim();
+            SharedIdleTicker.TickerStage = (stage, table) => { if (stage == "cap" && ReferenceEquals(table, victim)) cap.Set(); };
+            var gate = typeof(SharedMemoryReaderTable).GetField("_gate", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(victim);
+            Exception failure = null;
+            Thread ninth;
+            lock (gate)
+            {
+                ninth = new Thread(() =>
+                {
+                    try { Request(Other("db" + SharedIdleTicker.Cap + ".db")); }
+                    catch (Exception error) { failure = error; }
+                }) { IsBackground = true };
+                ninth.Start();
+                cap.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue("the ninth idle entry evicts the oldest");
+                SpinWait.SpinUntil(() => ninth.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)).Should().BeTrue();
+                ninth.Interrupt();
+                ninth.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            }
+            SharedIdleTicker.TickerStage = null;
+            failure.Should().BeNull("the Dispose that enforced the cap never fails");
+            victim.Closed.Should().BeFalse("the interrupted eviction never began to close it");
+            SharedIdleTicker.Contains(victim).Should().BeTrue("a participant leaves the idle set only on a completed transition");
+
+            Expire();
+            SharedIdleTicker.Tick();
+            SharedIdleTicker.Tick();
+            SpinWait.SpinUntil(() => SharedIdleTicker.Draining == 0, TimeSpan.FromSeconds(20)).Should().BeTrue();
+            victim.Closed.Should().BeTrue("the ticker closes the oldest participant once its linger expired");
+            SharedIdleTicker.Contains(victim).Should().BeFalse();
+        }
+
         // Lead 2: an opener inspects an idle participant (its map, admission and stamp) while the
         // tick's drain closes it. The opener must go cold, never fail on released resources. A
         // writable opener reads the map first; a read-only one goes straight to the admission

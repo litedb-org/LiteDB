@@ -191,8 +191,11 @@ namespace LiteDB.Client.Shared
                         victim = Set[0];
                     }
                     Stage("cap", victim.Table);
-                    try { victim.Table.EvictForCap(victim.Interval); }
-                    finally { lock (L) Set.Remove(victim); }
+                    // Remove an entry only on a completed transition: an evicted participant left
+                    // the set when it began to close (LeaveForDrain), and an entry that no longer
+                    // matches its idle interval is stale. An eviction that failed before that (an
+                    // interrupted gate wait) keeps the participant registered for the ticker.
+                    if (!victim.Table.EvictForCap(victim.Interval)) lock (L) Set.Remove(victim);
                 }
             }
             catch (Exception) { /* Never fail the Dispose that caused it; the oldest expires anyway. */ }
