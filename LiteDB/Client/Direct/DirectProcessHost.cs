@@ -176,6 +176,9 @@ namespace LiteDB.Client.Direct
             var lifecycleTaken = false;
             try
             {
+#if DEBUG || TESTING
+                BeforeReleaseCompletion?.Invoke(Settings.Filename);
+#endif
                 EnterUninterruptibly(_lifecycle, ref lifecycleTaken, ref interrupted);
                 bool final;
                 var gateTaken = false;
@@ -261,6 +264,9 @@ namespace LiteDB.Client.Direct
                 catch (ThreadInterruptedException)
                 {
                     interrupted = true;
+#if DEBUG || TESTING
+                    MonitorEntryInterrupted?.Invoke();
+#endif
                 }
             }
         }
@@ -298,6 +304,8 @@ namespace LiteDB.Client.Direct
 #if DEBUG || TESTING
         internal static Action<string> BeforeFinalClose;
         internal static Action<string> BeforeMaintenanceRelease;
+        internal static Action<string> BeforeReleaseCompletion;
+        internal static Action MonitorEntryInterrupted;
 #endif
     }
 }
