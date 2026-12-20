@@ -1666,6 +1666,16 @@
       "invariant": "On Linux, a Shared participant whose -log, -lock or -shm is a separate file mount is refused at authority open, and a WAL created later under the authority is checked when it is created. Both seam tests still run on every qualified Linux leg.",
       "reason": "The sidecar mount check is Linux-only by design: SharedSidecarMounts uses the Linux statx mount ID (with the mountinfo fallback) and returns on other platforms, because only Linux has per-process mount namespaces. On Windows and macOS the check is documented as not applicable (macOS has no per-process mount namespaces; a split -shm on Windows is still refused by DatabaseCoordinationLock, and sharing a database between process-isolated Windows containers is unsupported). SidecarMountFact/SidecarMountTheory keep the OneFile qualification and add only the Linux condition. The skip was reviewed and found sound in review round r-rc6, part B (B1).",
       "decision": "docs/shared-mode-safety.md#cross-process-exclusion-on-unix"
+    },
+    {
+      "id": "ci-split-engine-shared-query-capacity",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        "scripts/run-ci-tests.ps1"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
+      "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
     }
   ]
 }

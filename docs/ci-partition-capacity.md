@@ -530,3 +530,55 @@ sessions already used 120 s. The longest single cases in 143 hosted mvcc TRX fil
 (CI 49507922142, 49472674681, 49507929699, 49684883528 and Full CI 49718261176) are
 24.1 s in `mvcc-process` and 13.5 s in `mvcc`, both on the slow windows-2022 x86 leg, and
 28.3 s in `mvcc-killed-reclaimer`. A case that stalls for 120 s still fails, with a dump.
+
+## engine-shared and query split (Windows 300-second aborts)
+
+Two sessions aborted at the 300-second limit with no failed case, and their
+reruns passed:
+
+- `engine-shared`, windows-latest x64 .NET 10, run
+  [50546314481](https://github.com/litedb-org/LiteDB/actions/runs/50546314481)
+  attempt 1 (v6 phase 3): 554 of 595 cases passed in 4 m 57 s. The same leg
+  usually takes 150-190 s; this runner was about 2.2 times slower.
+- `query`, windows-latest x86 .NET 8, run
+  [50529438872](https://github.com/litedb-org/LiteDB/actions/runs/50529438872)
+  attempt 1 (v6 stack): 446 of 1,025 cases passed in 4 m 57 s. Its other sessions
+  ran at normal speed, so the stall was inside `query`.
+
+Downloaded TRX from all twelve Windows legs of nine recent runs (108 legs:
+dev 50437162322, v6 phase PR runs 50546312004, 50546313608, 50546314481,
+50546314345, 50546313921, and stack runs 50412809418, 50425233107, 50529438872).
+The old sessions' test-duration sums reach 251.9 s for `engine-shared` (median
+138.1 s) and 254.4 s for `query` (median 123.8 s). Dev's 23 new vector cases
+(#3178) put the slowest regular x86 `query` session at 176 s. The 254.4 s
+`query` session includes one `SetUnionSemantics_Tests` case that took 67 s
+(median 3.3 s).
+
+Each new slice is the old filter AND a list of class or method prefixes. Each
+complement keeps the old filter AND NOT every prefix, so the slices together
+select exactly the old set, and future classes fall into the complement. Sums
+regrouped from the same 108 legs, excluding the two TestHost guards:
+
+| Session | Selects | Max | p90 | Median |
+| --- | --- | ---: | ---: | ---: |
+| `engine-shared-writer` | SharedConcurrentOpen, SharedWriterPressure, SharedCheckpointRationing, SharedWriterWatchdog, SharedRetryWriterRelease, SharedOrdinaryOpen, SharedWriterIntent, SharedLazyCheckpoint | 101.9 s | 58.6 s | 47.8 s |
+| `engine-shared-teardown` | SharedSelfCloseCallback, SharedTeardownOverlap, SharedAbandonedReader, SharedReaderModel, SharedTransactionEndRace, SharedReaderCleanupCycles, SharedPeerCallback, SharedPeerReaderCallback, SharedPeerCloseCallback | 74.5 s | 62.1 s | 46.3 s |
+| `engine-shared` (complement) | every other engine Shared class | 85.5 s | 59.4 s | 45.1 s |
+| `query-vector-stress` | VectorIndex_Tests `Review2_*` and `Fuzz_sized_*` | 90.1 s | 57.7 s | 41.6 s |
+| `query-vector` | the rest of VectorIndex_Tests, nested classes included | 63.5 s | 55.5 s | 46.4 s |
+| `query-range` | RangeUnion*, BooleanRange*, ExactNumericScanParity | 53.6 s | 13.9 s | 10.2 s |
+| `query` (complement) | every other query class | 93.0 s | 32.3 s | 24.2 s |
+
+The largest new session is 101.9 s, so it fits within 300 s even on a runner
+2.2 times slower than that leg (224 s). Each extra session adds about 2-3 s of
+host start-up; the five new sessions add about 15 s to a leg, against a 40-minute
+step whose slowest observed run took 1,809 s. One case that stalls past 300 s on
+its own would still abort its session.
+
+Unchanged: the 300-second session limit, every step limit, and the per-test hang
+timeout wherever a branch picks it from the filter. Every `engine-shared` slice
+still contains `Shared`; no `query` slice does. `vector-mutation-counts` and
+`query-not-equal` keep their filters. Coverage proof on dev and every v6 phase
+head: the runner's `-VerifyPartitions` reports 0 methods outside exactly one
+partition for both the old and the new tables, and a VSTest `/TestCaseFilter`
+listing of each new session equals the matcher's set plus the runtime guards.
