@@ -36,24 +36,27 @@ namespace LiteDB.Engine
         // has retired yet, or 0. A non-grouped commit appended behind it joins this ticket.
         internal long PendingTicket => _appended > _durable ? _appended : 0;
 
-        // Caller holds the WAL writer monitor, before WAL-index publication.
+        // Caller holds the WAL writer monitor, before WAL-index publication. Every
+        // write of _appended is atomic, so CaptureDependency can read it lock-free.
         internal long Append(int previousVersion, int version)
         {
             if (_appended == _durable) Volatile.Write(ref _readVersionLimit, previousVersion);
             _appendedVersion = version;
             _pendingVersions.Add(version);
-            return ++_appended;
+            return Interlocked.Increment(ref _appended);
         }
 
-        // Snapshot capture owns the index lock. Taking the writer monitor follows
-        // checkpoint's lock order and includes every appended version it can see.
-        // A later, not yet published append may be included conservatively.
+        // Snapshot capture owns the index lock. A version it can see was confirmed
+        // under that lock by the thread that appended it, after Append returned, so
+        // acquiring the index lock orders that increment before this atomic read: the
+        // ticket covers every visible version. A later, not yet published append may
+        // be included conservatively. Waiting for the writer monitor here kept the
+        // index lock (and the header publication lock) for another writer's whole WAL
+        // batch and stalled unrelated readers (AS2-PERF-04).
         internal void CaptureDependency(TransactionPages pages)
         {
-            lock (_disk.WalWriterLock)
-            {
-                pages.CommitTicket = Math.Max(pages.CommitTicket, _appended);
-            }
+            var appended = Interlocked.Read(ref _appended);
+            if (appended > pages.CommitTicket) pages.CommitTicket = appended;
         }
 
         internal bool TryCommit(TransactionService transaction, HeaderPage header)
