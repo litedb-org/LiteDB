@@ -477,9 +477,12 @@ namespace LiteDB.Engine
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
             this.RefuseDisposeInsideHandleCall();
-            this.Dispose(true);
+            // One disposer drains this facade: concurrent ones rolled back one idle handle twice.
+            if (!_disposeElection.Run(() => this.Dispose(true))) return;
             GC.SuppressFinalize(this);
         }
+
+        private readonly DisposeElection _disposeElection = new DisposeElection();
 
         protected virtual void Dispose(bool disposing)
         {

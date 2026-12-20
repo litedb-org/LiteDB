@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.IO;
 using System.Threading;
 using LiteDB.Utils;
@@ -142,16 +143,28 @@ namespace LiteDB.Engine
                 {
                     // Constraint errors can also reveal a pending predecessor.
                     // Establish that dependency before returning the original error.
-                    _disk.CompleteCommitTicket(transaction.Pages.CommitTicket);
+                    // The wait can be interrupted or fail; the statement's transaction must
+                    // still be rolled back and unregistered, or the next write on this thread
+                    // would reuse it and be acknowledged without a commit. A dependency
+                    // failure then replaces the original error; a rollback failure after it
+                    // (on an engine the failure stopped) is attached to it.
+                    Exception dependency = null;
+                    try { _disk.CompleteCommitTicket(transaction.Pages.CommitTicket); }
+                    catch (Exception error) { dependency = error; }
                     if (transaction.Lease.Kind == TransactionOwnerKind.Handle)
                     {
                         try { this.RollbackAndReleaseTransaction(transaction); }
-                        catch (Exception cleanup) { ex.Data["LiteDB.StatementRollback"] = cleanup; }
+                        catch (Exception cleanup) { (dependency ?? ex).Data["LiteDB.StatementRollback"] = cleanup; }
                         finally { context.Outcome = LiteTransactionState.Failed; }
                     }
-                    else this.RollbackAndReleaseTransaction(transaction);
+                    else
+                    {
+                        try { this.RollbackAndReleaseTransaction(transaction); }
+                        catch (Exception cleanup) when (dependency != null) { dependency.Data["LiteDB.StatementRollback"] = cleanup; }
+                    }
 
                     if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
+                    if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
                 }
 
                 throw;

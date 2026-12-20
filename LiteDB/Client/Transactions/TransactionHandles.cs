@@ -106,10 +106,12 @@ namespace LiteDB
         {
             this.ThrowIfClosingFromHandleCall();
             Thread finisher;
+            bool idle;
             lock (_gate)
             {
                 _closed = true;
                 finisher = _finisher;
+                idle = _active.Count == 0 && _pending == 0;
             }
             _begins.Cancel();
             var clock = Stopwatch.StartNew();
@@ -119,36 +121,85 @@ namespace LiteDB
                     SharedDiagnostics.HandleCallOverdue(name, clock.Elapsed);
                 return false;
             }
+            if (idle) return true;
 
-            List<Exception> errors = null;
-            if (this.Settle(clock, ref errors)) { Throw(errors); return true; }
-
-            // A call still executes past the bound. Hand the rest of the close to a background
-            // thread; it starts over from the registered handles, which is what remains.
-            var failures = errors;
-            void Finish()
+            // Settling may block anywhere: an idle handle's rollback can wait for the header
+            // while another handle's commit is inside a caller-supplied stream (AS2-INPROC-03).
+            // A close owner settles on its own thread; this caller waits for it, bounded.
+            var run = new CloseRun();
+            void Settle()
             {
+                List<Exception> failures = null;
+                try { this.Settle(null, ref failures); }
+                catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
+                lock (_gate)
+                {
+                    run.Errors = failures;
+                    run.Settled = true;
+                    Monitor.PulseAll(_gate);
+                    // The caller is still waiting: it throws the failures and releases the engine.
+                    if (!run.Abandoned) return;
+                }
                 Exception failure = null;
                 try
                 {
-                    this.Settle(null, ref failures);
                     try { Throw(failures); } catch (Exception error) { failure = error; }
                     release(failure);
                 }
                 catch (Exception) { /* Dispose already returned; nothing can observe this close's failure. */ }
                 finally { _finished.Set(); }
             }
-            var thread = new Thread(Finish) { IsBackground = true, Name = "LiteDB transaction handle close" };
-            lock (_gate) _finisher = thread;
-            SharedDiagnostics.HandleCallOverdue(name, clock.Elapsed);
+            var thread = new Thread(Settle) { IsBackground = true, Name = "LiteDB transaction handle close" };
             try { thread.Start(); }
             catch (Exception)
             {
-                // No thread could be started: finish on this one, as an unbounded close would.
-                lock (_gate) _finisher = Thread.CurrentThread;
-                Finish();
+                // No thread could be started: settle on this one, as an unbounded close would.
+                List<Exception> errors = null;
+                this.Settle(null, ref errors);
+                Throw(errors);
+                return true;
             }
-            return false;
+            // The wait is already bounded. An interrupt must not separate this caller from the
+            // close owner (neither would release the engine), so it is restored afterwards.
+            var interrupted = false;
+            var taken = false;
+            while (!taken)
+            {
+                try { Monitor.Enter(_gate, ref taken); }
+                catch (ThreadInterruptedException) { interrupted = true; }
+            }
+            try
+            {
+                while (!run.Settled)
+                {
+                    var left = CloseCallWait - clock.Elapsed;
+                    if (left <= TimeSpan.Zero)
+                    {
+                        // Past the bound the close owner keeps the engine open until it settles,
+                        // then releases it. A later close waits for it within the same bound.
+                        run.Abandoned = true;
+                        _finisher = thread;
+                        break;
+                    }
+                    try { Monitor.Wait(_gate, left); }
+                    catch (ThreadInterruptedException) { interrupted = true; }
+                }
+            }
+            finally { Monitor.Exit(_gate); }
+            if (interrupted) Thread.CurrentThread.Interrupt();
+            if (run.Abandoned)
+            {
+                SharedDiagnostics.HandleCallOverdue(name, clock.Elapsed);
+                return false;
+            }
+            Throw(run.Errors);
+            return true;
+        }
+
+        private sealed class CloseRun
+        {
+            internal bool Settled, Abandoned;
+            internal List<Exception> Errors;
         }
 
         /// <summary>

@@ -382,7 +382,7 @@ namespace LiteDB.Client.Shared
             if (settings.NativeAdmissionOff != null) return new Replacement(null, null, null);
             var path = EnterPath(settings.Filename);
             DatabaseFileLock replacement = null;
-            Entry upgraded = null;
+            Entry upgraded = null, fenced = null;
             try
             {
                 lock (Gate)
@@ -390,14 +390,28 @@ namespace LiteDB.Client.Shared
                     using var identity = new DatabaseFileLock(settings.Filename, true, false);
                     if (!Entries.TryGetValue(identity.Identity, out var entry))
                         return new Replacement(path, null, null);
-                    if (entry.Shared && !TryConvertExclusive(entry))
-                        throw DatabaseFileLock.Busy("Database replacement requires all other processes closed: another process holds native database admission.");
-                    if (entry.Shared) upgraded = entry;
+                    // D-24 lets read-only Direct processes share this admission. A replacement
+                    // would leave their open descriptors on the old inode, serving a stale view,
+                    // so it requires that no other process holds the database (AS2-XPROC-1).
+                    // Windows can convert a read-only handle's admission like a Shared one.
+                    var readOnlyDirect = !entry.Shared && entry.File.ReadOnly;
+                    if (entry.Shared || (readOnlyDirect && DatabaseFileIdentity.Windows))
+                    {
+                        if (!TryConvertExclusive(entry))
+                            throw DatabaseFileLock.Busy("Database replacement requires all other processes closed: another process holds native database admission.");
+                        upgraded = entry;
+                    }
+                    else if (readOnlyDirect)
+                    {
+                        FenceReadOnlyDirect(entry);
+                        fenced = entry;
+                    }
                     replacement = new DatabaseFileLock(candidate, false, false);
                     replacement.Lock(DatabaseFileLock.Admission, true);
-                    var result = new Replacement(path, entry, replacement);
+                    var result = new Replacement(path, entry, replacement, upgraded != null, fenced != null);
                     replacement = null;
                     upgraded = null;
+                    fenced = null;
                     return result;
                 }
             }
@@ -407,10 +421,32 @@ namespace LiteDB.Client.Shared
                 {
                     replacement?.Dispose();
                     upgraded?.File.Downgrade(DatabaseFileLock.Admission);
+                    fenced?.File.Unlock(DatabaseFileLock.SharedParticipant);
                 }
                 finally { path.Dispose(); }
                 throw;
             }
+        }
+
+        // Unix read-only descriptors cannot take a write lock, so a read-only Direct entry
+        // cannot convert its admission to exclusive. Hold the Shared-participant byte (a read
+        // lock) instead: a new read-only Direct opener takes Admission and then probes that
+        // byte, and a new Shared opener probes this entry's read-only Direct marker, so both
+        // refuse. Then no other holder of Admission may remain. Each side publishes before it
+        // probes, so a racing opener and this replacement cannot both succeed.
+        private static void FenceReadOnlyDirect(Entry entry)
+        {
+            entry.File.Lock(DatabaseFileLock.SharedParticipant, false);
+            bool others;
+            try { others = entry.File.Conflicts(DatabaseFileLock.Admission); }
+            catch
+            {
+                entry.File.Unlock(DatabaseFileLock.SharedParticipant);
+                throw;
+            }
+            if (!others) return;
+            entry.File.Unlock(DatabaseFileLock.SharedParticipant);
+            throw new IOException("Database replacement requires all other processes closed: another read-only Direct process holds the database.");
         }
 
         internal sealed class Replacement : IDisposable
@@ -418,10 +454,13 @@ namespace LiteDB.Client.Shared
             private readonly IDisposable _path;
             private readonly Entry _entry;
             private readonly DatabaseFileLock _replacement;
+            // The old admission was converted to exclusive (Shared, or read-only Direct on
+            // Windows), or fenced with the Shared-participant byte (read-only Direct on Unix).
+            private readonly bool _converted, _fenced;
             internal Exception PrimaryFailure;
             internal bool Published;
-            internal Replacement(IDisposable path, Entry entry, DatabaseFileLock replacement)
-            { _path = path; _entry = entry; _replacement = replacement; }
+            internal Replacement(IDisposable path, Entry entry, DatabaseFileLock replacement, bool converted = false, bool fenced = false)
+            { _path = path; _entry = entry; _replacement = replacement; _converted = converted; _fenced = fenced; }
             public void Dispose()
             {
                 try
@@ -469,7 +508,8 @@ namespace LiteDB.Client.Shared
                             }
                         }
                         _replacement.Dispose();
-                        if (_entry.Shared) _entry.File.Downgrade(DatabaseFileLock.Admission);
+                        if (_converted) _entry.File.Downgrade(DatabaseFileLock.Admission);
+                        if (_fenced) _entry.File.Unlock(DatabaseFileLock.SharedParticipant);
                     }
                 }
                 catch (Exception error)

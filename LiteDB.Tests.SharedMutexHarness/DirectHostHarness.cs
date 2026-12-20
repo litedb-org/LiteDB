@@ -35,6 +35,16 @@ internal static class DirectHostHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "direct-host-readonly-hold")
+        {
+            // AS2-XPROC-1: a live read-only Direct reader that must keep one consistent view.
+            using var database = new LiteDatabase(new ConnectionString { Filename = filename, Password = password, ReadOnly = true });
+            Console.WriteLine("ready " + database.GetCollection("docs").Count());
+            Console.ReadLine();
+            Console.WriteLine("after " + database.GetCollection("docs").Count());
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "direct-host-rebuild-refused")
         {
             foreach (var connection in new[] { ConnectionType.Direct, ConnectionType.Shared })
