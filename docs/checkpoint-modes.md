@@ -250,4 +250,6 @@ file can be restored or rebuilt. It is never chosen implicitly.
 - Fuzz: `wal` cycles modes 4, 2, 1 per scenario and recovers in the next mode;
   `power-loss` alternates 4 and 2 per matrix pass and recovers in the other.
 - Benchmarks: the Phase 1 benchmark gate takes `checkpoint_syncs` in comparison
-  mode (no verdicts); the candidate's configs verify the mode in `$database`.
+  mode only. Each v6 result records its mode; the evaluator derives report-only
+  (no verdicts) from that metadata. The candidate's configs, durable writers
+  included, apply the mode and verify it in `$database` outside timed loops.

@@ -80,8 +80,9 @@ namespace LiteDB.Tests.Engine
             gate.Exit(owner);
             gate.TryEnter(peer, TimeSpan.Zero).Should().BeTrue();
             gate.Exit(peer);
-            owner.Token.Should().NotBeSameAs(peer.Token);
-            owner.Generation.Should().NotBe(peer.Generation);
+            // Facade identity and lease identity are orthogonal: the lease reference is the identity.
+            owner.Facade.Should().BeSameAs(peer.Facade);
+            owner.Should().NotBeSameAs(peer);
             owner.Thread.Should().BeNull();
         }
 

@@ -38,6 +38,7 @@ internal sealed class Workload
         var path = Path.Combine(_root, "main.db");
         using (var db = Open(path))
         {
+            VerifyCheckpointMode(db);
             Require(db.CheckpointSize == 1000, "default checkpoint threshold changed");
             var col = db.GetCollection<Document>("documents");
             col.EnsureIndex(x => x.Key, true);
@@ -97,7 +98,12 @@ internal sealed class Workload
                 Require(db.GetCollectionNames().Single() == "documents", "open collection");
             }
         });
-        using (var db = Open(path)) Verify(db.GetCollection<Document>("documents"), _count / 10);
+        using (var db = Open(path))
+        {
+            // Untimed: the opens timed above ran the same connection settings.
+            VerifyCheckpointMode(db);
+            Verify(db.GetCollection<Document>("documents"), _count / 10);
+        }
         if (Selected == null || Selected.Contains("single_insert_5k_tx")) SmallTransactions();
         if (Selected == null || Selected.Contains("checkpoint_100k")) Checkpoint();
 #if DEV
@@ -180,13 +186,22 @@ internal sealed class Workload
     private LiteDatabase Open(string path)
     {
         if (!_record) Console.WriteLine($"{_config} warmup opening {Path.GetFileName(path)}");
+        return new LiteDatabase(Connection(path, durable: _config != "dev-os-cache"));
+    }
+
+    /// <summary>
+    /// Every database of a measured process, the durable writer scaling included, uses these
+    /// settings, so the process-wide checkpointSyncs the round records holds for each scenario.
+    /// </summary>
+    internal static ConnectionString Connection(string path, bool durable)
+    {
         var connection = new ConnectionString
         {
             Filename = path, Connection = ConnectionType.Direct,
             Collation = new Collation(127, System.Globalization.CompareOptions.Ordinal)
         };
 #if DEV
-        connection.DurableCommits = _config != "dev-os-cache";
+        connection.DurableCommits = durable;
         // docs/checkpoint-modes.md: set by reflection, so the same harness builds against libraries without it.
         var syncs = Environment.GetEnvironmentVariable("BENCHMARK_CHECKPOINT_SYNCS");
         if (!string.IsNullOrEmpty(syncs))
@@ -196,13 +211,23 @@ internal sealed class Workload
             property.SetValue(connection, int.Parse(syncs));
             // Modes 2 and 1 are experimental (D-03); libraries before the opt-in have no such property.
             typeof(ConnectionString).GetProperty("CheckpointSyncsExperimental")?.SetValue(connection, syncs != "4");
-            var db = new LiteDatabase(connection);
-            Require(db.GetCollection("$database").FindAll().Single()["checkpointSyncs"].AsInt32 == int.Parse(syncs),
-                "the engine runs the requested checkpoint mode");
-            return db;
         }
 #endif
-        return new LiteDatabase(connection);
+        return connection;
+    }
+
+    /// <summary>
+    /// The engine runs the requested checkpoint mode. A system-collection query: call it outside
+    /// every timer (the open/close scenario times 20 opens and must not time 20 queries).
+    /// </summary>
+    internal static void VerifyCheckpointMode(LiteDatabase db)
+    {
+#if DEV
+        var syncs = Environment.GetEnvironmentVariable("BENCHMARK_CHECKPOINT_SYNCS");
+        if (!string.IsNullOrEmpty(syncs))
+            Require(db.GetCollection("$database").FindAll().Single()["checkpointSyncs"].AsInt32 == int.Parse(syncs),
+                "the engine runs the requested checkpoint mode");
+#endif
     }
 
     private void Verify(ILiteCollection<Document> col, int deleted)

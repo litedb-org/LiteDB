@@ -28,6 +28,7 @@ internal sealed class DurableWriters
             ScenarioMeasurement measurement;
             using (var db = Open(path))
             {
+                Workload.VerifyCheckpointMode(db);
                 db.GetCollection<Document>("documents").EnsureIndex(x => x.Key, true);
                 using var ready = new CountdownEvent(writers);
                 using var start = new ManualResetEventSlim();
@@ -72,19 +73,8 @@ internal sealed class DurableWriters
         }
     }
 
-    private static LiteDatabase Open(string path)
-    {
-        var connection = new ConnectionString
-        {
-            Filename = path,
-            Connection = ConnectionType.Direct,
-            Collation = new Collation(127, System.Globalization.CompareOptions.Ordinal)
-        };
-#if DEV
-        connection.DurableCommits = true;
-#endif
-        return new LiteDatabase(connection);
-    }
+    // The measured process's connection settings, durable commits and Checkpoint Syncs included.
+    private static LiteDatabase Open(string path) => new LiteDatabase(Workload.Connection(path, durable: true));
 
     private void Verify(LiteDatabase db)
     {

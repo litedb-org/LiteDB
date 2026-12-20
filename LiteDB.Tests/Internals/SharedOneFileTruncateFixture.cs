@@ -25,6 +25,8 @@ namespace LiteDB.Internals
         internal Action<string> Stage;
         /// <summary>Drain deadline of this process's waiting attempts; null is the product's.</summary>
         internal int? Drain;
+        /// <summary>DurableCommits of this process's participants; false opts their commits out.</summary>
+        internal bool DurableCommits = true;
         private readonly List<IDisposable> _owned = new List<IDisposable>();
 
         internal SharedOneFileTruncateFixture(string password = null, bool legacy = false)
@@ -46,6 +48,7 @@ namespace LiteDB.Internals
             settings.CheckpointOutcome = outcome => { lock (Outcomes) Outcomes.Add(outcome); };
             settings.CheckpointStage = stage => Stage?.Invoke(stage);
             settings.CheckpointDrainMilliseconds = Drain;
+            settings.DurableCommits = DurableCommits;
             return settings;
         }
 

@@ -8,14 +8,11 @@ namespace LiteDB.Engine
     internal enum TransactionOwnerKind { Legacy, Handle }
 
     // Facade identity and transaction identity are orthogonal. A lease is never
-    // reused: delayed cleanup retains this exact identity and generation.
+    // reused: delayed cleanup retains this exact lease reference, which is its identity.
     internal sealed class TransactionLease
     {
-        private static long _generation;
         private int _claimed;
         internal object Facade { get; }
-        internal TransactionOwnerToken Token { get; } = new TransactionOwnerToken();
-        internal long Generation { get; } = Interlocked.Increment(ref _generation);
         internal TransactionOwnerKind Kind { get; }
         internal Thread Thread { get; }
         internal HandleCallLifetime Calls { get; }

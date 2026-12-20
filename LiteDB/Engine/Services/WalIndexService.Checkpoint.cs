@@ -137,10 +137,6 @@ namespace LiteDB.Engine
             if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
-            // A fence set only by this writer's opted-out commits is repaired first: the checkpoint
-            // syncs the WAL before backfill anyway, and a fenced scan would refuse it (Q1).
-            if (_signals is IOptOutRepairSignals) this.RepairOptedOutPublication();
-
             // One-file Shared may empty the WAL next to attached processes: reader leases and
             // the structural fence protect them. A legacy-format drain still needs sole access.
             var mapped = _signals as IWriteAdmissionSignals;
@@ -149,6 +145,21 @@ namespace LiteDB.Engine
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
             var wait = readerWait != 0;
+            if (_signals is IOptOutRepairSignals repairable)
+            {
+                // A non-waiting attempt changes nothing while any reader lease is visible: without a
+                // wait it can only reclaim, and a lease refuses that. Skip it before the repair, whose
+                // WAL sync would buy nothing (AS2-PERF-01). The fence stays intact; a waiting attempt,
+                // the end of the tenure and the next non-waiting attempt without a lease repair it.
+                if (!wait && _disk.OptedOutFence && repairable.OptedOutLeaseVisible)
+                {
+                    _disk.ReportCheckpoint("refused:lease");
+                    return 0;
+                }
+                // A fence set only by this writer's opted-out commits is repaired first: the checkpoint
+                // syncs the WAL before backfill anyway, and a fenced scan would refuse it (Q1).
+                this.RepairOptedOutPublication();
+            }
             // A non-waiting attempt next to attached processes can only truncate where no lease is
             // visible. Look first, without the fence or a lock: a lease seen here means the attempt
             // would change nothing, and skipping is always safe. An empty or unknown scan goes on
