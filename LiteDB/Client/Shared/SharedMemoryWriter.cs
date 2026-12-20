@@ -95,6 +95,26 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
+        /// AS2-PERF-01: whether a live reader lease is visible while only this tenure's opted-out
+        /// commits fence the publication. The ordinary scan refuses a fenced image; this one reads the
+        /// lease slots anyway, because it only ever lets a non-waiting checkpoint attempt skip work a
+        /// lease would refuse. A stale or racing answer costs at most one skipped attempt. False
+        /// decides nothing; the fence is not changed.
+        /// </summary>
+        internal bool OptedOutLeaseVisible
+        {
+            get
+            {
+                lock (_writerGate)
+                {
+                    if (_writerDepth == 0 || !_optedOut || _uncertain) return false;
+                    var versions = SharedMemoryReaderTable.Scan(Authority, allowWriterFence: true);
+                    return versions != null && versions.Length != 0;
+                }
+            }
+        }
+
+        /// <summary>
         /// Q1 (owner decision 2026-12-17): the writer repairs a fence that only its opted-out commits
         /// set. The caller read <paramref name="serial"/>, then the last confirmed
         /// <paramref name="version"/>, then synced the WAL and its directory verifiably: every commit
