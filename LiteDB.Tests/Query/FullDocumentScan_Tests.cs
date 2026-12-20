@@ -22,8 +22,40 @@ namespace LiteDB.Tests.QueryTest
                 strategy.Observe(i != rejection);
             }
             strategy.UseOwning.Should().Be(owning);
-            strategy.Observe(false);
-            strategy.UseOwning.Should().Be(owning, "the decision is fixed after the probe");
+            for (var i = 0; i < 64; i++) strategy.Observe(!owning || i % 8 != 0);
+            strategy.UseOwning.Should().Be(owning, "a prefix rejection is final and rare misses keep owning filtering");
+        }
+
+        [Theory]
+        [InlineData("miss-run", 8, false)]
+        [InlineData("short-run", 7, true)]
+        [InlineData("alternating", 22, false)]
+        [InlineData("one-in-five", 200, true)]
+        public void Owning_strategy_returns_to_borrowed_filtering_when_rejections_dominate(string pattern, int rows, bool owning)
+        {
+            var strategy = new FullDocumentScanStrategy();
+            for (var i = 0; i < FullDocumentScanStrategy.ProbeLength; i++) strategy.Observe(true);
+            strategy.UseOwning.Should().BeTrue();
+            for (var i = 0; i < rows; i++)
+            {
+                strategy.UseOwning.Should().BeTrue(pattern);
+                strategy.Observe(pattern == "alternating" ? i % 2 == 0 : pattern == "one-in-five" ? i % 5 != 0 : false);
+            }
+            strategy.UseOwning.Should().Be(owning, pattern);
+            for (var i = 0; i < 64; i++) strategy.Observe(true);
+            strategy.UseOwning.Should().Be(owning, "a return to borrowed filtering is final");
+        }
+
+        [Theory]
+        [InlineData(16, false)]
+        [InlineData(17, true)]
+        [InlineData(32, true)]
+        public void Owning_strategy_stays_when_most_of_the_prefix_fell_back(int fallbacks, bool owning)
+        {
+            var strategy = new FullDocumentScanStrategy();
+            for (var i = 0; i < FullDocumentScanStrategy.ProbeLength; i++) strategy.Observe(true, i < fallbacks);
+            for (var i = 0; i < 64; i++) strategy.Observe(false);
+            strategy.UseOwning.Should().Be(owning, "a borrowed return cannot avoid materializing fallback rows");
         }
 
         [Theory]
@@ -97,8 +129,15 @@ namespace LiteDB.Tests.QueryTest
                 BorrowedQueryDiagnostics.Reset();
                 var actual = rows.Query().Where(predicate).ToArray();
                 actual.Select(d => d.ToString()).Should().Equal(expected, text);
-                BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(32, text);
-                BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(documents.Length, text);
+                // Rows 33..72 reject Nested.Value; Legacy evaluates it borrowed, so 8 owning
+                // misses return to borrowed filtering. Compact/Auto fall back for most of the
+                // prefix and stay owning. Case-sensitive Name rejects every odd row after 32:
+                // 21 alternating owning rows exhaust the miss budget.
+                var (executions, materialized) =
+                    text.Contains("Nested.Value") && mode == CompactStorageMode.Legacy ? (64, 40)
+                    : text.Contains("Name") && collation == "en-US/None" ? (51, 63) : (32, documents.Length);
+                BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(executions, text);
+                BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(materialized, text);
 
                 BorrowedQueryDiagnostics.Reset();
                 rows.Query().Where(predicate).ForUpdate().ToArray().Select(d => d.ToString()).Should().Equal(expected, text);
@@ -182,6 +221,44 @@ namespace LiteDB.Tests.QueryTest
             BorrowedQueryDiagnostics.Reset();
             (forUpdate ? before.ForUpdate().ToArray() : before.ToArray()).Should().HaveCount(72);
             BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(0);
+        }
+
+        [Fact]
+        public void Clustered_matching_prefix_returns_to_selective_materialization()
+        {
+            using var db = Legacy();
+            var rows = db.GetCollection("rows");
+            rows.InsertBulk(Enumerable.Range(1, 256).Select(i => new BsonDocument
+            {
+                ["_id"] = i, ["Prefix"] = i <= 32 ? 1 : 0, ["Shifted"] = i >= 2 && i <= 33 ? 1 : 0,
+                ["Payload"] = new string((char)('a' + i % 20), 2048)
+            }));
+            void Read(string field)
+            {
+                var found = rows.Find(Query.EQ(field, 1)).ToList();
+                found.Should().HaveCount(32, field);
+                found.Should().OnlyContain(d => d["Payload"].AsString.Length == 2048, field);
+            }
+
+            BorrowedQueryDiagnostics.Reset();
+            Read("Prefix");
+            var misses = FullDocumentScanStrategy.MissBudget / FullDocumentScanStrategy.MissWeight;
+            BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(32 + misses,
+                "only the misses that exhaust the budget materialize after the matching prefix");
+            BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(256 - misses);
+
+            BorrowedQueryDiagnostics.Reset();
+            Read("Shifted");
+            BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(32);
+            BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(256);
+#if NET8_0_OR_GREATER
+            Read("Prefix");
+            Read("Shifted");
+            var clustered = ThreadAllocation.Measure(() => Read("Prefix"));
+            var shifted = ThreadAllocation.Measure(() => Read("Shifted"));
+            clustered.Should().BeLessThan(shifted * 3 / 2,
+                "a clustered prefix must not materialize every later rejected document (was 3.8x)");
+#endif
         }
 
         internal static LiteDatabase Legacy() => new LiteDatabase("Filename=:memory:;Compact Storage=Legacy");
