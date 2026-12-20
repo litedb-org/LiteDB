@@ -197,7 +197,9 @@ namespace LiteDB.Tests.Engine
             // blocks when it completes, then interrupt that wait.
             using var completing = new ManualResetEventSlim();
             using var observed = new ManualResetEventSlim();
-            DirectProcessHost.BeforeReleaseCompletion = file => { if (file == Filename) completing.Set(); };
+            // Match the releasing thread, not the file name: the host's canonical path can differ
+            // from Filename (macOS /var -> /private/var).
+            DirectProcessHost.BeforeReleaseCompletion = _ => { if (Thread.CurrentThread == releasing) completing.Set(); };
             DirectProcessHost.MonitorEntryInterrupted = () => { if (Thread.CurrentThread == releasing) observed.Set(); };
             var taken = false;
             try
