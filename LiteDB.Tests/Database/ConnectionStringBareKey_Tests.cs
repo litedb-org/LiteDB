@@ -45,6 +45,7 @@ namespace LiteDB.Tests.Database
             ("shared generation capacity", nameof(ConnectionString.SharedGenerationCapacity), "16", "16"),
             ("shared linger", nameof(ConnectionString.SharedLinger), "250", "250"),
             ("checkpoint syncs experimental", nameof(ConnectionString.CheckpointSyncsExperimental), "true", "True"),
+            ("admission", nameof(ConnectionString.Admission), "unsafe-shared-storage", "UnsafeSharedStorage"),
         };
 
         [Theory]
@@ -142,6 +143,7 @@ namespace LiteDB.Tests.Database
                 "shared generation capacity" => connection.SharedGenerationCapacity,
                 "shared linger" => connection.SharedLinger,
                 "checkpoint syncs experimental" => connection.CheckpointSyncsExperimental,
+                "admission" => connection.Admission,
                 _ => throw new ArgumentOutOfRangeException(nameof(key), key, "add the key to Read"),
             };
             return Convert.ToString(value, CultureInfo.InvariantCulture);

@@ -22,6 +22,27 @@
       "owner": "JKamsker",
       "review": "2026-12-31",
       "gap": "Back-to-back file-backed inserts into 100 recreated databases do not run in CI; the original race cannot recur, so the test is a candidate to retire as obsolete."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal and D-24 read-only coexistence on exFAT and vfat (Linux loop images) and exFAT (macOS disk image, full tier) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.Network_and_virtual_storage_is_refused_unless_opted_in",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers the default refusal and the Admission=unsafe-shared-storage opt-in on bindfs (Linux), loopback NFS (Linux, when the runner can serve it) and an SMB share (Windows UNC path) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.The_enforcement_probe_detects_storage_that_grants_a_conflicting_lock",
+      "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers the SETLK trial of the enforcement probe on a default bindfs mount (locks enforced) and a lock-forwarding one (conflicting lock granted) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [
@@ -1918,6 +1939,55 @@
       "disposition": "strengthened",
       "invariant": "No existing CI job, test selection or timeout changes; the Native AOT jobs only add coverage. Every AOT parity leg (Linux x64/arm64/musl, Windows, macOS; net8.0 and net10.0) runs the whole LiteDB.Tests suite under the JIT and as Native AOT across its shards (three on Windows, two elsewhere), and fails on any test that passes under the JIT and fails as Native AOT unless it is a listed known difference or a failure that observed the exact Unix Shared/coordinated rejection.",
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
+    },
+    {
+      "id": "v6-storage-refused-unless-opted-in",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Unsupported_native_volume_creates_and_opens_without_native_admission",
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Direct_open_on_a_local_filesystem_outside_the_allow_list",
+        "LiteDB.Tests.Engine.DirectHostSafety_Tests.Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23 (owner, 2026-12-21; supersedes the delegated D-23 of 2026-12-18) and D-25/D-26 (delegated), docs/v6-decisions.md; litedb-org/LiteDB#3186 tracks the follow-up",
+      "invariant": "Storage without native admission never opens by default: network, virtual and unknown storage (and storage that grants a conflicting lock) is refused before a database file is created, in Direct, legacy Shared and coordinated modes. With Admission=unsafe-shared-storage it opens through the process host without native admission, reports it in $database, refuses checkpoint modes 2 and 1, and one-file Shared stays refused. Every local file system (including exFAT, vfat, f2fs and ZFS) gets native admission.",
+      "reason": "The owner reversed D-23: v6 no longer opens unqualified storage silently. The removed tests pinned the old behaviour: an unqualified volume opened without native admission by default, a local file system outside the old allow-list opened without it, and Shared on unqualified storage kept the legacy protocol by default. Each is replaced by a refusal test plus an opt-in variant; the local file system case now gets native admission (StorageClassification_Tests and the storage-matrix job on real exFAT/vfat mounts).",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_refuses_create_and_open_by_default",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unknown_and_virtual_storage_open_read_only_and_writable_only_with_the_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
+        "LiteDB.Tests/Engine/StorageClassification_Tests.cs",
+        "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs",
+        "LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs#Local_storage_gets_native_admission_across_processes"
+      ]
+    },
+    {
+      "id": "v6-storage-admission-jobs-added",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml",
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, test selection or timeout changes. Two jobs are added and Safety evidence requires both on both tiers: storage-admission runs the Direct host suites (DirectProcessHost*, DirectHost*) with every database classified as network storage under Admission=unsafe-shared-storage, excluding only the tests that need native admission or the platform/one-file paths; storage-matrix runs RealStorageAdmission_Tests on real exFAT, vfat, bindfs (default and lock-forwarding) and loopback NFS mounts on Linux, an SMB share on Windows and (full tier) an exFAT image on macOS. Every session must execute at least one test and skip none (check_trx_executed.py); the 300-second session limit of tests.runsettings is unchanged.",
+      "reason": "Owner decision D-23 (2026-12-21): network and virtual storage is refused unless opted in, and native admission covers every local file system. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports. Both jobs have timeout-minutes: 30 (each session stays within the unchanged 300 s limit)."
+    },
+    {
+      "id": "v6-storage-reader-snapshot-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "reader-snapshot"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-23 (owner, 2026-12-21) and D-26 (delegated), docs/v6-decisions.md",
+      "invariant": "Storage without native admission still opens only when opted in, and then keeps every committed row across checkpoint, rebuild and reopen, with all facades of the file on one host core; legacy Shared connections on such storage still share writes.",
+      "reason": "The two removed evidence tests pinned the superseded default (unqualified storage opening without the opt-in). Their replacements prove the same reader-visible outcomes under Admission=unsafe-shared-storage and add the default refusal and the shared host core.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
+        "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
+        "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs#Facades_on_opted_in_storage_share_one_host_core"
+      ]
     }
   ]
 }

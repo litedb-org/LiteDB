@@ -94,17 +94,29 @@ Several processes can open the same database read-only in Direct mode at once,
 as in 5.0.21. A read-only Direct process is still refused while a writable
 Direct or a Shared process has the file open, and refuses both (D-24).
 
-Native admission is qualified on Windows (local NTFS/ReFS) and on x64/ARM64
-Linux (ext2/3/4, XFS, btrfs, tmpfs, overlayfs) and macOS (APFS/HFS). Elsewhere
-a file database is **not refused** (D-23): FUSE mounts, NFS, SMB/CIFS, 9p (WSL2
-`/mnt/c`), virtiofs (Docker Desktop bind mounts), ZFS, exFAT/FAT, 32-bit ARM,
-x86 Linux and other Unixes open as in 5.0.21, without native admission or a
-process host, keeping only the runtime's best-effort file-sharing locks. There,
-as in 5.0.21, nothing beyond those locks stops a second writer (another
-process, or a second connection in this process) on the same file; keep one
-writer. `$database` reports `nativeAdmission` (`on`, `off` or `none`) and the
-reason in `nativeAdmissionOff`. See
-[unqualified storage tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs).
+Native admission runs on every local file system: any local drive on Windows
+(NTFS, ReFS, FAT32, exFAT), every local macOS volume (APFS, HFS+, exFAT, FAT),
+and on Linux ext2/3/4, XFS, btrfs, tmpfs, overlayfs, ZFS and any file system on
+a local block device (exFAT, vfat, f2fs, ntfs3 and others).
+
+**Breaking change against 5.0.21: network and virtual storage is refused by
+default** (D-23, owner decision 2026-12-21). NFS, SMB/CIFS, Windows UNC paths and
+mapped network drives, macOS network volumes, FUSE mounts (sshfs, bindfs,
+`ntfs-3g`, Docker Desktop's file sharing), 9p (WSL2 `/mnt/c`, QEMU), virtiofs
+and file systems of unknown locality refuse Direct, Shared and coordinated
+opens with a message that names the storage class, the file system and the
+opt-in. LiteDB cannot keep a second writer out there: locks need not reach other
+clients, VMs or mount views. To keep the 5.0.21 behaviour, add
+`Admission=unsafe-shared-storage` to the connection string
+(`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`). The file then
+opens without native admission. Connections in one process still share one
+engine, but nothing stops another process, host or VM from writing the same
+file, so keep one writer. Event 1 of the `LiteDB.Admission` event source reports
+it once per file. Shared one-file and checkpoint modes 2 and 1 stay refused there.
+Platforms without native lock support (32-bit ARM, x86 Linux, other Unixes)
+are not refused; they open local files without native admission and report it
+the same way. `$database` reports `nativeAdmission` (`on`, `off` or `none`) and
+the reason in `nativeAdmissionOff`. See [storage support](storage-support.md).
 
 Dispose every facade deterministically. Disposing one does not close its peers;
 the final release closes storage. Readers do not keep a Direct host alive after
@@ -142,9 +154,10 @@ macOS ARM64/x64. This is a coordination format, separate from the data/WAL
 formats. Qualified default opens no longer create the legacy `-readers` or
 `-shared-*` families. x86/.NET Framework and other unqualified targets use
 legacy coordination. Native-admitted volumes outside the mapped allowlist,
-including tmpfs/overlay, also fall back to legacy. Network, FUSE and other
-volumes that native admission does not qualify, and unqualified platforms, use
-legacy coordination without native admission (D-23); an explicit
+including tmpfs/overlay, also fall back to legacy. Network, virtual and
+unknown storage refuses Shared opens unless `Admission=unsafe-shared-storage`
+opts in (D-23, D-26); with it, and on platforms without native lock support,
+Shared uses legacy coordination without native admission, and an explicit
 `Shared One File=true` is refused there. Streams/memory/temp retain legacy behavior.
 See [default policy](shared-one-file-prototype.md),
 [platform/default tests](../LiteDB.Tests/Engine/SharedOneFileDefault_Tests.cs) and
@@ -337,7 +350,8 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Last Shared `Dispose` of a process waits (up to 10 s) for the final close; past the bound it returns and raises `DisposeCloseOverdue` (event 3). A call blocked on the writer when its connection is disposed throws `ObjectDisposedException`. With linger on (default) `Dispose` parks the participant and the final close runs at its release | Treat `ObjectDisposedException` from calls racing `Dispose` as expected; call `ReleaseIdle(filename)` (or set `shared linger=0`) before relying on closed files; watch event 3 | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note), [guarantees](shared-one-file-ownership.md#what-dispose-guarantees) |
 | Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
-| Direct and Shared exclude each other across processes through native admission on qualified storage; read-only Direct processes coexist (D-24). On unqualified storage or platforms (network, FUSE, 9p, virtiofs, ZFS, exFAT/FAT, 32-bit ARM, x86 Linux, other Unixes) the file opens as in 5.0.21 without native admission (D-23) | Nothing, unless several writers shared one file on such storage: keep one writer there; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md) |
+| Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). On platforms without native lock support (32-bit ARM, x86 Linux, other Unixes) local files open without native admission (D-27) | Nothing; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
+| **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch event 1 of `LiteDB.Admission`. Shared one-file and checkpoint modes 2 and 1 stay refused there | [Storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
 | Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
 | Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |
 | A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader or enumerate it to its end before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |

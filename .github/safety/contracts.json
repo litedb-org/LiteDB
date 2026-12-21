@@ -682,9 +682,19 @@
           "proves": "A second process opens the same database read-only in Direct mode while the first holds it read-only (D-24), with the bytes unchanged."
         },
         {
-          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_native_volume_creates_and_opens_without_native_admission",
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_refuses_create_and_open_by_default",
           "model": "exception",
-          "proves": "On a volume native admission does not qualify, Direct creates, checkpoints, rebuilds and reopens without native admission and reports it in $database (D-23); the same file is admitted again on qualified storage."
+          "proves": "On network storage Direct refuses to create or open a database by default (D-23, owner 2026-12-21) and leaves no file; the refusal names the storage class and the opt-in."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
+          "model": "exception",
+          "proves": "With Admission=unsafe-shared-storage, Direct on network storage creates, checkpoints, rebuilds and reopens without native admission, keeps every committed row and reports it in $database; the same file is admitted again on local storage."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs#Facades_on_opted_in_storage_share_one_host_core",
+          "model": "exception",
+          "proves": "Facades of one file opened without native admission share one host core, so each reads the other's commits."
         },
         {
           "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Unsupported_platform_creates_opens_and_rebuilds_without_native_admission",
@@ -692,9 +702,9 @@
           "proves": "On a platform without native admission, Direct and legacy Shared create, rebuild and reopen without native calls and report it in $database (D-23)."
         },
         {
-          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_unqualified_storage_keeps_the_legacy_protocol_without_native_admission",
+          "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
           "model": "exception",
-          "proves": "Two legacy Shared connections share writes on unqualified storage without native admission (D-23)."
+          "proves": "Shared on network storage is refused by default (D-26); with the opt-in two legacy Shared connections share writes without native admission."
         },
         {
           "test": "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Refused_create_leaves_no_file_and_names_no_other_process",

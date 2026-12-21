@@ -35,14 +35,21 @@ namespace LiteDB.Client.Shared
         // openers share Admission with each other and probe only this byte (D-24); a writable
         // Direct opener holds Admission exclusively, which already refuses them.
         internal const long SharedParticipant = Admission + 5;
+        // Taken exclusively for a moment by a writable Shared admission's enforcement probe
+        // (TrialRefused), which holds no exclusive byte of its own to test against.
+        internal const long EnforcementProbe = Admission + 6;
         private readonly SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
         internal string Identity { get; }
         internal string Path { get; }
         internal bool ReadOnly { get; }
+        /// <summary>The qualified volume; null when the caller skipped qualification.</summary>
+        internal StorageVolume Volume { get; }
 
+        // volume: the volume the caller already qualified (a created file's directory); otherwise qualify
+        // classifies the opened file and refuses storage that is not native.
         internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false,
-            bool createLockFile = true)
+            bool createLockFile = true, StorageVolume volume = null)
         {
             _handle = DatabaseFileIdentity.Open(filename, readOnly, create);
             ReadOnly = readOnly;
@@ -50,7 +57,7 @@ namespace LiteDB.Client.Shared
             {
                 Identity = DatabaseFileIdentity.Read(_handle);
                 Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
-                if (qualify) DatabaseVolumePolicy.IsNative(_handle, Path, allowFallback: false);
+                Volume = volume ?? (qualify ? DatabaseVolumePolicy.Qualify(_handle, Path) : null);
                 try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly, createLockFile) : _handle; }
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
@@ -196,6 +203,35 @@ namespace LiteDB.Client.Shared
 #endif
         }
 
+        /// <summary>
+        /// Whether this admission is enforced against <paramref name="probe"/>, a fresh open file description
+        /// of the same file: a non-blocking trial lock through it must be refused. F_OFD_GETLK alone can report a
+        /// conflict on storage that still grants the lock (a lock-forwarding FUSE mount merges both owners).
+        /// Windows probes by taking the range already (<see cref="Conflicts"/>). A read-only admission holds no
+        /// exclusive byte and cannot take one, so it keeps the GETLK probe; a writer's own probe tests the storage.
+        /// </summary>
+        internal bool TrialRefused(DatabaseFileLock probe, bool exclusiveAdmission)
+        {
+#if DEBUG || TESTING
+            if (DatabaseFileIdentity.IgnoredLocks?.Invoke(Path) == true) return false;
+#endif
+            if (DatabaseFileIdentity.Windows) return true;
+            if (exclusiveAdmission) return !probe.TryLockOnce(Admission);
+            if (ReadOnly) return true;
+            // Another admission's probe holds the byte: the storage refused this one, which is enforcement.
+            if (!this.TryLock(EnforcementProbe, exclusive: true)) return true;
+            try { return !probe.TryLockOnce(EnforcementProbe); }
+            finally { this.Unlock(EnforcementProbe); }
+        }
+
+        // A shared trial lock that is released again at once; false when it was refused.
+        private bool TryLockOnce(long offset)
+        {
+            if (!this.TryLock(offset, exclusive: false)) return false;
+            this.Unlock(offset);
+            return true;
+        }
+
         // Only documented lock conflicts mean busy. Other errors must propagate;
         // callers must never infer death from access, unsupported-kernel or I/O errors.
         internal bool TryLock(long offset, bool exclusive)
@@ -251,9 +287,21 @@ namespace LiteDB.Client.Shared
             if (operation == "LockFileEx" ? code == 33 : operation == "fcntl OFD lock" && (code == (Darwin ? 35 : 11) || code == 13))
                 return new AdmissionConflictException(operation + " was refused (native error " + code + "): another opener holds an incompatible lock.",
                     DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
-            return new IOException(operation + " failed (native error " + code + "). " +
+            var error = new IOException(operation + " failed (native error " + code + "). " +
                 "Database admission requires working OS locks on a supported local filesystem.",
                 DatabaseFileIdentity.Windows ? unchecked((int)0x80070000) | code : unchecked((int)0x80131620));
+            error.Data[SharedLockFile.ErrnoKey] = code;
+            return error;
+        }
+
+        /// <summary>A lock call the file system does not support: ENOLCK, EINVAL, ENOSYS, EOPNOTSUPP/ENOTSUP
+        /// (Windows: ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION).</summary>
+        internal static bool LocksUnsupported(IOException error)
+        {
+            if (!(error.Data[SharedLockFile.ErrnoKey] is int code) || error is AdmissionConflictException) return false;
+            if (DatabaseFileIdentity.Windows) return code == 50 || code == 1;
+            return Darwin ? code == 77 || code == 22 || code == 78 || code == 45 || code == 102
+                : code == 37 || code == 22 || code == 38 || code == 95;
         }
 
         // A lock conflict, with the HResult a refused native lock has on this platform.

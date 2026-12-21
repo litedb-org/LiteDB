@@ -14,23 +14,6 @@ namespace LiteDB.Client.Shared
         private static readonly Dictionary<string, Entry> Entries = new Dictionary<string, Entry>();
         private Entry _entry;
 
-        internal sealed class Entry
-        {
-            internal DatabaseFileLock File;
-            internal string Path;
-            internal bool Shared, OneFile;
-            internal volatile bool Faulted;
-            internal int References;
-            internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();
-            // The one-file coordination identity this process's authorities hold bound on File.
-            internal string Coordination;
-            internal long CoordinationPoint;
-            // The admission file that holds CoordinationPoint. A faulted replacement can leave File
-            // pointing at a new inode that never got the byte; Windows refuses to unlock it (158).
-            internal DatabaseFileLock CoordinationFile;
-            internal int CoordinationUsers;
-        }
-
         private NativeAdmission(Entry entry) { _entry = entry; }
         internal string Identity => _entry.File.Identity;
         internal Entry RegistryKey => _entry;
@@ -94,8 +77,10 @@ namespace LiteDB.Client.Shared
                 settings.Filename = DatabaseFileIdentity.CanonicalPath(settings.Filename);
         }
 
-        /// <summary>Takes native admission. With <paramref name="allowUnqualified"/> an unqualified volume returns
-        /// null and the caller opens without it, as dev and 5.x did (D-23); otherwise it refuses before creating a file.</summary>
+        /// <summary>Takes native admission. Storage that cannot hold it refuses before creating a file, unless the
+        /// settings opt in (Admission=unsafe-shared-storage) and <paramref name="allowUnqualified"/>: then a Direct
+        /// open gets an unlocked entry (process host only) and a Shared open null (legacy protocol), with
+        /// <see cref="EngineSettings.NativeAdmissionOff"/> set (D-23).</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
             bool readOnlyFallback = false, bool allowUnqualified = false)
         {
@@ -136,10 +121,10 @@ namespace LiteDB.Client.Shared
                         if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
                         RebuildRecovery.EnsureAvailable(settings);
                         // Qualify the directory first: a refused create must not leave an empty file.
-                        DatabaseVolumePolicy.RequireNativeDirectory(settings.Filename);
-                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false);
+                        var volume = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
+                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: volume);
                     }
-                    if (Entries.TryGetValue(file.Identity, out var entry))
+                    if (Entries.TryGetValue(KeyOf(file), out var entry))
                     {
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -149,24 +134,26 @@ namespace LiteDB.Client.Shared
                         entry.References++;
                         return reference;
                     }
-                    file.Admit(shared);
+                    try { file.Admit(shared); }
+                    catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))
+                    {
+                        throw new UnqualifiedStorageException(settings.Filename, file.Volume, UnqualifiedStorageException.UnsupportedLocksReason);
+                    }
                     RebuildRecovery.EnsureAvailable(settings);
                     if (shared)
                     {
                         DatabasePathLock.Claim(file, settings.Filename);
                         ClaimFamily(file, settings.SharedOneFile);
                     }
-                    using (var probe = new DatabaseFileLock(settings.Filename, true, false, settings.Filename, qualify: false, readOnlyFallback: dataInodeFallback))
-                        if (probe.Identity != file.Identity || !probe.Conflicts(DatabaseFileLock.Admission))
-                            throw new IOException("Filesystem did not enforce native database admission.");
-                    entry = new Entry { File = file, Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1 };
-                    Entries.Add(file.Identity, entry);
+                    RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
+                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1 };
+                    Entries.Add(entry.Key, entry);
                     file = null;
                     return new NativeAdmission(entry);
                 }
-                catch (UnqualifiedStorageException) when (allowUnqualified)
+                catch (UnqualifiedStorageException ex) when (allowUnqualified && settings.Admission == AdmissionMode.UnsafeSharedStorage)
                 {
-                    return null;
+                    return OpenUnqualified(settings, shared, ex);
                 }
                 catch (AdmissionConflictException ex)
                 {
@@ -181,8 +168,8 @@ namespace LiteDB.Client.Shared
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
                     // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
-                    var refusal = new IOException("Database admission refused: " +
-                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? OneFileUnqualified : ex.Message), ex);
+                    var refusal = new IOException("Database admission refused: " + ex.Message +
+                        (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? " " + OneFileUnqualified : ""), ex);
                     throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
                 }
                 finally { file?.Dispose(); }
@@ -303,8 +290,8 @@ namespace LiteDB.Client.Shared
             lock (Gate)
             {
                 if (--entry.References != 0) return;
-                Entries.Remove(entry.File.Identity);
-                entry.File.Dispose();
+                Entries.Remove(entry.Key);
+                entry.File?.Dispose();
             }
         }
 
@@ -317,7 +304,8 @@ namespace LiteDB.Client.Shared
         {
             lock (Gate)
             {
-                if (!Entries.TryGetValue(identity, out var entry) || !entry.Shared)
+                var entry = FindByIdentity(identity);
+                if (entry == null || !entry.Shared)
                     throw new IOException("Shared coordination has no matching native admission; retry opening.");
                 if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
                 if (entry.CoordinationUsers > 0)
@@ -360,9 +348,11 @@ namespace LiteDB.Client.Shared
         // fences openers across the missing-name interval, and both inodes are locked.
         internal static Replacement LockReplacement(EngineSettings settings, string candidate)
         {
-            // D-23: a file open without native admission has no entry to rekey, and its platform
-            // may not support the native calls below. Rebuild installs as it did before v6.
-            if (settings.NativeAdmissionOff != null) return new Replacement(null, null, null);
+            // D-23: a file open without native admission holds no lock to move, and its unlocked entry is
+            // keyed by path, which the replacement keeps. Rebuild installs under the path fence, which an
+            // unsupported platform cannot take.
+            if (settings.NativeAdmissionOff != null)
+                return new Replacement(DatabaseFileIdentity.PlatformSupported ? EnterPath(settings.Filename) : null, null, null);
             var path = EnterPath(settings.Filename);
             DatabaseFileLock replacement = null;
             Entry upgraded = null, fenced = null;
@@ -370,8 +360,12 @@ namespace LiteDB.Client.Shared
             {
                 lock (Gate)
                 {
-                    using var identity = new DatabaseFileLock(settings.Filename, true, false);
-                    if (!Entries.TryGetValue(identity.Identity, out var entry))
+                    // Storage that does not qualify holds no native entry: only path-keyed unlocked ones.
+                    DatabaseFileLock probe;
+                    try { probe = new DatabaseFileLock(settings.Filename, true, false); }
+                    catch (UnqualifiedStorageException) { return new Replacement(path, null, null); }
+                    using var identity = probe;
+                    if (!Entries.TryGetValue(KeyOf(identity), out var entry))
                         return new Replacement(path, null, null);
                     // Read-only Direct processes share admission (D-24): replacing the file under one
                     // leaves it on the old inode (AS2-XPROC-1). Windows converts it like a Shared one.
@@ -431,12 +425,14 @@ namespace LiteDB.Client.Shared
                         if (FileHelper.ExistsOrThrow(_entry.Path))
                         {
                             using var live = new DatabaseFileLock(_entry.Path, true, false);
-                            if (live.Identity == _replacement.Identity)
+                            // A file ID that a rename can change (FAT) cannot prove the installed name; a
+                            // published replacement is at the live path, which also keys such an entry.
+                            if (live.Identity == _replacement.Identity || (Published && _entry.Key == PathKey(_entry.Path)))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");
 #endif
-                                Entries.Remove(_entry.File.Identity);
+                                Entries.Remove(_entry.Key);
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "old-identity-removed");
 #endif
@@ -445,7 +441,8 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-assigned");
 #endif
-                                Entries.Add(_replacement.Identity, _entry);
+                                _entry.Key = KeyOf(_replacement);
+                                Entries.Add(_entry.Key, _entry);
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-published");
 #endif

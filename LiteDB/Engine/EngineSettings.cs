@@ -95,6 +95,37 @@ namespace LiteDB.Engine
         // NativeAdmissionOff: why the file is open without it (D-23); null otherwise.
         internal bool NativeAdmitted { get; set; }
         internal string NativeAdmissionOff { get; set; }
+
+        /// <summary>
+        /// How a file database is admitted on storage that cannot hold native admission: network, virtual or
+        /// unknown storage is refused by default (<see cref="AdmissionMode.Native"/>).
+        /// <see cref="AdmissionMode.UnsafeSharedStorage"/> opens it without cross-process locking, as LiteDB 5 did.
+        /// See docs/storage-support.md. (default: Native)
+        /// </summary>
+        public AdmissionMode Admission
+        {
+            get
+            {
+#if TESTING
+                if (!_admission.HasValue && TestDefaultAdmission.HasValue) return TestDefaultAdmission.Value;
+#endif
+                return _admission ?? AdmissionMode.Native;
+            }
+            set => _admission = value;
+        }
+
+        private AdmissionMode? _admission;
+
+#if TESTING
+        /// <summary>Test builds only: the admission mode of settings that did not choose one
+        /// (LITEDB_TEST_ADMISSION=unsafe-shared-storage), so admission suites can run under the opt-in.</summary>
+        internal static AdmissionMode? TestDefaultAdmission =
+            Environment.GetEnvironmentVariable("LITEDB_TEST_ADMISSION") == "unsafe-shared-storage" ? AdmissionMode.UnsafeSharedStorage : (AdmissionMode?)null;
+#endif
+
+        /// <summary>The opt-in opened this file without native admission (D-23).</summary>
+        internal bool OnUnsafeSharedStorage => this.NativeAdmissionOff != null &&
+            this.NativeAdmissionOff.StartsWith(LiteDB.Client.Shared.NativeAdmission.UnsafeSharedStorage, StringComparison.Ordinal);
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 
         /// <summary>Use one-file Shared coordination on qualified platforms by default.
@@ -295,8 +326,13 @@ namespace LiteDB.Engine
 #endif
             if (mode != 4 && !experimental) throw CheckpointSyncsExperimentalRequired(mode, nameof(CheckpointSyncsExperimental));
             if (mode == 1 && this.SharedMode) throw SharedCheckpointSyncsRefused();
+            if (mode != 4 && this.OnUnsafeSharedStorage) throw UnsafeStorageCheckpointSyncsRefused(mode);
             return mode;
         }
+
+        internal static NotSupportedException UnsafeStorageCheckpointSyncsRefused(int mode) => new NotSupportedException(
+            $"Checkpoint Syncs={mode} is not supported on storage opened with Admission=unsafe-shared-storage: the experimental " +
+            "modes rely on write ordering that network and virtual storage does not guarantee. Use 4.");
 
         /// <summary>The refusal of mode 2 or 1 without the experimental opt-in (D-03).</summary>
         internal static ArgumentException CheckpointSyncsExperimentalRequired(int mode, string parameter) => new ArgumentException(

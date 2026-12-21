@@ -62,9 +62,11 @@ namespace LiteDB.Client.Shared
                 RequireSingleLink(info.Links);
                 // ReFS uses 128-bit IDs; the legacy 64-bit file index is insufficient.
                 var identity = new byte[24]; // FILE_ID_INFO: volume serial + FILE_ID_128
-                if (!GetFileInformationByHandleEx(handle, 18, identity, identity.Length))
-                    throw DatabaseFileLock.Error("128-bit file identity");
-                return BitConverter.ToString(identity);
+                if (GetFileInformationByHandleEx(handle, 18, identity, identity.Length)) return BitConverter.ToString(identity);
+                // FAT and exFAT may not implement FileIdInfo: use the volume serial and the 64-bit file index.
+                var code = Marshal.GetLastWin32Error();
+                if (code != 1 && code != 50 && code != 87) throw DatabaseFileLock.Error("128-bit file identity");
+                return info.Volume.ToString("X8") + "-" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
             }
             // Only the supported 64-bit Unix ABIs reach here. Reserve more than
             // sizeof(stat); never marshal an OS structure using another OS's layout.
@@ -166,12 +168,6 @@ namespace LiteDB.Client.Shared
             return System.IO.Path.Combine(CanonicalPath(parent), System.IO.Path.GetFileName(filename));
         }
 
-        internal static void RequireLocalVolume(SafeFileHandle handle, string filename)
-        {
-            if (!DatabaseVolumePolicy.IsNative(handle, filename, allowFallback: false))
-                throw new IOException("Unsupported database locking filesystem.");
-        }
-
         private static void RequirePlatform()
         {
             if (!PlatformSupported)
@@ -180,7 +176,7 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// Windows, or Linux/macOS on x64/ARM64: the only targets whose native lock and stat ABIs this
-        /// code marshals. Elsewhere file databases open without native admission (D-23).
+        /// code marshals. Elsewhere file databases open without native admission, with the process host (D-23).
         /// </summary>
         internal static bool PlatformSupported
         {
@@ -198,9 +194,25 @@ namespace LiteDB.Client.Shared
             ? @"\\?\UNC\" + filename.Substring(2) : @"\\?\" + filename;
 
 #if DEBUG || TESTING
-        internal static Func<string, bool> UnsupportedVolume;
+        /// <summary>Test hook: a non-null result replaces the volume classification of that canonical path.
+        /// LITEDB_TEST_STORAGE_CLASS (network, virtual or unknown) forces the class of every path.</summary>
+        internal static Func<string, StorageVolume> ForcedVolume = ForcedFromEnvironment();
         /// <summary>Test hook: true treats this process as an unsupported platform for that full path.</summary>
         internal static Func<string, bool> UnsupportedPlatform;
+        /// <summary>Test hook: true makes the trial lock of the enforcement probe succeed for that canonical path,
+        /// as on a lock-forwarding FUSE mount.</summary>
+        internal static Func<string, bool> IgnoredLocks;
+
+        private static Func<string, StorageVolume> ForcedFromEnvironment()
+        {
+            var value = Environment.GetEnvironmentVariable("LITEDB_TEST_STORAGE_CLASS");
+            if (string.IsNullOrEmpty(value)) return null;
+            var forced = value == "network" ? new StorageVolume(StorageClass.Network, "nfs4")
+                : value == "virtual" ? new StorageVolume(StorageClass.Virtual, "fuse.test")
+                : value == "unknown" ? new StorageVolume(StorageClass.Unknown, "0x0")
+                : throw new InvalidOperationException("LITEDB_TEST_STORAGE_CLASS must be network, virtual or unknown.");
+            return _ => forced;
+        }
 #endif
         [StructLayout(LayoutKind.Sequential)]
         private struct FileInformation

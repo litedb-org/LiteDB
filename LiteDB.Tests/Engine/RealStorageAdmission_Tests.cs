@@ -1,0 +1,134 @@
+#if !NETFRAMEWORK
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Client.Shared;
+using LiteDB.Internals;
+using Xunit;
+
+namespace LiteDB.Tests.Engine
+{
+    /// <summary>
+    /// Native admission on real storage, across processes (D-23, docs/storage-support.md). The storage-matrix CI job
+    /// mounts a file system and sets LITEDB_STORAGE_DIR (a writable directory on it), LITEDB_STORAGE_EXPECT (native,
+    /// network or virtual), LITEDB_STORAGE_FS (the expected file system name) and, for a FUSE mount,
+    /// LITEDB_STORAGE_LOCKS (enforced, or ignored for a lock-forwarding mount). Without them these tests are skipped.
+    /// </summary>
+    [Collection("DirectProcessHost")]
+    public class RealStorageAdmission_Tests : IDisposable
+    {
+        private static readonly string Root = Environment.GetEnvironmentVariable("LITEDB_STORAGE_DIR");
+        private static readonly string Expect = Environment.GetEnvironmentVariable("LITEDB_STORAGE_EXPECT");
+        private static readonly string FileSystem = Environment.GetEnvironmentVariable("LITEDB_STORAGE_FS");
+        private static readonly string Locks = Environment.GetEnvironmentVariable("LITEDB_STORAGE_LOCKS");
+        private readonly string _directory;
+        private string Filename => Path.Combine(_directory, "test.db");
+
+        public RealStorageAdmission_Tests()
+        {
+            if (string.IsNullOrEmpty(Root)) return;
+            _directory = Path.Combine(Root, "litedb-storage-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_directory);
+        }
+
+        public void Dispose()
+        {
+            if (_directory == null) return;
+            try { Directory.Delete(_directory, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        [StorageMatrixFact("native")]
+        public async Task Local_storage_gets_native_admission_across_processes()
+        {
+            Classify().Should().Be("Native|" + FileSystem);
+            using (var writer = new LiteDatabase(Filename))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                Info(writer)["nativeAdmission"].AsString.Should().Be("on");
+                await MvccProcess.Run("direct-host-direct-refused", Filename, null);
+                await MvccProcess.Run("direct-host-readonly-direct-refused", Filename, null);
+            }
+            // D-24: read-only Direct processes coexist; a writer is refused next to them.
+            using (var reader = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true }))
+            {
+                Info(reader)["nativeAdmission"].AsString.Should().Be("on");
+                await MvccProcess.Run("direct-host-readonly-direct-open", Filename, null);
+                await MvccProcess.Run("direct-host-direct-refused", Filename, null);
+                reader.GetCollection("docs").Count().Should().Be(1);
+            }
+            await MvccProcess.Run("direct-host-direct-open", Filename, null);
+        }
+
+        [StorageMatrixFact("network", "virtual")]
+        public async Task Network_and_virtual_storage_is_refused_unless_opted_in()
+        {
+            Classify().Should().Be((Expect == "network" ? "Network|" : "Virtual|") + FileSystem);
+            Action create = () => { using var db = new LiteDatabase(Filename); };
+            create.Should().Throw<IOException>().Which.Message.Should().Contain(Expect + " storage (" + FileSystem + ")")
+                .And.Contain("Admission=unsafe-shared-storage");
+            File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+            await MvccProcess.Run("direct-host-storage-refused", Filename, null);
+            using (var db = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage }))
+            {
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                Info(db)["nativeAdmissionOff"].AsString.Should().StartWith("unsafe-shared-storage: " + Expect + " storage (" + FileSystem + ")");
+            }
+            await MvccProcess.Run("direct-host-storage-refused", Filename, null);
+            await MvccProcess.Run("direct-host-unsafe-open", Filename, null);
+        }
+
+        // The SETLK trial of the enforcement probe, with the storage class forced to native: a lock-forwarding FUSE
+        // mount grants the second description's lock (F_OFD_GETLK still reports a conflict), a default FUSE mount
+        // keeps its locks kernel-local and enforces them within the mount.
+        [StorageMatrixFact("virtual")]
+        public void The_enforcement_probe_detects_storage_that_grants_a_conflicting_lock()
+        {
+            if (string.IsNullOrEmpty(Locks)) return;
+            using (var seed = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage }))
+                seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            using var forced = AdmissionTestHooks.Volume(DatabaseFileIdentity.CanonicalPath(Filename), StorageClass.Native, FileSystem);
+            if (Locks == "ignored")
+            {
+                Action open = () => { using var db = new LiteDatabase(Filename); };
+                open.Should().Throw<IOException>().Which.Message.Should().Contain("does not enforce byte-range locks");
+                using var optIn = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage });
+                Info(optIn)["nativeAdmissionOff"].AsString.Should().EndWith("ignored-locks");
+            }
+            else
+            {
+                using var db = new LiteDatabase(Filename);
+                Info(db)["nativeAdmission"].AsString.Should().Be("on");
+            }
+        }
+
+        private string Classify()
+        {
+            var probe = Path.Combine(DatabaseFileIdentity.CanonicalPath(_directory), "probe.bin");
+            File.WriteAllBytes(probe, new byte[] { 1 });
+            try
+            {
+                using var handle = DatabaseFileIdentity.Open(probe, true, false);
+                var volume = DatabaseVolumePolicy.Classify(handle, probe);
+                return volume.Class + "|" + volume.FileSystem;
+            }
+            finally { File.Delete(probe); }
+        }
+
+        private static BsonDocument Info(LiteDatabase db) => db.GetCollection("$database").FindAll().Single();
+    }
+
+    /// <summary>Runs only in the storage-matrix CI job, on a mount whose LITEDB_STORAGE_EXPECT is one of <c>expected</c>.</summary>
+    public sealed class StorageMatrixFactAttribute : FactAttribute
+    {
+        public StorageMatrixFactAttribute(params string[] expected)
+        {
+            var root = Environment.GetEnvironmentVariable("LITEDB_STORAGE_DIR");
+            var expect = Environment.GetEnvironmentVariable("LITEDB_STORAGE_EXPECT");
+            if (string.IsNullOrEmpty(root)) Skip = "Storage-matrix test: set LITEDB_STORAGE_DIR and LITEDB_STORAGE_EXPECT (CI storage-matrix job).";
+            else if (!expected.Contains(expect)) Skip = "Storage-matrix test for " + string.Join("/", expected) + " storage; this mount is " + expect + ".";
+        }
+    }
+}
+#endif

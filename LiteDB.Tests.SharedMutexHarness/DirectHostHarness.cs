@@ -59,6 +59,21 @@ internal static class DirectHostHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "direct-host-storage-refused" || mode == "direct-host-unsafe-open")
+        {
+            // D-23: the default refuses storage that cannot hold native admission; the opt-in opens it.
+            var optIn = mode == "direct-host-unsafe-open";
+            try
+            {
+                using var database = new LiteDatabase(new ConnectionString { Filename = filename, Password = password,
+                    Admission = optIn ? AdmissionMode.UnsafeSharedStorage : AdmissionMode.Native });
+                database.GetCollection("docs").FindAll().ToArray();
+                if (!optIn) throw new InvalidOperationException("Storage refusal unexpectedly opened");
+            }
+            catch (IOException error) when (!optIn && error.Message.Contains("Admission=unsafe-shared-storage", StringComparison.Ordinal)) { }
+            Console.WriteLine("done");
+            return true;
+        }
         var shared = mode == "direct-host-shared-refused" || mode == "direct-host-readonly-shared-refused";
         var refused = mode.EndsWith("refused", StringComparison.Ordinal);
         try

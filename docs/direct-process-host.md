@@ -102,8 +102,23 @@ lock inode. These commands are present in Apple's
 [fcntl.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/fcntl.h)
 and handled by
 [kern_descrip.c](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c).
-Unsupported kernels/filesystems fail closed. There is no classic POSIX-lock
+Storage that cannot hold these locks is refused unless the connection opts in
+(D-23, [storage support](storage-support.md)). There is no classic POSIX-lock
 fallback, so closing an unrelated descriptor cannot release admission.
+
+After taking admission, the opener checks that the lock is enforced against a
+fresh open file description of the same file: `F_OFD_GETLK` (Windows: a
+`LockFileEx` trial with `LOCKFILE_FAIL_IMMEDIATELY`, which is how Windows always
+probed) must report the opener's own lock, and a writer additionally tries a
+non-blocking `F_OFD_SETLK` through that description, which must be refused. A
+writable Direct opener tries a read lock on its exclusive admission byte; a
+writable Shared participant briefly takes `admission + 6` exclusively and tries
+it from the second description. GETLK alone is not enough: a lock-forwarding
+FUSE mount reports the conflict and still grants the lock. Read-only admissions
+hold no exclusive byte and cannot take one through a read-only descriptor, so
+they keep the GETLK probe; every writer on the same storage runs the trial.
+Storage whose trial lock is granted, or whose lock calls fail with ENOLCK,
+EINVAL, ENOSYS or EOPNOTSUPP, is treated like unqualified storage.
 
 Darwin's OFD byte locks and whole-file `flock` locks share a conflict domain
 ([kern_lockf.c](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_lockf.c)).
@@ -131,7 +146,7 @@ reverse order, as Shared's database mutex pairs with `<database>-lock`. A Unix n
 mutex is shared only among processes that share one runtime backing store, and
 under Native AOT it is process-local; the flock excludes every process that opens
 the same inode. File systems without `flock` keep the mutex alone, like other
-storage without native admission (D-23). An ordinary Shared open of an existing
+storage without native admission (opted in under D-23). An ordinary Shared open of an existing
 database, which creates and replaces nothing, takes the flock only when the lock
 file already exists; otherwise it keeps the mutex alone and may not create the
 database, so a refused or read-only open leaves no new file. A database that
@@ -180,9 +195,9 @@ the cross-process half cannot serve, the fence keeps the mutex alone:
   lock file in `.litedb-admission`, so there it still needs that directory to
   exist or be creatable, as before this lock file existed);
 - a read-only open cannot create a missing lock file;
-- any other failure on storage that native admission does not qualify
-  (network, FUSE, file systems outside the allow-list): D-23 does not refuse a
-  Direct open because of the file system.
+- any other failure on storage that cannot hold native admission (network,
+  virtual or unknown storage), where an open is refused by default and the
+  opt-in (D-23) opens without native admission.
 
 A holder in another process is never a fallback; it refuses as busy. A writer
 on qualified storage whose database directory is writable but whose
@@ -242,25 +257,45 @@ permission-fenced fallback above. Admission never locks page data. Hard links ar
 names are path-based. Symlinks canonicalize, and a file alias with its own WAL is
 refused. File-only bind mounts are refused.
 
-Native admission is qualified only on Windows and on x64/ARM64 Linux and macOS,
-and only on allow-listed local filesystems (ext2/3/4, XFS, btrfs, tmpfs and
-overlayfs on Linux; APFS/HFS on macOS; local NTFS/ReFS on Windows). Elsewhere a
-file database is not refused (D-23): Direct opens without native admission or a
-process host, as dev and 5.0.21 did and as a custom `DataStream` engine does,
-keeping only the runtime's best-effort file-sharing locks; legacy Shared keeps
-its named mutex without native admission; an explicit Shared one-file request
-refuses, and the default selection uses legacy coordination. Examples are
-FUSE, NFS, SMB, 9p (WSL `/mnt/c`), virtiofs (Docker Desktop), ZFS, exFAT/FAT,
-32-bit ARM and x86 Linux, and other Unixes. `$database` reports
-`nativeAdmission` as `on`, `off` (with the reason in `nativeAdmissionOff`) or
-`none` (no physical file). Without native admission nothing excludes an
-incompatible process or a second in-process engine on the same file beyond those
-runtime locks, so keep one writer per file there. A file that does not exist
-yet is qualified by its directory before admission creates it, so a refused
-create leaves no file.
-Windows qualifies the filesystem of the opened admission handle with
-`GetVolumeInformationByHandleW`, retaining the canonical namespace's local-drive
-check and the NTFS/ReFS allowlist. It does not cache locality by pathname or
+Native admission runs on every local kernel file system: any file system on a
+local drive on Windows, every `MNT_LOCAL` volume except FUSE on macOS, and on
+Linux the known local types (ext2/3/4, XFS, btrfs, tmpfs, overlayfs), ZFS and
+any file system on a block device of this kernel (exFAT, vfat, f2fs, ntfs3 and
+others). Network storage (NFS, SMB/CIFS, Windows remote drives and UNC paths,
+macOS volumes without `MNT_LOCAL`), virtual storage (FUSE including `fuseblk`,
+9p, virtiofs, WSL drvfs, VM shared folders) and storage of unknown locality are
+**refused** by default (D-23, owner decision 2026-12-21; unknown: D-25), for
+Direct, legacy Shared and the coordinated engine alike (D-26). The refusal names
+the storage class, the file system, why, and the opt-in. With
+`Admission=unsafe-shared-storage` (`EngineSettings.Admission =
+AdmissionMode.UnsafeSharedStorage`) such storage opens without native admission:
+Direct still attaches to this process's host through an *unlocked entry* keyed
+by the canonical path, so facades of one process share one storage core,
+transaction monitor and commit group; other processes, hosts and VMs are not
+kept out, as in dev and 5.0.21. Legacy Shared keeps its named mutex; Shared
+one-file always refuses there. The opt-in is part of host compatibility, refuses
+the experimental checkpoint modes 2 and 1, and raises event 1 of the
+`LiteDB.Admission` event source once per process and file. See
+[storage support](storage-support.md) for the per-file-system matrix and
+[#3186](https://github.com/litedb-org/LiteDB/issues/3186) for the planned
+cross-host admission.
+
+Platforms without the native lock ABI (32-bit ARM, x86 Linux, other Unixes) are
+not refused (D-27): Direct opens there with an unlocked entry keyed by the full
+path and raises the same event with reason `platform`. On Linux the mount table
+still names the file system, so known network and virtual formats are refused
+there as elsewhere unless opted in.
+
+`$database` reports `nativeAdmission` as `on`, `off` (with the reason in
+`nativeAdmissionOff`, for example `unsafe-shared-storage: network storage
+(nfs4), network` or `unsupported platform (...)`) or `none` (no physical file).
+A file that does not exist yet is classified by its directory before anything is
+created, so a refused create leaves neither the file nor a path-fence file.
+On FAT and exFAT, whose file IDs can change on rename, the registry keys native
+entries by canonical path instead of file identity.
+Windows classifies the filesystem of the opened admission handle with
+`GetVolumeInformationByHandleW` and the drive type of the canonical path's root
+(UNC paths are remote). It does not cache locality by pathname or
 volume serial: replacement, aliases and later external opens still obtain and
 validate fresh physical handles.
 

@@ -939,13 +939,116 @@ jobs:
           path: artifacts/checkpoint-modes
           if-no-files-found: error
 
+  # docs/storage-support.md (D-23): the Direct host suites again on forced network storage under the opt-in,
+  # where every file opens through an unlocked host entry. Tests of native, cross-process or storage-specific
+  # behaviour are excluded by name: they assert what the forced storage cannot provide.
+  storage-admission:
+    name: Direct host suites on opted-in storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LITEDB_TEST_STORAGE_CLASS: network
+      # Without the opt-in every forced open is refused and the sentinel fails.
+      LITEDB_TEST_ADMISSION: unsafe-shared-storage
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Build tests
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
+
+      # tests.runsettings bounds each session at 300 s, so the selection runs as several sessions.
+      - name: Direct host suites on opted-in network storage
+        shell: bash
+        run: |
+          failed=0
+          native="FullyQualifiedName!~_storage_&FullyQualifiedName!~Unsupported_platform&FullyQualifiedName!~Explicit_one_file&FullyQualifiedName!~takes_shared_native_admission&FullyQualifiedName!~retains_same_file_exclusion&FullyQualifiedName!~keeps_admission_at_every_rekey_stage"
+          sessions=(
+            "FullyQualifiedName~AdmissionEnvironment_Tests"
+            "(FullyQualifiedName~LiteDB.Tests.Engine.DirectProcessHost|FullyQualifiedName~LiteDB.Tests.Engine.DirectHost)&$native"
+          )
+          for index in "${!sessions[@]}"; do
+            echo "::group::Session $index: ${sessions[$index]}"
+            trx="artifacts/storage-admission/storage-admission-$index.trx"
+            dotnet test LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 --no-build \
+              /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=storage-admission-$index.trx" \
+              --results-directory artifacts/storage-admission --filter "${sessions[$index]}" || failed=1
+            echo "::endgroup::"
+            python .github/scripts/check_trx_executed.py "$trx" "Session $index: ${sessions[$index]}" || failed=1
+          done
+          exit $failed
+
+      - name: Upload opted-in storage results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-admission
+          path: artifacts/storage-admission
+          if-no-files-found: error
+
+  # docs/storage-support.md: native admission and the default refusal on real mounts, across processes.
+  storage-matrix:
+    name: Storage matrix (${{ matrix.item.name }})
+    runs-on: ${{ matrix.item.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runs on the full tier only, like the other macOS jobs.
+        item: ${{ fromJson(inputs.tier == 'full' && '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows-smb","os":"windows-latest"},{"name":"macos-exfat","os":"macos-latest"}]' || '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows-smb","os":"windows-latest"}]') }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      - name: Build tests
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
+
+      - name: Linux mounts (exFAT, vfat, bindfs default and lock-forwarding, loopback NFS)
+        if: ${{ matrix.item.name == 'linux' }}
+        shell: bash
+        run: bash .github/scripts/storage-matrix-linux.sh
+
+      - name: Windows SMB share (UNC path)
+        if: ${{ matrix.item.name == 'windows-smb' }}
+        shell: pwsh
+        run: ./.github/scripts/storage-matrix-windows.ps1
+
+      - name: macOS exFAT disk image
+        if: ${{ matrix.item.name == 'macos-exfat' }}
+        shell: bash
+        run: bash .github/scripts/storage-matrix-macos.sh
+
+      - name: Upload storage matrix results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-matrix-${{ matrix.item.name }}
+          path: artifacts/storage-matrix
+          if-no-files-found: error
+
   # docs/rules/safety-evidence.md: green must mean complete, current and executed.
   # A skipped, cancelled or missing leg, a result from another revision, an empty
   # or truncated partition, or a test no leg executed fails this job.
   safety-evidence:
     name: Safety evidence
     if: ${{ !cancelled() }}
-    needs: [safety-policy, oracle-smoke, checkpoint-modes, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
+    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Artifacts of the current run download with the runner's own token; fork PRs

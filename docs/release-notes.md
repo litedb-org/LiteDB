@@ -3,6 +3,46 @@
 See the consolidated [5.x to v6 migration guide](migration-v6.md) for defaults,
 offline Shared rollout, transaction handles, breaking changes and troubleshooting.
 
+## Network and virtual storage is refused by default (v6 migration note)
+
+**Breaking change against 5.0.21** (D-23, owner decision 2026-12-21). Native
+admission, the OS lock that keeps a second writer out, now runs on every local
+file system, including exFAT, FAT, ZFS and f2fs. Storage whose locks cannot keep
+a second writer out is refused by default, for Direct, Shared and the
+coordinated engine:
+
+- network storage: NFS, SMB/CIFS, Windows UNC paths and mapped network drives,
+  macOS network volumes (smbfs, nfs, afpfs, webdav);
+- virtual storage: FUSE (sshfs, bindfs, `ntfs-3g` and other `fuseblk`, Docker
+  Desktop file sharing), 9p (WSL2 `/mnt/c`, QEMU), virtiofs, WSL1 drvfs, VM
+  shared folders;
+- storage of unknown locality (a Linux file system that is neither a known local
+  type nor backed by a local block device).
+
+The refusal names the storage class, the file system, the reason and the
+opt-in. `Admission=unsafe-shared-storage` in the connection string
+(`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) opens such
+storage as 5.0.21 did, without cross-process locking. Connections of one process
+still share one engine, but other processes, hosts and VMs that open the same
+file are not kept out. Under the opt-in:
+
+- event 1 (`OpenedWithoutAdmission`, Warning) of the new `LiteDB.Admission` event
+  source is raised once per process and file, with the path, the storage class,
+  the file system and the reason;
+- `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` starts with
+  `unsafe-shared-storage:`;
+- Shared one-file and the experimental checkpoint modes 2 and 1 stay refused;
+- the setting is part of the Direct host's settings: facades of one file must
+  agree on it.
+
+The lock check at admission also got stricter: a writer now also tries a
+non-blocking conflicting lock through a second file description, which must be
+refused. GETLK alone was fooled by lock-forwarding FUSE mounts. Platforms
+without native lock support (32-bit ARM, x86 Linux, other Unixes) are not
+refused; they report reason `platform` on the same event. See
+[storage support](storage-support.md). Cross-host admission for network storage
+is planned in [#3186](https://github.com/litedb-org/LiteDB/issues/3186).
+
 ## v6 synchronous transaction handles
 
 Use the [transaction handle migration guide](transaction-handles.md) for bound

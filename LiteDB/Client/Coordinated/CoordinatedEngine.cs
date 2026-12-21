@@ -50,6 +50,8 @@ namespace LiteDB.Engine
             if (settings.ReadOnly) throw new NotSupportedException("A coordinated connection cannot be read-only.");
             _settings = settings.Clone();
             _settings.Filename = Path.GetFullPath(settings.Filename);
+            // The coordinator's named mutex and pipe do not reach across hosts or VMs either (D-26).
+            LiteDB.Client.Shared.NativeAdmission.RequireStorage(_settings);
             _mutexName = CoordinatorProtocol.MutexName(_settings.Filename);
             lock (_roleLock) this.Elect();
         }

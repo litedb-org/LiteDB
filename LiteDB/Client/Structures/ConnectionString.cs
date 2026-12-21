@@ -148,6 +148,14 @@ namespace LiteDB
         public bool CheckpointSyncsExperimental { get; set; } = false;
 
         /// <summary>
+        /// "admission": "native" (default) refuses network storage (NFS, SMB/CIFS, UNC paths and mapped drives),
+        /// virtual storage (FUSE, 9p, virtiofs, WSL drvfs) and storage of unknown locality. "unsafe-shared-storage"
+        /// opens it anyway without cross-process locking, as LiteDB 5 did: other processes, hosts or VMs that open
+        /// the same file are not kept out. See docs/storage-support.md.
+        /// </summary>
+        public AdmissionMode Admission { get; set; } = AdmissionMode.Native;
+
+        /// <summary>
         /// "collation": Set default collaction when database creation (default: "[CurrentCulture]/IgnoreCase")
         /// </summary>
         public Collation Collation { get; set; }
@@ -234,6 +242,17 @@ namespace LiteDB
                 throw new ArgumentException("Checkpoint Syncs must be 4, 2 or 1.", "checkpoint syncs");
             if (this.CheckpointSyncs != 4 && !this.CheckpointSyncsExperimental)
                 throw EngineSettings.CheckpointSyncsExperimentalRequired(this.CheckpointSyncs, "checkpoint syncs experimental");
+            if (_values.TryGetValue("admission", out var admission)) this.Admission = ParseAdmission(admission);
+        }
+
+        internal static AdmissionMode ParseAdmission(string value)
+        {
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "native": return AdmissionMode.Native;
+                case "unsafe-shared-storage": return AdmissionMode.UnsafeSharedStorage;
+                default: throw new ArgumentException("Admission must be native or unsafe-shared-storage.", "admission");
+            }
         }
 
         private static bool LooksLikeKeyValueConnectionString(string connectionString)
@@ -263,6 +282,7 @@ namespace LiteDB
                 firstKey.Equals("checkpoint syncs", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("checkpoint syncs experimental", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("collation", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("admission", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("transaction pages", StringComparison.OrdinalIgnoreCase) ||
@@ -358,6 +378,8 @@ namespace LiteDB
             // Leave the default unset (test builds may run suites in another mode).
             if (this.CheckpointSyncs != 4) settings.CheckpointSyncs = this.CheckpointSyncs;
             settings.CheckpointSyncsExperimental = this.CheckpointSyncsExperimental;
+            // Leave the default unset (test builds may run suites under the opt-in).
+            if (this.Admission != AdmissionMode.Native) settings.Admission = this.Admission;
 
             engineSettingsAction?.Invoke(settings);
 
