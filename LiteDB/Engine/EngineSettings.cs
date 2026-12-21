@@ -315,7 +315,9 @@ namespace LiteDB.Engine
             var mode = this.CheckpointSyncs;
             var experimental = this.CheckpointSyncsExperimental;
 #if TESTING
-            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue)
+            // The hook replaces only the default, which stays 4 where the experimental modes are refused.
+            if (!_checkpointSyncs.HasValue && TestDefaultCheckpointSyncs.HasValue &&
+                !LiteDB.Client.Shared.NativeAdmission.WithoutOrderingGuarantee(this.NativeAdmissionOff))
             {
                 mode = TestDefaultCheckpointSyncs.Value;
                 experimental = TestCheckpointSyncsExperimental;
