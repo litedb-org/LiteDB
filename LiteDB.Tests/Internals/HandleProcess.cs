@@ -20,12 +20,22 @@ namespace LiteDB.Internals
 #if NETFRAMEWORK
             var start = new ProcessStartInfo(Path.Combine(directory, "SharedMutexHarness.exe"));
 #else
-            var runtime = new DirectoryInfo(RuntimeEnvironment.GetRuntimeDirectory());
-            var start = new ProcessStartInfo(Path.Combine(runtime.Parent.Parent.Parent.FullName,
-                RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "dotnet.exe" : "dotnet"));
-            start.ArgumentList.Add("--fx-version");
-            start.ArgumentList.Add(Environment.Version.ToString());
-            start.ArgumentList.Add(Path.Combine(directory, "SharedMutexHarness.dll"));
+            ProcessStartInfo start;
+            if (File.Exists(Path.Combine(directory, "System.Private.CoreLib.dll")))
+            {
+                // A published (self-contained) test host ships a self-contained child: there is no dotnet host.
+                start = new ProcessStartInfo(Path.Combine(directory,
+                    RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "SharedMutexHarness.exe" : "SharedMutexHarness"));
+            }
+            else
+            {
+                var runtime = new DirectoryInfo(RuntimeEnvironment.GetRuntimeDirectory());
+                start = new ProcessStartInfo(Path.Combine(runtime.Parent.Parent.Parent.FullName,
+                    RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "dotnet.exe" : "dotnet"));
+                start.ArgumentList.Add("--fx-version");
+                start.ArgumentList.Add(Environment.Version.ToString());
+                start.ArgumentList.Add(Path.Combine(directory, "SharedMutexHarness.dll"));
+            }
 #endif
             start.UseShellExecute = false;
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;

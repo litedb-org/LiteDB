@@ -41,8 +41,8 @@ namespace LiteDB.Tests.Regressions
                     {
                         ["intact-same"] = current, ["intact-foreign"] = other,
                         ["torn-modern"] = torn, ["zero-header"] = zero, ["random-header"] = random,
-                        ["released-v4-plain"] = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "../../../Resources/v4.db")),
-                        ["released-v4-encrypted"] = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "../../../Resources/Issue_2494_EncryptedV4.db")),
+                        ["released-v4-plain"] = File.ReadAllBytes(TestResource.GetPath("v4.db")),
+                        ["released-v4-encrypted"] = File.ReadAllBytes(TestResource.GetPath("Issue_2494_EncryptedV4.db")),
                         ["released-5.0.21-plain"] = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db"),
                         ["released-5.0.21-encrypted"] = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "encrypted.db")
                     };

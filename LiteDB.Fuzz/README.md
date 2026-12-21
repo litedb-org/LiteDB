@@ -207,7 +207,7 @@ oracle evidence even when the path-filtered Fuzz workflow does not run.
 | `shared-legacy` | explicit legacy Shared, all26 owner-death cuts with original concurrent peer admission |
 | `bson` | contiguous vs fragmented reader/writer round trips and mutations |
 | `parser` | fresh vs cached SQL/expression parsing, binding, malformed errors |
-| `mapper` | supported CLR shape round trips and cyclic failure isolation |
+| `mapper` | supported CLR shape round trips, source-generated against runtime mapping, and cyclic failure isolation |
 | `storage` | exact byte/metadata model across upload, streaming, delete, rollback |
 | `rebuild` | logical snapshots across rebuild, encryption, collation, corruption probes |
 | `rebuild-transition` | injected failures at every backup/install transition with complete-state recovery |

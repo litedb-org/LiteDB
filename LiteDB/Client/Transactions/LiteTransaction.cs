@@ -470,6 +470,8 @@ namespace LiteDB
             finally { lock (_gate) _disposed = true; }
         }
 
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
         public ILiteCollection<T> GetCollection<T>(string name = null, BsonAutoId autoId = BsonAutoId.ObjectId) =>
             Run(() =>
             {
@@ -477,6 +479,8 @@ namespace LiteDB
                 Utils.Reachability.Sometimes("api:ILiteTransaction.ILiteCollection");
                 return (ILiteCollection<T>)new TransactionCollection<T>(this, new LiteCollection<T>(name, autoId, _client));
             });
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LiteDatabase.DocumentCollectionJustification)]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = LiteDatabase.DocumentCollectionJustification)]
         public ILiteCollection<BsonDocument> GetCollection(string name, BsonAutoId autoId = BsonAutoId.ObjectId) =>
             GetCollection<BsonDocument>(name ?? throw new ArgumentNullException(nameof(name)), autoId);
         public IEnumerable<string> GetCollectionNames() => Run(() =>
@@ -490,11 +494,5 @@ namespace LiteDB
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentNullException(nameof(name));
             return GetCollectionNames().Contains(name, StringComparer.OrdinalIgnoreCase);
         }
-    }
-
-    /// <summary>An operation a transaction handle does not support, refused before mutation.</summary>
-    internal sealed class TransactionCapabilityException : NotSupportedException
-    {
-        internal TransactionCapabilityException(string message) : base(message) { }
     }
 }

@@ -34,7 +34,7 @@ namespace LiteDB.Tests.Regressions
                 ModernHeaderJournalPair_Tests.Capture(file.Filename, fixture == "v5" ? password : null, out _, out _, out var wal);
                 var primary = fixture == "v5"
                     ? ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db")
-                    : File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "../../../Resources/", fixture));
+                    : File.ReadAllBytes(TestResource.GetPath(fixture));
                 if (fixture != "v5") FileReaderV7.IsVersion(primary).Should().BeTrue();
                 RefuseTwice(file.Filename, primary, wal, password, readOnly, code);
             }

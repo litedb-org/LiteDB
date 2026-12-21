@@ -31,6 +31,8 @@ namespace LiteDB.Client.Shared
         private readonly object _sync = new object();
         private readonly string _path;
         private readonly Action<string> _create;
+        private readonly string _requirement;
+        private readonly bool _strict;
         private int _descriptor = -1;
         private int _holds;
 #if DEBUG || TESTING
@@ -40,11 +42,19 @@ namespace LiteDB.Client.Shared
 
         /// <param name="path">The lock file, <see cref="PathFor"/> of the database.</param>
         /// <param name="create">Creates a missing file; tests replace it to model a concurrent creator.</param>
-        internal SharedLockFile(string path, Action<string> create = null)
+        /// <param name="requirement">Explains the lock in failures; null: the Shared database mutex.</param>
+        /// <param name="strict">Refuse a symlink, a non-regular file or a hard-linked file at the name, as the
+        /// admission lock files do (the path fence's lock file in <c>.litedb-admission</c>).</param>
+        internal SharedLockFile(string path, Action<string> create = null, string requirement = null, bool strict = false)
         {
             _path = path;
             _create = create ?? CreateFile;
+            _requirement = requirement;
+            _strict = strict;
         }
+
+        /// <summary>Exception data key holding the errno of a failed open or flock.</summary>
+        internal const string ErrnoKey = "LiteDB.SharedLockFile.Errno";
 
         internal string Path => _path;
 
@@ -147,14 +157,32 @@ namespace LiteDB.Client.Shared
             var created = false;
             while (true)
             {
-                var descriptor = open(_path, O_RDONLY | CloseOnExec);
-                if (descriptor >= 0) return descriptor;
+                var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : O_RDONLY | CloseOnExec);
+                if (descriptor >= 0) return _strict ? this.RequirePlainFile(descriptor) : descriptor;
                 var errno = Marshal.GetLastWin32Error();
                 if (errno == EINTR) continue;
+                if (_strict && errno == (_darwin ? 62 : 40))
+                    throw new IOException(this.Requirement() + " The lock file must not be a symbolic link.");
                 if (errno != ENOENT || created) throw this.Failure("open", errno);
                 this.Create();
                 created = true;
             }
+        }
+
+        private int RequirePlainFile(int descriptor)
+        {
+            using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)descriptor, ownsHandle: false);
+            string problem = null;
+            try
+            {
+                if ((AdmissionDirectory.Mode(handle) & 0xf000) != 0x8000) problem = "a regular file";
+                else if (AdmissionDirectory.Links(handle) != 1) problem = "a file with a single link";
+            }
+            catch (IOException error) { problem = "inspectable (" + error.Message + ")"; }
+            if (problem == null) return descriptor;
+            Bind(out _, out _, out var close);
+            close(descriptor);
+            throw new IOException(this.Requirement() + " The lock file must be " + problem + ".");
         }
 
         // Read access suffices for flock, so another account can share a 0644 file.
@@ -177,8 +205,9 @@ namespace LiteDB.Client.Shared
                 // Typically a read-only participant in a directory it cannot write. Without the lock
                 // it could read beside a writer of another mutex domain, so it is refused; an existing
                 // file needs read access only.
-                throw this.CannotCreate("The directory of '" + this.Database() + "' is not writable",
-                    "or grant create rights in its directory", ex);
+                throw this.CannotCreate("The directory '" + System.IO.Path.GetDirectoryName(_path) + "' is not writable",
+                    "or grant create rights in that directory" + (_strict
+                        ? " to every account that shares the database, as the database directory does" : ""), ex);
             }
             catch (IOException ex) when ((ex.HResult & 0xffff) == EROFS)
             {
@@ -194,7 +223,8 @@ namespace LiteDB.Client.Shared
         }
 
         private string Database() =>
-            _path.EndsWith("-lock", StringComparison.Ordinal) ? _path.Substring(0, _path.Length - 5) : _path;
+            _path.EndsWith("-lock", StringComparison.Ordinal) ? _path.Substring(0, _path.Length - 5) :
+            System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(_path));
 
         private IOException CannotCreate(string reason, string remedy, Exception ex) =>
             new IOException(reason + " and '" + _path + "' does not exist. Pre-create '" + _path +
@@ -206,11 +236,15 @@ namespace LiteDB.Client.Shared
             using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
         }
 
-        private IOException Failure(string call, int errno) =>
-            new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
+        private IOException Failure(string call, int errno)
+        {
+            var error = new IOException(this.Requirement() + " " + call + " failed with errno " + errno + ".");
+            error.Data[ErrnoKey] = errno;
+            return error;
+        }
 
         private string Requirement() =>
-            "Shared mode on Unix excludes other processes with an exclusive flock on '" + _path +
+            (_requirement ?? "Shared mode on Unix excludes other processes") + " with an exclusive flock on '" + _path +
             "': the first process must be able to create it, every process must be able to read it, and the file system must support flock.";
 
         private static void Bind(out NativeLibc.OpenCall open, out NativeLibc.FlockCall flock, out NativeLibc.CloseCall close)
@@ -218,6 +252,8 @@ namespace LiteDB.Client.Shared
             if (!NativeLibc.TryGetFileLock(out open, out flock, out close))
                 throw new PlatformNotSupportedException("Shared mode on Unix needs flock from the C library, which could not be loaded.");
         }
+
+        private static readonly bool _darwin = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
 
         private static readonly bool _bsd =
             RuntimeInformation.IsOSPlatform(OSPlatform.OSX) || RuntimeInformation.IsOSPlatform(OSPlatform.Create("FREEBSD"));

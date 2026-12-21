@@ -1802,6 +1802,75 @@
       "gate": "advisory",
       "reason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations.",
       "gateReason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations."
+    },
+    {
+      "name": "api:BsonSourceGeneratedAttribute",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/Attributes/BsonSourceGeneratedAttribute.cs",
+        "LiteDB/Client/Mapper/BsonMapper.GetEntityMapper.cs",
+        "LiteDB.SourceGenerator/Emission/GeneratedMappingsEmitter.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
+    },
+    {
+      "name": "api:GeneratedEntityMap.GeneratedEntityMap",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedEntityMap.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated execution map of a [BsonSourceGenerated] fuzz entity is constructed and registered, and GetGeneratedCollection stores and reads through it the same documents and objects as runtime mapping."
+    },
+    {
+      "name": "api:GeneratedExecutionOptions.GeneratedExecutionOptions",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedExecutionOptions.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "Generated execution options are built from the mapper's EnumAsInteger and SerializeNullValues settings, and generated serialization under them matches a runtime mapper with the same settings."
+    },
+    {
+      "name": "api:ILiteDatabase.GetCollection",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteDatabase.cs",
+        "LiteDB/Client/Database/LiteDatabase.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "ILiteDatabase.GetCollection<T> gained RequiresUnreferencedCode/RequiresDynamicCode: its runtime-mapped path runs and is the reference the source-generated collection must match."
+    },
+    {
+      "name": "api:ILiteDatabase.GetStorage",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteDatabase.cs",
+        "LiteDB/Client/Database/LiteDatabase.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "ILiteDatabase.GetStorage<TFileId> gained trimming annotations on the method and its file ID: a storage with a scalar custom ID uploads, finds and reads back a file through it."
     }
   ]
 }

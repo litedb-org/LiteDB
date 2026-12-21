@@ -123,6 +123,81 @@ distinct-descriptor enforcement probe remains mandatory. Symlink, hard-link and
 non-regular lock files, and symlink lock directories, are refused. The same physical file in the same canonical parent
 always selects the same lock inode, including through symlink aliases.
 
+On Linux and macOS the path fence (creation of a missing database, Direct
+maintenance, rebuild replacement and mapped recovery) is the named mutex
+`LiteDB.Admission.Path.<sha1>` followed by an exclusive `flock` on
+`.litedb-admission/path-<sha1 of the canonical path>.lock`, released in the
+reverse order, as Shared's database mutex pairs with `<database>-lock`. A Unix named
+mutex is shared only among processes that share one runtime backing store, and
+under Native AOT it is process-local; the flock excludes every process that opens
+the same inode. File systems without `flock` keep the mutex alone, like other
+storage without native admission (D-23). An ordinary Shared open of an existing
+database, which creates and replaces nothing, takes the flock only when the lock
+file already exists; otherwise it keeps the mutex alone and may not create the
+database, so a refused or read-only open leaves no new file. A database that
+disappears under such an open (a replacement in another process, which holds the
+lock file) is refused as busy instead of being created afresh.
+
+`.litedb-admission` is created with the database directory's permission bits
+(owner, group and other rwx, setgid and sticky) rather than the creating
+process's umask, so in a group-shared directory every account that may create
+a database there may also create lock files. On Linux, a database directory
+with a POSIX access ACL but no default ACL has its access ACL copied to
+`.litedb-admission`: with an ACL the group bits are the ACL mask, and copying
+only them would give the owning group write access it does not have on the
+database directory while locking out the accounts and groups the ACL names.
+Each new lock file then gets a copy that keeps only read access for those
+entries. While an ACL is still to be copied, `.litedb-admission` has no group or
+other write, from `mkdir` on. So a process that stops before the copy, a copy
+that fails, or a parent ACL that changes while it is read leaves the parent's
+bits without group and other write. No account gains write access that the
+parent does not grant. Read and search access can be wider than the parent's
+ACL, though: with an ACL the group bits are the mask, so the owning group may
+keep read or search access its own ACL entry lacks (the lock names are SHA-1
+hashes of paths). Accounts named only in the ACL are then refused with the
+message below until they get write access to `.litedb-admission`. A default ACL is
+inherited by the kernel as usual, which is the recommended way to share a
+directory (`setfacl -d`). macOS ACLs reach `.litedb-admission` only through their
+inheritance flags; its mode bits are copied as above. A lock file is created
+with `O_NOFOLLOW | O_NONBLOCK`, readable by the accounts the directory grants
+read access to, and opened with `O_NOFOLLOW | O_NONBLOCK`: like the identity
+lock files, symlink, hard-link and non-regular path lock files (a FIFO is
+refused at once instead of waiting for a writer while the path mutex is held),
+and a symlink lock directory, are refused, and LiteDB never creates a
+symlink's target. `.litedb-admission` itself is checked by path before the
+lock file is opened by name, so an account that may write the database
+directory could swap it for a symlink in between and move the lock elsewhere;
+that account can already delete or replace the database itself, and the macOS
+identity lock files have the same window (opening the directory with
+`O_DIRECTORY | O_NOFOLLOW` and the lock with `openat` would close it). Where
+the cross-process half cannot serve, the fence keeps the mutex alone:
+
+- the file system has no `flock`;
+- the database directory is not writable by this process, or is on a read-only
+  file system, so the process can create neither the database nor a
+  replacement there (an explicit checkpoint of an existing WAL still works, as
+  before the lock file existed; on macOS a writable open also needs the identity
+  lock file in `.litedb-admission`, so there it still needs that directory to
+  exist or be creatable, as before this lock file existed);
+- a read-only open cannot create a missing lock file;
+- any other failure on storage that native admission does not qualify
+  (network, FUSE, file systems outside the allow-list): D-23 does not refuse a
+  Direct open because of the file system.
+
+A holder in another process is never a fallback; it refuses as busy. A writer
+on qualified storage whose database directory is writable but whose
+`.litedb-admission` is not (another account created it with narrower bits) is
+refused with a message that names `.litedb-admission`; grant that directory the
+database directory's write access, or pre-create the lock file. The lock name
+hashes the case-folded canonical path, so on a case-sensitive file system
+`/d/A.db` and `/d/a.db` share one fence: harmless over-exclusion.
+
+The lock lives in its own directory rather than an existing sidecar, because
+the fence covers a database that does not exist yet and must outlive the
+replacement or deletion of the database and its sidecars, and `<database>-lock`
+exists only for Shared, whose own flock on it would conflict with the fence
+held by the same process during mapped recovery.
+
 Lock files contain no database state and are never truncated, renamed or
 automatically deleted, including after an unsuccessful open or last close.
 Deleting an unlocked file would race an opener retaining its old inode and

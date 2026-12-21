@@ -158,7 +158,8 @@ namespace LiteDB.Internals
                 .Where(path => !(Path.GetFileName(path) == "test.db-lock" && new FileInfo(path).Length == 0))
                 .Select(Path.GetFileName)
                 .Should().OnlyContain(name => name == "test.db" || name == logName || name == "test.db-shm");
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            // macOS keeps admission lock files there; every Unix keeps the path fence's lock file there.
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 var admission = Path.Combine(_directory, ".litedb-admission");
                 Directory.GetDirectories(_directory).Should().Equal(admission);

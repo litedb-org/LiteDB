@@ -185,20 +185,26 @@ namespace LiteDB.Internals
 
         internal static async Task<string> Run(string target, string source, string filename, ITestOutputHelper output)
         {
+            var probe = Path.Combine(AppContext.BaseDirectory, "mvcc-probe");
             var runtime = new DirectoryInfo(RuntimeEnvironment.GetRuntimeDirectory());
-            var host = Path.Combine(runtime.Parent.Parent.Parent.FullName, "dotnet");
-            var harness = Path.Combine(AppContext.BaseDirectory, "mvcc-probe", "SharedMutexHarness.dll");
-            const string script = "mount --bind \"$1\" \"$2\" && exec setpriv --reuid=\"$3\" --regid=\"$4\" --init-groups " +
-                "env HOME=\"$5\" XDG_RUNTIME_DIR=\"$6\" TMPDIR=\"$7\" DOTNET_ROLL_FORWARD=Disable " +
-                "LITEDB_MVCC_RUNTIME=\"$8\" \"$9\" --fx-version \"$8\" \"${10}\" mvcc split-shm-open \"${11}\" - same";
+            // A published (self-contained) test host ships a self-contained child and has no dotnet host.
+            var child = File.Exists(Path.Combine(probe, "System.Private.CoreLib.dll"))
+                ? new[] { Path.Combine(probe, "SharedMutexHarness") }
+                : new[] { Path.Combine(runtime.Parent.Parent.Parent.FullName, "dotnet"), "--fx-version", Environment.Version.ToString(),
+                    Path.Combine(probe, "SharedMutexHarness.dll") };
+            // $1..$8 configure the namespace; the remaining arguments are the child's command line.
+            const string script = "mount --bind \"$1\" \"$2\" && uid=\"$3\" gid=\"$4\" home=\"$5\" xdg=\"$6\" tmp=\"$7\" version=\"$8\" && " +
+                "shift 8 && exec setpriv --reuid=\"$uid\" --regid=\"$gid\" --init-groups " +
+                "env HOME=\"$home\" XDG_RUNTIME_DIR=\"$xdg\" TMPDIR=\"$tmp\" DOTNET_ROLL_FORWARD=Disable " +
+                "LITEDB_MVCC_RUNTIME=\"$version\" \"$@\"";
             var start = new ProcessStartInfo("sudo") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[]
             {
                 "-n", "unshare", "-m", "--propagation", "private", "sh", "-c", script, "sh", source, target,
                 Id("Uid"), Id("Gid"), Environment.GetEnvironmentVariable("HOME") ?? "/tmp",
                 Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? "", Path.GetTempPath(),
-                Environment.Version.ToString(), host, harness, filename
-            }) start.ArgumentList.Add(arg);
+                Environment.Version.ToString()
+            }.Concat(child).Concat(new[] { "mvcc", "split-shm-open", filename, "-", "same" })) start.ArgumentList.Add(arg);
             using var process = Process.Start(start);
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();

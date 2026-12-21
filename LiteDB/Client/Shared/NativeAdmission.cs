@@ -112,7 +112,7 @@ namespace LiteDB.Client.Shared
             if (!shared || !settings.SharedOneFile)
                 SharedParticipantRegistry.ReleaseIdleForOpen(settings.Filename, waitForClose: false, waitForIdleClose: false);
 #endif
-            using var pathGate = shared ? EnterPath(settings.Filename) : null;
+            using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
             lock (Gate)
             {
                 RebuildRecovery.EnsureAvailable(settings);
@@ -132,6 +132,8 @@ namespace LiteDB.Client.Shared
                     }
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
+                        // The database existed when the fence was taken without its lock file: it is being replaced.
+                        if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
                         RebuildRecovery.EnsureAvailable(settings);
                         // Qualify the directory first: a refused create must not leave an empty file.
                         DatabaseVolumePolicy.RequireNativeDirectory(settings.Filename);
@@ -353,9 +355,6 @@ namespace LiteDB.Client.Shared
                 }
             }
         }
-
-        internal static IDisposable EnterPath(string filename) =>
-            new NativeAdmissionPathMutex(DatabaseFileIdentity.CanonicalPath(filename));
 
         // Called before the recovery marker permits any rename. The path mutex
         // fences openers across the missing-name interval, and both inodes are locked.

@@ -114,6 +114,34 @@ namespace LiteDB.Internals
             later.Outcome.Should().Be("none", "nobody lingers any more");
         }
 
+        // Under Native AOT on Unix a Direct open cannot take the peer's bootstrap mutex to ask it to leave:
+        // it gets the admission refusal (not the Shared-mode PlatformNotSupportedException) and asks nobody.
+        [OneFileFact]
+        public void Direct_open_under_unix_native_aot_keeps_the_refusal_of_a_lingering_peer()
+        {
+            if (DatabaseFileIdentity.Windows) return;
+            Seed();
+            var peer = StartPeer(Lingering);
+            peer.Do("open");
+            peer.Do("close");
+            SharedExclusiveRequest.LastOutcome = null;
+            SharedMutexFactory.SimulateUnixNativeAot.Value = true;
+            Exception refused;
+            try
+            {
+                Action open = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct }); };
+                refused = open.Should().Throw<IOException>().Which;
+            }
+            finally { SharedMutexFactory.SimulateUnixNativeAot.Value = false; }
+            NativeAdmission.IsRefusedByAnotherProcess(refused).Should().BeTrue(refused.ToString());
+            refused.Message.Should().Contain("is not asked to leave");
+            SharedExclusiveRequest.LastOutcome.Should().Be("unsupported");
+
+            using (var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Direct }))
+                Docs(db).Should().Equal("1=saved");
+            SharedExclusiveRequest.LastOutcome.Should().Be("acquired", "with Shared support the same open asks the peer to leave");
+        }
+
         // X4, second half: the idle process dies during its drain. The requester (this process) gets in
         // once its locks are gone and recovers as after any crash; nothing is lost.
         [OneFileFact]

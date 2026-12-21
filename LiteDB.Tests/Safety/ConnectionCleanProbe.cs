@@ -108,7 +108,15 @@ namespace LiteDB.Tests.Safety
             return (T)field.GetValue(instance);
         }
 
-        private static int Count(object collection) =>
-            collection == null ? 0 : (int)collection.GetType().GetProperty("Count").GetValue(collection);
+        // Through the interfaces, not a reflected Count: Native AOT keeps no property metadata for these
+        // private collection types (HashSet<LiteEngine> is not a non-generic ICollection).
+        private static int Count(object collection) => collection switch
+        {
+            null => 0,
+            System.Collections.ICollection items => items.Count,
+            IReadOnlyCollection<object> items => items.Count,
+            System.Collections.IEnumerable items => System.Linq.Enumerable.Count(System.Linq.Enumerable.Cast<object>(items)),
+            _ => throw new InvalidOperationException(collection.GetType().Name + " is not a collection; update ConnectionCleanProbe.")
+        };
     }
 }

@@ -20,7 +20,7 @@ namespace LiteDB.Client.Shared
         {
             var filename = Filename(database, identity);
             var directory = Path.GetDirectoryName(filename);
-            if (create) Directory.CreateDirectory(directory);
+            if (create) AdmissionDirectory.Ensure(directory);
             var attributes = File.GetAttributes(directory);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory must be a real directory.");

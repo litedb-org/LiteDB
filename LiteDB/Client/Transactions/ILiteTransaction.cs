@@ -34,6 +34,8 @@ namespace LiteDB
         LiteTransactionState State { get; }
 
         /// <summary>Get a typed collection bound to this transaction.</summary>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
         ILiteCollection<T> GetCollection<T>(string name = null, BsonAutoId autoId = BsonAutoId.ObjectId);
 
         /// <summary>Get a BSON collection bound to this transaction.</summary>

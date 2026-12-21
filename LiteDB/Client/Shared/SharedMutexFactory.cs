@@ -11,7 +11,48 @@ namespace LiteDB
         private const string MutexPrefix = "Global\\";
         private const string MutexSuffix = ".Mutex";
 
+        internal const string UnsupportedNativeAotMessage =
+            "Shared and coordinated connections are not supported under Native AOT on Unix because named mutexes do not synchronize across processes. Use a direct connection with exclusive process ownership.";
+
+#if DEBUG || TESTING
+        /// <summary>Test switch for the current flow: behave as under Native AOT on Unix.</summary>
+        internal static readonly AsyncLocal<bool> SimulateUnixNativeAot = new AsyncLocal<bool>();
+#endif
+
+        /// <summary>False under Native AOT on Unix, where a named mutex only excludes threads of this process.</summary>
+        internal static bool IsSupported
+        {
+            get
+            {
+#if NET8_0_OR_GREATER
+                if (OperatingSystem.IsWindows()) return true;
+#if DEBUG || TESTING
+                if (SimulateUnixNativeAot.Value) return false;
+#endif
+                return System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported;
+#else
+                return true;
+#endif
+            }
+        }
+
+        internal static void EnsureSupported()
+        {
+            if (!IsSupported) throw new PlatformNotSupportedException(UnsupportedNativeAotMessage);
+        }
+
         public static Mutex Create(string name)
+        {
+            EnsureSupported();
+            return CreateFileFenced(name);
+        }
+
+        /// <summary>
+        /// A named mutex whose cross-process half on Unix is a file lock the caller takes after it
+        /// (<c>NativeAdmission.EnterPath</c>). Allowed under Unix Native AOT,
+        /// where the mutex itself only excludes threads of this process.
+        /// </summary>
+        internal static Mutex CreateFileFenced(string name)
         {
             var fullName = MutexPrefix + name + MutexSuffix;
 
