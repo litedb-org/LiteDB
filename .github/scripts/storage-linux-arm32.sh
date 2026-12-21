@@ -48,7 +48,7 @@ if [ "$libc" = abi-less ]; then
   # ubuntu:18.04 has no .NET: take the SDK from the arm32 SDK image; no ICU there, so invariant globalization.
   # The test host needs OpenSSL (1.1 on 18.04): download the armhf package and unpack it on the runner.
   mkdir -p "$work/debs" "$work/ssl"
-  docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-ssl" -v "$work:$work" -w "$work/debs" "$image" \
+  docker run --rm --init --platform linux/arm/v7 --name "litedb-arm32-$libc-ssl" -v "$work:$work" -w "$work/debs" "$image" \
     sh -c 'apt-get update -qq && apt-get download -qq libssl1.1'
   for deb in "$work"/debs/libssl1.1_*.deb; do dpkg-deb -x "$deb" "$work/ssl"; done
   ls "$work"/ssl/usr/lib/arm-linux-gnueabihf/libssl.so.1.1 > /dev/null
@@ -61,9 +61,11 @@ if [ "$libc" = abi-less ]; then
   extra+=(-e DOTNET_ROOT="$work/dotnet" -e PATH="$work/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 -e LD_LIBRARY_PATH="$work/ssl/usr/lib/arm-linux-gnueabihf")
 fi
+# --init: a process that aborts under QEMU re-raises the signal after its core dump; as the container's PID 1 it
+# ignores it and hangs until the job times out (seen on the hosted runner, reproduced locally). No core files.
 arm() { # name, then docker run arguments (unique names: some calls run in subshells or the background)
   local name=$1; shift
-  docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-$name-$(date +%s%N)" --user "$(id -u):$(id -g)" \
+  docker run --rm --init --ulimit core=0 --platform linux/arm/v7 --name "litedb-arm32-$libc-$name-$(date +%s%N)" --user "$(id -u):$(id -g)" \
     -v "$work/passwd:/etc/passwd:ro" -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp "${extra[@]}" "$@"
 }
 machine=$(arm uname "$image" uname -m)
