@@ -52,14 +52,14 @@ namespace LiteDB.Client.Shared
             {
                 var storage = new UnqualifiedStorageException(settings.Filename, volume);
                 if (!optIn) throw new IOException("Database admission refused: " + storage.Message, storage);
-                AdmissionDiagnostics.UnsafeStorage(settings.Filename, volume.ClassName, volume.FileSystem, storage.Reason);
+                if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, volume.ClassName, volume.FileSystem, storage.Reason);
                 return UnsafeSharedStorage + ": " + volume + ", " + storage.Reason + "; " + platform;
             }
             if (PlatformRefusedByDefault && !optIn)
                 throw new IOException("Database admission refused: " + platform + " has no native cross-process locking. Set " +
                     UnqualifiedStorageException.OptIn + " to open the database without it (docs/storage-support.md).");
             var classified = volume != null && volume.Class == StorageClass.Native;
-            AdmissionDiagnostics.UnsafeStorage(settings.Filename, classified ? "local" : "unknown", volume?.FileSystem ?? "unknown", "platform");
+            if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, classified ? "local" : "unknown", volume?.FileSystem ?? "unknown", "platform");
             return classified ? platform : platform + UnclassifiedStorage;
         }
 
@@ -78,6 +78,7 @@ namespace LiteDB.Client.Shared
                 var separator = Array.IndexOf(mount, "-");
                 if (separator < 0 || separator + 1 >= mount.Length) return null;
                 // Without statfs an unlisted format is not refused: only known remote or virtual formats are.
+                // It counts as classified local storage, so checkpoint modes 2 and 1 are accepted on it (D-27).
                 return DatabaseVolumePolicy.ClassifyLinuxMount(mount[separator + 1], 0, blockBacked: true);
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return null; }

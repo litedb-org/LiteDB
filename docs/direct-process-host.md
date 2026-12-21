@@ -291,12 +291,13 @@ cross-host admission.
 32-bit ARM Linux (armv7, glibc 2.28 or later and musl) takes native admission
 through the large-file entry points (`fcntl64`, `fstat64`, `fstatfs64` on glibc;
 D-31). Platforms still without the native lock ABI (x86 Linux, FreeBSD and other
-Unixes) are not refused (D-27, owner decision 2026-12-21): Direct opens there with an unlocked entry keyed by the full
+Unixes, glibc before 2.28 or an unidentified C library on 32-bit ARM) are not refused (D-27, owner decision 2026-12-21): Direct opens there with an unlocked entry keyed by the full
 path and writes the same warning with reason `platform`. On Linux the mount
 table of the real path (symlinks resolved in managed code) still names the file
 system, so known network and virtual formats are refused there as elsewhere
 unless opted in, and `$database` names that storage. Storage that cannot be
-classified there opens, and refuses checkpoint modes 2 and 1. The database path
+classified there opens, and refuses checkpoint modes 2 and 1; storage the mount
+table names as local accepts them. The database path
 is resolved in managed code there, never through the native layer. The policy is
 one switch (`NativeAdmission.PlatformRefusedByDefault`, off).
 

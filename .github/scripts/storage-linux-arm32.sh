@@ -8,25 +8,52 @@
 #   cross-process   RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes on the
 #                   runner's own disk: native admission, child processes refused while it is held, rebuild
 #                   rekey, D-24 read-only coexistence
-# usage: storage-linux-arm32.sh <glibc|musl> <image>
+# Then, with the mvcc-probe harness (each process bounded by `timeout`):
+#   lock-record     an arm32 process holds the database: the host kernel's /proc/locks shows its OFD write lock on
+#                   the admission byte (long.MaxValue - 4096), so QEMU passed the 32-bit struct flock64 through intact
+#   cross-arch      an x64 process on the runner and the arm32 process refuse each other, in both directions
+# The abi-less leg (ubuntu:18.04, glibc 2.27: no fcntl64, so no native lock ABI) runs a real D-27 process instead,
+# with the .NET 8 SDK copied in from the arm32 SDK image: RealStorageAdmission_Tests.A_platform_without_the_native_
+# lock_abi_... (opens, one warning, no .litedb-admission directory), and /proc/locks shows no lock on the admission
+# byte while it holds the database.
+# usage: storage-linux-arm32.sh <glibc|musl|abi-less> <image>
 set -euo pipefail
 
 libc=$1
 image=$2
 out="$PWD/artifacts/storage-linux-arm32-$libc"
 dir="$PWD/artifacts/arm32-storage-$libc"
-mkdir -p "$out" "$dir"
+work="$PWD/artifacts/arm32-work-$libc"
+mkdir -p "$out" "$dir" "$work"
 fs=$(findmnt -n -o FSTYPE -T "$dir")
 dll=LiteDB.Tests/bin/Release/net8.0/LiteDB.Tests.dll
+harness="$PWD/LiteDB.Tests/bin/Release/net8.0/mvcc-probe/SharedMutexHarness.dll"
 tests=LiteDB.Tests.Engine
+admission=9223372036854771711 # long.MaxValue - 4096
 
 summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "$1"; }
 
 docker pull -q --platform linux/arm/v7 "$image"
-arm() { # name, then docker run arguments
+# .NET's named mutexes (NuGet-Migrations in `dotnet test`) fail for a uid without a passwd entry: give the
+# runner's uid one inside the container.
+docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-passwd" --entrypoint cat "$image" /etc/passwd > "$work/passwd"
+echo "runner:x:$(id -u):$(id -g):runner:/tmp:/bin/sh" >> "$work/passwd"
+extra=(-e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1)
+if [ "$libc" = abi-less ]; then
+  # ubuntu:18.04 has no .NET: take the SDK from the arm32 SDK image; no ICU there, so invariant globalization.
+  sdk_image=mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim
+  docker pull -q --platform linux/arm/v7 "$sdk_image"
+  docker rm -f "litedb-arm32-$libc-sdk" > /dev/null 2>&1 || true
+  docker create --platform linux/arm/v7 --name "litedb-arm32-$libc-sdk" "$sdk_image" true > /dev/null
+  docker cp "litedb-arm32-$libc-sdk:/usr/share/dotnet" "$work/dotnet" > /dev/null
+  docker rm "litedb-arm32-$libc-sdk" > /dev/null
+  extra+=(-e DOTNET_ROOT="$work/dotnet" -e PATH="$work/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1)
+fi
+arm() { # name, then docker run arguments (unique names: some calls run in subshells or the background)
   local name=$1; shift
-  docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-$name" --user "$(id -u):$(id -g)" \
-    -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "$@"
+  docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-$name-$(date +%s%N)" --user "$(id -u):$(id -g)" \
+    -v "$work/passwd:/etc/passwd:ro" -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp "${extra[@]}" "$@"
 }
 machine=$(arm uname "$image" uname -m)
 libc_line=$(arm ldd "$image" sh -c 'ldd --version 2>&1 | head -n 1' || true)
@@ -37,6 +64,7 @@ summary ""
 summary "| Session | Selection | Result |"
 summary "| --- | --- | --- |"
 if [ "$machine" != armv7l ] && [ "$machine" != armv8l ]; then echo "::error::Expected a 32-bit ARM container, got $machine."; exit 1; fi
+if [ "$libc" = abi-less ] && [[ "$libc_line" != *" 2.27"* ]]; then echo "::error::The abi-less leg needs glibc 2.27, got: $libc_line"; exit 1; fi
 
 failed=0
 session() { # name filter [docker -e arguments]
@@ -53,8 +81,82 @@ session() { # name filter [docker -e arguments]
   fi
 }
 
+# hold <arm|x64> <db>: start a process that holds <db> open for Direct writing until hold_release; waits for "ready".
+hold() {
+  local where=$1 db=$2
+  rm -f "$work/hold.in" "$work/hold.out"; mkfifo "$work/hold.in"
+  if [ "$where" = arm ]; then
+    arm hold -i "$image" timeout 280 dotnet "$harness" mvcc direct-host-hold "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
+  else
+    timeout 280 dotnet "$harness" mvcc direct-host-hold "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
+  fi
+  holder=$!
+  exec 3> "$work/hold.in"
+  for _ in $(seq 1 240); do grep -q '^ready' "$work/hold.out" && return 0; kill -0 "$holder" 2> /dev/null || break; sleep 1; done
+  cat "$work/hold.out"; return 1
+}
+hold_release() {
+  echo >&3 || true; exec 3>&-
+  wait "$holder" && grep -q '^done' "$work/hold.out" || { cat "$work/hold.out"; return 1; }
+}
+# probe <arm|x64> <mode> <db>: run one harness mode in a fresh process; it throws unless the open behaves as named.
+probe() {
+  local where=$1 mode=$2 db=$3
+  if [ "$where" = arm ]; then arm "probe" "$image" timeout 200 dotnet "$harness" mvcc "$mode" "$db" -
+  else timeout 120 dotnet "$harness" mvcc "$mode" "$db" -; fi
+}
+# The admission-byte record of <db> in the host kernel's lock table.
+lock_record() { grep -E "^[0-9]+: OFDLCK +ADVISORY +[A-Z]+ +-?[0-9]+ +[0-9a-f]+:[0-9a-f]+:$(stat -c %i "$1") $admission $admission\$" /proc/locks || true; }
+step() { # name description command...
+  local name=$1 what=$2; shift 2
+  echo "::group::$name: $what"
+  if "$@"; then summary "| $name | $what | passed |"; else summary "| $name | $what | FAILED |"; failed=1; fi
+  echo "::endgroup::"
+}
+
+lock_record_step() {
+  local db="$dir/lock-record.db" record
+  rm -f "$db"*
+  hold arm "$db" || return 1
+  record=$(lock_record "$db"); echo "/proc/locks: ${record:-<none>}"
+  hold_release || return 1
+  [[ "$record" == *" OFDLCK "*" WRITE "* ]] || { echo "::error::No OFD write lock on the admission byte from the arm32 holder."; return 1; }
+}
+cross_arch_step() {
+  # One file per direction: a file's index collation belongs to the process that created it (ICU differs).
+  local arm_db="$dir/cross-arch-arm.db" x64_db="$dir/cross-arch-x64.db"
+  rm -f "$arm_db"* "$x64_db"*
+  hold arm "$arm_db" || return 1
+  probe x64 direct-host-direct-refused "$arm_db" || { hold_release; return 1; }
+  probe x64 direct-host-readonly-direct-refused "$arm_db" || { hold_release; return 1; }
+  hold_release || return 1
+  hold x64 "$x64_db" || return 1
+  probe arm direct-host-direct-refused "$x64_db" || { hold_release; return 1; }
+  probe arm direct-host-readonly-direct-refused "$x64_db" || { hold_release; return 1; }
+  hold_release || return 1
+  probe arm direct-host-direct-open "$arm_db" && probe x64 direct-host-direct-open "$x64_db"
+}
+abi_less_lock_step() {
+  local db="$dir/abi-less.db" record
+  rm -f "$db"*
+  hold arm "$db" || return 1
+  record=$(lock_record "$db"); echo "/proc/locks: ${record:-<none>}"
+  hold_release || return 1
+  [ -z "$record" ] || { echo "::error::A process without the native lock ABI took the admission lock: $record"; return 1; }
+  [ ! -e "$dir/.litedb-admission" ] || { echo "::error::A .litedb-admission directory was created without the ABI."; return 1; }
+}
+
+if [ "$libc" = abi-less ]; then
+  session abi-less "FullyQualifiedName~$tests.RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi" \
+    -e LITEDB_STORAGE_DIR="$dir" -e LITEDB_STORAGE_EXPECT=abi-less -e LITEDB_STORAGE_FS="$fs"
+  step no-lock "no OFD lock on the admission byte and no \`.litedb-admission\` while a glibc 2.27 process holds the file" abi_less_lock_step
+  exit $failed
+fi
+
 session layout "FullyQualifiedName~LiteDB.Internals.NativeStatLayout_Tests|FullyQualifiedName~$tests.StorageClassification_Tests|FullyQualifiedName~$tests.UnstableIdentityAdmission_Tests"
 session opt-in "FullyQualifiedName~$tests.UnsafeSharedStorage_Tests"
 session cross-process "FullyQualifiedName~$tests.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" \
   -e LITEDB_STORAGE_DIR="$dir" -e LITEDB_STORAGE_EXPECT=native -e LITEDB_STORAGE_FS="$fs"
+step lock-record "arm32 holder: \`/proc/locks\` shows its OFD write lock at $admission" lock_record_step
+step cross-arch "x64 and arm32 processes refuse each other's Direct open, both directions" cross_arch_step
 exit $failed

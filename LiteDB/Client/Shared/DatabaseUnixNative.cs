@@ -41,9 +41,19 @@ namespace LiteDB.Client.Shared
             internal Action<IntPtr> Free;
             internal LinuxLockCall LockLinux;
             internal DarwinLockCall LockDarwin;
+
+            /// <summary>The lock calls admission needs resolved: false for a C library this code does not bind.</summary>
+            internal bool HasLocks => LockLinux != null || LockDarwin != null;
         }
 
-        internal static readonly Binding Api = Resolve();
+        private static volatile Binding _api;
+
+        /// <summary>
+        /// Resolved on first use and never throws: a C library this code does not bind gives an empty binding
+        /// (<see cref="Binding.HasLocks"/> false), so the platform takes the D-27 path, and callers that can do
+        /// without a call (statx mount identity) see it missing instead of a type initializer failure.
+        /// </summary>
+        internal static Binding Api => _api ?? (_api = Resolve());
         private static volatile bool _legacyStat;
 
         internal static int Stat(SafeFileHandle handle, byte[] data)
@@ -96,14 +106,17 @@ namespace LiteDB.Client.Shared
         /// 32-bit ARM Linux: true when the C library exports every large-file entry point bound for it
         /// (fcntl64 needs glibc 2.28). Called with an invalid descriptor, each fails with EBADF and touches no file.
         /// </summary>
-        internal static bool ResolvesLargeFileAbi()
+        internal static bool ResolvesLargeFileAbi() => ResolvesLargeFileAbi(Api);
+
+        internal static bool ResolvesLargeFileAbi(Binding binding)
         {
+            if (binding.LockLinux == null || binding.FileSystemStat == null || binding.Stat == null) return false;
             var none = new SafeFileHandle((IntPtr)(-1), false);
             try
             {
                 var probe = new LinuxFlock();
-                Api.LockLinux(none, 36, ref probe);
-                Api.FileSystemStat(none, new byte[4096]);
+                binding.LockLinux(none, 36, ref probe);
+                binding.FileSystemStat(none, new byte[4096]);
                 Stat(none, new byte[256]);
                 return true;
             }
@@ -189,7 +202,7 @@ namespace LiteDB.Client.Shared
                     };
                     return binding;
                 default:
-                    throw new PlatformNotSupportedException("No supported native C library is available for database admission.");
+                    return new Binding(); // no supported C library: no native admission (D-27)
             }
         }
 
@@ -202,12 +215,12 @@ namespace LiteDB.Client.Shared
         /// (0400000 in arch/arm/include/uapi/asm/fcntl.h), which glibc's 32-bit open omits, so a database over
         /// 2 GiB does not fail with EOVERFLOW under a 64-bit kernel.
         /// </summary>
-        private static Binding ResolveArm32(string library)
+        internal static Binding ResolveArm32(string library)
         {
             // The bare "libc" alias could be either C library, and glibc's plain fcntl would read the lock
-            // range as 32-bit fields: no admission rather than the wrong bytes.
-            if (library != "libc.so.6")
-                throw new PlatformNotSupportedException("No supported 32-bit ARM C library is available for database admission.");
+            // range as 32-bit fields; uClibc or Android bionic are not bound at all: no admission rather than
+            // the wrong bytes, and no exception either (legacy Shared still asks for statx).
+            if (library != "libc.so.6") return new Binding();
             bool glibc;
             try { glibc = DatabaseUnixBindings.Glibc.Version() != IntPtr.Zero; }
             catch (EntryPointNotFoundException) { glibc = false; }

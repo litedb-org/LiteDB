@@ -1,5 +1,6 @@
 #if !NETFRAMEWORK
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -13,7 +14,7 @@ namespace LiteDB.Tests.Engine
     /// <summary>
     /// Native admission on real storage, across processes (D-23, docs/storage-support.md). The storage-matrix CI job
     /// mounts a file system and sets LITEDB_STORAGE_DIR (a writable directory on it), LITEDB_STORAGE_EXPECT (native,
-    /// network or virtual), LITEDB_STORAGE_FS (the expected file system name) and, for a FUSE mount,
+    /// network, virtual, or abi-less for a platform without the native lock ABI), LITEDB_STORAGE_FS (the expected file system name) and, for a FUSE mount,
     /// LITEDB_STORAGE_LOCKS (enforced, or ignored for a lock-forwarding mount). Without them these tests are skipped.
     /// </summary>
     [Collection("DirectProcessHost")]
@@ -63,6 +64,42 @@ namespace LiteDB.Tests.Engine
                 reader.GetCollection("docs").Count().Should().Be(1);
             }
             await MvccProcess.Run("direct-host-direct-open", Filename, null);
+        }
+
+        // D-27 on a real platform without the native lock ABI (glibc 2.27 on 32-bit ARM, the abi-less leg of the
+        // storage-linux-arm32 CI job): Direct, a rebuild and legacy Shared open without native admission, the
+        // database warns once with reason "platform" (its rebuild copy does not), nothing native is created next to
+        // it (no .litedb-admission directory), and another process opens it after this one closes.
+        [StorageMatrixFact("abi-less")]
+        public async Task A_platform_without_the_native_lock_abi_opens_with_one_warning_and_no_admission_files()
+        {
+            DatabaseFileIdentity.PlatformSupported.Should().BeFalse("this leg runs where the native lock ABI is missing");
+            var full = Path.GetFullPath(Filename);
+            var reports = new List<string>();
+            AdmissionDiagnostics.Reports = (file, storageClass, fileSystem, reason) =>
+            {
+                if (Path.GetDirectoryName(file) == Path.GetDirectoryName(full))
+                    lock (reports) reports.Add(Path.GetFileName(file) + "|" + storageClass + "|" + fileSystem + "|" + reason);
+            };
+            try
+            {
+                using (var writer = new LiteDatabase(Filename))
+                {
+                    writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                    Info(writer)["nativeAdmissionOff"].AsString.Should().StartWith("unsupported platform");
+                    writer.Rebuild();
+                    writer.GetCollection("docs").Count().Should().Be(1);
+                }
+                using (var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = false }))
+                {
+                    shared.GetCollection("docs").Count().Should().Be(1);
+                    Info(shared)["nativeAdmissionOff"].AsString.Should().StartWith("unsupported platform");
+                }
+            }
+            finally { AdmissionDiagnostics.Reports = null; }
+            await MvccProcess.Run("direct-host-direct-open", Filename, null);
+            Directory.Exists(Path.Combine(_directory, ".litedb-admission")).Should().BeFalse("no native admission file is made without the ABI");
+            reports.Should().Equal("test.db|local|" + FileSystem + "|platform");
         }
 
         [StorageMatrixFact("network", "virtual")]

@@ -61,6 +61,18 @@ namespace LiteDB.Client.Shared
             return known.Class == StorageClass.Native ? known : new StorageVolume(known.Class, MountFormat(filename) ?? known.FileSystem);
         }
 
+        /// <summary>
+        /// macOS: the volume is FAT or exFAT (<c>msdos</c>, <c>exfat</c>), whose file IDs are not stable. An empty
+        /// file has a provisional ID that changes when it gets its first cluster.
+        /// </summary>
+        internal static bool DarwinUnstableIdentity(SafeFileHandle handle)
+        {
+            var bytes = new byte[4096];
+            if (DatabaseUnixNative.Api.FileSystemStat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstatfs");
+            var type = Encoding.ASCII.GetString(bytes, 72, 16).TrimEnd('\0');
+            return type == "msdos" || type == "exfat";
+        }
+
         private static string MountFormat(string filename)
         {
             try

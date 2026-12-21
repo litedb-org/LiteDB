@@ -53,14 +53,14 @@ classes below apply there. Other platforms are in the last row.
 | Linux | 9p (QEMU, WSL2 `/mnt/c`), virtiofs (Docker Desktop, Kata, libvirt), vboxsf | Virtual | Guest locks are not visible to the host or to other guests |
 | Linux | WSL1 drvfs and lxfs | Virtual | Recognised by mount type |
 | Linux | anything else without a block device, or a sandbox that denies `fstatfs` | Unknown | |
-| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID |
+| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. The name is the one the file system reports about itself: a user-mode driver that reports `NTFS` or `FAT32` (a Dokan mirror, some cloud drives) is taken at its word. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID |
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
-| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file |
+| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT the lock file is named by a hash of the canonical path instead (`name-…`, D-32): an empty file has a provisional file ID there that changes when it gets its first cluster |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
-| x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused |
+| x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Any other format there counts as local, including formats this table does not list (OrangeFS, PVFS2), so checkpoint modes 2 and 1 are accepted on it. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused. No `.litedb-admission` directory is created |
 
 ## The opt-in
 
@@ -127,4 +127,8 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - 32-bit ARM (CI `storage-linux-arm32` job, arm32v7 containers under QEMU, glibc
   and musl): the fstat fields against the `stat` command
   ([NativeStatLayout_Tests](../LiteDB.Tests/Internals/NativeStatLayout_Tests.cs)),
-  classification, the opt-in and the cross-process native test above.
+  classification, the opt-in and the cross-process native test above; the
+  admission byte in the kernel's `/proc/locks` while an arm32 process holds the
+  file, and x64 and arm32 processes refusing each other's opens in both
+  directions. Its `abi-less` leg runs a real Ubuntu 18.04 (glibc 2.27) process:
+  it opens with one warning, takes no lock and creates no `.litedb-admission`.

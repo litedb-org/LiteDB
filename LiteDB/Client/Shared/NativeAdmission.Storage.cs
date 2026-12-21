@@ -41,7 +41,7 @@ namespace LiteDB.Client.Shared
         // A native entry is keyed by the file's identity, also on FAT/exFAT: the entry's descriptor pins the inode
         // (and its number) while it is registered. Only a rename can change a FAT file ID, so a replacement
         // rekeys by the identity of the file now at the live path. Unlocked entries are keyed by path.
-        private static string KeyOf(DatabaseFileLock file) => file.Identity;
+        private static string KeyOf(DatabaseFileLock file) => file.LockKey;
 
         private static string PathKey(string path) => "path:" + (DatabaseFileIdentity.Windows ? path.ToUpperInvariant() : path);
 
@@ -88,7 +88,7 @@ namespace LiteDB.Client.Shared
         private static NativeAdmission OpenUnqualified(EngineSettings settings, bool shared, UnqualifiedStorageException storage)
         {
             var reason = UnsafeSharedStorage + ": " + storage.Volume + ", " + storage.Reason;
-            AdmissionDiagnostics.UnsafeStorage(settings.Filename, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
+            if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
             settings.NativeAdmissionOff = reason;
             return shared ? null : OpenUnlocked(settings, reason);
         }
@@ -153,11 +153,11 @@ namespace LiteDB.Client.Shared
             if (volume.Class == StorageClass.Native) return;
             var storage = new UnqualifiedStorageException(path, volume);
             if (settings.Admission != AdmissionMode.UnsafeSharedStorage) throw new IOException("Database admission refused: " + storage.Message, storage);
-            AdmissionDiagnostics.UnsafeStorage(path, volume.ClassName, volume.FileSystem, storage.Reason);
+            if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(path, volume.ClassName, volume.FileSystem, storage.Reason);
         }
 
         /// <summary>The path fence, except on a platform without the native ABI, which cannot take it.</summary>
         internal static IDisposable EnterPathIfSupported(string filename) =>
-            DatabaseFileIdentity.PlatformSupported ? EnterPath(filename) : null;
+            DatabaseFileIdentity.SupportedFor(filename) ? EnterPath(filename) : null;
     }
 }

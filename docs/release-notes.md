@@ -45,8 +45,8 @@ The lock check at admission also got stricter: a writer now also tries a
 non-blocking conflicting lock through a second file description, which must be
 refused. GETLK alone was fooled by lock-forwarding FUSE mounts. 32-bit ARM Linux
 (armv7, glibc 2.28 or later and musl) now gets native admission. Platforms
-without native lock support (x86 Linux, FreeBSD and other Unixes) are not
-refused; they report reason `platform` the same way. There, symlinks are
+without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before
+2.28 on 32-bit ARM) are not refused; they report reason `platform` the same way. There, symlinks are
 resolved before the mount table is read, network and virtual mounts found there
 are refused unless opted in, and storage that cannot be classified refuses
 checkpoint modes 2 and 1. On Windows a local drive letter is not enough: the

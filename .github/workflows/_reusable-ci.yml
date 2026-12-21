@@ -1056,6 +1056,9 @@ jobs:
             image: mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim
           - libc: musl
             image: mcr.microsoft.com/dotnet/sdk:8.0-alpine
+          # glibc 2.27 has no fcntl64: a real platform without the native lock ABI (D-27).
+          - libc: abi-less
+            image: ubuntu:18.04
 
     steps:
       - name: Check out repository

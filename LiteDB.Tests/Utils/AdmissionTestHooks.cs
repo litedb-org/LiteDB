@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using LiteDB.Client.Shared;
 
 namespace LiteDB.Tests
@@ -24,7 +25,8 @@ namespace LiteDB.Tests
             var environment = DatabaseFileIdentity.ForcedVolume;
             DatabaseFileIdentity.ForcedVolume = path => Volumes.ContainsKey(path) && Classes.TryGetValue(path, out var volume)
                 ? volume : Under(path) ?? environment?.Invoke(path);
-            DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path);
+            DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path) ||
+                Platforms.Keys.Any(database => SameDirectory(database, path));
             DatabaseFileIdentity.IgnoredLocks = path => Ignored.ContainsKey(path);
         }
 
@@ -59,8 +61,13 @@ namespace LiteDB.Tests
         /// <summary>The trial lock of the enforcement probe succeeds, as on a lock-forwarding FUSE mount.</summary>
         internal static IDisposable IgnoredLocks(string canonicalPath) => Register(Ignored, canonicalPath);
 
-        /// <summary>Platform qualification is asked with the full path.</summary>
+        /// <summary>Platform qualification is asked with the full path. A real platform without the ABI has it for
+        /// every file, so the hook covers every file in the database's directory too: its rebuild candidate,
+        /// WAL and path fence take the route they take there.</summary>
         internal static IDisposable UnsupportedPlatform(string fullPath) => Register(Platforms, fullPath);
+
+        private static bool SameDirectory(string database, string path) =>
+            string.Equals(System.IO.Path.GetDirectoryName(database), System.IO.Path.GetDirectoryName(path), StringComparison.Ordinal);
 
         private static IDisposable Register(ConcurrentDictionary<string, int> paths, string path)
         {

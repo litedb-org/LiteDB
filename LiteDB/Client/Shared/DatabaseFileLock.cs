@@ -41,6 +41,13 @@ namespace LiteDB.Client.Shared
         private readonly SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
         internal string Identity { get; }
+        /// <summary>
+        /// What admission is keyed by, in this process (the entry key) and across processes (Darwin's lock file name):
+        /// the file identity, or on macOS FAT and exFAT the canonical path (<see cref="DatabaseLockFile.PathKey"/>).
+        /// </summary>
+        internal string LockKey { get; }
+        /// <summary>True when <see cref="LockKey"/> is the path: the lock stays with the name across a replacement.</summary>
+        internal bool PathKeyed { get; }
         internal string Path { get; }
         internal bool ReadOnly { get; }
         /// <summary>The qualified volume; null when the caller skipped qualification.</summary>
@@ -58,7 +65,12 @@ namespace LiteDB.Client.Shared
                 Identity = DatabaseFileIdentity.Read(_handle);
                 Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
                 Volume = volume ?? (qualify ? DatabaseVolumePolicy.Qualify(_handle, Path) : null);
-                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly, createLockFile) : _handle; }
+                // macOS FAT and exFAT give an empty file a provisional ID that changes with its first cluster,
+                // so a creator and a later opener would name different lock files. FAT has no hard links: the
+                // canonical path names the file there.
+                PathKeyed = Darwin && DatabaseVolumePolicy.DarwinUnstableIdentity(_handle);
+                LockKey = PathKeyed ? DatabaseLockFile.PathKey(Path) : Identity;
+                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, LockKey, readOnly, createLockFile) : _handle; }
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
                 {

@@ -185,8 +185,42 @@ namespace LiteDB.Tests.Engine
                 }
             }
             finally { AdmissionDiagnostics.Reports = null; }
-            // Only Linux has a mount table to classify the file by without native calls; elsewhere it is unknown.
+            // Only Linux has a mount table to classify the file by without native calls. Windows and macOS always
+            // have the ABI; their row here stands for FreeBSD and other Unixes, where the storage is unknown.
             reports.Should().Equal(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "local|platform" : "unknown|platform");
+        }
+
+        // The hook takes the real ABI-less route (glibc 2.27 on 32-bit ARM): no path fence and no lock file, so
+        // no .litedb-admission directory, and one warning for the database, none for the rebuild's temporary copy.
+        // Before: the hook still ran the native path fence and the native rebuild-candidate open, and the temporary
+        // copy reported itself as a second database.
+        [Fact]
+        public void A_platform_without_the_native_lock_abi_rebuilds_without_native_files_or_a_second_warning()
+        {
+            var full = Path.GetFullPath(Filename);
+            var reports = new List<string>();
+            AdmissionDiagnostics.Reports = (file, storageClass, fileSystem, reason) =>
+            {
+                if (Path.GetDirectoryName(file) == Path.GetDirectoryName(full)) lock (reports) reports.Add(Path.GetFileName(file));
+            };
+            try
+            {
+                using (AdmissionTestHooks.UnsupportedPlatform(full))
+                {
+                    using (var db = new LiteDatabase(Filename))
+                    {
+                        db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                        db.Rebuild();
+                        db.GetCollection("docs").Count().Should().Be(1);
+                    }
+                    using var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared });
+                    shared.GetCollection("docs").Count().Should().Be(1);
+                    Info(shared)["nativeAdmissionOff"].AsString.Should().StartWith("unsupported platform");
+                }
+            }
+            finally { AdmissionDiagnostics.Reports = null; }
+            Directory.Exists(Path.Combine(_directory, ".litedb-admission")).Should().BeFalse("no native admission file is made without the ABI");
+            reports.Should().Equal(Path.GetFileName(full));
         }
 
         // D-27 platforms: the mount table still classifies the file. Before: network storage under the opt-in

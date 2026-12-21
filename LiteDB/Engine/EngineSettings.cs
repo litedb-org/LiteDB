@@ -95,6 +95,9 @@ namespace LiteDB.Engine
         // NativeAdmissionOff: why the file is open without it (D-23); null otherwise.
         internal bool NativeAdmitted { get; set; }
         internal string NativeAdmissionOff { get; set; }
+        // The rebuild's temporary copy: it takes the database's admission route, but the database already
+        // reported it, so it writes no warning of its own.
+        internal bool RebuildCandidate { get; set; }
 
         /// <summary>
         /// How a file database is admitted on storage that cannot hold native admission: network, virtual or

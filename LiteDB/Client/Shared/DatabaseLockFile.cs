@@ -7,9 +7,22 @@ namespace LiteDB.Client.Shared
 {
     // Darwin has a common conflict domain for OFD byte locks and flock. Keep
     // admission away from the data inode's FileStream sharing locks. The sibling
-    // name depends on physical identity, so replacement carries its lock with it.
+    // name depends on physical identity, so replacement carries its lock with it;
+    // on FAT and exFAT it depends on the path, so the lock stays with the name.
     internal static class DatabaseLockFile
     {
+        /// <summary>
+        /// The lock name of a database on a volume without stable file IDs: its canonical path, NFC and upper case
+        /// (FAT and exFAT names are case-insensitive), hashed. The prefix keeps it apart from the dev-ino names
+        /// and the path fence's <c>path-*.lock</c> files in the same directory.
+        /// </summary>
+        internal static string PathKey(string canonicalPath)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(canonicalPath.Normalize(System.Text.NormalizationForm.FormC).ToUpperInvariant()));
+            return "name-" + BitConverter.ToString(hash, 0, 16).Replace("-", "");
+        }
+
         internal static string Filename(string database, string identity) =>
             Path.Combine(Path.GetDirectoryName(database), ".litedb-admission", identity + ".lock");
 

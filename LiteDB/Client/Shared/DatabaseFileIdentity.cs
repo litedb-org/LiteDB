@@ -164,7 +164,7 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// <see cref="PlatformSupported"/> for one file. Under TESTING the <see cref="UnsupportedPlatform"/> hook
+        /// <see cref="PlatformSupported"/> for one file. Under TESTING the <c>UnsupportedPlatform</c> hook
         /// turns it off for that path, so a test takes every route a platform without the ABI takes.
         /// </summary>
         internal static bool SupportedFor(string filename)
@@ -195,15 +195,11 @@ namespace LiteDB.Client.Shared
                 var architecture = RuntimeInformation.ProcessArchitecture;
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && architecture == Architecture.Arm) return _arm32.Value;
                 return (Darwin || RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) &&
-                    (architecture == Architecture.X64 || architecture == Architecture.Arm64);
+                    (architecture == Architecture.X64 || architecture == Architecture.Arm64) && DatabaseUnixNative.Api.HasLocks;
             }
         }
 
-        private static readonly Lazy<bool> _arm32 = new Lazy<bool>(() =>
-        {
-            try { return DatabaseUnixNative.ResolvesLargeFileAbi(); }
-            catch (TypeInitializationException) { return false; } // no supported C library
-        });
+        private static readonly Lazy<bool> _arm32 = new Lazy<bool>(DatabaseUnixNative.ResolvesLargeFileAbi);
 
         internal static string WindowsPath(string filename) => filename.StartsWith(@"\\?\", StringComparison.Ordinal)
             ? filename : filename.StartsWith(@"\\", StringComparison.Ordinal)

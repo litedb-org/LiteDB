@@ -1974,6 +1974,16 @@
       "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
     },
     {
+      "id": "v6-storage-arm32-abi-less-and-cross-arch",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing job, session, test selection or timeout is removed or relaxed. The storage-linux-arm32 job gains a third matrix leg, abi-less (ubuntu:18.04, glibc 2.27, with the .NET 8 SDK copied from the arm32 SDK image), which runs RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_* in one session and checks that /proc/locks holds no lock on the admission byte and no .litedb-admission directory exists while that process holds the file. The glibc and musl legs keep their three sessions and add two harness steps: /proc/locks must show the arm32 holder's OFD write lock at long.MaxValue - 4096, and x64 and arm32 processes must refuse each other's Direct opens in both directions. Every session must execute at least one test and skip none (check_trx_executed.py); each harness process runs under timeout (280 s at most); the 300-second session limit of tests.runsettings and the job's 40-minute timeout are unchanged.",
+      "reason": "Third storage review (2026-12-21): the hook for platforms without the native lock ABI was the only evidence for D-27, and no real ABI-less process ran in CI; the arm32 sessions proved the lock only between arm32 processes, so a wrong struct flock64 that both sides misread the same way would pass. The new leg and steps close both gaps. The arm32 legs failed on the previous head because .NET's named mutex (NuGet-Migrations) needs a passwd entry for the container's uid; the script now mounts one."
+    },
+    {
       "id": "v6-storage-reader-snapshot-evidence",
       "kind": "contract-evidence-removed",
       "subjects": [

@@ -354,7 +354,7 @@ namespace LiteDB.Client.Shared
             // keyed by path, which the replacement keeps. Rebuild installs under the path fence, which an
             // unsupported platform cannot take.
             if (settings.NativeAdmissionOff != null)
-                return new Replacement(DatabaseFileIdentity.PlatformSupported ? EnterPath(settings.Filename) : null, null, null);
+                return new Replacement(DatabaseFileIdentity.SupportedFor(settings.Filename) ? EnterPath(settings.Filename) : null, null, null);
             var path = EnterPath(settings.Filename);
             DatabaseFileLock replacement = null;
             Entry upgraded = null, fenced = null;
@@ -429,7 +429,9 @@ namespace LiteDB.Client.Shared
                             using var live = new DatabaseFileLock(_entry.Path, true, false);
                             // A file ID that a rename can change (FAT) cannot prove the installed name; a
                             // published replacement is at the live path, and its identity there keys the entry.
-                            if (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true))
+                            // A path-keyed admission (macOS FAT) already holds the lock of the live name: it keeps it.
+                            if (!_entry.File.PathKeyed &&
+                                (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true)))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");
@@ -443,7 +445,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-assigned");
 #endif
-                                _entry.Key = live.Identity;
+                                _entry.Key = live.LockKey;
                                 Entries.Add(_entry.Key, _entry);
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-published");
