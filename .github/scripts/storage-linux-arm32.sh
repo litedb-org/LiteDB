@@ -7,10 +7,12 @@
 #   opt-in          UnsafeSharedStorage_Tests (refusals, the opt-in, the trial lock, the ABI-less D-27 path)
 #   cross-process   RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes on the
 #                   runner's own disk: native admission, child processes refused while it is held, rebuild
-#                   rekey, D-24 read-only coexistence
+#                   rekey, D-24 read-only coexistence. glibc only: under QEMU every .NET process on musl takes
+#                   about 20 s to start (17-18 s on hosted runners), the test's fixed bound for one child.
 # Then, with the mvcc-probe harness (each process bounded by `timeout`):
 #   lock-record     an arm32 process holds the database: the host kernel's /proc/locks shows its OFD write lock on
 #                   the admission byte (long.MaxValue - 4096), so QEMU passed the 32-bit struct flock64 through intact
+#   same-arch       a second arm32 process is refused next to an arm32 holder (Direct and read-only)
 #   cross-arch      an x64 process on the runner and the arm32 process refuse each other, in both directions
 # The abi-less leg (ubuntu:18.04, glibc 2.27: no fcntl64, so no native lock ABI) runs a real D-27 process instead,
 # with the .NET 8 SDK copied in from the arm32 SDK image: RealStorageAdmission_Tests.A_platform_without_the_native_
@@ -38,9 +40,18 @@ docker pull -q --platform linux/arm/v7 "$image"
 # runner's uid one inside the container.
 docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-passwd" --entrypoint cat "$image" /etc/passwd > "$work/passwd"
 echo "runner:x:$(id -u):$(id -g):runner:/tmp:/bin/sh" >> "$work/passwd"
-extra=(-e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1)
+# Under QEMU user mode (10.2) the VSTest host crashes with W^X double mapping on (TargetInvocationException,
+# SIGABRT/SIGSEGV, "COM is not supported"); it runs with it off. Tiered compilation is off too: it rewrites code at
+# run time, the likely trigger of an intermittent QEMU Thumb translator assertion (`pc_next & 1`).
+extra=(-e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -e DOTNET_EnableWriteXorExecute=0 -e DOTNET_TieredCompilation=0)
 if [ "$libc" = abi-less ]; then
   # ubuntu:18.04 has no .NET: take the SDK from the arm32 SDK image; no ICU there, so invariant globalization.
+  # The test host needs OpenSSL (1.1 on 18.04): download the armhf package and unpack it on the runner.
+  mkdir -p "$work/debs" "$work/ssl"
+  docker run --rm --platform linux/arm/v7 --name "litedb-arm32-$libc-ssl" -v "$work:$work" -w "$work/debs" "$image" \
+    sh -c 'apt-get update -qq && apt-get download -qq libssl1.1'
+  for deb in "$work"/debs/libssl1.1_*.deb; do dpkg-deb -x "$deb" "$work/ssl"; done
+  ls "$work"/ssl/usr/lib/arm-linux-gnueabihf/libssl.so.1.1 > /dev/null
   sdk_image=mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim
   docker pull -q --platform linux/arm/v7 "$sdk_image"
   docker rm -f "litedb-arm32-$libc-sdk" > /dev/null 2>&1 || true
@@ -48,7 +59,7 @@ if [ "$libc" = abi-less ]; then
   docker cp "litedb-arm32-$libc-sdk:/usr/share/dotnet" "$work/dotnet" > /dev/null
   docker rm "litedb-arm32-$libc-sdk" > /dev/null
   extra+=(-e DOTNET_ROOT="$work/dotnet" -e PATH="$work/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1)
+    -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 -e LD_LIBRARY_PATH="$work/ssl/usr/lib/arm-linux-gnueabihf")
 fi
 arm() { # name, then docker run arguments (unique names: some calls run in subshells or the background)
   local name=$1; shift
@@ -122,6 +133,14 @@ lock_record_step() {
   hold_release || return 1
   [[ "$record" == *" OFDLCK "*" WRITE "* ]] || { echo "::error::No OFD write lock on the admission byte from the arm32 holder."; return 1; }
 }
+same_arch_step() {
+  local db="$dir/same-arch.db"
+  rm -f "$db"*
+  hold arm "$db" || return 1
+  probe arm direct-host-direct-refused "$db" || { hold_release; return 1; }
+  probe arm direct-host-readonly-direct-refused "$db" || { hold_release; return 1; }
+  hold_release
+}
 cross_arch_step() {
   # One file per direction: a file's index collation belongs to the process that created it (ICU differs).
   local arm_db="$dir/cross-arch-arm.db" x64_db="$dir/cross-arch-x64.db"
@@ -155,8 +174,13 @@ fi
 
 session layout "FullyQualifiedName~LiteDB.Internals.NativeStatLayout_Tests|FullyQualifiedName~$tests.StorageClassification_Tests|FullyQualifiedName~$tests.UnstableIdentityAdmission_Tests"
 session opt-in "FullyQualifiedName~$tests.UnsafeSharedStorage_Tests"
-session cross-process "FullyQualifiedName~$tests.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" \
-  -e LITEDB_STORAGE_DIR="$dir" -e LITEDB_STORAGE_EXPECT=native -e LITEDB_STORAGE_FS="$fs"
+if [ "$libc" = glibc ]; then
+  session cross-process "FullyQualifiedName~$tests.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" \
+    -e LITEDB_STORAGE_DIR="$dir" -e LITEDB_STORAGE_EXPECT=native -e LITEDB_STORAGE_FS="$fs"
+else
+  summary "| cross-process | not run on musl: each .NET process starts in about 20 s under QEMU, the test's bound for one child; same-arch and cross-arch cover musl processes | - |"
+fi
 step lock-record "arm32 holder: \`/proc/locks\` shows its OFD write lock at $admission" lock_record_step
+step same-arch "a second arm32 process is refused next to an arm32 holder (Direct and read-only)" same_arch_step
 step cross-arch "x64 and arm32 processes refuse each other's Direct open, both directions" cross_arch_step
 exit $failed

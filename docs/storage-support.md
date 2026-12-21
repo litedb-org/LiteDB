@@ -127,8 +127,8 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - 32-bit ARM (CI `storage-linux-arm32` job, arm32v7 containers under QEMU, glibc
   and musl): the fstat fields against the `stat` command
   ([NativeStatLayout_Tests](../LiteDB.Tests/Internals/NativeStatLayout_Tests.cs)),
-  classification, the opt-in and the cross-process native test above; the
-  admission byte in the kernel's `/proc/locks` while an arm32 process holds the
-  file, and x64 and arm32 processes refusing each other's opens in both
-  directions. Its `abi-less` leg runs a real Ubuntu 18.04 (glibc 2.27) process:
+  classification, the opt-in and (glibc) the cross-process native test above;
+  the admission byte in the kernel's `/proc/locks` while an arm32 process holds
+  the file, a second arm32 process refused next to it, and x64 and arm32
+  processes refusing each other's opens in both directions. Its `abi-less` leg runs a real Ubuntu 18.04 (glibc 2.27) process:
   it opens with one warning, takes no lock and creates no `.litedb-admission`.
