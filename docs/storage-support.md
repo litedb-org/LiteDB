@@ -18,7 +18,7 @@ created.
 |---|---|---|---|
 | Local | A local kernel file system: its locks reach every process of this kernel | Native admission | Native admission (the opt-in changes nothing) |
 | Network | NFS, SMB/CIFS, Windows remote drives and UNC paths, macOS volumes without `MNT_LOCAL` | **Refused** | Opens without native admission |
-| Virtual | FUSE (any subtype, also `fuseblk`), 9p, virtiofs, WSL drvfs, VM shared folders | **Refused** | Opens without native admission |
+| Virtual | FUSE (any subtype except `fuseblk` on a local block device), 9p, virtiofs, WSL drvfs, VM shared folders | **Refused** | Opens without native admission |
 | Unknown | A Linux file system that is neither a known local type nor backed by a block device of this kernel (D-25) | **Refused** | Opens without native admission |
 
 Local storage is also refused, with the same opt-in, when its locks are not
@@ -35,6 +35,10 @@ are listed in the [migration guide](migration-v6.md#network-and-virtual-storage)
 
 ## Per file system
 
+Native admission runs on Windows, on macOS and Linux on x64 and ARM64, and on
+Linux on 32-bit ARM (armv7, glibc 2.28 or later and musl; D-27, D-31). The
+classes below apply there. Other platforms are in the last row.
+
 | Platform | File system | Class | Notes |
 |---|---|---|---|
 | Linux | ext2/3/4, XFS, btrfs, tmpfs, ramfs | Local | Known by `statfs` type, without reading the mount table |
@@ -42,9 +46,10 @@ are listed in the [migration guide](migration-v6.md#network-and-virtual-storage)
 | Linux | ZFS (in-kernel) | Local | `sync=disabled` makes fsync a no-op; LiteDB cannot detect it |
 | Linux | exFAT, vfat (`msdos`), f2fs, ntfs3, ntfs, JFS, NILFS2, UDF, ISO 9660, squashfs, EROFS, HFS/HFS+, UFS, bcachefs, reiserfs | Local | Known by `statfs` type, so a sandbox that hides `/proc` or `/sys` does not matter. exFAT and vfat have no journal: metadata can need `fsck` after power loss. A rename can change their file IDs; a rebuild therefore re-registers the file by the ID it has at the live path |
 | Linux | other file systems on a block device of this kernel | Local | Recognised from `/proc/self/mountinfo` and `/sys/dev/block` |
+| Linux | `fuseblk` on a block device of this kernel (`ntfs-3g`, `exfat-fuse`) | Local | One daemon serves the device for every process (D-30). A driver that ignores locks fails the writer's trial lock and is refused like any storage that does not enforce them |
 | Linux | GFS2, OCFS2, Lustre, GPFS, BeeGFS, Oracle ACFS | Network | Cluster file systems: other hosts write the same storage. A Veritas cluster (CFS) mount is not told apart from a local VxFS one |
 | Linux | NFS (v3, v4), CIFS/SMB, Ceph, AFS, Coda, GlusterFS | Network | `nolock`, `local_lock` and `nobrl` mounts keep locks client-local, and no local check can tell |
-| Linux | FUSE: sshfs, bindfs, rclone, `ntfs-3g` (`fuseblk`), any other | Virtual | A default FUSE mount keeps locks inside that mount: the backing directory, a second mount or another machine does not see them. A lock-forwarding mount (for example `bindfs --enable-lock-forwarding`) merges lock owners, which the trial lock detects |
+| Linux | other FUSE: sshfs, bindfs, rclone, `fuse-overlayfs`, any other | Virtual | A default FUSE mount keeps locks inside that mount: the backing directory, a second mount or another machine does not see them. A lock-forwarding mount (for example `bindfs --enable-lock-forwarding`) merges lock owners, which the trial lock detects |
 | Linux | 9p (QEMU, WSL2 `/mnt/c`), virtiofs (Docker Desktop, Kata, libvirt), vboxsf | Virtual | Guest locks are not visible to the host or to other guests |
 | Linux | WSL1 drvfs and lxfs | Virtual | Recognised by mount type |
 | Linux | anything else without a block device, or a sandbox that denies `fstatfs` | Unknown | |
@@ -55,7 +60,7 @@ are listed in the [migration guide](migration-v6.md#network-and-virtual-storage)
 | macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
-| 32-bit ARM, x86 Linux, other Unixes | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused |
+| x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused |
 
 ## The opt-in
 
@@ -115,7 +120,11 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in
-  the job summary): exFAT and vfat loop images (with a rebuild), bindfs default
-  and lock-forwarding mounts (Direct and Shared trial locks), loopback NFS, a
-  Windows `New-SmbShare` UNC path and a macOS exFAT disk image:
-  [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).
+  the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`) loop images (with a
+  rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial
+  locks), loopback NFS, a Windows `New-SmbShare` UNC path and a macOS exFAT disk
+  image: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).
+- 32-bit ARM (CI `storage-linux-arm32` job, arm32v7 containers under QEMU, glibc
+  and musl): the fstat fields against the `stat` command
+  ([NativeStatLayout_Tests](../LiteDB.Tests/Internals/NativeStatLayout_Tests.cs)),
+  classification, the opt-in and the cross-process native test above.

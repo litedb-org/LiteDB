@@ -104,7 +104,8 @@ a local block device (exFAT, vfat, f2fs, ntfs3 and others).
 **Breaking change against 5.0.21: network and virtual storage is refused by
 default** (D-23, owner decision 2026-12-21). NFS, SMB/CIFS, Windows UNC paths and
 mapped network drives, macOS network volumes, FUSE mounts (sshfs, bindfs,
-`ntfs-3g`, Docker Desktop's file sharing), 9p (WSL2 `/mnt/c`, QEMU), virtiofs
+rclone, Docker Desktop's file sharing; not `fuseblk` drives such as `ntfs-3g`,
+which are local), 9p (WSL2 `/mnt/c`, QEMU), virtiofs
 and file systems of unknown locality refuse Direct, Shared and coordinated
 opens with a message that names the storage class, the file system and the
 opt-in. LiteDB cannot keep a second writer out there: locks need not reach other
@@ -116,8 +117,9 @@ same path still share one engine, but nothing stops another process, host or VM
 from writing the same file, so keep one writer. A warning is written once per
 file with `Trace.TraceWarning` and as event 1 of the `LiteDB.Admission` event
 source ([where it appears](storage-support.md#the-opt-in)). Shared one-file and
-checkpoint modes 2 and 1 stay refused there. Platforms without native lock
-support (32-bit ARM, x86 Linux, other Unixes) are not refused; they open local
+checkpoint modes 2 and 1 stay refused there. 32-bit ARM Linux (Raspberry Pi
+OS, Alpine armv7) gets native admission like x64 and ARM64. Platforms without
+native lock support (x86 Linux, FreeBSD and other Unixes) are not refused; they open local
 files without native admission and report it the same way. `$database` reports
 `nativeAdmission` (`on`, `off` or `none`) and the reason in
 `nativeAdmissionOff`. See [storage support](storage-support.md).
@@ -133,7 +135,6 @@ is a local disk for the database:
 | AWS EFS volumes (EC2, ECS, EKS, Lambda) | NFS v4 | Opt in, or use an EBS volume or instance storage |
 | Azure Files and GCP Filestore volumes, and other NFS or SMB persistent volumes in Kubernetes | SMB or NFS | Opt in, or use a block-storage volume (Azure Disk, Persistent Disk, EBS) |
 | Rootless Podman on `fuse-overlayfs`, with the database inside the container's own file system | FUSE | Opt in, or put the database on a volume (a host directory or a named volume) |
-| NTFS drives mounted with `ntfs-3g` on Linux | FUSE (`fuseblk`) | Opt in, or mount the drive with the in-kernel `ntfs3` driver |
 | WSL2 with the database under `/mnt/c` (or any Windows drive) | 9p | Opt in, or keep the database in the WSL file system (`~`) |
 | Docker Desktop (macOS, Windows) bind mounts of host directories | virtiofs, gRPC FUSE or 9p | Opt in, or use a named volume |
 

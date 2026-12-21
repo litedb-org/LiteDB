@@ -43,8 +43,7 @@ namespace LiteDB.Client.Shared
                 }
                 var stat = new byte[256];
                 if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Admission lock file fstat");
-                var modeOffset = darwin ? 4 : LinuxStatModeOffset();
-                if ((BitConverter.ToUInt16(stat, modeOffset) & 0xf000) != 0x8000)
+                if ((DatabaseUnixNative.StatMode(stat) & 0xf000) != 0x8000)
                     throw new IOException("Database admission lock file must be a regular file.");
                 DatabaseFileIdentity.Read(handle); // Reject hard-linked lock files too.
                 return handle;
@@ -81,9 +80,5 @@ namespace LiteDB.Client.Shared
                     throw new PlatformNotSupportedException("Unsupported Linux process architecture for database admission.");
             }
         }
-
-        private static int LinuxStatModeOffset() =>
-            RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ||
-            RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 16 : 24;
     }
 }

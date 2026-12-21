@@ -327,12 +327,19 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        // struct flock64 of the kernel's include/uapi/asm-generic/fcntl.h (short l_type, short l_whence,
+        // __kernel_loff_t l_start, l_len, __kernel_pid_t l_pid), which glibc's struct flock64 and musl's
+        // struct flock (always 64-bit off_t) repeat. x86-64, arm64 and 32-bit ARM EABI all align long long
+        // to 8: l_start 8, l_len 16, l_pid 24, sizeof 32. Explicit offsets keep that layout on a 32-bit
+        // runtime too; i386 aligns long long to 4 and is not a supported ABI.
+        [StructLayout(LayoutKind.Explicit, Size = 32)]
         internal struct LinuxFlock
         {
-            internal short Type, Whence;
-            internal long Start, Length;
-            internal int Pid;
+            [FieldOffset(0)] internal short Type;
+            [FieldOffset(2)] internal short Whence;
+            [FieldOffset(8)] internal long Start;
+            [FieldOffset(16)] internal long Length;
+            [FieldOffset(24)] internal int Pid;
         }
 
         [StructLayout(LayoutKind.Sequential)]

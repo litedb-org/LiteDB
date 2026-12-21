@@ -265,7 +265,8 @@ FUSE on macOS, and on Linux the local types known by their `statfs` magic
 (ext2/3/4, XFS, btrfs, tmpfs, ramfs, overlayfs, ZFS, exFAT, vfat, f2fs, ntfs3
 and others) and any other file system on a block device of this kernel (from
 the mount table). Network storage (NFS, SMB/CIFS, Windows remote drives, UNC
-paths and Cluster Shared Volumes, macOS volumes without `MNT_LOCAL`), virtual storage (FUSE including `fuseblk`,
+paths and Cluster Shared Volumes, macOS volumes without `MNT_LOCAL`), virtual storage (FUSE, except
+`fuseblk` on a local block device, which is local behind the trial lock (D-30),
 9p, virtiofs, WSL drvfs, VM shared folders) and storage of unknown locality are
 **refused** by default (D-23, owner decision 2026-12-21; unknown: D-25), for
 Direct, legacy Shared and the coordinated engine alike (D-26). The refusal names
@@ -287,14 +288,17 @@ at admission before it could attach (D-28b, revised in D-29). See
 [#3186](https://github.com/litedb-org/LiteDB/issues/3186) for the planned
 cross-host admission.
 
-Platforms without the native lock ABI (32-bit ARM, x86 Linux, other Unixes) are
-not refused (D-27): Direct opens there with an unlocked entry keyed by the full
+32-bit ARM Linux (armv7, glibc 2.28 or later and musl) takes native admission
+through the large-file entry points (`fcntl64`, `fstat64`, `fstatfs64` on glibc;
+D-31). Platforms still without the native lock ABI (x86 Linux, FreeBSD and other
+Unixes) are not refused (D-27, owner decision 2026-12-21): Direct opens there with an unlocked entry keyed by the full
 path and writes the same warning with reason `platform`. On Linux the mount
 table of the real path (symlinks resolved in managed code) still names the file
 system, so known network and virtual formats are refused there as elsewhere
 unless opted in, and `$database` names that storage. Storage that cannot be
-classified there opens, and refuses checkpoint modes 2 and 1. The policy is one
-switch (`NativeAdmission.PlatformRefusedByDefault`).
+classified there opens, and refuses checkpoint modes 2 and 1. The database path
+is resolved in managed code there, never through the native layer. The policy is
+one switch (`NativeAdmission.PlatformRefusedByDefault`, off).
 
 `$database` reports `nativeAdmission` as `on`, `off` (with the reason in
 `nativeAdmissionOff`, for example `unsafe-shared-storage: network storage

@@ -7,6 +7,7 @@
     "checkpoint-modes": {"tiers": ["pr", "full"]},
     "storage-admission": {"tiers": ["pr", "full"]},
     "storage-matrix": {"tiers": ["pr", "full"]},
+    "storage-linux-arm32": {"tiers": ["pr", "full"]},
     "released-file-compatibility": {"tiers": ["pr", "full"]},
     "build-linux": {"tiers": ["pr", "full"]},
     "build-windows": {"tiers": ["pr", "full"]},

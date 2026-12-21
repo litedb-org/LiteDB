@@ -50,7 +50,7 @@ namespace LiteDB.Client.Shared
         {
             if (_legacyStat) return LegacyStat(handle, data);
             try { return Api.Stat(handle, data); }
-            catch (EntryPointNotFoundException) when (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            catch (EntryPointNotFoundException) when (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && Api.LegacyStat != null)
             {
                 // glibc before 2.33 exposes __fxstat instead of fstat. Its version
                 // selects the same 64-bit layout used by DatabaseFileIdentity.
@@ -59,13 +59,62 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        // glibc's _STAT_VER for __fxstat: 0 on arm64 (generic kernel_stat), 1 on x86-64, and 3
+        // (_STAT_VER_LINUX) for the struct stat64 that __fxstat64 fills on 32-bit ARM.
         private static int LegacyStat(SafeFileHandle handle, byte[] data) =>
-            Api.LegacyStat(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0 : 1, handle, data);
+            Api.LegacyStat(Arm64 ? 0 : Arm32 ? 3 : 1, handle, data);
+
+        private static bool Darwin => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+        private static bool Arm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+        private static bool Arm32 => RuntimeInformation.ProcessArchitecture == Architecture.Arm;
+
+        // Fields of the buffer Stat fills, per supported ABI:
+        // - Darwin struct stat (64-bit inode): st_dev u32 0, st_mode u16 4, st_nlink u16 6, st_ino u64 8, st_ctimespec 64.
+        // - Linux x86-64 (arch/x86/include/uapi/asm/stat.h): st_dev 0, st_ino 8, st_nlink u64 16, st_mode u32 24, st_ctime 104.
+        // - Linux arm64 (include/uapi/asm-generic/stat.h): st_dev 0, st_ino 8, st_mode u32 16, st_nlink u32 20, st_ctime 104.
+        // - Linux 32-bit ARM struct stat64 (arch/arm/include/uapi/asm/stat.h; glibc's fstat64 and musl's fstat
+        //   fill the same 104 bytes): st_dev u64 0, st_mode u32 16, st_nlink u32 20, st_ctime u32 88 and
+        //   st_ctime_nsec u32 92, then the full 64-bit st_ino at 96 (the one at 12 is truncated).
+        internal static int StatMode(byte[] stat) => Darwin ? BitConverter.ToUInt16(stat, 4)
+            : (int)BitConverter.ToUInt32(stat, Arm64 || Arm32 ? 16 : 24);
+
+        internal static ulong StatLinks(byte[] stat) => Darwin ? BitConverter.ToUInt16(stat, 6)
+            : Arm64 || Arm32 ? BitConverter.ToUInt32(stat, 20) : BitConverter.ToUInt64(stat, 16);
+
+        internal static ulong StatDevice(byte[] stat) => Darwin ? BitConverter.ToUInt32(stat, 0) : BitConverter.ToUInt64(stat, 0);
+
+        internal static ulong StatInode(byte[] stat) => BitConverter.ToUInt64(stat, !Darwin && Arm32 ? 96 : 8);
+
+        internal static string StatChangeTime(byte[] stat)
+        {
+            if (!Darwin && Arm32) return BitConverter.ToUInt32(stat, 88).ToString("X16") + "." + BitConverter.ToUInt32(stat, 92).ToString("X16");
+            var offset = Darwin ? 64 : 104;
+            return BitConverter.ToInt64(stat, offset).ToString("X16") + "." + BitConverter.ToInt64(stat, offset + 8).ToString("X16");
+        }
+
+        /// <summary>
+        /// 32-bit ARM Linux: true when the C library exports every large-file entry point bound for it
+        /// (fcntl64 needs glibc 2.28). Called with an invalid descriptor, each fails with EBADF and touches no file.
+        /// </summary>
+        internal static bool ResolvesLargeFileAbi()
+        {
+            var none = new SafeFileHandle((IntPtr)(-1), false);
+            try
+            {
+                var probe = new LinuxFlock();
+                Api.LockLinux(none, 36, ref probe);
+                Api.FileSystemStat(none, new byte[4096]);
+                Stat(none, new byte[256]);
+                return true;
+            }
+            catch (EntryPointNotFoundException) { return false; }
+        }
 
         private static Binding Resolve()
         {
             // Reuse the soname selected by the existing native-sync probe, rather
             // than assuming every netstandard host recognizes the libc alias.
+            if (Arm32 && RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return ResolveArm32(NativeLibc.LibraryName);
             Binding binding;
             switch (NativeLibc.LibraryName)
             {
@@ -142,6 +191,40 @@ namespace LiteDB.Client.Shared
                 default:
                     throw new PlatformNotSupportedException("No supported native C library is available for database admission.");
             }
+        }
+
+        /// <summary>
+        /// 32-bit ARM Linux binds the large-file entry points: off_t, ino_t and the statfs block counts are
+        /// 32-bit in glibc's plain fcntl, fstat and fstatfs, so a lock at 2^63 would be truncated and a large
+        /// inode or volume fails with EOVERFLOW. glibc: fcntl64 (2.28), fstat64 (2.33; __fxstat64 before) and
+        /// fstatfs64. musl, whose loader also answers to libc.so.6, always has a 64-bit off_t: its fcntl, fstat
+        /// and fstatfs already use the 64-bit system calls and fill the same layouts. open adds O_LARGEFILE
+        /// (0400000 in arch/arm/include/uapi/asm/fcntl.h), which glibc's 32-bit open omits, so a database over
+        /// 2 GiB does not fail with EOVERFLOW under a 64-bit kernel.
+        /// </summary>
+        private static Binding ResolveArm32(string library)
+        {
+            // The bare "libc" alias could be either C library, and glibc's plain fcntl would read the lock
+            // range as 32-bit fields: no admission rather than the wrong bytes.
+            if (library != "libc.so.6")
+                throw new PlatformNotSupportedException("No supported 32-bit ARM C library is available for database admission.");
+            bool glibc;
+            try { glibc = DatabaseUnixBindings.Glibc.Version() != IntPtr.Zero; }
+            catch (EntryPointNotFoundException) { glibc = false; }
+            var binding = new Binding
+            {
+                MakeDirectory = DatabaseUnixBindings.Glibc.MakeDirectory, ChangeMode = DatabaseUnixBindings.Glibc.ChangeMode,
+                GetAttribute = DatabaseUnixBindings.Glibc.GetAttribute, SetAttribute = DatabaseUnixBindings.Glibc.SetAttribute,
+                EffectiveUser = DatabaseUnixBindings.Glibc.EffectiveUser, MountIdentity = DatabaseUnixBindings.Glibc.MountIdentity,
+                RealPath = DatabaseUnixBindings.Glibc.RealPath, ReadLink = DatabaseUnixBindings.Glibc.ReadLink,
+                Free = DatabaseUnixBindings.Glibc.Free,
+                Stat = glibc ? DatabaseUnixBindings.Glibc.Stat64 : DatabaseUnixBindings.Glibc.Stat,
+                LegacyStat = glibc ? DatabaseUnixBindings.Glibc.LegacyStat64 : (LegacyStatCall)null,
+                FileSystemStat = glibc ? DatabaseUnixBindings.Glibc.FileSystemStat64 : DatabaseUnixBindings.Glibc.FileSystemStat,
+                LockLinux = glibc ? DatabaseUnixBindings.Glibc.LockLinux64 : DatabaseUnixBindings.Glibc.LockLinux,
+            };
+            binding.Open = (path, flags, mode) => DatabaseUnixBindings.Glibc.Open(path, flags | 0x20000, mode);
+            return binding;
         }
 
         private static void ConfigureDarwin(Binding binding, StatCall statX64, StatCall fileSystemStatX64,

@@ -13,7 +13,7 @@ namespace LiteDB.Client.Shared
 
         internal static SafeFileHandle Open(string filename, bool readOnly, bool create, bool writable = false)
         {
-            RequirePlatform();
+            if (!SupportedFor(filename)) RequirePlatform(force: true);
             SafeFileHandle handle;
             if (Windows)
             {
@@ -68,17 +68,13 @@ namespace LiteDB.Client.Shared
                 if (code != 1 && code != 50 && code != 87) throw DatabaseFileLock.Error("128-bit file identity");
                 return info.Volume.ToString("X8") + "-" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
             }
-            // Only the supported 64-bit Unix ABIs reach here. Reserve more than
-            // sizeof(stat); never marshal an OS structure using another OS's layout.
+            // Only the supported Unix ABIs reach here (DatabaseUnixNative lists their stat layouts).
+            // Reserve more than sizeof(stat); never marshal an OS structure using another OS's layout.
             var bytes = new byte[256];
             var result = DatabaseUnixNative.Stat(handle, bytes);
             if (result != 0) throw DatabaseFileLock.Error("fstat");
-            var links = Darwin ? BitConverter.ToUInt16(bytes, 6) :
-                RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? BitConverter.ToUInt32(bytes, 20) :
-                BitConverter.ToUInt64(bytes, 16);
-            RequireSingleLink(links);
-            var device = Darwin ? BitConverter.ToUInt32(bytes, 0) : BitConverter.ToUInt64(bytes, 0);
-            return device.ToString("X16") + "-" + BitConverter.ToUInt64(bytes, 8).ToString("X16");
+            RequireSingleLink(DatabaseUnixNative.StatLinks(bytes));
+            return DatabaseUnixNative.StatDevice(bytes).ToString("X16") + "-" + DatabaseUnixNative.StatInode(bytes).ToString("X16");
         }
 
         /// <summary>
@@ -96,9 +92,7 @@ namespace LiteDB.Client.Shared
             }
             var bytes = new byte[256];
             if (DatabaseUnixNative.Stat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstat");
-            // Supported 64-bit layouts: Darwin st_ctimespec at 64; Linux x64 and arm64 st_ctim at 104.
-            var offset = Darwin ? 64 : 104;
-            return BitConverter.ToInt64(bytes, offset).ToString("X16") + "." + BitConverter.ToInt64(bytes, offset + 8).ToString("X16");
+            return DatabaseUnixNative.StatChangeTime(bytes);
         }
 
         private static void RequireSingleLink(ulong links)
@@ -109,7 +103,8 @@ namespace LiteDB.Client.Shared
 
         internal static string CanonicalPath(string filename)
         {
-            RequirePlatform();
+            // D-27: without the native ABI the file still opens (no admission); resolve its links in managed code.
+            if (!SupportedFor(filename)) return NativeAdmission.RealPath(filename);
             filename = System.IO.Path.GetFullPath(filename);
             if (!Windows)
             {
@@ -168,15 +163,29 @@ namespace LiteDB.Client.Shared
             return System.IO.Path.Combine(CanonicalPath(parent), System.IO.Path.GetFileName(filename));
         }
 
-        private static void RequirePlatform()
+        /// <summary>
+        /// <see cref="PlatformSupported"/> for one file. Under TESTING the <see cref="UnsupportedPlatform"/> hook
+        /// turns it off for that path, so a test takes every route a platform without the ABI takes.
+        /// </summary>
+        internal static bool SupportedFor(string filename)
         {
-            if (!PlatformSupported)
+            if (!PlatformSupported) return false;
+#if DEBUG || TESTING
+            if (UnsupportedPlatform?.Invoke(System.IO.Path.GetFullPath(filename)) == true) return false;
+#endif
+            return true;
+        }
+
+        private static void RequirePlatform(bool force = false)
+        {
+            if (force || !PlatformSupported)
                 throw new PlatformNotSupportedException("Database admission requires Windows, or 64-bit Linux/macOS with OFD locks.");
         }
 
         /// <summary>
-        /// Windows, or Linux/macOS on x64/ARM64: the only targets whose native lock and stat ABIs this
-        /// code marshals. Elsewhere file databases open without native admission, with the process host (D-23).
+        /// Windows, Linux/macOS on x64/ARM64, or Linux on 32-bit ARM whose C library exports the large-file
+        /// entry points: the only targets whose native lock and stat ABIs this code marshals. Elsewhere file
+        /// databases open without native admission, with the process host and a warning (D-23, D-27).
         /// </summary>
         internal static bool PlatformSupported
         {
@@ -184,10 +193,17 @@ namespace LiteDB.Client.Shared
             {
                 if (Windows) return true;
                 var architecture = RuntimeInformation.ProcessArchitecture;
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && architecture == Architecture.Arm) return _arm32.Value;
                 return (Darwin || RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) &&
                     (architecture == Architecture.X64 || architecture == Architecture.Arm64);
             }
         }
+
+        private static readonly Lazy<bool> _arm32 = new Lazy<bool>(() =>
+        {
+            try { return DatabaseUnixNative.ResolvesLargeFileAbi(); }
+            catch (TypeInitializationException) { return false; } // no supported C library
+        });
 
         internal static string WindowsPath(string filename) => filename.StartsWith(@"\\?\", StringComparison.Ordinal)
             ? filename : filename.StartsWith(@"\\", StringComparison.Ordinal)

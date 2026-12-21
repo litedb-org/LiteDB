@@ -1019,7 +1019,7 @@ jobs:
       - name: Build tests
         run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
 
-      - name: Linux mounts (exFAT, vfat, bindfs default and lock-forwarding, loopback NFS)
+      - name: Linux mounts (exFAT, vfat, ntfs-3g fuseblk, bindfs default and lock-forwarding, loopback NFS)
         if: ${{ matrix.item.name == 'linux' }}
         shell: bash
         run: bash .github/scripts/storage-matrix-linux.sh
@@ -1042,13 +1042,60 @@ jobs:
           path: artifacts/storage-matrix
           if-no-files-found: error
 
+  # D-27 (owner decision 2026-12-21): 32-bit ARM Linux takes native admission. The admission, classification
+  # and cross-process subset runs in an arm32v7 container under QEMU, on glibc (Debian) and musl (Alpine).
+  storage-linux-arm32:
+    name: Storage admission (linux-arm, ${{ matrix.libc }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - libc: glibc
+            image: mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim
+          - libc: musl
+            image: mcr.microsoft.com/dotnet/sdk:8.0-alpine
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+
+      # The IL is architecture-neutral: build on the runner, run in the ARM container.
+      - name: Build tests
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework net8.0 /p:TestingEnabled=true
+
+      - name: Set up QEMU (linux/arm/v7)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Admission, classification and cross-process sessions (linux/arm/v7)
+        shell: bash
+        run: bash .github/scripts/storage-linux-arm32.sh ${{ matrix.libc }} ${{ matrix.image }}
+
+      - name: Upload linux-arm results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-linux-arm32-${{ matrix.libc }}
+          path: artifacts/storage-linux-arm32-${{ matrix.libc }}
+          if-no-files-found: error
+
   # docs/rules/safety-evidence.md: green must mean complete, current and executed.
   # A skipped, cancelled or missing leg, a result from another revision, an empty
   # or truncated partition, or a test no leg executed fails this job.
   safety-evidence:
     name: Safety evidence
     if: ${{ !cancelled() }}
-    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
+    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, storage-linux-arm32, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Artifacts of the current run download with the runner's own token; fork PRs

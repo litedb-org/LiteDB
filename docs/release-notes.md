@@ -13,9 +13,9 @@ coordinated engine:
 
 - network storage: NFS, SMB/CIFS, Windows UNC paths and mapped network drives,
   macOS network volumes (smbfs, nfs, afpfs, webdav);
-- virtual storage: FUSE (sshfs, bindfs, `ntfs-3g` and other `fuseblk`, Docker
-  Desktop file sharing), 9p (WSL2 `/mnt/c`, QEMU), virtiofs, WSL1 drvfs, VM
-  shared folders;
+- virtual storage: FUSE (sshfs, bindfs, rclone, Docker Desktop file sharing;
+  `fuseblk` on a local block device, such as `ntfs-3g`, is local), 9p (WSL2
+  `/mnt/c`, QEMU), virtiofs, WSL1 drvfs, VM shared folders;
 - storage of unknown locality (a Linux file system that is neither a known local
   type nor backed by a local block device).
 
@@ -26,7 +26,7 @@ storage as 5.0.21 did, without cross-process locking. Direct connections of one
 process that use the same path still share one engine, but other processes,
 hosts and VMs that open the same file are not kept out. Hosted setups this
 affects (Azure App Service `/home`, AWS EFS, Azure Files and GCP Filestore
-volumes, rootless Podman on `fuse-overlayfs`, `ntfs-3g` drives, WSL2 `/mnt/c`,
+volumes, rootless Podman on `fuse-overlayfs`, WSL2 `/mnt/c`,
 Docker Desktop bind mounts) are listed in the
 [migration guide](migration-v6.md#network-and-virtual-storage). Under the opt-in:
 
@@ -43,8 +43,9 @@ Docker Desktop bind mounts) are listed in the
 
 The lock check at admission also got stricter: a writer now also tries a
 non-blocking conflicting lock through a second file description, which must be
-refused. GETLK alone was fooled by lock-forwarding FUSE mounts. Platforms
-without native lock support (32-bit ARM, x86 Linux, other Unixes) are not
+refused. GETLK alone was fooled by lock-forwarding FUSE mounts. 32-bit ARM Linux
+(armv7, glibc 2.28 or later and musl) now gets native admission. Platforms
+without native lock support (x86 Linux, FreeBSD and other Unixes) are not
 refused; they report reason `platform` the same way. There, symlinks are
 resolved before the mount table is read, network and virtual mounts found there
 are refused unless opted in, and storage that cannot be classified refuses

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -140,6 +141,29 @@ namespace LiteDB.Tests.Engine
             Info(good)["nativeAdmission"].AsString.Should().Be("on");
         }
 
+        // D-30: fuseblk (ntfs-3g) on a local block device is native storage, and the writer's SETLK trial
+        // still refuses it when the daemon ignores locks. Before: every fuseblk mount was refused as virtual.
+        [Fact]
+        public void Fuseblk_storage_gets_native_admission_behind_the_trial_lock()
+        {
+            using (var seed = new LiteDatabase(Filename)) seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            using var fuseblk = AdmissionTestHooks.VolumeUnder(DatabaseFileIdentity.CanonicalPath(_directory), StorageClass.Native, "fuseblk");
+            using (var db = new LiteDatabase(Filename))
+            {
+                Info(db)["nativeAdmission"].AsString.Should().Be("on");
+                db.GetCollection("docs").Count().Should().Be(1);
+            }
+            using (AdmissionTestHooks.IgnoredLocks(Canonical))
+            {
+                Action open = () => { using var db = new LiteDatabase(Filename); };
+                open.Should().Throw<IOException>().Which.Message.Should().Contain("does not enforce byte-range locks")
+                    .And.Contain("fuseblk").And.Contain("Admission=unsafe-shared-storage");
+                using var optIn = new LiteDatabase(OptIn());
+                Info(optIn)["nativeAdmissionOff"].AsString.Should().StartWith("unsafe-shared-storage: local storage (fuseblk)")
+                    .And.EndWith("ignored-locks");
+            }
+        }
+
         [Fact]
         public void A_platform_without_the_native_lock_abi_shares_one_host_and_warns()
         {
@@ -161,7 +185,8 @@ namespace LiteDB.Tests.Engine
                 }
             }
             finally { AdmissionDiagnostics.Reports = null; }
-            reports.Should().Equal("local|platform");
+            // Only Linux has a mount table to classify the file by without native calls; elsewhere it is unknown.
+            reports.Should().Equal(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "local|platform" : "unknown|platform");
         }
 
         // D-27 platforms: the mount table still classifies the file. Before: network storage under the opt-in

@@ -55,7 +55,8 @@ namespace LiteDB.Client.Shared
                     (BitConverter.ToUInt32(bytes, 64) & 0x1000) != 0); // MNT_LOCAL
             var type = BitConverter.ToUInt32(bytes, 0);
             var known = ClassifyLinuxType(type);
-            if (known == null) return LinuxMount(handle, filename, type);
+            // FUSE shares one magic: the mount table separates fuseblk on a local block device from the rest (D-30).
+            if (known == null || type == FuseMagic) return LinuxMount(handle, filename, type, known);
             // A refusal names the mount's own format where it can (fuse.sshfs, fuseblk, nfs4) instead of the family.
             return known.Class == StorageClass.Native ? known : new StorageVolume(known.Class, MountFormat(filename) ?? known.FileSystem);
         }
@@ -125,7 +126,7 @@ namespace LiteDB.Client.Shared
                 case 0x4244: return new StorageVolume(StorageClass.Native, "hfs");
                 case 0x00011954: return new StorageVolume(StorageClass.Native, "ufs");
                 case 0x858458f6: return new StorageVolume(StorageClass.Native, "ramfs");
-                case 0x65735546: return new StorageVolume(StorageClass.Virtual, "fuse"); // also fuseblk and virtiofs
+                case FuseMagic: return new StorageVolume(StorageClass.Virtual, "fuse"); // also virtiofs; fuseblk by its mount
                 case 0x01021997: return new StorageVolume(StorageClass.Virtual, "9p");
                 case 0x786f4256: return new StorageVolume(StorageClass.Virtual, "vboxsf");
                 case 0x6969: return new StorageVolume(StorageClass.Network, "nfs");
@@ -145,17 +146,22 @@ namespace LiteDB.Client.Shared
             }
         }
 
+        private const uint FuseMagic = 0x65735546;
+
         private static readonly string[] VirtualFormats = { "9p", "virtiofs", "drvfs", "lxfs", "wslfs", "vboxsf", "vmhgfs", "prl_fs" };
         private static readonly string[] NetworkFormats =
             { "nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "afs", "coda", "ncpfs", "gfs2", "ocfs2", "lustre", "gpfs", "beegfs", "davfs", "acfs" };
 
         /// <summary>
-        /// Linux, an f_type outside the known set: classify by the mount's format. ZFS and file systems on a
-        /// block device of this kernel are local; FUSE (also fuseblk) and VM shares are virtual; anything else,
-        /// or a mount that cannot be inspected, is unknown.
+        /// Linux, an f_type outside the known set or FUSE: classify by the mount's format. ZFS and file systems
+        /// on a block device of this kernel are local, and so is fuseblk there (ntfs-3g, exfat-fuse): one daemon
+        /// serves the device for every process, and the writer's SETLK trial still refuses a mount that ignores
+        /// locks (D-30). Other FUSE mounts and VM shares are virtual; anything else, or a mount that cannot be
+        /// inspected, is unknown.
         /// </summary>
         internal static StorageVolume ClassifyLinuxMount(string format, uint type, bool blockBacked)
         {
+            if (format == "fuseblk" && blockBacked) return new StorageVolume(StorageClass.Native, format);
             if (format.StartsWith("fuse", StringComparison.Ordinal) || VirtualFormats.Contains(format))
                 return new StorageVolume(StorageClass.Virtual, format);
             if (NetworkFormats.Contains(format) || format.StartsWith("nfs", StringComparison.Ordinal))
@@ -165,23 +171,25 @@ namespace LiteDB.Client.Shared
             return new StorageVolume(blockBacked ? StorageClass.Native : StorageClass.Unknown, format);
         }
 
-        private static StorageVolume LinuxMount(SafeFileHandle handle, string filename, uint type)
+        private static StorageVolume LinuxMount(SafeFileHandle handle, string filename, uint type, StorageVolume byType = null)
         {
             string[] mount;
             try { mount = Mount(filename); }
-            catch (IOException) { return new StorageVolume(StorageClass.Unknown, "0x" + type.ToString("x")); }
-            catch (UnauthorizedAccessException) { return new StorageVolume(StorageClass.Unknown, "0x" + type.ToString("x")); }
+            catch (IOException) { return byType ?? new StorageVolume(StorageClass.Unknown, "0x" + type.ToString("x")); }
+            catch (UnauthorizedAccessException) { return byType ?? new StorageVolume(StorageClass.Unknown, "0x" + type.ToString("x")); }
             var separator = Array.IndexOf(mount, "-");
             var format = separator >= 0 && separator + 1 < mount.Length ? mount[separator + 1] : "0x" + type.ToString("x");
             var stat = new byte[256];
             if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("fstat mount identity");
-            var device = BitConverter.ToUInt64(stat, 0);
+            var device = DatabaseUnixNative.StatDevice(stat);
             var major = ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000);
             var minor = (device & 0xff) | ((device >> 12) & 0xffffff00);
             // The mount found by path must be the file's own device; otherwise its format proves nothing.
             var sameDevice = mount[2] == major + ":" + minor;
             var blockBacked = sameDevice && major != 0 && Directory.Exists("/sys/dev/block/" + mount[2]);
             var volume = ClassifyLinuxMount(format, type, blockBacked);
+            // Only fuseblk on the file's own block device makes a FUSE file local; any other is virtual.
+            if (byType != null && volume.Class != StorageClass.Native) return new StorageVolume(byType.Class, format);
             return volume.Class == StorageClass.Native && !sameDevice && format != "zfs"
                 ? new StorageVolume(StorageClass.Unknown, format) : volume;
         }

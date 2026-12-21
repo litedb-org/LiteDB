@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # docs/storage-support.md: RealStorageAdmission_Tests on real Linux mounts, one test session per mount.
 #   exFAT, vfat (loop images)            local: native admission, cross-process exclusion, D-24
+#   ntfs-3g (loop image, fuseblk)        local: native admission behind the SETLK trial (D-30)
 #   bindfs default                       virtual: refused, opens with the opt-in, locks enforced within the mount
 #   bindfs --enable-lock-forwarding      virtual: as above, and the SETLK trial sees the ignored locks
 #   loopback NFS                         network: refused, opens with the opt-in
@@ -27,7 +28,7 @@ cleanup() {
 trap cleanup EXIT
 
 $SUDO apt-get update -qq
-$SUDO apt-get install -y -qq exfatprogs dosfstools bindfs fuse3 >/dev/null
+$SUDO apt-get install -y -qq exfatprogs dosfstools ntfs-3g bindfs fuse3 >/dev/null
 
 image() { # name mkfs
   local dir="$root/$1" img="$root/$1.img"
@@ -40,10 +41,17 @@ image() { # name mkfs
 
 image exfat mkfs.exfat
 image vfat mkfs.vfat
+# mount(8) attaches the image to a loop device, so ntfs-3g mounts a block device: fuseblk, not fuse.
+mkdir -p "$root/ntfs-3g"
+truncate -s 64M "$root/ntfs-3g.img"
+mkntfs -F -Q -q "$root/ntfs-3g.img"
+$SUDO mount -t ntfs-3g -o "loop,uid=$uid,gid=$gid" "$root/ntfs-3g.img" "$root/ntfs-3g"
+mounts+=("$root/ntfs-3g")
 mkdir -p "$root/backing" "$root/bindfs" "$root/bindfs-forward"
-bindfs "$root/backing" "$root/bindfs"
+# --no-allow-other: the tests run as the mounting user, and allow_other needs user_allow_other in /etc/fuse.conf.
+bindfs --no-allow-other "$root/backing" "$root/bindfs"
 mounts+=("$root/bindfs")
-bindfs --multithreaded --enable-lock-forwarding "$root/backing" "$root/bindfs-forward"
+bindfs --no-allow-other --multithreaded --enable-lock-forwarding "$root/backing" "$root/bindfs-forward"
 mounts+=("$root/bindfs-forward")
 
 summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "$1"; }
@@ -96,6 +104,7 @@ session() { # name dir expect locks filter
 
 session exfat "$root/exfat" native "" "$native"
 session vfat "$root/vfat" native "" "$native"
+session ntfs-3g "$root/ntfs-3g" native "" "$native"
 session bindfs "$root/bindfs" virtual enforced "$refused|$probe"
 session bindfs-lock-forwarding "$root/bindfs-forward" virtual ignored "$refused|$probe"
 [ -z "$nfs" ] || session nfs "$root/nfs" network "" "$refused"

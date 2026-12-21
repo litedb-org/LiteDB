@@ -67,7 +67,8 @@ namespace LiteDB.Tests.Engine
         [InlineData("ntfs3", 0x7366746eu, true, "Native")]
         [InlineData("zfs", 0x2fc12fc1u, false, "Native")]
         [InlineData("zfs", 0x1234u, false, "Unknown")]
-        [InlineData("fuseblk", 0x65735546u, true, "Virtual")]
+        [InlineData("fuseblk", 0x65735546u, true, "Native")] // ntfs-3g, exfat-fuse on a local block device (D-30)
+        [InlineData("fuseblk", 0x65735546u, false, "Virtual")] // not the file's own block device
         [InlineData("fuse.sshfs", 0x65735546u, false, "Virtual")]
         [InlineData("fuse.bindfs", 0x65735546u, false, "Virtual")]
         [InlineData("virtiofs", 0x6a656a63u, false, "Virtual")]
