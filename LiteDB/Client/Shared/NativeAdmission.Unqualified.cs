@@ -24,38 +24,86 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// An open on a platform without the native lock ABI (<see cref="PlatformFailure"/>). The volume cannot be
-        /// classified natively; on Linux the mount table still names the file system, and network or virtual
-        /// storage found there is refused as on other platforms unless the settings opt in. Everything else opens
-        /// without native admission and reports it once (D-23).
+        /// D-27: a platform without the native lock ABI is not refused by default; local storage opens without
+        /// native admission and warns. The one switch for that policy: when true, such a platform is refused like
+        /// unqualified storage unless the settings opt in.
         /// </summary>
-        internal static void RequirePlatformStorage(EngineSettings settings)
+        internal static readonly bool PlatformRefusedByDefault = false;
+
+        /// <summary>Ends <see cref="EngineSettings.NativeAdmissionOff"/> when the storage could not be classified.</summary>
+        internal const string UnclassifiedStorage = "; storage not classified";
+
+        /// <summary>The experimental checkpoint modes need write ordering that only classified local storage proves.</summary>
+        internal static bool WithoutOrderingGuarantee(string nativeAdmissionOff) => nativeAdmissionOff != null &&
+            (nativeAdmissionOff.StartsWith(UnsafeSharedStorage, StringComparison.Ordinal) || nativeAdmissionOff.EndsWith(UnclassifiedStorage, StringComparison.Ordinal));
+
+        /// <summary>
+        /// An open on a platform without the native lock ABI (<paramref name="platform"/>, from <see cref="PlatformFailure"/>).
+        /// The volume cannot be classified natively; on Linux the mount table of the real path (symlinks resolved)
+        /// still names the file system, and network or virtual storage found there is refused as on other
+        /// platforms unless the settings opt in. Everything else opens without native admission and reports it
+        /// once. Returns the <see cref="EngineSettings.NativeAdmissionOff"/> reason.
+        /// </summary>
+        internal static string RequirePlatformStorage(EngineSettings settings, string platform)
         {
             var volume = MountTableVolume(settings.Filename);
-            if (volume != null && volume.Class != StorageClass.Native)
+            var optIn = settings.Admission == AdmissionMode.UnsafeSharedStorage;
+            if (volume != null && volume.Class != StorageClass.Native && volume.Class != StorageClass.Unknown)
             {
                 var storage = new UnqualifiedStorageException(settings.Filename, volume);
-                if (settings.Admission != AdmissionMode.UnsafeSharedStorage)
-                    throw new IOException("Database admission refused: " + storage.Message, storage);
+                if (!optIn) throw new IOException("Database admission refused: " + storage.Message, storage);
                 AdmissionDiagnostics.UnsafeStorage(settings.Filename, volume.ClassName, volume.FileSystem, storage.Reason);
-                return;
+                return UnsafeSharedStorage + ": " + volume + ", " + storage.Reason + "; " + platform;
             }
-            AdmissionDiagnostics.UnsafeStorage(settings.Filename, "local", volume?.FileSystem ?? "unknown", "platform");
+            if (PlatformRefusedByDefault && !optIn)
+                throw new IOException("Database admission refused: " + platform + " has no native cross-process locking. Set " +
+                    UnqualifiedStorageException.OptIn + " to open the database without it (docs/storage-support.md).");
+            var classified = volume != null && volume.Class == StorageClass.Native;
+            AdmissionDiagnostics.UnsafeStorage(settings.Filename, classified ? "local" : "unknown", volume?.FileSystem ?? "unknown", "platform");
+            return classified ? platform : platform + UnclassifiedStorage;
         }
 
-        // Linux only, managed code only: the longest mount point of the full path (symlinks unresolved).
+        // Linux only, managed code only: the longest mount point of the real path. Unknown when not classified.
         private static StorageVolume MountTableVolume(string filename)
         {
+            var path = RealPath(filename);
+#if DEBUG || TESTING
+            var forced = DatabaseFileIdentity.ForcedVolume?.Invoke(path);
+            if (forced != null) return forced;
+#endif
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return null;
             try
             {
-                var mount = DatabaseVolumePolicy.Mount(System.IO.Path.GetFullPath(filename));
+                var mount = DatabaseVolumePolicy.Mount(path);
                 var separator = Array.IndexOf(mount, "-");
                 if (separator < 0 || separator + 1 >= mount.Length) return null;
                 // Without statfs an unlisted format is not refused: only known remote or virtual formats are.
                 return DatabaseVolumePolicy.ClassifyLinuxMount(mount[separator + 1], 0, blockBacked: true);
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>The full path with every symlink resolved in managed code (no native call): a link into a
+        /// network mount is classified by that mount. Components that do not exist are kept as they are.</summary>
+        internal static string RealPath(string filename, int depth = 0)
+        {
+            var path = System.IO.Path.GetFullPath(filename);
+#if NET6_0_OR_GREATER
+            if (depth > 40) throw new IOException("Too many levels of symbolic links: " + filename);
+            var root = System.IO.Path.GetPathRoot(path) ?? "/";
+            var current = root;
+            foreach (var part in path.Substring(root.Length).Split(new[] { System.IO.Path.DirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var next = System.IO.Path.Combine(current, part);
+                FileSystemInfo target = null;
+                try { target = Directory.Exists(next) ? Directory.ResolveLinkTarget(next, true) : File.ResolveLinkTarget(next, true); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                current = target == null ? next : RealPath(target.FullName, depth + 1);
+            }
+            return current;
+#else
+            return path;
+#endif
         }
 
         // The remedy for a refused explicit one-file open: the legacy protocol needs no native admission.
@@ -68,9 +116,9 @@ namespace LiteDB.Client.Shared
         internal static void NormalizeShared(EngineSettings settings)
         {
             if (!IsFile(settings)) return;
-            settings.NativeAdmissionOff = PlatformFailure(settings.Filename);
-            if (settings.NativeAdmissionOff == null) Normalize(settings);
-            else RequirePlatformStorage(settings);
+            var platform = PlatformFailure(settings.Filename);
+            if (platform == null) Normalize(settings);
+            else settings.NativeAdmissionOff = RequirePlatformStorage(settings, platform);
         }
 
         // Storage that cannot hold native admission is refused, unless the settings opt in: legacy Shared then

@@ -6,6 +6,7 @@ namespace LiteDB.Client.Shared
 {
     /// <summary>
     /// Diagnostic events of database admission on the <c>LiteDB.Admission</c> event source. Event ids are stable.
+    /// Each warning is also written with <see cref="System.Diagnostics.Trace.TraceWarning(string, object[])"/>.
     /// </summary>
     [EventSource(Name = "LiteDB.Admission")]
     internal sealed class AdmissionDiagnostics : EventSource
@@ -37,6 +38,12 @@ namespace LiteDB.Client.Shared
                 Reports?.Invoke(fileName, storageClass, fileSystem, reason);
 #endif
                 Log.OpenedWithoutAdmission(fileName ?? "", storageClass ?? "", fileSystem ?? "", reason ?? "");
+                // Also on System.Diagnostics.Trace, which needs no listener setup and works under Native AOT,
+                // where EventSource support is off by default.
+                System.Diagnostics.Trace.TraceWarning(
+                    "LiteDB: the database {0} was opened without native admission on {1} storage ({2}): {3}. " +
+                    "Other processes, hosts or VMs that open it are not kept out (docs/storage-support.md).",
+                    fileName ?? "", storageClass ?? "", fileSystem ?? "", reason ?? "");
             }
             catch (Exception) { /* Diagnostics are best effort. */ }
         }

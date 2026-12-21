@@ -216,9 +216,13 @@ namespace LiteDB.Tests.Engine
             var canonical = DatabaseFileIdentity.CanonicalPath(Filename);
             using (AdmissionTestHooks.UnsupportedVolume(canonical))
             {
-                Action refused = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared }); };
-                refused.Should().Throw<IOException>().WithMessage("*network storage*Admission=unsafe-shared-storage*");
-                File.Exists(Filename).Should().BeFalse("a refused create must not leave an empty database file");
+                // Before: a refused Shared create left .litedb-admission/path-<sha1>.lock (the path fence came first).
+                foreach (var oneFile in new bool?[] { null, false })
+                {
+                    Action refused = () => { using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFileOverride = oneFile }); };
+                    refused.Should().Throw<IOException>().WithMessage("*network storage*Admission=unsafe-shared-storage*");
+                    Directory.GetFileSystemEntries(_directory).Should().BeEmpty("a refused create must leave the directory unchanged");
+                }
                 var connection = OptIn(Filename, ConnectionType.Shared);
                 using var first = new LiteDatabase(connection);
                 using var second = new LiteDatabase(connection);

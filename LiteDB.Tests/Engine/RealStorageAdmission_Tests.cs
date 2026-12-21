@@ -49,6 +49,10 @@ namespace LiteDB.Tests.Engine
                 Info(writer)["nativeAdmission"].AsString.Should().Be("on");
                 await MvccProcess.Run("direct-host-direct-refused", Filename, null);
                 await MvccProcess.Run("direct-host-readonly-direct-refused", Filename, null);
+                // A rebuild renames a new file into place (FAT file IDs change): this process keeps joining, others stay out.
+                writer.Rebuild();
+                using (var join = new LiteDatabase(Filename)) join.GetCollection("docs").Count().Should().Be(1);
+                await MvccProcess.Run("direct-host-direct-refused", Filename, null);
             }
             // D-24: read-only Direct processes coexist; a writer is refused next to them.
             using (var reader = new LiteDatabase(new ConnectionString { Filename = Filename, ReadOnly = true }))
@@ -89,17 +93,23 @@ namespace LiteDB.Tests.Engine
             using (var seed = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage }))
                 seed.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
             using var forced = AdmissionTestHooks.Volume(DatabaseFileIdentity.CanonicalPath(Filename), StorageClass.Native, FileSystem);
+            // Legacy Shared takes a shared admission, so its trial runs on the probe byte, not the admission byte.
+            var shared = new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = false };
             if (Locks == "ignored")
             {
                 Action open = () => { using var db = new LiteDatabase(Filename); };
                 open.Should().Throw<IOException>().Which.Message.Should().Contain("does not enforce byte-range locks");
+                Action openShared = () => { using var db = new LiteDatabase(shared); db.GetCollection("docs").Count(); };
+                openShared.Should().Throw<IOException>().Which.Message.Should().Contain("does not enforce byte-range locks");
                 using var optIn = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage });
                 Info(optIn)["nativeAdmissionOff"].AsString.Should().EndWith("ignored-locks");
             }
             else
             {
-                using var db = new LiteDatabase(Filename);
-                Info(db)["nativeAdmission"].AsString.Should().Be("on");
+                using (var db = new LiteDatabase(Filename))
+                    Info(db)["nativeAdmission"].AsString.Should().Be("on");
+                using var sharedDb = new LiteDatabase(shared);
+                Info(sharedDb)["nativeAdmission"].AsString.Should().Be("on");
             }
         }
 

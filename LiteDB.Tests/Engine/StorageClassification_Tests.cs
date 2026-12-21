@@ -33,12 +33,31 @@ namespace LiteDB.Tests.Engine
             volume.FileSystem.Should().Be(name);
         }
 
+        // Local file systems known by their magic need neither mountinfo nor /sys (sandboxes may hide both).
+        [Theory]
+        [InlineData(0x4d44u, "vfat")]
+        [InlineData(0x2011bab0u, "exfat")]
+        [InlineData(0xf2f52010u, "f2fs")]
+        [InlineData(0x7366746eu, "ntfs3")]
+        [InlineData(0x2fc12fc1u, "zfs")]
+        [InlineData(0xca451a4eu, "bcachefs")]
+        [InlineData(0x3153464au, "jfs")]
+        [InlineData(0x15013346u, "udf")]
+        [InlineData(0x73717368u, "squashfs")]
+        [InlineData(0xe0f5e1e2u, "erofs")]
+        [InlineData(0x858458f6u, "ramfs")]
+        public void Local_linux_types_are_native_without_the_mount_table(uint type, string name)
+        {
+            var volume = DatabaseVolumePolicy.ClassifyLinuxType(type);
+            volume.Class.Should().Be(StorageClass.Native);
+            volume.FileSystem.Should().Be(name);
+        }
+
         [Fact]
         public void Linux_types_outside_the_known_set_are_decided_by_the_mount()
         {
-            DatabaseVolumePolicy.ClassifyLinuxType(0x2011bab0).Should().BeNull(); // exfat
-            DatabaseVolumePolicy.ClassifyLinuxType(0x4d44).Should().BeNull(); // vfat
-            DatabaseVolumePolicy.ClassifyLinuxType(0x2fc12fc1).Should().BeNull(); // zfs
+            DatabaseVolumePolicy.ClassifyLinuxType(0x1234).Should().BeNull();
+            DatabaseVolumePolicy.ClassifyLinuxType(0x6a656a63).Should().BeNull(); // virtiofs: mountinfo says so
         }
 
         [Theory]
@@ -71,10 +90,18 @@ namespace LiteDB.Tests.Engine
         [InlineData("ReFS", 3u, "Native")]
         [InlineData("exFAT", 2u, "Native")]
         [InlineData("FAT32", 2u, "Native")]
+        [InlineData("FAT", 2u, "Native")]
         [InlineData("NTFS", 6u, "Native")]
         [InlineData("NTFS", 4u, "Network")]
         [InlineData("NTFS", 0u, "Unknown")]
         [InlineData("NTFS", 1u, "Unknown")]
+        [InlineData("CDFS", 5u, "Unknown")]
+        // A local drive letter is not enough: WinFsp/Dokan drives (rclone, cloud drives) report DRIVE_FIXED,
+        // and Cluster Shared Volumes sit under C:\ClusterStorage, written by several nodes.
+        [InlineData("FUSE-rclone", 3u, "Virtual")]
+        [InlineData("Dokan", 3u, "Unknown")]
+        [InlineData("CSVFS", 3u, "Network")]
+        [InlineData("MysteryFS", 3u, "Unknown")]
         public void Windows_drives(string format, uint driveType, string expected)
         {
             DatabaseVolumePolicy.ClassifyWindows(format, driveType).Class.ToString().Should().Be(expected);

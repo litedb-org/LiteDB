@@ -42,7 +42,14 @@ namespace LiteDB.Client.Shared
                 return ClassifyWindows(format.ToString(), drive);
             }
             var bytes = new byte[4096];
-            if (DatabaseUnixNative.Api.FileSystemStat(handle, bytes) != 0) throw DatabaseFileLock.Error("fstatfs");
+            if (DatabaseUnixNative.Api.FileSystemStat(handle, bytes) != 0)
+            {
+                // A sandbox that denies fstatfs (EPERM, EACCES; ENOSYS under a filter) hides the storage: unknown.
+                var error = DatabaseFileLock.Error("fstatfs");
+                if (error.Data[SharedLockFile.ErrnoKey] is int code && (code == 1 || code == 13 || code == 38))
+                    return new StorageVolume(StorageClass.Unknown, "fstatfs denied");
+                throw error;
+            }
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                 return ClassifyDarwin(Encoding.ASCII.GetString(bytes, 72, 16).TrimEnd('\0'),
                     (BitConverter.ToUInt32(bytes, 64) & 0x1000) != 0); // MNT_LOCAL
@@ -64,16 +71,20 @@ namespace LiteDB.Client.Shared
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return null; }
         }
 
-        /// <summary>Windows: any file system on a removable, fixed, CD-ROM or RAM drive is local.
-        /// Remote drives (UNC paths, mapped drives) are network storage; anything else is unknown.</summary>
+        private static readonly string[] WindowsLocalFormats = { "NTFS", "ReFS", "FAT", "FAT32", "exFAT" };
+
+        /// <summary>Windows: local only when both the drive (removable, fixed or RAM) and the file system (NTFS,
+        /// ReFS, FAT, FAT32, exFAT) are. Remote drives (UNC paths, mapped drives) and Cluster Shared Volumes are
+        /// network storage; WinFsp FUSE drives are virtual; any other file system, also on a local drive
+        /// (Dokan, cloud and rclone drives), is unknown.</summary>
         internal static StorageVolume ClassifyWindows(string format, uint driveType)
         {
-            switch (driveType)
-            {
-                case 2: case 3: case 5: case 6: return new StorageVolume(StorageClass.Native, format); // removable, fixed, CD-ROM, RAM
-                case 4: return new StorageVolume(StorageClass.Network, format); // DRIVE_REMOTE
-                default: return new StorageVolume(StorageClass.Unknown, format);
-            }
+            if (driveType == 4) return new StorageVolume(StorageClass.Network, format); // DRIVE_REMOTE
+            if (string.Equals(format, "CSVFS", StringComparison.OrdinalIgnoreCase)) return new StorageVolume(StorageClass.Network, format);
+            if (format.StartsWith("FUSE", StringComparison.OrdinalIgnoreCase)) return new StorageVolume(StorageClass.Virtual, format);
+            var localDrive = driveType == 2 || driveType == 3 || driveType == 6; // removable, fixed, RAM
+            var localFormat = WindowsLocalFormats.Any(name => string.Equals(name, format, StringComparison.OrdinalIgnoreCase));
+            return new StorageVolume(localDrive && localFormat ? StorageClass.Native : StorageClass.Unknown, format);
         }
 
         /// <summary>macOS: every MNT_LOCAL volume is local, except FUSE. Without MNT_LOCAL it is network storage
@@ -94,6 +105,26 @@ namespace LiteDB.Client.Shared
                 case 0x9123683e: return new StorageVolume(StorageClass.Native, "btrfs");
                 case 0x01021994: return new StorageVolume(StorageClass.Native, "tmpfs");
                 case 0x794c7630: return new StorageVolume(StorageClass.Native, "overlay");
+                // Local block and in-memory file systems; no network file system shares these magics. Known here,
+                // they need neither mountinfo nor /sys, which sandboxes may hide (and which cost every open).
+                case 0x4d44: return new StorageVolume(StorageClass.Native, "vfat"); // also msdos
+                case 0x2011bab0: return new StorageVolume(StorageClass.Native, "exfat");
+                case 0xf2f52010: return new StorageVolume(StorageClass.Native, "f2fs");
+                case 0x7366746e: return new StorageVolume(StorageClass.Native, "ntfs3");
+                case 0x5346544e: return new StorageVolume(StorageClass.Native, "ntfs");
+                case 0x2fc12fc1: return new StorageVolume(StorageClass.Native, "zfs");
+                case 0xca451a4e: return new StorageVolume(StorageClass.Native, "bcachefs");
+                case 0x52654973: return new StorageVolume(StorageClass.Native, "reiserfs");
+                case 0x3153464a: return new StorageVolume(StorageClass.Native, "jfs");
+                case 0x3434: return new StorageVolume(StorageClass.Native, "nilfs2");
+                case 0x15013346: return new StorageVolume(StorageClass.Native, "udf");
+                case 0x9660: return new StorageVolume(StorageClass.Native, "iso9660");
+                case 0x73717368: return new StorageVolume(StorageClass.Native, "squashfs");
+                case 0xe0f5e1e2: return new StorageVolume(StorageClass.Native, "erofs");
+                case 0x482b: return new StorageVolume(StorageClass.Native, "hfsplus");
+                case 0x4244: return new StorageVolume(StorageClass.Native, "hfs");
+                case 0x00011954: return new StorageVolume(StorageClass.Native, "ufs");
+                case 0x858458f6: return new StorageVolume(StorageClass.Native, "ramfs");
                 case 0x65735546: return new StorageVolume(StorageClass.Virtual, "fuse"); // also fuseblk and virtiofs
                 case 0x01021997: return new StorageVolume(StorageClass.Virtual, "9p");
                 case 0x786f4256: return new StorageVolume(StorageClass.Virtual, "vboxsf");
@@ -116,7 +147,7 @@ namespace LiteDB.Client.Shared
 
         private static readonly string[] VirtualFormats = { "9p", "virtiofs", "drvfs", "lxfs", "wslfs", "vboxsf", "vmhgfs", "prl_fs" };
         private static readonly string[] NetworkFormats =
-            { "nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "afs", "coda", "ncpfs", "gfs2", "ocfs2", "lustre", "gpfs", "beegfs", "davfs" };
+            { "nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "afs", "coda", "ncpfs", "gfs2", "ocfs2", "lustre", "gpfs", "beegfs", "davfs", "acfs" };
 
         /// <summary>
         /// Linux, an f_type outside the known set: classify by the mount's format. ZFS and file systems on a

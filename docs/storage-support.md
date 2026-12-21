@@ -23,32 +23,39 @@ created.
 
 Local storage is also refused, with the same opt-in, when its locks are not
 enforced: the writer's trial lock through a second file description is granted,
-or the lock calls fail (ENOLCK, EINVAL, ENOSYS, EOPNOTSUPP).
+or the lock calls fail (ENOLCK, ENOSYS, EOPNOTSUPP).
 
 The refusal is an `IOException` whose message names the path, the storage
 class, the file system, why such storage cannot keep a second writer out, and
-the opt-in. A refused create leaves no file.
+the opt-in. A refused create leaves the directory unchanged: no database file
+and no `.litedb-admission` directory, in Direct, Shared and coordinated mode.
+
+Common hosted setups that are refused by default, each with the same opt-in,
+are listed in the [migration guide](migration-v6.md#network-and-virtual-storage).
 
 ## Per file system
 
 | Platform | File system | Class | Notes |
 |---|---|---|---|
-| Linux | ext2/3/4, XFS, btrfs, tmpfs, overlayfs | Local | Known by `statfs` type |
+| Linux | ext2/3/4, XFS, btrfs, tmpfs, ramfs | Local | Known by `statfs` type, without reading the mount table |
+| Linux | overlayfs | Local | Locks live on the overlay inode: a process that writes the `upperdir` directly, outside the overlay, is not kept out |
 | Linux | ZFS (in-kernel) | Local | `sync=disabled` makes fsync a no-op; LiteDB cannot detect it |
-| Linux | exFAT, vfat, f2fs, ntfs3, JFS, NILFS2, UDF and other file systems on a local block device | Local | exFAT and vfat have no journal: metadata can need `fsck` after power loss. Their file IDs are not stable, so the in-process registry keys them by path |
-| Linux | GFS2, OCFS2, Lustre, GPFS, BeeGFS | Network | Other hosts write the same storage |
+| Linux | exFAT, vfat (`msdos`), f2fs, ntfs3, ntfs, JFS, NILFS2, UDF, ISO 9660, squashfs, EROFS, HFS/HFS+, UFS, bcachefs, reiserfs | Local | Known by `statfs` type, so a sandbox that hides `/proc` or `/sys` does not matter. exFAT and vfat have no journal: metadata can need `fsck` after power loss. A rename can change their file IDs; a rebuild therefore re-registers the file by the ID it has at the live path |
+| Linux | other file systems on a block device of this kernel | Local | Recognised from `/proc/self/mountinfo` and `/sys/dev/block` |
+| Linux | GFS2, OCFS2, Lustre, GPFS, BeeGFS, Oracle ACFS | Network | Cluster file systems: other hosts write the same storage. A Veritas cluster (CFS) mount is not told apart from a local VxFS one |
 | Linux | NFS (v3, v4), CIFS/SMB, Ceph, AFS, Coda, GlusterFS | Network | `nolock`, `local_lock` and `nobrl` mounts keep locks client-local, and no local check can tell |
 | Linux | FUSE: sshfs, bindfs, rclone, `ntfs-3g` (`fuseblk`), any other | Virtual | A default FUSE mount keeps locks inside that mount: the backing directory, a second mount or another machine does not see them. A lock-forwarding mount (for example `bindfs --enable-lock-forwarding`) merges lock owners, which the trial lock detects |
 | Linux | 9p (QEMU, WSL2 `/mnt/c`), virtiofs (Docker Desktop, Kata, libvirt), vboxsf | Virtual | Guest locks are not visible to the host or to other guests |
 | Linux | WSL1 drvfs and lxfs | Virtual | Recognised by mount type |
-| Linux | anything else without a block device | Unknown | |
-| Windows | NTFS, ReFS, FAT32, exFAT on a removable, fixed, CD-ROM or RAM drive | Local | FAT file IDs can change on rename; the registry keys FAT volumes by path |
-| Windows | UNC paths (`\\server\share`), mapped network drives | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
-| Windows | drive type unknown or without a root directory | Unknown | |
+| Linux | anything else without a block device, or a sandbox that denies `fstatfs` | Unknown | |
+| Windows | NTFS, ReFS, FAT, FAT32, exFAT on a removable, fixed or RAM drive | Local | Both the drive type and the file system name must be local. FAT file IDs can change on rename; a rebuild re-registers the file by its new ID |
+| Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
+| Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
+| Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
 | macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
-| 32-bit ARM, x86 Linux, other Unixes | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms. Event 1 reports reason `platform`. On Linux, network and virtual mounts are still recognised from the mount table and refused |
+| 32-bit ARM, x86 Linux, other Unixes | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused |
 
 ## The opt-in
 
@@ -57,17 +64,26 @@ the opt-in. A refused create leaves no file.
 virtual and unknown storage the way LiteDB 5.0.21 did. It is unsafe when more
 than one process, host or VM writes the file:
 
-- **In one process**, connections still share one engine (the Direct process
-  host), one transaction monitor and one commit group, so they cannot corrupt
-  each other.
+- **In one process**, Direct connections that open the file through the same
+  path share one engine (the Direct process host), one transaction monitor and
+  one commit group, so they cannot corrupt each other. Two spellings of one
+  file (a case variant on a case-insensitive share, two mounts of one export)
+  are two engines, as in LiteDB 5.
 - **Across processes, hosts and VMs**, nothing keeps a second writer out beyond
   the runtime's best-effort file-sharing locks (Windows share modes; a shared
   `flock` on Linux and macOS, which does not exclude another writer). Two
   writers can corrupt the database.
-- Event 1 (`OpenedWithoutAdmission`, Warning) of the `LiteDB.Admission` event
-  source is raised once per process and file, with the path, the storage class,
-  the file system and the reason (`network`, `virtual`, `unknown`,
-  `ignored-locks`, `unsupported-locks` or `platform`).
+- A warning is written once per process and file, with the path, the storage
+  class, the file system and the reason (`network`, `virtual`, `unknown`,
+  `ignored-locks`, `unsupported-locks` or `platform`), in two places:
+  - `System.Diagnostics.Trace.TraceWarning`: every configured trace listener,
+    for example `Trace.Listeners.Add(new ConsoleTraceListener())`, or the
+    debugger output through the default listener. This also works under Native
+    AOT.
+  - Event 1 (`OpenedWithoutAdmission`, Warning) of the `LiteDB.Admission` event
+    source, for `dotnet-trace`, `EventListener` and other EventSource
+    consumers. Native AOT turns EventSource off by default; set
+    `<EventSourceSupport>true</EventSourceSupport>` to keep it.
 - `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` gives the
   reason, for example `unsafe-shared-storage: network storage (nfs4), network`.
 - Legacy Shared keeps its named mutex and `-lock` file; they do not reach other
@@ -75,7 +91,9 @@ than one process, host or VM writes the file:
   with the opt-in: its memory-mapped coordination needs one kernel.
 - Checkpoint modes 2 and 1 (experimental, D-03) are refused under the opt-in: they
   rely on write ordering that such storage does not guarantee.
-- Connections to one file in one process must agree on the setting.
+- On local storage the opt-in changes nothing: a connection with it shares the
+  engine of a connection without it. Off local storage a connection without it
+  is refused, also while an opted-in connection of the same process is open.
 
 The opt-in does not make durability claims: whether `fsync` reaches stable
 storage depends on the server or the FUSE file system (an `async` NFS export,
@@ -96,7 +114,8 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - Classification: [StorageClassification_Tests](../LiteDB.Tests/Engine/StorageClassification_Tests.cs).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
-- Real mounts across processes (CI `storage-matrix` job): exFAT and vfat loop
-  images, bindfs default and lock-forwarding mounts, loopback NFS, a Windows
-  `New-SmbShare` UNC path and a macOS exFAT disk image:
+- Real mounts across processes (CI `storage-matrix` job, each session listed in
+  the job summary): exFAT and vfat loop images (with a rebuild), bindfs default
+  and lock-forwarding mounts (Direct and Shared trial locks), loopback NFS, a
+  Windows `New-SmbShare` UNC path and a macOS exFAT disk image:
   [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).

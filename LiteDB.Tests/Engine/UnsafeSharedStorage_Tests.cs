@@ -59,6 +59,8 @@ namespace LiteDB.Tests.Engine
             {
                 if (file == Canonical) lock (reports) reports.Add(storageClass + "|" + fileSystem + "|" + reason);
             };
+            var trace = new WarningListener(Canonical);
+            System.Diagnostics.Trace.Listeners.Add(trace);
             try
             {
                 using (AdmissionTestHooks.UnsupportedVolume(Canonical, StorageClass.Virtual, "fuse.bindfs"))
@@ -67,8 +69,14 @@ namespace LiteDB.Tests.Engine
                     using (var again = new LiteDatabase(OptIn())) again.GetCollection("docs").Count().Should().Be(1);
                 }
             }
-            finally { AdmissionDiagnostics.Reports = null; }
+            finally
+            {
+                AdmissionDiagnostics.Reports = null;
+                System.Diagnostics.Trace.Listeners.Remove(trace);
+            }
             reports.Should().Equal("virtual|fuse.bindfs|virtual");
+            // Before: EventSource only, which nothing listens to by default (and Native AOT compiles out).
+            trace.Warnings.Should().ContainSingle().Which.Should().Contain("without native admission").And.Contain("fuse.bindfs");
         }
 
         [Fact]
@@ -89,16 +97,28 @@ namespace LiteDB.Tests.Engine
             Info(native)["nativeAdmission"].AsString.Should().Be("on");
         }
 
+        // D-28(b), revised: on native storage the opt-in changes nothing, so a facade with it joins the host of a
+        // default one. Off native storage a default opener is refused at admission, before it could attach.
+        // Before: the requested mode was part of host compatibility and the second facade was refused.
         [Fact]
-        public void The_admission_mode_is_part_of_host_compatibility()
+        public void The_opt_in_joins_a_default_host_on_native_storage()
         {
-            using var first = new LiteDatabase(Filename);
-            first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
-            Action mismatch = () => { using var second = new LiteDatabase(OptIn()); };
-            mismatch.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*");
-            var native = new EngineSettings { Filename = Filename }.LingerFingerprint();
-            var optIn = new EngineSettings { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage }.LingerFingerprint();
-            native.Should().NotBe(optIn);
+            using (var first = new LiteDatabase(Filename))
+            using (var second = new LiteDatabase(OptIn()))
+            {
+                first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                Assert.NotNull(second.GetCollection("docs").FindById(1));
+                Info(second)["nativeAdmission"].AsString.Should().Be("on");
+            }
+            new EngineSettings { Filename = Filename }.LingerFingerprint().Should()
+                .Be(new EngineSettings { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage }.LingerFingerprint());
+            using (AdmissionTestHooks.UnsupportedVolume(Canonical))
+            using (var optIn = new LiteDatabase(OptIn()))
+            {
+                optIn.GetCollection("docs").Count().Should().Be(1);
+                Action refused = () => { using var db = new LiteDatabase(Filename); };
+                refused.Should().Throw<IOException>().WithMessage("*network storage*Admission=unsafe-shared-storage*");
+            }
         }
 
         // Before: the enforcement probe asked F_OFD_GETLK only, which a lock-forwarding FUSE mount answers with a
@@ -144,6 +164,61 @@ namespace LiteDB.Tests.Engine
             reports.Should().Equal("local|platform");
         }
 
+        // D-27 platforms: the mount table still classifies the file. Before: network storage under the opt-in
+        // reported only "unsupported platform" and accepted Checkpoint Syncs=2; unclassified storage did too.
+        [Fact]
+        public void A_platform_without_the_native_lock_abi_reports_the_storage_and_refuses_experimental_modes()
+        {
+            var full = Path.GetFullPath(Filename);
+            var mode2 = OptIn();
+            mode2.CheckpointSyncs = 2;
+            mode2.CheckpointSyncsExperimental = true;
+            using (AdmissionTestHooks.UnsupportedPlatform(full))
+            {
+                using (AdmissionTestHooks.UnsupportedVolume(Canonical))
+                {
+                    Action refused = () => { using var db = new LiteDatabase(Filename); };
+                    refused.Should().Throw<IOException>().WithMessage("*network storage (nfs4)*Admission=unsafe-shared-storage*");
+                    using (var db = new LiteDatabase(OptIn()))
+                    {
+                        db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                        Info(db)["nativeAdmissionOff"].AsString.Should().StartWith("unsafe-shared-storage: network storage (nfs4), network; unsupported platform");
+                    }
+                    Action experimental = () => { using var db = new LiteDatabase(mode2); db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 }); };
+                    experimental.Should().Throw<Exception>().Where(e => Flatten(e).Any(inner => inner is NotSupportedException));
+                }
+                using (AdmissionTestHooks.UnsupportedVolume(Canonical, StorageClass.Unknown, "unknown"))
+                {
+                    using (var db = new LiteDatabase(Filename))
+                        Info(db)["nativeAdmissionOff"].AsString.Should().StartWith("unsupported platform").And.EndWith("; storage not classified");
+                    var unclassified = new ConnectionString { Filename = Filename, CheckpointSyncs = 2, CheckpointSyncsExperimental = true };
+                    Action experimental = () => { using var db = new LiteDatabase(unclassified); db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 }); };
+                    experimental.Should().Throw<Exception>().Where(e => Flatten(e).Any(inner => inner is NotSupportedException));
+                }
+            }
+        }
+
+#if NET6_0_OR_GREATER
+        // Before: the mount table was searched with the unresolved path, so a symlink into a network mount
+        // was classified by the link's local mount and opened with only a warning.
+        [Fact]
+        public void A_platform_without_the_native_lock_abi_classifies_the_real_path_of_a_symlink()
+        {
+            if (DatabaseFileIdentity.Windows) return; // symlinks need privileges there; the path is resolved alike
+            var real = Path.Combine(_directory, "real");
+            var link = Path.Combine(_directory, "link");
+            Directory.CreateDirectory(real);
+            Directory.CreateSymbolicLink(link, real);
+            var linked = Path.Combine(link, "test.db");
+            using (AdmissionTestHooks.UnsupportedPlatform(Path.GetFullPath(linked)))
+            using (AdmissionTestHooks.UnsupportedVolume(Path.Combine(DatabaseFileIdentity.CanonicalPath(real), "test.db")))
+            {
+                Action refused = () => { using var db = new LiteDatabase(linked); };
+                refused.Should().Throw<IOException>().WithMessage("*network storage (nfs4)*");
+            }
+        }
+#endif
+
 #if NET8_0_OR_GREATER
         // D-26: the coordinated engine holds no native admission; its mutex and pipe do not reach other hosts either.
         [Fact]
@@ -174,6 +249,20 @@ namespace LiteDB.Tests.Engine
             new ConnectionString("Filename=a.db").ToString().Should().NotContain("Admission");
             Action invalid = () => new ConnectionString("Filename=a.db;Admission=auto");
             invalid.Should().Throw<ArgumentException>().WithMessage("*native or unsafe-shared-storage*");
+        }
+
+        private sealed class WarningListener : System.Diagnostics.TraceListener
+        {
+            private readonly string _file;
+            internal readonly List<string> Warnings = new List<string>();
+            internal WarningListener(string file) => _file = file;
+            public override void TraceEvent(System.Diagnostics.TraceEventCache eventCache, string source, System.Diagnostics.TraceEventType eventType, int id, string format, params object[] args)
+            {
+                var message = args == null ? format : string.Format(format, args);
+                if (eventType == System.Diagnostics.TraceEventType.Warning && message.Contains(_file)) lock (Warnings) Warnings.Add(message);
+            }
+            public override void Write(string message) { }
+            public override void WriteLine(string message) { }
         }
 
         private static IEnumerable<Exception> Flatten(Exception error)

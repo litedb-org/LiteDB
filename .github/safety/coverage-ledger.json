@@ -28,21 +28,21 @@
       "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal and D-24 read-only coexistence on exFAT and vfat (Linux loop images) and exFAT (macOS disk image, full tier) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal, joining after a rebuild and D-24 read-only coexistence on exFAT and vfat (Linux loop images) and exFAT (macOS disk image, full tier) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.Network_and_virtual_storage_is_refused_unless_opted_in",
       "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers the default refusal and the Admission=unsafe-shared-storage opt-in on bindfs (Linux), loopback NFS (Linux, when the runner can serve it) and an SMB share (Windows UNC path) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers the default refusal and the Admission=unsafe-shared-storage opt-in on bindfs (Linux), loopback NFS (Linux; required, the job fails when the runner cannot serve it) and an SMB share (Windows UNC path) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.The_enforcement_probe_detects_storage_that_grants_a_conflicting_lock",
       "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers the SETLK trial of the enforcement probe on a default bindfs mount (locks enforced) and a lock-forwarding one (conflicting lock granted) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers the SETLK trial of the enforcement probe, for Direct and legacy Shared, on a default bindfs mount (locks enforced) and a lock-forwarding one (conflicting lock granted) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [

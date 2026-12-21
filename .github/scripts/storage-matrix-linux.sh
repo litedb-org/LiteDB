@@ -3,9 +3,11 @@
 #   exFAT, vfat (loop images)            local: native admission, cross-process exclusion, D-24
 #   bindfs default                       virtual: refused, opens with the opt-in, locks enforced within the mount
 #   bindfs --enable-lock-forwarding      virtual: as above, and the SETLK trial sees the ignored locks
-#   loopback NFS (best effort)           network: refused, opens with the opt-in
+#   loopback NFS                         network: refused, opens with the opt-in
 # Every session selects only the tests that apply to its mount, so check_trx_executed.py
-# (no skipped test, at least one executed) holds for each.
+# (no skipped test, at least one executed) holds for each. Each session's outcome goes to the job
+# summary. NFS is required: a runner that cannot serve it fails the job. Only a local run may set
+# LITEDB_STORAGE_MATRIX_NO_NFS=1 (a container without systemd); the summary then says NOT RUN.
 set -euo pipefail
 
 SUDO=sudo
@@ -44,19 +46,28 @@ mounts+=("$root/bindfs")
 bindfs --multithreaded --enable-lock-forwarding "$root/backing" "$root/bindfs-forward"
 mounts+=("$root/bindfs-forward")
 
+summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "$1"; }
+summary "### Storage matrix (Linux)"
+summary ""
+summary "| Session | File system | Expect | Result |"
+summary "| --- | --- | --- | --- |"
+
 nfs=
-if $SUDO apt-get install -y -qq nfs-kernel-server >/dev/null 2>&1; then
+if [ "${LITEDB_STORAGE_MATRIX_NO_NFS:-}" = 1 ]; then
+  summary "| nfs | nfs4 | network | NOT RUN (LITEDB_STORAGE_MATRIX_NO_NFS=1, local run) |"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::The NFS session is required in CI."; exit 1; fi
+else
+  $SUDO apt-get install -y -qq nfs-kernel-server >/dev/null
   export_dir="$root/nfs-export"
   mkdir -p "$export_dir" "$root/nfs"
   chmod 777 "$export_dir"
-  echo "$export_dir 127.0.0.1(rw,sync,no_subtree_check,no_root_squash,insecure)" | $SUDO tee /etc/exports >/dev/null
-  if $SUDO exportfs -ra && $SUDO systemctl restart nfs-kernel-server &&
-     $SUDO mount -t nfs -o vers=4.2 "127.0.0.1:$export_dir" "$root/nfs"; then
-    mounts+=("$root/nfs")
-    nfs=1
-  fi
+  echo "$export_dir 127.0.0.1(rw,sync,no_subtree_check,no_root_squash,insecure,fsid=1)" | $SUDO tee /etc/exports >/dev/null
+  $SUDO systemctl restart nfs-kernel-server
+  $SUDO exportfs -ra
+  $SUDO mount -t nfs -o vers=4.2 "127.0.0.1:$export_dir" "$root/nfs"
+  mounts+=("$root/nfs")
+  nfs=1
 fi
-[ -n "$nfs" ] || echo "::warning::Loopback NFS could not be set up on this runner; the NFS session did not run."
 
 grep "$root" /proc/self/mountinfo
 
@@ -75,7 +86,12 @@ session() { # name dir expect locks filter
       /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=$name.trx" \
       --results-directory "$out" --filter "$5" || failed=1
   echo "::endgroup::"
-  python3 .github/scripts/check_trx_executed.py "$out/$name.trx" "Storage matrix $name" || failed=1
+  if python3 .github/scripts/check_trx_executed.py "$out/$name.trx" "Storage matrix $name"; then
+    summary "| $name | $fs | $3 | passed |"
+  else
+    summary "| $name | $fs | $3 | FAILED |"
+    failed=1
+  fi
 }
 
 session exfat "$root/exfat" native "" "$native"

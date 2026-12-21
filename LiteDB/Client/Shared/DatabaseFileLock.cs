@@ -300,8 +300,9 @@ namespace LiteDB.Client.Shared
         {
             if (!(error.Data[SharedLockFile.ErrnoKey] is int code) || error is AdmissionConflictException) return false;
             if (DatabaseFileIdentity.Windows) return code == 50 || code == 1;
-            return Darwin ? code == 77 || code == 22 || code == 78 || code == 45 || code == 102
-                : code == 37 || code == 22 || code == 38 || code == 95;
+            // ENOLCK, ENOSYS, EOPNOTSUPP/ENOTSUP. Not EINVAL: it also means a kernel without OFD locks or a bad call.
+            return Darwin ? code == 77 || code == 78 || code == 45 || code == 102
+                : code == 37 || code == 38 || code == 95;
         }
 
         // A lock conflict, with the HResult a refused native lock has on this platform.

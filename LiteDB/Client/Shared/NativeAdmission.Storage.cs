@@ -38,18 +38,29 @@ namespace LiteDB.Client.Shared
 
         internal string OffReason => _entry.OffReason;
 
-        private static string KeyOf(DatabaseFileLock file) => file.Volume?.UnstableIdentity == true ? PathKey(file.Path) : file.Identity;
+        // A native entry is keyed by the file's identity, also on FAT/exFAT: the entry's descriptor pins the inode
+        // (and its number) while it is registered. Only a rename can change a FAT file ID, so a replacement
+        // rekeys by the identity of the file now at the live path. Unlocked entries are keyed by path.
+        private static string KeyOf(DatabaseFileLock file) => file.Identity;
 
         private static string PathKey(string path) => "path:" + (DatabaseFileIdentity.Windows ? path.ToUpperInvariant() : path);
 
-        // Shared one-file binds its coordination by the data file's identity, which keys most entries.
-        private static Entry FindByIdentity(string identity)
+        /// <summary>A refused Shared create must leave nothing, also not the path fence's lock file: qualify the
+        /// directory before the fence, as Direct does (<see cref="QualifyCreation"/>). The opt-in continues.</summary>
+        private static void RefuseUnqualifiedCreate(EngineSettings settings, bool create, bool allowUnqualified)
         {
-            if (Entries.TryGetValue(identity, out var entry)) return entry;
-            foreach (var candidate in Entries.Values)
-                if (candidate.File != null && candidate.File.Identity == identity) return candidate;
-            return null;
+            if (settings.ReadOnly || !create || File.Exists(DatabaseFileIdentity.CanonicalPath(settings.Filename))) return;
+            try { DatabaseVolumePolicy.QualifyDirectory(settings.Filename); }
+            catch (DirectoryNotFoundException) { }
+            catch (UnqualifiedStorageException ex) when (!(allowUnqualified && settings.Admission == AdmissionMode.UnsafeSharedStorage))
+            {
+                throw new IOException("Database admission refused: " + ex.Message + (settings.SharedOneFile ? " " + OneFileUnqualified : ""), ex);
+            }
+            catch (UnqualifiedStorageException) { }
         }
+
+        // Shared one-file binds its coordination by the data file's identity, which keys every native entry.
+        private static Entry FindByIdentity(string identity) => Entries.TryGetValue(identity, out var entry) ? entry : null;
 
         /// <summary>
         /// The open's own lock must exclude a fresh open file description of the file: F_OFD_GETLK must report it,
@@ -60,8 +71,13 @@ namespace LiteDB.Client.Shared
         {
             using var probe = new DatabaseFileLock(path, true, false, path, qualify: false, readOnlyFallback: dataInodeFallback);
             if (probe.Identity != file.Identity) throw new IOException("Database file changed during admission; retry opening.");
-            if (!probe.Conflicts(DatabaseFileLock.Admission) || !file.TrialRefused(probe, exclusive))
-                throw new UnqualifiedStorageException(path, file.Volume, UnqualifiedStorageException.IgnoredLocksReason);
+            bool enforced;
+            try { enforced = probe.Conflicts(DatabaseFileLock.Admission) && file.TrialRefused(probe, exclusive); }
+            catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))
+            {
+                throw new UnqualifiedStorageException(path, file.Volume, UnqualifiedStorageException.UnsupportedLocksReason);
+            }
+            if (!enforced) throw new UnqualifiedStorageException(path, file.Volume, UnqualifiedStorageException.IgnoredLocksReason);
         }
 
         /// <summary>
@@ -116,9 +132,10 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void RequireStorage(EngineSettings settings)
         {
-            if (PlatformFailure(settings.Filename) != null)
+            var platform = PlatformFailure(settings.Filename);
+            if (platform != null)
             {
-                RequirePlatformStorage(settings);
+                RequirePlatformStorage(settings, platform);
                 return;
             }
             var path = DatabaseFileIdentity.CanonicalPath(settings.Filename);

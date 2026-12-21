@@ -16,4 +16,6 @@ LITEDB_STORAGE_DIR="$volume" LITEDB_STORAGE_EXPECT=native LITEDB_STORAGE_FS="$fs
     /p:TestingEnabled=true --settings tests.runsettings --logger "trx;LogFileName=exfat.trx" --results-directory "$out" \
     --filter "FullyQualifiedName~LiteDB.Tests.Engine.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" || failed=1
 python3 .github/scripts/check_trx_executed.py "$out/exfat.trx" "Storage matrix macOS exFAT" || failed=1
+result=passed; [ "$failed" = 0 ] || result=FAILED
+printf '### Storage matrix (macOS)\n\n| Session | File system | Expect | Result |\n| --- | --- | --- | --- |\n| exfat | %s | native | %s |\n' "$fs" "$result" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 exit $failed

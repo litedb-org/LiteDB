@@ -16,12 +16,14 @@ namespace LiteDB.Tests
         private static readonly ConcurrentDictionary<string, StorageVolume> Classes = new ConcurrentDictionary<string, StorageVolume>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, int> Platforms = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, int> Ignored = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, int> Directories = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, StorageVolume> DirectoryClasses = new ConcurrentDictionary<string, StorageVolume>(StringComparer.Ordinal);
 
         static AdmissionTestHooks()
         {
             var environment = DatabaseFileIdentity.ForcedVolume;
             DatabaseFileIdentity.ForcedVolume = path => Volumes.ContainsKey(path) && Classes.TryGetValue(path, out var volume)
-                ? volume : environment?.Invoke(path);
+                ? volume : Under(path) ?? environment?.Invoke(path);
             DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path);
             DatabaseFileIdentity.IgnoredLocks = path => Ignored.ContainsKey(path);
         }
@@ -36,6 +38,22 @@ namespace LiteDB.Tests
         {
             Classes[canonicalPath] = new StorageVolume(storageClass, fileSystem);
             return Register(Volumes, canonicalPath);
+        }
+
+        /// <summary>Forces the class of every path in <paramref name="directory"/> (the database, its rebuild
+        /// candidate and its WAL), for example a FAT volume whose file IDs a rename changes.</summary>
+        internal static IDisposable VolumeUnder(string directory, StorageClass storageClass, string fileSystem)
+        {
+            var prefix = directory.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            DirectoryClasses[prefix] = new StorageVolume(storageClass, fileSystem);
+            return Register(Directories, prefix);
+        }
+
+        private static StorageVolume Under(string path)
+        {
+            foreach (var prefix in Directories.Keys)
+                if (path.StartsWith(prefix, StringComparison.Ordinal) && DirectoryClasses.TryGetValue(prefix, out var volume)) return volume;
+            return null;
         }
 
         /// <summary>The trial lock of the enforcement probe succeeds, as on a lock-forwarding FUSE mount.</summary>

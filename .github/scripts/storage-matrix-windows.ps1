@@ -20,7 +20,12 @@ try {
         --results-directory $out --filter $filter
     $failed = $LASTEXITCODE -ne 0
     python .github/scripts/check_trx_executed.py (Join-Path $out 'smb.trx') 'Storage matrix SMB'
-    if ($failed -or $LASTEXITCODE -ne 0) { exit 1 }
+    $failed = $failed -or $LASTEXITCODE -ne 0
+    $result = if ($failed) { 'FAILED' } else { 'passed' }
+    if ($env:GITHUB_STEP_SUMMARY) {
+        Add-Content $env:GITHUB_STEP_SUMMARY "### Storage matrix (Windows)`n`n| Session | File system | Expect | Result |`n| --- | --- | --- | --- |`n| smb ($unc) | $fs | network | $result |"
+    }
+    if ($failed) { exit 1 }
 }
 finally {
     Remove-SmbShare -Name $share -Force

@@ -97,6 +97,8 @@ namespace LiteDB.Client.Shared
             if (!shared || !settings.SharedOneFile)
                 SharedParticipantRegistry.ReleaseIdleForOpen(settings.Filename, waitForClose: false, waitForIdleClose: false);
 #endif
+            // A Shared create takes the path fence's lock file: refuse unqualified storage first, as Direct does.
+            if (shared) RefuseUnqualifiedCreate(settings, create, allowUnqualified);
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
             lock (Gate)
             {
@@ -426,8 +428,8 @@ namespace LiteDB.Client.Shared
                         {
                             using var live = new DatabaseFileLock(_entry.Path, true, false);
                             // A file ID that a rename can change (FAT) cannot prove the installed name; a
-                            // published replacement is at the live path, which also keys such an entry.
-                            if (live.Identity == _replacement.Identity || (Published && _entry.Key == PathKey(_entry.Path)))
+                            // published replacement is at the live path, and its identity there keys the entry.
+                            if (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");
@@ -441,7 +443,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-assigned");
 #endif
-                                _entry.Key = KeyOf(_replacement);
+                                _entry.Key = live.Identity;
                                 Entries.Add(_entry.Key, _entry);
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-published");

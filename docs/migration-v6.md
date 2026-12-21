@@ -99,6 +99,8 @@ Native admission runs on every local file system: any local drive on Windows
 and on Linux ext2/3/4, XFS, btrfs, tmpfs, overlayfs, ZFS and any file system on
 a local block device (exFAT, vfat, f2fs, ntfs3 and others).
 
+### Network and virtual storage
+
 **Breaking change against 5.0.21: network and virtual storage is refused by
 default** (D-23, owner decision 2026-12-21). NFS, SMB/CIFS, Windows UNC paths and
 mapped network drives, macOS network volumes, FUSE mounts (sshfs, bindfs,
@@ -109,14 +111,31 @@ opt-in. LiteDB cannot keep a second writer out there: locks need not reach other
 clients, VMs or mount views. To keep the 5.0.21 behaviour, add
 `Admission=unsafe-shared-storage` to the connection string
 (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`). The file then
-opens without native admission. Connections in one process still share one
-engine, but nothing stops another process, host or VM from writing the same
-file, so keep one writer. Event 1 of the `LiteDB.Admission` event source reports
-it once per file. Shared one-file and checkpoint modes 2 and 1 stay refused there.
-Platforms without native lock support (32-bit ARM, x86 Linux, other Unixes)
-are not refused; they open local files without native admission and report it
-the same way. `$database` reports `nativeAdmission` (`on`, `off` or `none`) and
-the reason in `nativeAdmissionOff`. See [storage support](storage-support.md).
+opens without native admission. Direct connections of one process that use the
+same path still share one engine, but nothing stops another process, host or VM
+from writing the same file, so keep one writer. A warning is written once per
+file with `Trace.TraceWarning` and as event 1 of the `LiteDB.Admission` event
+source ([where it appears](storage-support.md#the-opt-in)). Shared one-file and
+checkpoint modes 2 and 1 stay refused there. Platforms without native lock
+support (32-bit ARM, x86 Linux, other Unixes) are not refused; they open local
+files without native admission and report it the same way. `$database` reports
+`nativeAdmission` (`on`, `off` or `none`) and the reason in
+`nativeAdmissionOff`. See [storage support](storage-support.md).
+
+Common setups that v6 refuses by default. Each opens as in 5.0.21 with
+`Admission=unsafe-shared-storage` in the connection string (or
+`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`); the better fix
+is a local disk for the database:
+
+| Setup | Storage | Opt-in, or the local alternative |
+|---|---|---|
+| Azure App Service (Linux, and Windows `D:\home`) with the database under `/home` | SMB share (Azure Files) | Opt in, or keep the database on the instance's local disk (`/tmp`, `D:\local`) |
+| AWS EFS volumes (EC2, ECS, EKS, Lambda) | NFS v4 | Opt in, or use an EBS volume or instance storage |
+| Azure Files and GCP Filestore volumes, and other NFS or SMB persistent volumes in Kubernetes | SMB or NFS | Opt in, or use a block-storage volume (Azure Disk, Persistent Disk, EBS) |
+| Rootless Podman on `fuse-overlayfs`, with the database inside the container's own file system | FUSE | Opt in, or put the database on a volume (a host directory or a named volume) |
+| NTFS drives mounted with `ntfs-3g` on Linux | FUSE (`fuseblk`) | Opt in, or mount the drive with the in-kernel `ntfs3` driver |
+| WSL2 with the database under `/mnt/c` (or any Windows drive) | 9p | Opt in, or keep the database in the WSL file system (`~`) |
+| Docker Desktop (macOS, Windows) bind mounts of host directories | virtiofs, gRPC FUSE or 9p | Opt in, or use a named volume |
 
 Dispose every facade deterministically. Disposing one does not close its peers;
 the final release closes storage. Readers do not keep a Direct host alive after
@@ -351,7 +370,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
 | Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). On platforms without native lock support (32-bit ARM, x86 Linux, other Unixes) local files open without native admission (D-27) | Nothing; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
-| **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch event 1 of `LiteDB.Admission`. Shared one-file and checkpoint modes 2 and 1 stay refused there | [Storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
+| **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch the warning (`Trace.TraceWarning`, event 1 of `LiteDB.Admission`). Shared one-file and checkpoint modes 2 and 1 stay refused there | [Hosted setups](#network-and-virtual-storage), [storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
 | Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
 | Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |
 | A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader or enumerate it to its end before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |

@@ -74,7 +74,7 @@ namespace LiteDB.Client.Direct
             {
                 // No native call: the full path keys the host, and no path fence can be taken.
                 settings.Filename = Path.GetFullPath(settings.Filename);
-                NativeAdmission.RequirePlatformStorage(settings);
+                platform = NativeAdmission.RequirePlatformStorage(settings, platform);
             }
             else
             {

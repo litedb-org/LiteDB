@@ -117,8 +117,10 @@ it from the second description. GETLK alone is not enough: a lock-forwarding
 FUSE mount reports the conflict and still grants the lock. Read-only admissions
 hold no exclusive byte and cannot take one through a read-only descriptor, so
 they keep the GETLK probe; every writer on the same storage runs the trial.
-Storage whose trial lock is granted, or whose lock calls fail with ENOLCK,
-EINVAL, ENOSYS or EOPNOTSUPP, is treated like unqualified storage.
+Storage whose trial lock is granted, or whose lock calls (also the trial's)
+fail with ENOLCK, ENOSYS or EOPNOTSUPP, is treated like unqualified storage.
+EINVAL is not: it also means a kernel without OFD locks or a bad call, and is
+reported as an admission error.
 
 Darwin's OFD byte locks and whole-file `flock` locks share a conflict domain
 ([kern_lockf.c](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_lockf.c)).
@@ -257,12 +259,13 @@ permission-fenced fallback above. Admission never locks page data. Hard links ar
 names are path-based. Symlinks canonicalize, and a file alias with its own WAL is
 refused. File-only bind mounts are refused.
 
-Native admission runs on every local kernel file system: any file system on a
-local drive on Windows, every `MNT_LOCAL` volume except FUSE on macOS, and on
-Linux the known local types (ext2/3/4, XFS, btrfs, tmpfs, overlayfs), ZFS and
-any file system on a block device of this kernel (exFAT, vfat, f2fs, ntfs3 and
-others). Network storage (NFS, SMB/CIFS, Windows remote drives and UNC paths,
-macOS volumes without `MNT_LOCAL`), virtual storage (FUSE including `fuseblk`,
+Native admission runs on every local kernel file system: NTFS, ReFS, FAT,
+FAT32 and exFAT on a local drive on Windows, every `MNT_LOCAL` volume except
+FUSE on macOS, and on Linux the local types known by their `statfs` magic
+(ext2/3/4, XFS, btrfs, tmpfs, ramfs, overlayfs, ZFS, exFAT, vfat, f2fs, ntfs3
+and others) and any other file system on a block device of this kernel (from
+the mount table). Network storage (NFS, SMB/CIFS, Windows remote drives, UNC
+paths and Cluster Shared Volumes, macOS volumes without `MNT_LOCAL`), virtual storage (FUSE including `fuseblk`,
 9p, virtiofs, WSL drvfs, VM shared folders) and storage of unknown locality are
 **refused** by default (D-23, owner decision 2026-12-21; unknown: D-25), for
 Direct, legacy Shared and the coordinated engine alike (D-26). The refusal names
@@ -270,32 +273,41 @@ the storage class, the file system, why, and the opt-in. With
 `Admission=unsafe-shared-storage` (`EngineSettings.Admission =
 AdmissionMode.UnsafeSharedStorage`) such storage opens without native admission:
 Direct still attaches to this process's host through an *unlocked entry* keyed
-by the canonical path, so facades of one process share one storage core,
+by the canonical path, so facades of one process that use the same path share
+one storage core,
 transaction monitor and commit group; other processes, hosts and VMs are not
 kept out, as in dev and 5.0.21. Legacy Shared keeps its named mutex; Shared
-one-file always refuses there. The opt-in is part of host compatibility, refuses
-the experimental checkpoint modes 2 and 1, and raises event 1 of the
-`LiteDB.Admission` event source once per process and file. See
+one-file always refuses there. The opt-in refuses the experimental checkpoint
+modes 2 and 1 where it opened a file without native admission, and writes a
+warning once per process and file (`Trace.TraceWarning` and event 1 of the
+`LiteDB.Admission` event source). It is not part of host compatibility: on
+local storage it changes nothing, and elsewhere a facade without it is refused
+at admission before it could attach (D-28b, revised in D-29). See
 [storage support](storage-support.md) for the per-file-system matrix and
 [#3186](https://github.com/litedb-org/LiteDB/issues/3186) for the planned
 cross-host admission.
 
 Platforms without the native lock ABI (32-bit ARM, x86 Linux, other Unixes) are
 not refused (D-27): Direct opens there with an unlocked entry keyed by the full
-path and raises the same event with reason `platform`. On Linux the mount table
-still names the file system, so known network and virtual formats are refused
-there as elsewhere unless opted in.
+path and writes the same warning with reason `platform`. On Linux the mount
+table of the real path (symlinks resolved in managed code) still names the file
+system, so known network and virtual formats are refused there as elsewhere
+unless opted in, and `$database` names that storage. Storage that cannot be
+classified there opens, and refuses checkpoint modes 2 and 1. The policy is one
+switch (`NativeAdmission.PlatformRefusedByDefault`).
 
 `$database` reports `nativeAdmission` as `on`, `off` (with the reason in
 `nativeAdmissionOff`, for example `unsafe-shared-storage: network storage
 (nfs4), network` or `unsupported platform (...)`) or `none` (no physical file).
 A file that does not exist yet is classified by its directory before anything is
-created, so a refused create leaves neither the file nor a path-fence file.
-On FAT and exFAT, whose file IDs can change on rename, the registry keys native
-entries by canonical path instead of file identity.
+created, so a refused create (Direct, Shared or coordinated) leaves neither the
+file nor a path-fence file. Native entries are keyed by file identity, also on
+FAT and exFAT: the entry's descriptor pins the inode while it is registered.
+There a rename can change the file ID, so a rebuild re-registers the entry by
+the identity of the file now at the live path.
 Windows classifies the filesystem of the opened admission handle with
 `GetVolumeInformationByHandleW` and the drive type of the canonical path's root
-(UNC paths are remote). It does not cache locality by pathname or
+(UNC paths are remote); both must be local. It does not cache locality by pathname or
 volume serial: replacement, aliases and later external opens still obtain and
 validate fresh physical handles.
 

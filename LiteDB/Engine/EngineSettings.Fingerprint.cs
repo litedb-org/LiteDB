@@ -99,7 +99,6 @@ namespace LiteDB.Engine
                 // connection is only matched under the same admission state.
                 this.NativeAdmitted,
                 this.NativeAdmissionOff,
-                this.Admission,
 #if DEBUG || TESTING
                 this.CheckpointDrainMilliseconds,
 #endif
@@ -116,7 +115,7 @@ namespace LiteDB.Engine
             nameof(SharedOneFileOverride), nameof(SharedOneFile), nameof(SharedTruncateWithPeersOverride), nameof(SharedTruncateWithPeers),
             nameof(SharedMemorySize), nameof(SharedProcessCapacity), nameof(SharedGenerationCapacity), nameof(SharedReadSnapshot),
             nameof(CloseCheckpointPages), nameof(CheckpointEachCommit), nameof(SharedWriterTenure), nameof(BypassDirectHost), nameof(SharedMode),
-            nameof(NativeAdmitted), nameof(NativeAdmissionOff), nameof(Admission),
+            nameof(NativeAdmitted), nameof(NativeAdmissionOff),
 #if DEBUG || TESTING
             nameof(CheckpointDrainMilliseconds),
 #endif
@@ -139,8 +138,9 @@ namespace LiteDB.Engine
         {
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
-            // Derived from NativeAdmissionOff.
-            nameof(OnUnsafeSharedStorage),
+            // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in
+            // changes nothing, and elsewhere a default opener is refused before it could reuse anything (D-28b).
+            nameof(Admission),
         };
     }
 

@@ -22,24 +22,35 @@ coordinated engine:
 The refusal names the storage class, the file system, the reason and the
 opt-in. `Admission=unsafe-shared-storage` in the connection string
 (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) opens such
-storage as 5.0.21 did, without cross-process locking. Connections of one process
-still share one engine, but other processes, hosts and VMs that open the same
-file are not kept out. Under the opt-in:
+storage as 5.0.21 did, without cross-process locking. Direct connections of one
+process that use the same path still share one engine, but other processes,
+hosts and VMs that open the same file are not kept out. Hosted setups this
+affects (Azure App Service `/home`, AWS EFS, Azure Files and GCP Filestore
+volumes, rootless Podman on `fuse-overlayfs`, `ntfs-3g` drives, WSL2 `/mnt/c`,
+Docker Desktop bind mounts) are listed in the
+[migration guide](migration-v6.md#network-and-virtual-storage). Under the opt-in:
 
-- event 1 (`OpenedWithoutAdmission`, Warning) of the new `LiteDB.Admission` event
-  source is raised once per process and file, with the path, the storage class,
-  the file system and the reason;
+- a warning is written once per process and file, with the path, the storage
+  class, the file system and the reason: with `Trace.TraceWarning` (any trace
+  listener; also under Native AOT) and as event 1 (`OpenedWithoutAdmission`,
+  Warning) of the new `LiteDB.Admission` event source (Native AOT needs
+  `<EventSourceSupport>true</EventSourceSupport>` for it);
 - `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` starts with
   `unsafe-shared-storage:`;
 - Shared one-file and the experimental checkpoint modes 2 and 1 stay refused;
-- the setting is part of the Direct host's settings: facades of one file must
-  agree on it.
+- on local storage the setting changes nothing, so facades with and without it
+  share one Direct host.
 
 The lock check at admission also got stricter: a writer now also tries a
 non-blocking conflicting lock through a second file description, which must be
 refused. GETLK alone was fooled by lock-forwarding FUSE mounts. Platforms
 without native lock support (32-bit ARM, x86 Linux, other Unixes) are not
-refused; they report reason `platform` on the same event. See
+refused; they report reason `platform` the same way. There, symlinks are
+resolved before the mount table is read, network and virtual mounts found there
+are refused unless opted in, and storage that cannot be classified refuses
+checkpoint modes 2 and 1. On Windows a local drive letter is not enough: the
+file system must be NTFS, ReFS, FAT, FAT32 or exFAT (Cluster Shared Volumes are
+network storage, WinFsp FUSE drives virtual, others unknown). See
 [storage support](storage-support.md). Cross-host admission for network storage
 is planned in [#3186](https://github.com/litedb-org/LiteDB/issues/3186).
 
