@@ -102,31 +102,31 @@ namespace LiteDB.Engine
             var node = indexPage.InsertIndexNode(index.Slot, insertLevels, key, dataBlock, bytesLength);
 
             // now, let's link my index node on right place
-            var leftNode = this.GetNode(index.Head);
+            var leftNode = this.GetCheckedCursor(index.Head);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             // scan from top left
             for (int currentLevel = MAX_LEVEL_LENGTH - 1; currentLevel >= 0; currentLevel--)
             {
-                var right = leftNode.Next[currentLevel];
+                var right = leftNode.ReadLink(currentLevel, Query.Ascending);
 
                 // while: scan from left to right
                 while (right.IsEmpty == false && right != index.Tail)
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in AddNode({0})", node.Position);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetCursor(right);
 
                     // read next node to compare
-                    var diff = rightNode.Key.CompareTo(key, _collation);
+                    var diff = rightNode.CompareKey(key, _collation);
 
                     if (diff == 0 && index.Unique) throw LiteException.IndexDuplicateKey(index.Name, key);
 
                     if (diff == 1) break; // stop going right
 
                     leftNode = rightNode;
-                    right = rightNode.Next[currentLevel];
+                    right = rightNode.ReadLink(currentLevel, Query.Ascending);
                 }
 
                 if (currentLevel <= (insertLevels - 1)) // level == length
@@ -136,7 +136,7 @@ namespace LiteDB.Engine
                     // next: right node from prev (where left is pointing)
 
                     var prev = leftNode.Position;
-                    var next = leftNode.Next[currentLevel];
+                    var next = leftNode.ReadLink(currentLevel, Query.Ascending);
 
                     // if next is empty, use tail (last key)
                     if (next.IsEmpty) next = index.Tail;
@@ -146,14 +146,12 @@ namespace LiteDB.Engine
                     node.SetPrev((byte)currentLevel, prev);
 
                     // fix sibling pointer to new node
-                    leftNode.SetNext((byte)currentLevel, node.Position);
+                    leftNode.SetLink(currentLevel, Query.Ascending, node.Position);
 
-                    right = node.Next[currentLevel]; // next
-
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetCheckedCursor(next);
 
                     // mark right page as dirty (after change PrevID)
-                    rightNode.SetPrev((byte)currentLevel, node.Position);
+                    rightNode.SetLink(currentLevel, Query.Descending, node.Position);
                 }
             }
 
@@ -163,8 +161,7 @@ namespace LiteDB.Engine
                 ENSURE(last.NextNode == PageAddress.Empty, "last index node must point to null");
 
                 // reload 'last' index node in case the IndexPage has gone through a defrag
-                last = this.GetNode(last.Position);
-                last.SetNextNode(node.Position);
+                this.GetCheckedCursor(last.Position).SetNextNode(node.Position);
             }
 
             // fix page position in free list slot
@@ -200,6 +197,31 @@ namespace LiteDB.Engine
             var indexPage = _snapshot.GetPage<IndexPage>(address.PageID);
 
             return indexPage.GetIndexNode(address.Index);
+        }
+
+        /// <summary>
+        /// Get a node to compare or link in its page - Returns an empty cursor if address IsEmpty. The key is only
+        /// decoded when it is compared
+        /// </summary>
+        private IndexNodeCursor GetCursor(PageAddress address)
+        {
+            if (address.PageID == uint.MaxValue) return default;
+
+            var indexPage = _snapshot.GetPage<IndexPage>(address.PageID);
+
+            return new IndexNodeCursor(indexPage, address.Index);
+        }
+
+        /// <summary>
+        /// Get a node whose key is not compared. A key that cannot be decoded fails here, as in <see cref="GetNode"/>
+        /// </summary>
+        private IndexNodeCursor GetCheckedCursor(PageAddress address)
+        {
+            var cursor = this.GetCursor(address);
+
+            if (cursor.IsEmpty == false) cursor.CheckKey();
+
+            return cursor;
         }
 
         /// <summary>
@@ -284,17 +306,20 @@ namespace LiteDB.Engine
         {
             for (int i = node.Levels - 1; i >= 0; i--)
             {
-                // get previous and next nodes (between my deleted node)
-                var prevNode = this.GetNode(node.Prev[i]);
-                var nextNode = this.GetNode(node.Next[i]);
+                var prev = node.Cursor.ReadLink(i, Query.Descending);
+                var next = node.Cursor.ReadLink(i, Query.Ascending);
 
-                if (prevNode != null)
+                // get previous and next nodes (between my deleted node)
+                var prevNode = this.GetCheckedCursor(prev);
+                var nextNode = this.GetCheckedCursor(next);
+
+                if (prevNode.IsEmpty == false)
                 {
-                    prevNode.SetNext((byte)i, node.Next[i]);
+                    prevNode.SetLink(i, Query.Ascending, next);
                 }
-                if (nextNode != null)
+                if (nextNode.IsEmpty == false)
                 {
-                    nextNode.SetPrev((byte)i, node.Prev[i]);
+                    nextNode.SetLink(i, Query.Descending, prev);
                 }
             }
 
@@ -389,38 +414,40 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode Find(CollectionIndex index, BsonValue value, bool sibling, int order, bool skipEqual = false)
         {
-            var leftNode = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
+            var leftNode = this.GetCheckedCursor(order == Query.Ascending ? index.Head : index.Tail);
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             for (int level = MAX_LEVEL_LENGTH - 1; level >= 0; level--)
             {
-                var right = leftNode.GetNextPrev((byte)level, order);
+                var right = leftNode.ReadLink(level, order);
 
                 while (right.IsEmpty == false)
                 {
                     ENSURE(counter++ < maxItemsCount, "Detected loop in Find({0}, {1})", index.Name, value);
 
-                    var rightNode = this.GetNode(right);
+                    var rightNode = this.GetCursor(right);
 
-                    var diff = rightNode.Key.CompareTo(value, _collation);
+                    var diff = rightNode.CompareKey(value, _collation);
 
                     if (diff == order && (level > 0 || !sibling)) break; // go down one level
 
                     if (diff == order && level == 0 && sibling)
                     {
                         // is head/tail?
-                        return (rightNode.Key.IsMinValue || rightNode.Key.IsMaxValue) ? null : rightNode;
+                        var node = new IndexNode(rightNode);
+
+                        return (node.Key.IsMinValue || node.Key.IsMaxValue) ? null : node;
                     }
 
                     // Exclusive seeks traverse equal keys at every skip-list level.
                     if (diff == 0 && !skipEqual)
                     {
-                        return rightNode;
+                        return new IndexNode(rightNode);
                     }
 
                     leftNode = rightNode;
-                    right = rightNode.GetNextPrev((byte)level, order);
+                    right = rightNode.ReadLink(level, order);
                 }
             }
 

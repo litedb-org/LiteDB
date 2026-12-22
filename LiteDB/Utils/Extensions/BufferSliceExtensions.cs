@@ -83,27 +83,32 @@ namespace LiteDB
 
         internal static ObjectId ReadObjectId(ReadOnlySpan<byte> span)
         {
+            ReadObjectId(span, out var timestamp, out var machine, out var pid, out var increment);
+
+            return new ObjectId(timestamp, machine, pid, increment);
+        }
+
+        internal static void ReadObjectId(ReadOnlySpan<byte> span, out int timestamp, out int machine, out short pid, out int increment)
+        {
             ENSURE(span.Length >= 12, "span must contain at least 12 bytes");
 
-            var timestamp =
+            timestamp =
                 (span[0] << 24) |
                 (span[1] << 16) |
                 (span[2] << 8) |
                 span[3];
 
-            var machine =
+            machine =
                 (span[4] << 16) |
                 (span[5] << 8) |
                 span[6];
 
-            var pid = (short)((span[7] << 8) | span[8]);
+            pid = (short)((span[7] << 8) | span[8]);
 
-            var increment =
+            increment =
                 (span[9] << 16) |
                 (span[10] << 8) |
                 span[11];
-
-            return new ObjectId(timestamp, machine, pid, increment);
         }
 
         public static byte[] ReadBytes(this BufferSlice buffer, int offset, int count)

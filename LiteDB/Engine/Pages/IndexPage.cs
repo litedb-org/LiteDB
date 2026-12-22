@@ -37,11 +37,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IndexNode GetIndexNode(byte index)
         {
-            var segment = base.Get(index);
-
-            var node = new IndexNode(this, index, segment);
-
-            return node;
+            return new IndexNode(new IndexNodeCursor(this, index));
         }
 
         /// <summary>
