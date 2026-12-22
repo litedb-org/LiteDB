@@ -1918,6 +1918,19 @@
       "disposition": "strengthened",
       "invariant": "No existing CI job, test selection or timeout changes; the Native AOT jobs only add coverage. Every AOT parity leg (Linux x64/arm64/musl, Windows, macOS; net8.0 and net10.0) runs the whole LiteDB.Tests suite under the JIT and as Native AOT across its shards (three on Windows, two elsewhere), and fails on any test that passes under the JIT and fails as Native AOT unless it is a listed known difference or a failure that observed the exact Unix Shared/coordinated rejection.",
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
+    },
+    {
+      "id": "perf-s4-expression-field-inventory",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Tests/Expressions/ExpressionCacheControl_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every instance field of BsonExpression is either copied by BindCore or listed with the reason it is not. Any other new field still fails the test.",
+      "reason": "Fields is no longer an auto-property. Its storage is now _sharedFields, which bound copies share, and _callerFields, the copy a caller gets from the public property and may change. The inventory lists the first as copied and the second as caller-owned. The assertion itself is unchanged; ExpressionFieldSet_Tests checks that a caller's change stays with its own expression.",
+      "coveredBy": [
+        "LiteDB.Tests/Expressions/ExpressionFieldSet_Tests.cs"
+      ]
     }
   ]
 }

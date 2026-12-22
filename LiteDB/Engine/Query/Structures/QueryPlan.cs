@@ -143,7 +143,7 @@ namespace LiteDB.Engine
             {
                 if (this.IsIndexKeyOnly)
                 {
-                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
+                    lookup = new IndexLookup(indexer, this.Fields.OnlyItem(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
                 }
                 else
                 {

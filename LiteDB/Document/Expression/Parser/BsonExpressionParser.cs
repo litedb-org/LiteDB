@@ -622,7 +622,7 @@ namespace LiteDB
                 IsImmutable = item0.IsImmutable && item1.IsImmutable, IsVolatile = item0.IsVolatile || item1.IsVolatile,
                 UseSource = item0.UseSource || item1.UseSource,
                 IsScalar = true,
-                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(item0.Fields).AddRange(item1.Fields),
+                Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(item0.UsedFields).AddRange(item1.UsedFields),
                 Expression = Expression.Call(_arrayInitMethod, new Expression[] { arrValues }),
                 Source = item0.Source + " AND " + item1.Source
             };

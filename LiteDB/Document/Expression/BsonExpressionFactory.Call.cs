@@ -17,7 +17,7 @@ namespace LiteDB
             var isImmutable = pars.All(x => x.IsImmutable);
             var isVolatile = pars.Any(x => x.IsVolatile);
             var useSource = pars.Any(x => x.UseSource);
-            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(pars.SelectMany(x => x.Fields));
+            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(pars.SelectMany(x => x.UsedFields));
             // test if method are decorated with "Variable" (immutable = false)
             if (method.GetCustomAttribute<VolatileAttribute>() != null)
             {

@@ -29,7 +29,7 @@ namespace LiteDB
                 Parameters = parameters, Left = Left?.BindCore(parameters), Right = Right?.BindCore(parameters),
                 UseSource = UseSource, Expression = Expression, IsScalar = IsScalar, IsANY = IsANY,
                 RequiresExactSort = RequiresExactSort,
-                Fields = new HashSet<string>(Fields, StringComparer.OrdinalIgnoreCase),
+                Fields = ShareFields(),
                 // Grouping fills these renamed @key parameters on the bound copy.
                 GroupKeyAliases = GroupKeyAliases == null ? null : new HashSet<string>(GroupKeyAliases, GroupKeyAliases.Comparer),
                 _funcScalar = _funcScalar, _funcEnumerable = _funcEnumerable
