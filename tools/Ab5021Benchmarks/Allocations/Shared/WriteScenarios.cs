@@ -28,36 +28,36 @@ internal static class WriteScenarios
         yield return new Scenario(api, entity, "insert_single", n, 1, () =>
         {
             foreach (var item in items) col.Insert(item);
-        }) { Prepare = slot => Build(slot, SingleBase, 1) };
+        }) { Writes = true, Prepare = slot => Build(slot, SingleBase, 1) };
 
         yield return new Scenario(api, entity, "update_single", n, 1, () =>
         {
             foreach (var item in items) Check.That(col.Update(item), "update");
-        }) { Prepare = slot => Build(slot, SingleBase, 2) };
+        }) { Writes = true, Prepare = slot => Build(slot, SingleBase, 2) };
 
         yield return new Scenario(api, entity, "upsert_single", n, 1, () =>
         {
             foreach (var item in items) Check.That(!col.Upsert(item), "upsert updates");
-        }) { Prepare = slot => Build(slot, SingleBase, 3) };
+        }) { Writes = true, Prepare = slot => Build(slot, SingleBase, 3) };
 
         yield return new Scenario(api, entity, "delete_single", n, 1, () =>
         {
             foreach (var id in ids) Check.That(col.Delete(id), "delete");
-        }) { Prepare = slot => Build(slot, SingleBase, 4) };
+        }) { Writes = true, Prepare = slot => Build(slot, SingleBase, 4) };
 
         yield return new Scenario(api, entity, "insert_bulk", 1, n, () =>
         {
             Check.That(db.BeginTrans(), "begin bulk");
             Check.That(col.Insert(items) == n, "bulk insert count");
             Check.That(db.Commit(), "commit bulk");
-        }) { Prepare = slot => Build(slot, BulkBase, 5) };
+        }) { Writes = true, Prepare = slot => Build(slot, BulkBase, 5) };
 
         yield return new Scenario(api, entity, "update_bulk", 1, n, () =>
         {
             Check.That(db.BeginTrans(), "begin bulk update");
             Check.That(col.Update(items) == n, "bulk update count");
             Check.That(db.Commit(), "commit bulk update");
-        }) { Prepare = slot => Build(slot, BulkBase, 6) };
+        }) { Writes = true, Prepare = slot => Build(slot, BulkBase, 6) };
     }
 
     public static IEnumerable<Scenario> Documents(string entity, LiteDatabase db, ILiteCollection<BsonDocument> col,

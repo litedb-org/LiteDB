@@ -4,19 +4,24 @@ namespace AllocationReport;
 
 internal sealed record Sizes(int Seed, int Writes, int Points);
 
-/// <summary>Seeds the read collections and lists every scenario in a fixed order.</summary>
+/// <summary>
+/// Seeds the read collections and lists the scenarios of one API in a fixed order. A process measures
+/// one API only: index node levels come from one process-wide, constant-seeded generator, so only a
+/// process that performs the same inserts builds the same skip lists. With several APIs in one process each
+/// one writes to differently shaped indexes, and even delete_single (no mapping) differed by up to 25%.
+/// </summary>
 internal static class Catalog
 {
-    public static List<Scenario> Build(LiteDatabase db, Sizes sizes)
+    public static List<Scenario> Build(LiteDatabase db, Sizes sizes, string api)
     {
         var list = new List<Scenario>();
-        list.AddRange(Entity(db, sizes, "small", Data.Small, Data.ToDocument, Queries.Small, transactions: true));
-        list.AddRange(Entity(db, sizes, "medium", Data.Medium, Data.ToDocument, Queries.Medium, transactions: false));
-        list.AddRange(Entity(db, sizes, "heavy", Data.Heavy, Data.ToDocument, Queries.Heavy, transactions: false));
+        list.AddRange(Entity(db, sizes, api, "small", Data.Small, Data.ToDocument, Queries.Small, transactions: true));
+        list.AddRange(Entity(db, sizes, api, "medium", Data.Medium, Data.ToDocument, Queries.Medium, transactions: false));
+        list.AddRange(Entity(db, sizes, api, "heavy", Data.Heavy, Data.ToDocument, Queries.Heavy, transactions: false));
         return list;
     }
 
-    private static IEnumerable<Scenario> Entity<T>(LiteDatabase db, Sizes sizes, string entity, Func<int, Random, T> make,
+    private static IEnumerable<Scenario> Entity<T>(LiteDatabase db, Sizes sizes, string api, string entity, Func<int, Random, T> make,
         Func<T, BsonDocument> toDocument, TypedQueries<T> queries, bool transactions)
     {
         var seedName = "seed_" + entity;
@@ -33,26 +38,36 @@ internal static class Catalog
         var atLeast500 = seed.Count(x => queries.Value(x) >= 500);
         var min = seed.Min(queries.Value);
 
-        var scenarios = new List<Scenario>();
-        scenarios.AddRange(ReadScenarios.Documents(entity, seedName, db, db.GetCollection(seedName), sizes.Seed, sizes.Points,
-            atLeast990, atLeast500, min, transactions));
-        scenarios.AddRange(ReadScenarios.Typed("mapped", entity, db.GetCollection<T>(seedName), queries, sizes.Seed, sizes.Points,
-            atLeast990, atLeast500, min));
-#if DEV
-        scenarios.AddRange(ReadScenarios.Typed("generated", entity, db.GetGeneratedCollection<T>(seedName), queries, sizes.Seed,
-            sizes.Points, atLeast990, atLeast500, min));
-#endif
+        // One document: an index walk of one step, so the rest is the fixed cost of a query.
+        var singleName = "single_" + entity;
+        db.GetCollection<T>(singleName).Insert(make(1, random));
 
-        Index(db, "w_doc_" + entity);
-        scenarios.AddRange(WriteScenarios.Documents(entity, db, db.GetCollection("w_doc_" + entity),
-            (id, r) => toDocument(make(id, r)), sizes.Writes));
-        Index(db, "w_mapped_" + entity);
-        scenarios.AddRange(WriteScenarios.Typed("mapped", entity, db, db.GetCollection<T>("w_mapped_" + entity), make, sizes.Writes));
+        var writeName = "w_" + entity;
+        Index(db, writeName);
+        var scenarios = new List<Scenario>();
+        switch (api)
+        {
+            case "doc":
+                scenarios.AddRange(ReadScenarios.Documents(entity, seedName, db, db.GetCollection(seedName), db.GetCollection(singleName),
+                    sizes.Seed, sizes.Points, atLeast990, atLeast500, min, transactions));
+                scenarios.AddRange(WriteScenarios.Documents(entity, db, db.GetCollection(writeName),
+                    (id, r) => toDocument(make(id, r)), sizes.Writes));
+                break;
+            case "mapped":
+                scenarios.AddRange(ReadScenarios.Typed(api, entity, db, db.GetCollection<T>(seedName), db.GetCollection<T>(singleName),
+                    queries, sizes.Seed, sizes.Points, atLeast990, atLeast500, min));
+                scenarios.AddRange(WriteScenarios.Typed(api, entity, db, db.GetCollection<T>(writeName), make, sizes.Writes));
+                break;
 #if DEV
-        Index(db, "w_generated_" + entity);
-        scenarios.AddRange(WriteScenarios.Typed("generated", entity, db, db.GetGeneratedCollection<T>("w_generated_" + entity),
-            make, sizes.Writes));
+            case "generated":
+                scenarios.AddRange(ReadScenarios.Typed(api, entity, db, db.GetGeneratedCollection<T>(seedName),
+                    db.GetGeneratedCollection<T>(singleName), queries, sizes.Seed, sizes.Points, atLeast990, atLeast500, min));
+                scenarios.AddRange(WriteScenarios.Typed(api, entity, db, db.GetGeneratedCollection<T>(writeName), make, sizes.Writes));
+                break;
 #endif
+            default:
+                throw new ArgumentException("Unknown --api: " + api);
+        }
         return scenarios;
     }
 

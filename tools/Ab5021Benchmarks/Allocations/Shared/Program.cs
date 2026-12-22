@@ -9,8 +9,9 @@ namespace AllocationReport;
 
 /// <summary>
 /// Allocation report: bytes per operation for the BsonDocument, runtime-mapped and generated APIs.
-/// Usage: AllocV6 --library v6 --out result.json [--runs 3] [--trace dir] [--filter regex]
-///        AllocV6 --smoke  (tiny functional check of every scenario; prints no measurements)
+/// Usage: AllocV6 --library v6 --api doc|mapped|generated --out result.json [--runs 3] [--trace dir]
+///        [--filter regex] [--storage Auto|Legacy]
+///        AllocV6 --api generated --smoke  (tiny functional check of every scenario; prints no measurements)
 /// Measurements run on GitHub Actions only.
 /// </summary>
 internal static class Program
@@ -27,6 +28,7 @@ internal static class Program
             return 1;
         }
 
+        var api = options.GetValueOrDefault("api", "doc");
         var runs = smoke ? 1 : int.Parse(options.GetValueOrDefault("runs", "3"));
         var sizes = smoke ? new Sizes(300, 20, 20) : new Sizes(10_000, 1_000, 2_000);
         var filter = options.TryGetValue("filter", out var pattern) ? new Regex(pattern) : null;
@@ -41,13 +43,15 @@ internal static class Program
 #endif
             var results = new List<ScenarioResult>();
             var traces = new List<TraceEntry>();
-            using (var db = new LiteDatabase(Connection(Path.Combine(root, "alloc.db")), mapper))
+            using (var db = new LiteDatabase(Connection(Path.Combine(root, "alloc.db"), options), mapper))
             {
-                foreach (var scenario in Catalog.Build(db, sizes).Where(s => filter == null || filter.IsMatch(s.Key)))
+                foreach (var scenario in Catalog.Build(db, sizes, api).Where(s => filter == null || filter.IsMatch(s.Key)))
                 {
                     Console.WriteLine($"{DateTime.UtcNow:HH:mm:ss} {scenario.Key}");
                     scenario.Prepare(0);
+                    var warmup = GC.GetAllocatedBytesForCurrentThread();
                     scenario.Execute();
+                    warmup = GC.GetAllocatedBytesForCurrentThread() - warmup;
                     var samples = new List<RunSample>();
                     for (var slot = 1; slot <= runs; slot++)
                     {
@@ -63,10 +67,7 @@ internal static class Program
                     if (traceDir != null)
                     {
                         Directory.CreateDirectory(traceDir);
-                        var file = $"{scenario.Api}-{scenario.Entity}-{scenario.Name}.nettrace";
-                        scenario.Prepare(runs + 1);
-                        using (AllocationTrace.Start(Path.Combine(traceDir, file))) scenario.Execute();
-                        traces.Add(new TraceEntry(scenario.Api, scenario.Entity, scenario.Name, scenario.Ops, scenario.DocsPerOp, file));
+                        traces.Add(Trace(scenario, traceDir, runs + 1, warmup));
                     }
                 }
             }
@@ -97,6 +98,28 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Traces about 200 MB of allocations (2000 allocation ticks), at most 40 executions of a read. Write
+    /// scenarios consume a slot per execution, so they always trace the same four slots in four sessions.
+    /// </summary>
+    private static TraceEntry Trace(Scenario scenario, string directory, int firstSlot, long bytesPerExecution)
+    {
+        var executions = scenario.Writes ? 4 : (int)Math.Clamp(200_000_000 / Math.Max(1, bytesPerExecution) + 1, 1, 40);
+        var sessions = scenario.Writes ? executions : 1;
+        var files = new List<string>();
+        for (var session = 0; session < sessions; session++)
+        {
+            var file = $"{scenario.Api}-{scenario.Entity}-{scenario.Name}-{session}.nettrace";
+            scenario.Prepare(firstSlot + session);
+            using (AllocationTrace.Start(Path.Combine(directory, file)))
+            {
+                for (var i = 0; i < executions / sessions; i++) scenario.Execute();
+            }
+            files.Add(file);
+        }
+        return new TraceEntry(scenario.Api, scenario.Entity, scenario.Name, scenario.Ops * executions, scenario.DocsPerOp, files);
+    }
+
     private static double Median(IEnumerable<double> values)
     {
         var sorted = values.OrderBy(x => x).ToArray();
@@ -109,6 +132,7 @@ internal static class Program
         return new
         {
             library = options.GetValueOrDefault("library", "unknown"),
+            storage = IsDev ? options.GetValueOrDefault("storage", "Auto") : "BSON",
             framework = AppContext.TargetFrameworkName,
             runtime = RuntimeInformation.FrameworkDescription,
             os = RuntimeInformation.OSDescription,
@@ -129,7 +153,7 @@ internal static class Program
     private const bool IsDev = false;
 #endif
 
-    private static ConnectionString Connection(string path)
+    private static ConnectionString Connection(string path, Dictionary<string, string> options)
     {
         var connection = new ConnectionString
         {
@@ -139,6 +163,7 @@ internal static class Program
 #if DEV
         // docs/v6-decisions.md D-12: compare v6 non-durable with 5.0.21.
         connection.DurableCommits = false;
+        connection.CompactStorage = Enum.Parse<CompactStorageMode>(options.GetValueOrDefault("storage", "Auto"));
 #endif
         return connection;
     }

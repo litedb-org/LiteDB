@@ -8,7 +8,7 @@ namespace AllocationReport;
 /// </summary>
 internal static class ReadScenarios
 {
-    public static IEnumerable<Scenario> Typed<T>(string api, string entity, ILiteCollection<T> col, TypedQueries<T> q,
+    public static IEnumerable<Scenario> Typed<T>(string api, string entity, LiteDatabase db, ILiteCollection<T> col, ILiteCollection<T> single, TypedQueries<T> q,
         int seed, int points, int expectedAtLeast990, int expectedAtLeast500, int minValue)
     {
         var random = new Random(5021);
@@ -20,6 +20,17 @@ internal static class ReadScenarios
         yield return new Scenario(api, entity, "find_by_id", points, 1, () =>
         {
             for (var i = 0; i < bsonIds.Length; i++) Check.That(q.Id(col.FindById(bsonIds[i])) == ids[i], "find by id");
+        });
+        yield return new Scenario(api, entity, "find_by_id_1doc", points, 1, () =>
+        {
+            var one = new BsonValue(1);
+            for (var i = 0; i < points; i++) Check.That(q.Id(single.FindById(one)) == 1, "find by id, one document");
+        });
+        yield return new Scenario(api, entity, "find_by_id_in_tx", points, 1, () =>
+        {
+            Check.That(db.BeginTrans(), "begin");
+            for (var i = 0; i < bsonIds.Length; i++) Check.That(q.Id(col.FindById(bsonIds[i])) == ids[i], "find by id in transaction");
+            db.Commit();
         });
         yield return new Scenario(api, entity, "query_index_eq", points, 1, () =>
         {
@@ -69,7 +80,7 @@ internal static class ReadScenarios
         });
     }
 
-    public static IEnumerable<Scenario> Documents(string entity, string name, LiteDatabase db, ILiteCollection<BsonDocument> col,
+    public static IEnumerable<Scenario> Documents(string entity, string name, LiteDatabase db, ILiteCollection<BsonDocument> col, ILiteCollection<BsonDocument> single,
         int seed, int points, int expectedAtLeast990, int expectedAtLeast500, int minValue, bool transactions)
     {
         var random = new Random(5021);
@@ -82,6 +93,18 @@ internal static class ReadScenarios
         yield return new Scenario(api, entity, "find_by_id", points, 1, () =>
         {
             for (var i = 0; i < bsonIds.Length; i++) Check.That(col.FindById(bsonIds[i])["_id"].AsInt32 == ids[i], "find by id");
+        });
+        yield return new Scenario(api, entity, "find_by_id_1doc", points, 1, () =>
+        {
+            var one = new BsonValue(1);
+            for (var i = 0; i < points; i++) Check.That(single.FindById(one)["_id"].AsInt32 == 1, "find by id, one document");
+        });
+        yield return new Scenario(api, entity, "find_by_id_in_tx", points, 1, () =>
+        {
+            Check.That(db.BeginTrans(), "begin");
+            for (var i = 0; i < bsonIds.Length; i++)
+                Check.That(col.FindById(bsonIds[i])["_id"].AsInt32 == ids[i], "find by id in transaction");
+            db.Commit();
         });
         yield return new Scenario(api, entity, "query_index_eq", points, 1, () =>
         {
