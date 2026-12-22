@@ -1,0 +1,1188 @@
+## 
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+5 = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5=$.Age
+age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.age=5
+Age != 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age!=5
+Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5
+5 < Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5<$.Age
+Age >= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>=5
+Age < 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<5
+Age <= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<=5
+Age BETWEEN 1 AND 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age BETWEEN 1 AND 5
+Age IN [1,2] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN [1,2]
+Age IN 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN 5
+Age > 1 AND Age < 9 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 1 AND Age < 9 AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>1; $.Age<9; $.Name="x"
+Age > 9 AND Age < 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>9; $.Age<1
+Age = 1 OR Age = 2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Age=2
+(Age = 1 OR Age = 2) AND Age > 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 OR $.Age=2); $.Age>0
+Age < 1 OR Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<1 OR $.Age>5
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age<3 OR $.Age>5); ($.Age<9 OR $.Age=20)
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"
+Name = 'x' AND Age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"; $.Age=5
+Age = 5 AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5; $.Name="x"
+Age > 5 AND Name > 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Name>"x"
+Name > 'x' AND Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name>"x"; $.Age>5
+Age > 5 AND Score > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Score>5
+Score > 5 AND Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Score>5; $.Age>5
+Name LIKE 'a%' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "a%"
+Name LIKE '%a' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "%a"
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"; $.Name="x"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+[1,2] ANY = Age AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS([1,2])); $.Name="x"
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"; $.Age>1
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=2+3
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=5)
+Age = @0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=@0
+Age = @0 AND Name = @1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=@0; $.Name=@1
+Age IN @2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN @2
+@2 ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS(@2))
+Age = YEAR(NOW()) - YEAR(NOW()) | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=YEAR(NOW())-YEAR(NOW())
+Age > 1 / 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age>1/0
+two WHERE entries | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"; $.Age=5
+one expression twice | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Name="x"; $.Age>5
+## Age
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i0 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i0 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i0 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i0 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i0 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i0: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i0 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"
+Name = 'x' AND Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age = 5 AND Name = 'x' | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Age > 5 AND Score > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "a%"
+Name LIKE '%a' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "%a"
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"; $.Name="x"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i0 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i0 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i0 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+one expression twice | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+## Name, Age
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i1 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i1 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i1 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i1 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i1 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i1 > 1 AND i1 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i1: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i0 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i1 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i0 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i0 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i0 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i1 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i1 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i1 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Age, Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i0 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i0 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i0 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i0 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i0 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i0: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i1 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i0 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i1 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i1 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i1 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i0 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i0 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i0 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## !Age, Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $._id=5
+Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+5 = Age | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i0 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i0 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i0 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i0 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i0 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 2 | single | fields $
+Age IN 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 2 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i0: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i1 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i0 = 1) | $.Age | cost 1 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+Age = 5 AND Name = 'x' | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i1 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i1 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i1 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 2 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 2 | single | bFilter | fields $ | filters $.Name="x"
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i0 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age = @0 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 2 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 2 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i0 = 0) | $.Age | cost 1 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i0 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i0 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+one expression twice | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Name, !Age
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $._id=5
+Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+5 = Age | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i1 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i1 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i1 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i1 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i1 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 2 | single | fields $
+Age IN 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i1 > 1 AND i1 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 2 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i1: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i0 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i1 = 1) | $.Age | cost 1 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+Age = 5 AND Name = 'x' | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i0 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i0 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i0 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 2 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 2 | single | bFilter | fields $ | filters $.Name="x"
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i1 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age = @0 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 2 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 2 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i1 = 0) | $.Age | cost 1 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i1 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i1 = 5) | $.Age | cost 1 | single | bFilter | fields $ | filters $.Name="x"
+one expression twice | => INDEX SEEK(i0 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Age, Age, Name, Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i0 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i0 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i0 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i0 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i0 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i0: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i2 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i0 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i2 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i2 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i2 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i0 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i0 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i0 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Tags[*], Age
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i1 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i1 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i1 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i1 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i1 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i1 > 1 AND i1 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX RANGE SCAN(i1 > 1 AND i1 < 9) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i1: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i1 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"
+Name = 'x' AND Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age = 5 AND Name = 'x' | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Age > 5 AND Score > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "a%"
+Name LIKE '%a' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "%a"
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"; $.Name="x"
+Tags[*] ANY = 'x' | => INDEX SEEK(i0 = "x") | $.Tags[*] | cost 10 | fields $
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => INDEX SEEK(i0 IN ["x","y"]) | $.Tags[*] | cost 20 | fields $
+[1,2] ANY = Age | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => INDEX SCAN(i1 > 1) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Address.City="x"
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i1 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i1 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+one expression twice | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name="x"
+## UPPER(Name), Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+5 = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5=$.Age
+age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.age=5
+Age != 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age!=5
+Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5
+5 < Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5<$.Age
+Age >= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>=5
+Age < 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<5
+Age <= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<=5
+Age BETWEEN 1 AND 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age BETWEEN 1 AND 5
+Age IN [1,2] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN [1,2]
+Age IN 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN 5
+Age > 1 AND Age < 9 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>9; $.Age<1
+Age = 1 OR Age = 2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Age=2
+(Age = 1 OR Age = 2) AND Age > 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 OR $.Age=2); $.Age>0
+Age < 1 OR Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<1 OR $.Age>5
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age<3 OR $.Age>5); ($.Age<9 OR $.Age=20)
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i1 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age > 5 AND Name > 'x' | => INDEX SCAN(i1 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Name > 'x' AND Age > 5 | => INDEX SCAN(i1 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Score>5
+Score > 5 AND Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Score>5; $.Age>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i1 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i1 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => INDEX SEEK(i0 = "X") | UPPER($.Name) | cost 10 | single | fields $
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i0 = "X") | UPPER($.Name) | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"
+address.city = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.address.city="x"
+Address.City = 'x' AND Age > 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Address.City="x"; $.Age>1
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=2+3
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=5)
+Age = @0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=@0
+Age = @0 AND Name = @1 | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=@0
+Age IN @2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN @2
+@2 ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS(@2))
+Age = YEAR(NOW()) - YEAR(NOW()) | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=YEAR(NOW())-YEAR(NOW())
+Age > 1 / 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age>1/0
+two WHERE entries | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Address.City, Address, Customer, Customer.Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+5 = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5=$.Age
+age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.age=5
+Age != 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age!=5
+Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5
+5 < Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters 5<$.Age
+Age >= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>=5
+Age < 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<5
+Age <= 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<=5
+Age BETWEEN 1 AND 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age BETWEEN 1 AND 5
+Age IN [1,2] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN [1,2]
+Age IN 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN 5
+Age > 1 AND Age < 9 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 1 AND Age < 9 AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>1; $.Age<9; $.Name="x"
+Age > 9 AND Age < 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>9; $.Age<1
+Age = 1 OR Age = 2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Age=2
+(Age = 1 OR Age = 2) AND Age > 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 OR $.Age=2); $.Age>0
+Age < 1 OR Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age<1 OR $.Age>5
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age<3 OR $.Age>5); ($.Age<9 OR $.Age=20)
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"
+Name = 'x' AND Age = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"; $.Age=5
+Age = 5 AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5; $.Name="x"
+Age > 5 AND Name > 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Name>"x"
+Name > 'x' AND Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name>"x"; $.Age>5
+Age > 5 AND Score > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Score>5
+Score > 5 AND Age > 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Score>5; $.Age>5
+Name LIKE 'a%' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "a%"
+Name LIKE '%a' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Name LIKE "%a"
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"; $.Name="x"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+[1,2] ANY = Age AND Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS([1,2])); $.Name="x"
+Address.City = 'x' | => INDEX SEEK(i0 = "x") | $.Address.City | cost 10 | single | fields $
+address.city = 'x' | => INDEX SEEK(i0 = "x") | $.Address.City | cost 10 | single | fields $
+Address.City = 'x' AND Age > 1 | => INDEX SEEK(i0 = "x") | $.Address.City | cost 10 | single | bFilter | fields $ | filters $.Age>1
+Customer.Name = 'x' | => INDEX SEEK(i3 = "x") | $.Customer.Name | cost 10 | single | fields $
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=2+3
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters ($.Age=5)
+Age = @0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=@0
+Age = @0 AND Name = @1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=@0; $.Name=@1
+Age IN @2 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN @2
+@2 ANY = Age | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age IN ARRAY(ITEMS(@2))
+Age = YEAR(NOW()) - YEAR(NOW()) | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age=YEAR(NOW())-YEAR(NOW())
+Age > 1 / 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age>1/0
+two WHERE entries | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Name="x"; $.Age=5
+one expression twice | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age>5; $.Name="x"; $.Age>5
+## Age, Name, Address.City, Customer.Name
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+ | ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $
+ | ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | fields $
+ | ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | fields $
+ | ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Name 1; $.Age -1
+ | ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields $ | sort $.Age 1; $.Name 1
+ | ORDER UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | sort UPPER($.Name) 1
+ | ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields $
+ | ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields $ | sort $.Missing 1
+ | SELECT _id => FULL INDEX SCAN(_id) | $._id | cost 100 | single | keyOnly | bSelect | fields _id
+ | SELECT _id ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bSelect | fields _id,Age
+ | SELECT _id ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT _id ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | keyOnly | bSelect | fields _id
+ | SELECT _id ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields _id,Name,Age | sort $.Name 1; $.Age -1
+ | SELECT _id ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+ | SELECT _id ORDER UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields _id,Name | sort UPPER($.Name) 1
+ | SELECT _id ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bSelect | fields _id,Address
+ | SELECT _id ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields _id,Missing | sort $.Missing 1
+ | SELECT Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Age,_id
+ | SELECT Age ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields Age,Name | sort $.Name 1; $.Age -1
+ | SELECT Age ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields Age,Name | sort $.Age 1; $.Name 1
+ | SELECT Age ORDER UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields Age,Name | sort UPPER($.Name) 1
+ | SELECT Age ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bSelect | fields Age,Address
+ | SELECT Age ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Age,Missing | sort $.Missing 1
+ | SELECT Name => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | keyOnly | bSelect | fields Name
+ | SELECT Name ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bSelect | fields Name,Age
+ | SELECT Name ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | bSelect | fields Name,Age
+ | SELECT Name ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Name,_id
+ | SELECT Name ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+ | SELECT Name ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+ | SELECT Name ORDER UPPER(Name) => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | keyOnly | fields Name | sort UPPER($.Name) 1
+ | SELECT Name ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bSelect | fields Name,Address
+ | SELECT Name ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Missing | sort $.Missing 1
+ | SELECT { a: Name, b: Address.City } => FULL INDEX SCAN(_id) | $._id | cost 100 | bSelect | fields Name,Address
+ | SELECT { a: Name, b: Address.City } ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bSelect | fields Name,Address,Age
+ | SELECT { a: Name, b: Address.City } ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | bSelect | fields Name,Address,Age
+ | SELECT { a: Name, b: Address.City } ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Name,Address,_id
+ | SELECT { a: Name, b: Address.City } ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields Name,Address,Age | sort $.Name 1; $.Age -1
+ | SELECT { a: Name, b: Address.City } ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields Name,Address,Age | sort $.Age 1; $.Name 1
+ | SELECT { a: Name, b: Address.City } ORDER UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields Name,Address | sort UPPER($.Name) 1
+ | SELECT { a: Name, b: Address.City } ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bSelect | fields Name,Address
+ | SELECT { a: Name, b: Address.City } ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Address,Missing | sort $.Missing 1
+ | SELECT { i: _id, a: Age } => FULL INDEX SCAN(_id) | $._id | cost 100 | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+ | SELECT { i: _id, a: Age } ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+ | SELECT { i: _id, a: Age } ORDER UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields _id,Age,Name | sort UPPER($.Name) 1
+ | SELECT { i: _id, a: Age } ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bSelect | fields _id,Age,Address
+ | SELECT { i: _id, a: Age } ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields _id,Age,Missing | sort $.Missing 1
+ | SELECT UPPER(Name) => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | keyOnly | fields Name
+ | SELECT UPPER(Name) ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields Name,Age
+ | SELECT UPPER(Name) ORDER -Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | desc | single | fields Name,Age
+ | SELECT UPPER(Name) ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | fields Name,_id
+ | SELECT UPPER(Name) ORDER Name,-Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+ | SELECT UPPER(Name) ORDER Age,Name => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+ | SELECT UPPER(Name) ORDER UPPER(Name) => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | keyOnly | fields Name | sort UPPER($.Name) 1
+ | SELECT UPPER(Name) ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields Name,Address
+ | SELECT UPPER(Name) ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Missing | sort $.Missing 1
+ | INCLUDE Customer => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Customer
+ | INCLUDE Customer ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Customer | after $.Customer | sort $.Customer.Name 1
+ | INCLUDE Customer ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields $ | after $.Customer
+ | INCLUDE Customer ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | after $.Customer
+ | INCLUDE Address => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Address
+ | INCLUDE Address ORDER Customer.Name => FULL INDEX SCAN(i3) | $.Customer.Name | cost 100 | single | fields $ | after $.Address
+ | INCLUDE Address ORDER Address.City => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Address | after $.Address | sort $.Address.City 1
+ | INCLUDE Address ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | after $.Address
+ | INCLUDE Items[*] => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Items[*]
+ | INCLUDE Items[*] ORDER Customer.Name => FULL INDEX SCAN(i3) | $.Customer.Name | cost 100 | single | fields $ | after $.Items[*]
+ | INCLUDE Items[*] ORDER Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields $ | after $.Items[*]
+ | INCLUDE Items[*] ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | after $.Items[*]
+ | INCLUDE Customer,Address => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Customer; $.Address
+ | INCLUDE Customer,Address ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Customer | after $.Customer; $.Address | sort $.Customer.Name 1
+ | INCLUDE Customer,Address ORDER Address.City => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Address | after $.Customer; $.Address | sort $.Address.City 1
+ | INCLUDE Customer,Address ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | after $.Customer; $.Address
+ | GROUP Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age HAVING => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age ORDER Age HAVING => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Name => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | fields $ | group $.Name
+ | GROUP Name HAVING => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | fields $ | group $.Name
+ | GROUP Name ORDER Age => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Name
+ | GROUP Name ORDER Age HAVING => FULL INDEX SCAN(i1) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Name
+ | GROUP UPPER(Name) => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+ | GROUP UPPER(Name) HAVING => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+ | GROUP UPPER(Name) ORDER Age => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+ | GROUP UPPER(Name) ORDER Age HAVING => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+ | GROUP Address.City => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields $ | group $.Address.City
+ | GROUP Address.City HAVING => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | fields $ | group $.Address.City
+ | GROUP Address.City ORDER Age => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Address.City
+ | GROUP Address.City ORDER Age HAVING => FULL INDEX SCAN(i2) | $.Address.City | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Address.City
+ | SELECT COUNT(*) => FULL INDEX SCAN(_id) | $._id | cost 100 | indexAggregate | rowAggregate | fields $
+ | SELECT ANY(*._id) => FULL INDEX SCAN(_id) | $._id | cost 100 | single | keyOnly | indexAggregate | rowAggregate | fields _id
+ | SELECT MAX(*.Age) => FULL INDEX SCAN(i0) | $.Age | cost 100 | single | keyOnly | fields Age
+ | FOR UPDATE => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+ | LIMIT => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | fields $
+Age = 5 | ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $._id -1
+Age = 5 | ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Name 1; $.Age -1
+Age = 5 | ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Age 1; $.Name 1
+Age = 5 | ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | sort UPPER($.Name) 1
+Age = 5 | ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Address.City 1
+Age = 5 | ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Missing 1
+Age = 5 | SELECT _id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age | sort $._id -1
+Age = 5 | SELECT _id ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT _id ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT _id ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields _id,Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT _id ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT _id ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Age,_id | sort $._id -1
+Age = 5 | SELECT Age ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT Age ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT Age ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT Age ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Address | sort $.Address.City 1
+Age = 5 | SELECT Age ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Missing | sort $.Missing 1
+Age = 5 | SELECT Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,_id | sort $._id -1
+Age = 5 | SELECT Name ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT Name ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT Name ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Name,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT Name ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT Name ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT { a: Name, b: Address.City } => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age,_id | sort $._id -1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Name,Address,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Address.City 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT { i: _id, a: Age } => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age | sort $._id -1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields _id,Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER -Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | desc | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER -_id => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,_id | sort $._id -1
+Age = 5 | SELECT UPPER(Name) ORDER Name,-Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT UPPER(Name) ORDER Age,Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT UPPER(Name) ORDER UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields Name,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT UPPER(Name) ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT UPPER(Name) ORDER Missing => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Missing | sort $.Missing 1
+Age = 5 | INCLUDE Customer => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer
+Age = 5 | INCLUDE Customer ORDER Customer.Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | before $.Customer | after $.Customer | sort $.Customer.Name 1
+Age = 5 | INCLUDE Customer ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Customer | sort $.Address.City 1
+Age = 5 | INCLUDE Customer ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer
+Age = 5 | INCLUDE Address => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Address
+Age = 5 | INCLUDE Address ORDER Customer.Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Address | sort $.Customer.Name 1
+Age = 5 | INCLUDE Address ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | before $.Address | after $.Address | sort $.Address.City 1
+Age = 5 | INCLUDE Address ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Address
+Age = 5 | INCLUDE Items[*] => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Items[*]
+Age = 5 | INCLUDE Items[*] ORDER Customer.Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Items[*] | sort $.Customer.Name 1
+Age = 5 | INCLUDE Items[*] ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Items[*] | sort $.Address.City 1
+Age = 5 | INCLUDE Items[*] ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Items[*]
+Age = 5 | INCLUDE Customer,Address => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer; $.Address
+Age = 5 | INCLUDE Customer,Address ORDER Customer.Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | before $.Customer | after $.Customer; $.Address | sort $.Customer.Name 1
+Age = 5 | INCLUDE Customer,Address ORDER Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | before $.Address | after $.Customer; $.Address | sort $.Address.City 1
+Age = 5 | INCLUDE Customer,Address ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer; $.Address
+Age = 5 | GROUP Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age ORDER Age HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Name => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name ORDER Age HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP UPPER(Name) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) ORDER Age HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP Address.City => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City ORDER Age => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City ORDER Age HAVING => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | SELECT COUNT(*) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | indexAggregate | rowAggregate | fields $
+Age = 5 | SELECT ANY(*._id) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | indexAggregate | rowAggregate | fields _id,Age
+Age = 5 | SELECT MAX(*.Age) => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | keyOnly | fields Age
+Age = 5 | FOR UPDATE => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | LIMIT => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i0 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i0 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i0 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i0 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i0 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i0 > 1 AND i0 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i0: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i0: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i1 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i0 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i1 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i1 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i1 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters UPPER($.Name)="X"
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters UPPER($.Name)="X"
+Tags[*] ANY = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY="x"
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ANY IN ["x","y"]
+[1,2] ANY = Age | => INDEX SEEK(i0 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => INDEX SEEK(i2 = "x") | $.Address.City | cost 10 | single | fields $
+address.city = 'x' | => INDEX SEEK(i2 = "x") | $.Address.City | cost 10 | single | fields $
+Address.City = 'x' AND Age > 1 | => INDEX SEEK(i2 = "x") | $.Address.City | cost 10 | single | bFilter | fields $ | filters $.Age>1
+Customer.Name = 'x' | => INDEX SEEK(i3 = "x") | $.Customer.Name | cost 10 | single | fields $
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i0 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i0 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i0 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i0 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i1 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5
+## Score, Age, Name, Address.City, Tags[*], UPPER(Name)
+ | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+ | ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $
+ | ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | fields $
+ | ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | fields $
+ | ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Name 1; $.Age -1
+ | ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields $ | sort $.Age 1; $.Name 1
+ | ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | fields $
+ | ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields $
+ | ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields $ | sort $.Missing 1
+ | SELECT _id => FULL INDEX SCAN(_id) | $._id | cost 100 | single | keyOnly | bSelect | fields _id
+ | SELECT _id ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bSelect | fields _id,Age
+ | SELECT _id ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT _id ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | keyOnly | bSelect | fields _id
+ | SELECT _id ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields _id,Name,Age | sort $.Name 1; $.Age -1
+ | SELECT _id ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+ | SELECT _id ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bSelect | fields _id,Name
+ | SELECT _id ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bSelect | fields _id,Address
+ | SELECT _id ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields _id,Missing | sort $.Missing 1
+ | SELECT Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | keyOnly | bSelect | fields Age
+ | SELECT Age ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Age,_id
+ | SELECT Age ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields Age,Name | sort $.Name 1; $.Age -1
+ | SELECT Age ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields Age,Name | sort $.Age 1; $.Name 1
+ | SELECT Age ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bSelect | fields Age,Name
+ | SELECT Age ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bSelect | fields Age,Address
+ | SELECT Age ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Age,Missing | sort $.Missing 1
+ | SELECT Name => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | keyOnly | bSelect | fields Name
+ | SELECT Name ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bSelect | fields Name,Age
+ | SELECT Name ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | bSelect | fields Name,Age
+ | SELECT Name ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Name,_id
+ | SELECT Name ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+ | SELECT Name ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+ | SELECT Name ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bSelect | fields Name
+ | SELECT Name ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bSelect | fields Name,Address
+ | SELECT Name ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Missing | sort $.Missing 1
+ | SELECT { a: Name, b: Address.City } => FULL INDEX SCAN(_id) | $._id | cost 100 | bSelect | fields Name,Address
+ | SELECT { a: Name, b: Address.City } ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bSelect | fields Name,Address,Age
+ | SELECT { a: Name, b: Address.City } ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | bSelect | fields Name,Address,Age
+ | SELECT { a: Name, b: Address.City } ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields Name,Address,_id
+ | SELECT { a: Name, b: Address.City } ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields Name,Address,Age | sort $.Name 1; $.Age -1
+ | SELECT { a: Name, b: Address.City } ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields Name,Address,Age | sort $.Age 1; $.Name 1
+ | SELECT { a: Name, b: Address.City } ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bSelect | fields Name,Address
+ | SELECT { a: Name, b: Address.City } ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bSelect | fields Name,Address
+ | SELECT { a: Name, b: Address.City } ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Address,Missing | sort $.Missing 1
+ | SELECT { i: _id, a: Age } => FULL INDEX SCAN(_id) | $._id | cost 100 | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | bSelect | fields _id,Age
+ | SELECT { i: _id, a: Age } ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+ | SELECT { i: _id, a: Age } ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+ | SELECT { i: _id, a: Age } ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bSelect | fields _id,Age,Name
+ | SELECT { i: _id, a: Age } ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bSelect | fields _id,Age,Address
+ | SELECT { i: _id, a: Age } ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields _id,Age,Missing | sort $.Missing 1
+ | SELECT UPPER(Name) => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | keyOnly | fields Name
+ | SELECT UPPER(Name) ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields Name,Age
+ | SELECT UPPER(Name) ORDER -Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | desc | single | fields Name,Age
+ | SELECT UPPER(Name) ORDER -_id => FULL INDEX SCAN(_id) | $._id | cost 100 | desc | single | fields Name,_id
+ | SELECT UPPER(Name) ORDER Name,-Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+ | SELECT UPPER(Name) ORDER Age,Name => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+ | SELECT UPPER(Name) ORDER UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | fields Name
+ | SELECT UPPER(Name) ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields Name,Address
+ | SELECT UPPER(Name) ORDER Missing => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields Name,Missing | sort $.Missing 1
+ | INCLUDE Customer => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Customer
+ | INCLUDE Customer ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Customer | after $.Customer | sort $.Customer.Name 1
+ | INCLUDE Customer ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields $ | after $.Customer
+ | INCLUDE Customer ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | after $.Customer
+ | INCLUDE Address => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Address
+ | INCLUDE Address ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields $ | after $.Address | sort $.Customer.Name 1
+ | INCLUDE Address ORDER Address.City => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Address | after $.Address | sort $.Address.City 1
+ | INCLUDE Address ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | after $.Address
+ | INCLUDE Items[*] => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Items[*]
+ | INCLUDE Items[*] ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | bOrder | fields $ | after $.Items[*] | sort $.Customer.Name 1
+ | INCLUDE Items[*] ORDER Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields $ | after $.Items[*]
+ | INCLUDE Items[*] ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | after $.Items[*]
+ | INCLUDE Customer,Address => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | after $.Customer; $.Address
+ | INCLUDE Customer,Address ORDER Customer.Name => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Customer | after $.Customer; $.Address | sort $.Customer.Name 1
+ | INCLUDE Customer,Address ORDER Address.City => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | before $.Address | after $.Customer; $.Address | sort $.Address.City 1
+ | INCLUDE Customer,Address ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | after $.Customer; $.Address
+ | GROUP Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age HAVING => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age ORDER Age => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Age ORDER Age HAVING => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | fields $ | group $.Age
+ | GROUP Name => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | fields $ | group $.Name
+ | GROUP Name HAVING => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | fields $ | group $.Name
+ | GROUP Name ORDER Age => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Name
+ | GROUP Name ORDER Age HAVING => FULL INDEX SCAN(i2) | $.Name | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Name
+ | GROUP UPPER(Name) => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | fields $ | group UPPER($.Name)
+ | GROUP UPPER(Name) HAVING => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | fields $ | group UPPER($.Name)
+ | GROUP UPPER(Name) ORDER Age => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group UPPER($.Name)
+ | GROUP UPPER(Name) ORDER Age HAVING => FULL INDEX SCAN(i5) | UPPER($.Name) | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group UPPER($.Name)
+ | GROUP Address.City => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields $ | group $.Address.City
+ | GROUP Address.City HAVING => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | fields $ | group $.Address.City
+ | GROUP Address.City ORDER Age => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Address.City
+ | GROUP Address.City ORDER Age HAVING => FULL INDEX SCAN(i3) | $.Address.City | cost 100 | single | bOrder | fields $ | sort $.Age 1 | group $.Address.City
+ | SELECT COUNT(*) => FULL INDEX SCAN(_id) | $._id | cost 100 | indexAggregate | rowAggregate | fields $
+ | SELECT ANY(*._id) => FULL INDEX SCAN(_id) | $._id | cost 100 | single | keyOnly | indexAggregate | rowAggregate | fields _id
+ | SELECT MAX(*.Age) => FULL INDEX SCAN(i1) | $.Age | cost 100 | single | keyOnly | fields Age
+ | FOR UPDATE => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+ | LIMIT => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+_id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | fields $
+_id > 5 | => INDEX SCAN(_id > 5) | $._id | cost 20 | single | fields $
+_id IN [1,2] | => INDEX SEEK(_id IN [1,2]) | $._id | cost 2 | single | fields $
+_id = 5 AND Age = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND _id = 5 | => INDEX SEEK(_id = 5) | $._id | cost 1 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | fields $
+Age = 5 | ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $._id -1
+Age = 5 | ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Name 1; $.Age -1
+Age = 5 | ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Age 1; $.Name 1
+Age = 5 | ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | sort UPPER($.Name) 1
+Age = 5 | ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Address.City 1
+Age = 5 | ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | sort $.Missing 1
+Age = 5 | SELECT _id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | bSelect | fields _id,Age
+Age = 5 | SELECT _id ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age | sort $._id -1
+Age = 5 | SELECT _id ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT _id ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT _id ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields _id,Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT _id ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT _id ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | keyOnly | bSelect | fields Age
+Age = 5 | SELECT Age ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Age,_id | sort $._id -1
+Age = 5 | SELECT Age ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT Age ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT Age ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT Age ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Address | sort $.Address.City 1
+Age = 5 | SELECT Age ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Age,Missing | sort $.Missing 1
+Age = 5 | SELECT Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | bSelect | fields Name,Age
+Age = 5 | SELECT Name ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,_id | sort $._id -1
+Age = 5 | SELECT Name ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT Name ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT Name ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Name,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT Name ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT Name ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT { a: Name, b: Address.City } => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | bSelect | fields Name,Address,Age
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age,_id | sort $._id -1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Name,Address,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age | sort $.Address.City 1
+Age = 5 | SELECT { a: Name, b: Address.City } ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Address,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT { i: _id, a: Age } => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | bSelect | fields _id,Age
+Age = 5 | SELECT { i: _id, a: Age } ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age | sort $._id -1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Name 1; $.Age -1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Name | sort $.Age 1; $.Name 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields _id,Age,Name | sort UPPER($.Name) 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT { i: _id, a: Age } ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields _id,Age,Missing | sort $.Missing 1
+Age = 5 | SELECT UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER -Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | desc | single | fields Name,Age
+Age = 5 | SELECT UPPER(Name) ORDER -_id => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,_id | sort $._id -1
+Age = 5 | SELECT UPPER(Name) ORDER Name,-Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Name 1; $.Age -1
+Age = 5 | SELECT UPPER(Name) ORDER Age,Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age | sort $.Age 1; $.Name 1
+Age = 5 | SELECT UPPER(Name) ORDER UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields Name,Age | sort UPPER($.Name) 1
+Age = 5 | SELECT UPPER(Name) ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Address | sort $.Address.City 1
+Age = 5 | SELECT UPPER(Name) ORDER Missing => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields Name,Age,Missing | sort $.Missing 1
+Age = 5 | INCLUDE Customer => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer
+Age = 5 | INCLUDE Customer ORDER Customer.Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | before $.Customer | after $.Customer | sort $.Customer.Name 1
+Age = 5 | INCLUDE Customer ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Customer | sort $.Address.City 1
+Age = 5 | INCLUDE Customer ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer
+Age = 5 | INCLUDE Address => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Address
+Age = 5 | INCLUDE Address ORDER Customer.Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Address | sort $.Customer.Name 1
+Age = 5 | INCLUDE Address ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | before $.Address | after $.Address | sort $.Address.City 1
+Age = 5 | INCLUDE Address ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Address
+Age = 5 | INCLUDE Items[*] => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Items[*]
+Age = 5 | INCLUDE Items[*] ORDER Customer.Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Items[*] | sort $.Customer.Name 1
+Age = 5 | INCLUDE Items[*] ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bOrder | fields $ | after $.Items[*] | sort $.Address.City 1
+Age = 5 | INCLUDE Items[*] ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Items[*]
+Age = 5 | INCLUDE Customer,Address => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer; $.Address
+Age = 5 | INCLUDE Customer,Address ORDER Customer.Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | before $.Customer | after $.Customer; $.Address | sort $.Customer.Name 1
+Age = 5 | INCLUDE Customer,Address ORDER Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | before $.Address | after $.Customer; $.Address | sort $.Address.City 1
+Age = 5 | INCLUDE Customer,Address ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | after $.Customer; $.Address
+Age = 5 | GROUP Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Age ORDER Age HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Age
+Age = 5 | GROUP Name => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP Name ORDER Age HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Name | groupSort $.Name 1
+Age = 5 | GROUP UPPER(Name) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP UPPER(Name) ORDER Age HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group UPPER($.Name) | groupSort UPPER($.Name) 1
+Age = 5 | GROUP Address.City => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City ORDER Age => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | GROUP Address.City ORDER Age HAVING => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $ | group $.Address.City | groupSort $.Address.City 1
+Age = 5 | SELECT COUNT(*) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | indexAggregate | rowAggregate | fields $
+Age = 5 | SELECT ANY(*._id) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | indexAggregate | rowAggregate | fields _id,Age
+Age = 5 | SELECT MAX(*.Age) => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | keyOnly | fields Age
+Age = 5 | FOR UPDATE => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 | LIMIT => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+5 = Age | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+age = 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age != 5 | => INDEX SCAN WITH EXCLUSION(i1 != 5) | $.Age | cost 80 | single | fields $
+Age > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+5 < Age | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | fields $
+Age >= 5 | => INDEX SCAN(i1 >= 5) | $.Age | cost 20 | single | fields $
+Age < 5 | => INDEX SCAN(i1 < 5) | $.Age | cost 20 | single | fields $
+Age <= 5 | => INDEX SCAN(i1 <= 5) | $.Age | cost 20 | single | fields $
+Age BETWEEN 1 AND 5 | => INDEX RANGE SCAN(i1 BETWEEN 1 AND 5) | $.Age | cost 20 | single | fields $
+Age IN [1,2] | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+Age IN 5 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age > 1 AND Age < 9 | => INDEX RANGE SCAN(i1 > 1 AND i1 < 9) | $.Age | cost 20 | single | fields $
+Age > 1 AND Age < 9 AND Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>1; $.Age<9
+Age > 9 AND Age < 1 | => EMPTY (contradictory predicates) | $.Age | cost 0 | single | fields $
+Age = 1 OR Age = 2 | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+(Age = 1 OR Age = 2) AND Age > 0 | => INDEX RANGE UNION(i1: [1, 1], [2, 2]) | $.Age | cost 40 | single | fields $
+Age < 1 OR Age > 5 | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 1), (5, {"$maxValue":"1"}]) | $.Age | cost 40 | single | fields $
+(Age < 3 OR Age > 5) AND (Age < 9 OR Age = 20) | => INDEX RANGE UNION(i1: [{"$minValue":"1"}, 3), (5, 9), [20, 20]) | $.Age | cost 60 | single | fields $
+Age = 1 OR Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=1 OR $.Name="x"
+(Name = 'a' AND Age = 1) OR (Name = 'a' AND Age = 2) | => INDEX SEEK(i2 = "a") | $.Name | cost 10 | single | bFilter | fields $ | filters ($.Name="a" AND $.Age=1) OR ($.Name="a" AND $.Age=2)
+(Age = 1 AND Name = 'a') OR (Age = 1 AND Name = 'b') | => INDEX SEEK(i1 = 1) | $.Age | cost 10 | single | bFilter | fields $ | filters ($.Age=1 AND $.Name="a") OR ($.Age=1 AND $.Name="b")
+Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | fields $
+Name = 'x' AND Age = 5 | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+Age = 5 AND Name = 'x' | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Age > 5 AND Name > 'x' | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Name>"x"
+Name > 'x' AND Age > 5 | => INDEX SCAN(i2 > "x") | $.Name | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Age > 5 AND Score > 5 | => INDEX SCAN(i1 > 5) | $.Age | cost 20 | single | bFilter | fields $ | filters $.Score>5
+Score > 5 AND Age > 5 | => INDEX SCAN(i0 > 5) | $.Score | cost 20 | single | bFilter | fields $ | filters $.Age>5
+Name LIKE 'a%' | => INDEX SEEK (+RANGE SCAN)(i2 LIKE "a%") | $.Name | cost 10 | single | fields $
+Name LIKE '%a' | => FULL INDEX SCAN(i2 LIKE "%a") | $.Name | cost 100 | single | fields $
+UPPER(Name) = 'X' | => INDEX SEEK(i5 = "X") | UPPER($.Name) | cost 10 | single | fields $
+UPPER(Name) = 'X' AND Name = 'x' | => INDEX SEEK(i5 = "X") | UPPER($.Name) | cost 10 | single | bFilter | fields $ | filters $.Name="x"
+Tags[*] ANY = 'x' | => INDEX SEEK(i4 = "x") | $.Tags[*] | cost 10 | fields $
+Tags[*] ALL = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Tags[*] ALL="x"
+Tags[*] ANY IN ['x','y'] | => INDEX SEEK(i4 IN ["x","y"]) | $.Tags[*] | cost 20 | fields $
+[1,2] ANY = Age | => INDEX SEEK(i1 IN [1,2]) | $.Age | cost 20 | single | fields $
+[1,2] ANY = Age AND Name = 'x' | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | fields $ | filters $.Age IN ARRAY(ITEMS([1,2]))
+Address.City = 'x' | => INDEX SEEK(i3 = "x") | $.Address.City | cost 10 | single | fields $
+address.city = 'x' | => INDEX SEEK(i3 = "x") | $.Address.City | cost 10 | single | fields $
+Address.City = 'x' AND Age > 1 | => INDEX SEEK(i3 = "x") | $.Address.City | cost 10 | single | bFilter | fields $ | filters $.Age>1
+Customer.Name = 'x' | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Customer.Name="x"
+Missing = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Missing=1
+Age = Score | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=$.Score
+Age = 2 + 3 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age + 1 = 5 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $ | filters $.Age+1=5
+1 = 1 | => FULL INDEX SCAN(_id) | $._id | cost 100 | fields $
+1 = 0 | => EMPTY (contradictory predicates) | $._id | cost 0 | fields $
+Age = 5 AND 1 = 1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = 5 AND 1 = 0 | => FULL INDEX SCAN(_id) | $._id | cost 100 | bFilter | fields $ | filters $.Age=5 AND 1=0
+(Age = 5) = true | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | fields $
+Age = @0 AND Name = @1 | => INDEX SEEK(i1 = 5) | $.Age | cost 10 | single | bFilter | fields $ | filters $.Name=@1
+Age IN @2 | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+@2 ANY = Age | => INDEX SEEK(i1 IN [3,1]) | $.Age | cost 20 | single | fields $
+Age = YEAR(NOW()) - YEAR(NOW()) | => INDEX SEEK(i1 = 0) | $.Age | cost 10 | single | fields $
+Age > 1 / 0 | => INDEX SCAN(i1 > null) | $.Age | cost 20 | single | fields $
+two WHERE entries | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age=5
+one expression twice | => INDEX SEEK(i2 = "x") | $.Name | cost 10 | single | bFilter | fields $ | filters $.Age>5; $.Age>5

@@ -78,11 +78,6 @@ namespace LiteDB
         internal Expression Expression { get; set; }
 
         /// <summary>
-        /// Fill this hashset with all fields used in root level of document (be used to partial deserialize) - "$" means all fields
-        /// </summary>
-        public HashSet<string> Fields { get; internal set; }
-
-        /// <summary>
         /// Indicate if this expressions returns a single value or IEnumerable value
         /// </summary>
         public bool IsScalar { get; internal set; }
@@ -107,7 +102,7 @@ namespace LiteDB
         /// must use only immutable methods and no parameters
         /// </summary>
         internal bool IsIndexable =>
-            this.Fields.Count > 0 &&
+            this.UsedFields.Count > 0 &&
             this.IsImmutable == true &&
             this.Parameters.Count == 0;
 
@@ -115,7 +110,7 @@ namespace LiteDB
         /// This expression has no dependency of BsonDocument so can be used as user value (when select index)
         /// </summary>
         internal bool IsValue =>
-            this.Fields.Count == 0;
+            this.UsedFields.Count == 0;
 
         /// <summary>
         /// Indicate when predicate expression uses ANY keywork for filter array items
@@ -131,16 +126,6 @@ namespace LiteDB
         /// Compiled Expression into a scalar function to be executed: func(source[], root, current, parameters)1
         /// </summary>
         private BsonExpressionScalarDelegate _funcScalar;
-
-        /// <summary>
-        /// Get default field name when need convert simple BsonValue into BsonDocument
-        /// </summary>
-        internal string DefaultFieldName()
-        {
-            var name = string.Join("_", this.Fields.Where(x => x != "$"));
-
-            return string.IsNullOrEmpty(name) ? "expr" : name;
-        }
 
         /// <summary>
         /// Constructed internally by the shared expression factories.
