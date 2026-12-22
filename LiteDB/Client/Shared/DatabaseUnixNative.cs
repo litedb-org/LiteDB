@@ -17,6 +17,7 @@ namespace LiteDB.Client.Shared
         internal delegate int StatCall(SafeFileHandle handle, byte[] data);
         internal delegate int LegacyStatCall(int version, SafeFileHandle handle, byte[] data);
         internal delegate IntPtr RealPathCall(string path, IntPtr result);
+        internal delegate int RenameCall(string from, string to);
         internal delegate IntPtr ReadLinkCall(string path, out byte value, UIntPtr size);
         internal delegate int LinuxLockCall(SafeFileHandle handle, int command, ref LinuxFlock value);
         internal delegate int DarwinLockCall(SafeFileHandle handle, int command, ref DarwinFlock value);
@@ -41,6 +42,8 @@ namespace LiteDB.Client.Shared
             internal Action<IntPtr> Free;
             internal LinuxLockCall LockLinux;
             internal DarwinLockCall LockDarwin;
+            // Darwin only: renames a provisional admission lock file (DatabaseCreationGate).
+            internal RenameCall Rename;
 
             /// <summary>The lock calls admission needs resolved: false for a C library this code does not bind.</summary>
             internal bool HasLocks => LockLinux != null || LockDarwin != null;
@@ -92,6 +95,10 @@ namespace LiteDB.Client.Shared
             : Arm64 || Arm32 ? BitConverter.ToUInt32(stat, 20) : BitConverter.ToUInt64(stat, 16);
 
         internal static ulong StatDevice(byte[] stat) => Darwin ? BitConverter.ToUInt32(stat, 0) : BitConverter.ToUInt64(stat, 0);
+
+        // Darwin struct stat (64-bit inode): st_size i64 at 96, after the four timespecs.
+        internal static long StatSize(byte[] stat) => Darwin ? BitConverter.ToInt64(stat, 96)
+            : throw new PlatformNotSupportedException("StatSize is only read on Darwin.");
 
         internal static ulong StatInode(byte[] stat) => BitConverter.ToUInt64(stat, !Darwin && Arm32 ? 96 : 8);
 
@@ -146,7 +153,8 @@ namespace LiteDB.Client.Shared
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                         ConfigureDarwin(binding, DatabaseUnixBindings.Generic.StatDarwinX64,
                             DatabaseUnixBindings.Generic.FileSystemStatDarwinX64, DatabaseUnixBindings.Generic.OpenDarwinArm64,
-                            DatabaseUnixBindings.Generic.LockDarwin, DatabaseUnixBindings.Generic.LockDarwinArm64);
+                            DatabaseUnixBindings.Generic.LockDarwin, DatabaseUnixBindings.Generic.LockDarwinArm64,
+                            DatabaseUnixBindings.Generic.Rename);
                     return binding;
                 case "libc.so.6":
                     binding = new Binding
@@ -173,7 +181,8 @@ namespace LiteDB.Client.Shared
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
                         ConfigureDarwin(binding, DatabaseUnixBindings.System.StatDarwinX64,
                             DatabaseUnixBindings.System.FileSystemStatDarwinX64, DatabaseUnixBindings.System.OpenDarwinArm64,
-                            DatabaseUnixBindings.System.LockDarwin, DatabaseUnixBindings.System.LockDarwinArm64);
+                            DatabaseUnixBindings.System.LockDarwin, DatabaseUnixBindings.System.LockDarwinArm64,
+                            DatabaseUnixBindings.System.Rename);
                     return binding;
                 case "libc.musl-x86_64.so.1":
                     binding = new Binding
@@ -241,8 +250,9 @@ namespace LiteDB.Client.Shared
         }
 
         private static void ConfigureDarwin(Binding binding, StatCall statX64, StatCall fileSystemStatX64,
-            ArmOpenCall openArm64, DarwinLockCall lockX64, ArmLockCall lockArm64)
+            ArmOpenCall openArm64, DarwinLockCall lockX64, ArmLockCall lockArm64, RenameCall rename)
         {
+            binding.Rename = rename;
             binding.GetAttribute = null; // POSIX ACL extended attributes are Linux only
             binding.SetAttribute = null;
             if (RuntimeInformation.ProcessArchitecture == Architecture.X64)

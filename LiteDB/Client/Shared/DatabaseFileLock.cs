@@ -40,14 +40,17 @@ namespace LiteDB.Client.Shared
         internal const long EnforcementProbe = Admission + 6;
         private readonly SafeFileHandle _handle;
         private readonly SafeFileHandle _lockHandle;
-        internal string Identity { get; }
+        internal string Identity { get; private set; }
         /// <summary>
-        /// What admission is keyed by, in this process (the entry key) and across processes (Darwin's lock file name):
-        /// the file identity, or on macOS FAT and exFAT the canonical path (<see cref="DatabaseLockFile.PathKey"/>).
+        /// Darwin's lock file name: the file identity, or on macOS FAT and exFAT, for a file that is not a database
+        /// admission (coordination files), its path (<see cref="DatabaseLockFile.PathKey"/>).
         /// </summary>
-        internal string LockKey { get; }
-        /// <summary>True when <see cref="LockKey"/> is the path: the lock stays with the name across a replacement.</summary>
-        internal bool PathKeyed { get; }
+        internal string LockKey { get; private set; }
+        /// <summary>
+        /// A database admission on macOS FAT or exFAT that found the database empty: it is keyed by the provisional
+        /// file ID and holds the directory's creation gate until <see cref="Settle"/> moves it to the real one.
+        /// </summary>
+        internal bool Provisional { get; private set; }
         internal string Path { get; }
         internal bool ReadOnly { get; }
         /// <summary>The qualified volume; null when the caller skipped qualification.</summary>
@@ -55,21 +58,28 @@ namespace LiteDB.Client.Shared
 
         // volume: the volume the caller already qualified (a created file's directory); otherwise qualify
         // classifies the opened file and refuses storage that is not native.
+        // admission: the database file's own admission (NativeAdmission and its probes), keyed by the file ID on every
+        // volume; any other file (Shared coordination files) is keyed by its path on macOS FAT and exFAT.
         internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false,
-            bool createLockFile = true, StorageVolume volume = null)
+            bool createLockFile = true, StorageVolume volume = null, bool admission = false)
         {
             _handle = DatabaseFileIdentity.Open(filename, readOnly, create);
             ReadOnly = readOnly;
+            IDisposable gate = null;
             try
             {
                 Identity = DatabaseFileIdentity.Read(_handle);
                 Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
                 Volume = volume ?? (qualify ? DatabaseVolumePolicy.Qualify(_handle, Path) : null);
-                // macOS FAT and exFAT give an empty file a provisional ID that changes with its first cluster,
-                // so a creator and a later opener would name different lock files. FAT has no hard links: the
-                // canonical path names the file there.
-                PathKeyed = Darwin && DatabaseVolumePolicy.DarwinUnstableIdentity(_handle);
-                LockKey = PathKeyed ? DatabaseLockFile.PathKey(Path) : Identity;
+                var unstable = Darwin && DatabaseVolumePolicy.DarwinUnstableIdentity(_handle);
+                if (unstable && admission)
+                {
+                    gate = this.EnterCreationGate(readOnly);
+                    Identity = DatabaseFileIdentity.Read(_handle); // ordered by the gate
+                }
+                // Coordination files are named after the database's one canonical path (DatabasePathLock refuses
+                // a second spelling), and a coordination file can get its first cluster while it is held.
+                LockKey = unstable && !admission ? DatabaseLockFile.PathKey(Path) : Identity;
                 try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, LockKey, readOnly, createLockFile) : _handle; }
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
@@ -80,7 +90,76 @@ namespace LiteDB.Client.Shared
                     _lockHandle = _handle;
                 }
             }
-            catch { _handle.Dispose(); throw; }
+            catch
+            {
+                if (Provisional) DatabaseCreationGate.ExitExclusive(Path);
+                _handle.Dispose();
+                throw;
+            }
+            finally { gate?.Dispose(); }
+        }
+
+        /// <summary>
+        /// D-32(b): before a database admission on macOS FAT or exFAT reads the file ID. A database with data holds
+        /// the directory's creation gate shared until its lock file is open (returned). An empty one is being
+        /// created: a writable admission holds the gate exclusively and stays <see cref="Provisional"/>; a read-only
+        /// one is refused, as the engine refuses to open an empty database read-only.
+        /// </summary>
+        private IDisposable EnterCreationGate(bool readOnly)
+        {
+            if (Length(_handle) > 0) return DatabaseCreationGate.EnterShared(Path, readOnly);
+            if (readOnly)
+            {
+                // A probe of this process's own creation (NativeAdmission.Gate orders it) keys the provisional ID.
+                if (DatabaseCreationGate.HeldHere(Path)) return null;
+                throw Busy("The database is being created by another process; retry opening.");
+            }
+            DatabaseCreationGate.EnterExclusive(Path);
+            Provisional = true;
+            // Another creator may have given it data while this one waited.
+            if (Length(_handle) > 0) this.ReleaseCreation();
+            return null;
+        }
+
+        /// <summary>
+        /// Moves a <see cref="Provisional"/> admission to the real file ID once the database has data: its lock file
+        /// is renamed (atomically, with every lock on it) to the name an opener of the database now derives, and the
+        /// creation gate is released. False while the database is still empty. Called with NativeAdmission.Gate held.
+        /// </summary>
+        internal bool Settle()
+        {
+            if (!Provisional) return true;
+            if (Length(_handle) == 0) return false;
+            var identity = DatabaseFileIdentity.Read(_handle);
+            if (identity != LockKey && _lockHandle != _handle) DatabaseLockFile.Rename(Path, LockKey, identity);
+            Identity = LockKey = identity;
+            this.ReleaseCreation();
+            return true;
+        }
+
+        private void ReleaseCreation()
+        {
+            Provisional = false;
+            DatabaseCreationGate.ExitExclusive(Path);
+        }
+
+        private static long Length(SafeFileHandle handle)
+        {
+            var stat = new byte[256];
+            if (DatabaseUnixNative.Stat(handle, stat) != 0) throw Error("Database fstat");
+            return DatabaseUnixNative.StatSize(stat);
+        }
+
+        /// <summary>A whole-file OFD lock on a lock file of its own (the creation gate), without waiting.</summary>
+        internal static bool TryLockWhole(SafeFileHandle handle, bool exclusive)
+        {
+            var value = new DarwinFlock { Start = 0, Length = 0, Type = exclusive ? WriteLock : ReadLock };
+            int result;
+            do result = DatabaseUnixNative.Api.LockDarwin(handle, 90, ref value);
+            while (result < 0 && Marshal.GetLastWin32Error() == 4);
+            if (result == 0) return true;
+            if (Marshal.GetLastWin32Error() == 35) return false; // EAGAIN
+            throw Error("fcntl OFD lock");
         }
 
         internal void Admit(bool shared)
@@ -336,6 +415,9 @@ namespace LiteDB.Client.Shared
             {
                 if (_lockHandle != _handle) _lockHandle?.Dispose();
                 _handle.Dispose();
+                // A creator that closes before its database has data leaves it empty: the next writable admission
+                // creates it again.
+                if (Provisional) this.ReleaseCreation();
             }
         }
 

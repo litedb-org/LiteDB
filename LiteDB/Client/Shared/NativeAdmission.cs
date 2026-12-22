@@ -102,6 +102,7 @@ namespace LiteDB.Client.Shared
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
             lock (Gate)
             {
+                Settle();
                 RebuildRecovery.EnsureAvailable(settings);
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) DatabaseVolumePolicy.RequireDatabaseMount(settings.Filename);
                 DatabaseFileLock file = null;
@@ -115,7 +116,7 @@ namespace LiteDB.Client.Shared
                         // ordinary read-only opens retain a read descriptor.
                         file = new DatabaseFileLock(settings.Filename,
                             settings.ReadOnly && (!shared || !settings.Upgrade), false, settings.Filename,
-                            readOnlyFallback: dataInodeFallback);
+                            readOnlyFallback: dataInodeFallback, admission: true);
                     }
                     catch (FileNotFoundException) when (!settings.ReadOnly && create)
                     {
@@ -124,7 +125,7 @@ namespace LiteDB.Client.Shared
                         RebuildRecovery.EnsureAvailable(settings);
                         // Qualify the directory first: a refused create must not leave an empty file.
                         var volume = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
-                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: volume);
+                        file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: volume, admission: true);
                     }
                     if (Entries.TryGetValue(KeyOf(file), out var entry))
                     {
@@ -306,6 +307,7 @@ namespace LiteDB.Client.Shared
         {
             lock (Gate)
             {
+                Settle();
                 var entry = FindByIdentity(identity);
                 if (entry == null || !entry.Shared)
                     throw new IOException("Shared coordination has no matching native admission; retry opening.");
@@ -364,7 +366,8 @@ namespace LiteDB.Client.Shared
                 {
                     // Storage that does not qualify holds no native entry: only path-keyed unlocked ones.
                     DatabaseFileLock probe;
-                    try { probe = new DatabaseFileLock(settings.Filename, true, false); }
+                    Settle();
+                    try { probe = new DatabaseFileLock(settings.Filename, true, false, admission: true); }
                     catch (UnqualifiedStorageException) { return new Replacement(path, null, null); }
                     using var identity = probe;
                     if (!Entries.TryGetValue(KeyOf(identity), out var entry))
@@ -383,7 +386,7 @@ namespace LiteDB.Client.Shared
                         ReadOnlyReplacementFence.Enter(entry.File);
                         fenced = entry;
                     }
-                    replacement = new DatabaseFileLock(candidate, false, false);
+                    replacement = new DatabaseFileLock(candidate, false, false, admission: true);
                     replacement.Lock(DatabaseFileLock.Admission, true);
                     var result = new Replacement(path, entry, replacement, upgraded != null, fenced != null);
                     replacement = null;
@@ -426,12 +429,10 @@ namespace LiteDB.Client.Shared
                     {
                         if (FileHelper.ExistsOrThrow(_entry.Path))
                         {
-                            using var live = new DatabaseFileLock(_entry.Path, true, false);
-                            // A file ID that a rename can change (FAT) cannot prove the installed name; a
+                            using var live = new DatabaseFileLock(_entry.Path, true, false, admission: true);
+                            // A file ID that a rename can change (Linux vfat) cannot prove the installed name; a
                             // published replacement is at the live path, and its identity there keys the entry.
-                            // A path-keyed admission (macOS FAT) already holds the lock of the live name: it keeps it.
-                            if (!_entry.File.PathKeyed &&
-                                (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true)))
+                            if (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");
@@ -445,7 +446,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-assigned");
 #endif
-                                _entry.Key = live.LockKey;
+                                _entry.Key = live.Identity;
                                 Entries.Add(_entry.Key, _entry);
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "replacement-published");

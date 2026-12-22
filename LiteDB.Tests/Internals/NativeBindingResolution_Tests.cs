@@ -25,14 +25,16 @@ namespace LiteDB.Internals
             DatabaseUnixNative.ResolvesLargeFileAbi(binding).Should().BeFalse();
         }
 
-        // macOS FAT and exFAT: the lock file is named by the path, case-insensitively, in NFC.
+        // macOS FAT and exFAT coordination files: the lock file is named by the path's own bytes, with no culture or
+        // normalization API, so a process with invariant globalization derives the same name (D-32(b)).
         [Fact]
-        public void The_path_lock_key_ignores_case_and_normalization()
+        public void The_coordination_path_lock_key_is_ordinal()
         {
-            var key = DatabaseLockFile.PathKey("/Volumes/USB/Data/caf\u00e9.db");
-            key.Should().StartWith("name-").And.HaveLength(37);
-            DatabaseLockFile.PathKey("/VOLUMES/usb/data/CAFE\u0301.DB").Should().Be(key);
-            DatabaseLockFile.PathKey("/Volumes/USB/Data/other.db").Should().NotBe(key);
+            var key = DatabaseLockFile.PathKey("/Volumes/USB/Data/caf\u00e9.db-shm");
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var bytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("/Volumes/USB/Data/caf\u00e9.db-shm"));
+            key.Should().Be("name-" + System.BitConverter.ToString(bytes, 0, 16).Replace("-", ""));
+            DatabaseLockFile.PathKey("/Volumes/USB/Data/cafe\u0301.db-shm").Should().NotBe(key);
         }
     }
 }

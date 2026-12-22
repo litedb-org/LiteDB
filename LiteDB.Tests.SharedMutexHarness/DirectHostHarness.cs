@@ -35,6 +35,28 @@ internal static class DirectHostHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "direct-host-create-race")
+        {
+            // Two of these start on one missing database; "go" releases them together. Each creates or opens it as
+            // a writer and reports whether it was admitted; at most one may be. Binary collation: a process with
+            // invariant globalization can open what the other created.
+            Console.WriteLine("waiting");
+            Console.ReadLine();
+            try
+            {
+                using var database = new LiteDatabase(new ConnectionString { Filename = filename, Password = password, Collation = Collation.Binary });
+                database.GetCollection("docs").Insert(new BsonDocument { ["_id"] = Environment.ProcessId });
+                Console.WriteLine("admitted");
+                Console.ReadLine();
+            }
+            catch (IOException error) when (RefusedByAnotherProcess(error))
+            {
+                Console.WriteLine("refused");
+                Console.ReadLine();
+            }
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "direct-host-readonly-hold")
         {
             // AS2-XPROC-1: a live read-only Direct reader that must keep one consistent view.
@@ -86,9 +108,20 @@ internal static class DirectHostHarness
         }
         catch (IOException error) when (refused)
         {
-            if (!error.ToString().Contains("admission", StringComparison.OrdinalIgnoreCase)) throw;
+            // The conflict itself, not any error on the admission path (every stack trace names NativeAdmission).
+            if (!RefusedByAnotherProcess(error)) throw;
         }
         Console.WriteLine("done");
         return true;
+    }
+
+    // A lock another process holds: the admission refusal ("another process holds ...") or the refused lock itself
+    // ("another opener holds an incompatible lock").
+    private static bool RefusedByAnotherProcess(Exception error)
+    {
+        for (var current = error; current != null; current = current.InnerException)
+            if (current.Message.Contains("another process holds", StringComparison.Ordinal) ||
+                current.Message.Contains("another opener holds an incompatible lock", StringComparison.Ordinal)) return true;
+        return false;
     }
 }

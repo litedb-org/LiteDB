@@ -28,7 +28,7 @@
       "reason": "StorageMatrixFact: runs only on a real mount that the storage-matrix CI job creates with root rights (loop images, FUSE, NFS, an SMB share), selected by LITEDB_STORAGE_DIR/LITEDB_STORAGE_EXPECT. The partition legs have no such mount, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal, joining after a rebuild and D-24 read-only coexistence on exFAT, vfat and ntfs-3g fuseblk (Linux loop images), exFAT (macOS disk image, full tier) and the runner's disk under 32-bit ARM (glibc, storage-linux-arm32; musl processes are covered there by the harness steps) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers native admission, cross-process writer refusal, joining after a rebuild and D-24 read-only coexistence on exFAT, vfat and ntfs-3g fuseblk (Linux loop images), exFAT and FAT32 (macOS disk images, full tier) and the runner's disk under 32-bit ARM (glibc only, storage-linux-arm32; on musl that job's harness steps cover the lock record, writer and read-only refusal next to a writer, D-24 read-only coexistence and refusal between x64 and arm32 processes in both directions, but not the rebuild rekey or the in-process join) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_opens_with_one_warning_and_no_admission_files",
@@ -50,6 +50,55 @@
       "owner": "JKamsker",
       "review": "2027-03-31",
       "gap": "Not counted by the partition evidence: it covers the SETLK trial of the enforcement probe, for Direct and legacy Shared, on a default bindfs mount (locks enforced) and a lock-forwarding one (conflicting lock granted) only through the storage-matrix job's own TRX check, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Other_spellings_of_an_open_database_are_refused_also_with_invariant_globalization",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_created_under_the_decomposed_spelling_with_invariant_globalization_keeps_others_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_case_variant_of_an_open_database_is_refused",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Renaming_an_open_database_keeps_other_writers_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Two_processes_creating_one_database_admit_one",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_creator_admits_Shared_peers_under_any_spelling_and_refuses_Direct",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_rebuild_keeps_every_spelling_of_the_database_out",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [
@@ -1977,7 +2026,7 @@
         ".github/safety/ci-evidence.json"
       ],
       "disposition": "strengthened",
-      "invariant": "No existing CI job, test selection or timeout changes. Three jobs are added and Safety evidence requires each on both tiers: storage-admission runs the Direct host suites (DirectProcessHost*, DirectHost*) with every database classified as network storage under Admission=unsafe-shared-storage, excluding only the tests that need native admission or the platform/one-file paths; storage-matrix runs RealStorageAdmission_Tests on real exFAT, vfat, ntfs-3g (fuseblk), bindfs (default and lock-forwarding) and loopback NFS mounts on Linux, an SMB share on Windows and (full tier) an exFAT image on macOS; storage-linux-arm32 runs NativeStatLayout_Tests, StorageClassification_Tests, UnstableIdentityAdmission_Tests, UnsafeSharedStorage_Tests and the cross-process RealStorageAdmission native test in arm32v7 containers under QEMU, glibc (Debian) and musl (Alpine), one session each. Every session must execute at least one test and skip none (check_trx_executed.py); the 300-second session limit of tests.runsettings is unchanged.",
+      "invariant": "No existing CI job, test selection or timeout changes. Three jobs are added and Safety evidence requires each on both tiers: storage-admission runs the Direct host suites (DirectProcessHost*, DirectHost*) with every database classified as network storage under Admission=unsafe-shared-storage, excluding only the tests that need native admission or the platform/one-file paths; storage-matrix runs RealStorageAdmission_Tests on real exFAT, vfat, ntfs-3g (fuseblk), bindfs (default and lock-forwarding) and loopback NFS mounts on Linux, an SMB share on Windows and (full tier) exFAT and FAT32 images on macOS, where MacFatAdmission_Tests also runs; storage-linux-arm32 runs NativeStatLayout_Tests, StorageClassification_Tests, UnstableIdentityAdmission_Tests, UnsafeSharedStorage_Tests and the cross-process RealStorageAdmission native test in arm32v7 containers under QEMU, glibc (Debian) and musl (Alpine), one session each. Every session must execute at least one test and skip none (check_trx_executed.py); the 300-second session limit of tests.runsettings is unchanged.",
       "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
     },
     {
@@ -1987,7 +2036,7 @@
         ".github/workflows/_reusable-ci.yml"
       ],
       "disposition": "strengthened",
-      "invariant": "No existing job, session, test selection or timeout is removed or relaxed. The storage-linux-arm32 job gains a third matrix leg, abi-less (ubuntu:18.04, glibc 2.27, with the .NET 8 SDK copied from the arm32 SDK image), which runs RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_* in one session and checks that /proc/locks holds no lock on the admission byte and no .litedb-admission directory exists while that process holds the file. The glibc leg keeps its three sessions; the musl leg runs layout and opt-in but not the xUnit cross-process session, because under QEMU every .NET process on musl takes about 20 s to start (17-18 s per child on hosted runners), the test's fixed bound for one child, which stays unchanged. Both legs add three harness steps: /proc/locks must show the arm32 holder's OFD write lock at long.MaxValue - 4096; a second arm32 process must be refused (Direct and read-only) next to an arm32 holder; and x64 and arm32 processes must refuse each other's Direct and read-only opens in both directions. Every arm32 process runs with DOTNET_EnableWriteXorExecute=0 (the VSTest host crashes under QEMU 10.2 with W^X on) and DOTNET_TieredCompilation=0, under docker run --init (as PID 1 a process that aborts under QEMU hangs until the job timeout). Every session must execute at least one test and skip none (check_trx_executed.py); each harness process runs under timeout (280 s at most); the 300-second session limit of tests.runsettings and the job's 40-minute timeout are unchanged.",
+      "invariant": "No existing job, session, test selection or timeout is removed or relaxed. The storage-linux-arm32 job gains a third matrix leg, abi-less (ubuntu:18.04, glibc 2.27, with the .NET 8 SDK copied from the arm32 SDK image), which runs RealStorageAdmission_Tests.A_platform_without_the_native_lock_abi_* in one session and checks that /proc/locks holds no lock on the admission byte and no .litedb-admission directory exists while that process holds the file. The glibc leg keeps its three sessions; the musl leg runs layout and opt-in but not the xUnit cross-process session, because under QEMU every .NET process on musl takes about 20 s to start (17-18 s per child on hosted runners), the test's fixed bound for one child, which stays unchanged. Both legs add four harness steps: /proc/locks must show the arm32 holder's OFD write lock at long.MaxValue - 4096; a second arm32 process must be refused (Direct and read-only) next to an arm32 holder; read-only arm32 and x64 processes must open next to an arm32 read-only holder while an arm32 writer is refused (D-24); and x64 and arm32 processes must refuse each other's Direct and read-only opens in both directions. A holder that does not report ready is killed at once (its container and process, bounded), not left to its timeout. Every arm32 process runs with DOTNET_EnableWriteXorExecute=0 (the VSTest host crashes under QEMU 10.2 with W^X on) and DOTNET_TieredCompilation=0, under docker run --init (as PID 1 a process that aborts under QEMU hangs until the job timeout). Every session must execute at least one test and skip none (check_trx_executed.py); each harness process runs under timeout (280 s at most); the 300-second session limit of tests.runsettings and the job's 40-minute timeout are unchanged.",
       "reason": "Third storage review (2026-12-21): the hook for platforms without the native lock ABI was the only evidence for D-27, and no real ABI-less process ran in CI; the arm32 sessions proved the lock only between arm32 processes, so a wrong struct flock64 that both sides misread the same way would pass. The new leg and steps close both gaps. The arm32 legs had never run a test in CI: first .NET's named mutex (NuGet-Migrations) failed for a container uid without a passwd entry (the script now mounts one), then the VSTest host crashed under QEMU with W^X on. Both were reproduced locally with QEMU 10.2.3 in a binfmt_misc instance of a nested user namespace and pass with the fixes."
     },
     {
@@ -2004,6 +2053,27 @@
         "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Network_storage_opens_creates_and_rebuilds_with_the_unsafe_shared_storage_opt_in",
         "LiteDB.Tests/Engine/DirectHostSafety_Tests.cs#Shared_on_network_storage_is_refused_and_keeps_the_legacy_protocol_with_the_opt_in",
         "LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs#Facades_on_opted_in_storage_share_one_host_core"
+      ]
+    },
+    {
+      "id": "v6-storage-macos-fat-file-id-keys",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.NativeBindingResolution_Tests.The_path_lock_key_ignores_case_and_normalization"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-32(b), revised in the fourth storage review round (approach: orchestrator; mechanism: implementing agent), docs/v6-decisions.md",
+      "invariant": "On macOS FAT and exFAT every name of an open database (NFC or NFD, any case, a new name after a rename, from a process with or without invariant globalization) reaches one admission, and two processes creating one database admit one: the database is keyed by its file ID, and no admission is keyed by the provisional ID of an empty database (DatabaseCreationGate). No culture or normalization API takes part in a lock name.",
+      "reason": "The removed test pinned the third round's database path key, which folded case and normalized to NFC; under invariant globalization the normalization is skipped, so the key depended on the process's globalization mode, and a rename while open let a second writer in under the new name. The database is keyed by its file ID again; Shared coordination files keep a path key, hashed byte for byte, which the new unit test pins. Hosted macOS 26 runs on exFAT and FAT32 images (fork run 50952442573): the round-3 code fails the create race (both creators admitted), the decomposed-spelling creator under invariant globalization (a writer in the parent is admitted) and the rename test (the conflicting open succeeds); the fixed code passes all seven.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/NativeBindingResolution_Tests.cs#The_coordination_path_lock_key_is_ordinal",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Other_spellings_of_an_open_database_are_refused_also_with_invariant_globalization",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_created_under_the_decomposed_spelling_with_invariant_globalization_keeps_others_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_case_variant_of_an_open_database_is_refused",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Renaming_an_open_database_keeps_other_writers_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Two_processes_creating_one_database_admit_one",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_creator_admits_Shared_peers_under_any_spelling_and_refuses_Direct",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_rebuild_keeps_every_spelling_of_the_database_out"
       ]
     }
   ]

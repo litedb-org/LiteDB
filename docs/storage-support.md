@@ -57,7 +57,7 @@ classes below apply there. Other platforms are in the last row.
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
-| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT the lock file is named by a hash of the canonical path instead (`name-…`, D-32): an empty file has a provisional file ID there that changes when it gets its first cluster |
+| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT an empty file has a provisional file ID that changes when it gets its first cluster; IDs of files with data are stable, also across a rename while open. Creating a database there takes `.litedb-admission/creating.lock` until the new database has data and its lock file carries the real ID; another process that opens a database in that directory meanwhile waits up to 5 s, then is refused with "retry opening" (D-32). A legacy Shared connection creates the database's content at its first operation, so until then it holds that gate |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
 | x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Any other format there counts as local, including formats this table does not list (OrangeFS, PVFS2), so checkpoint modes 2 and 1 are accepted on it. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused. No `.litedb-admission` directory is created |
@@ -122,13 +122,21 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in
   the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`) loop images (with a
   rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial
-  locks), loopback NFS, a Windows `New-SmbShare` UNC path and a macOS exFAT disk
-  image: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).
+  locks), loopback NFS, a Windows `New-SmbShare` UNC path and macOS exFAT and FAT32
+  disk images: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).
+  On the macOS images, every name of an open database (NFC and NFD, also from a process
+  with invariant globalization, another case, a new name after a rename) is refused
+  next to a writer, two processes creating one database admit one, and a rebuild keeps
+  them out: [MacFatAdmission_Tests](../LiteDB.Tests/Engine/MacFatAdmission_Tests.cs).
 - 32-bit ARM (CI `storage-linux-arm32` job, arm32v7 containers under QEMU, glibc
   and musl): the fstat fields against the `stat` command
   ([NativeStatLayout_Tests](../LiteDB.Tests/Internals/NativeStatLayout_Tests.cs)),
   classification, the opt-in and (glibc) the cross-process native test above;
   the admission byte in the kernel's `/proc/locks` while an arm32 process holds
-  the file, a second arm32 process refused next to it, and x64 and arm32
-  processes refusing each other's opens in both directions. Its `abi-less` leg runs a real Ubuntu 18.04 (glibc 2.27) process:
+  the file, a second arm32 process refused next to it, read-only arm32 and x64
+  processes next to an arm32 read-only holder (D-24) with a writer refused, and
+  x64 and arm32 processes refusing each other's opens in both directions. On musl
+  these process steps are all that runs (each .NET process starts in about 20 s
+  under QEMU, the cross-process test's bound for one child): the rebuild rekey and
+  the in-process join are covered on glibc only. Its `abi-less` leg runs a real Ubuntu 18.04 (glibc 2.27) process:
   it opens with one warning, takes no lock and creates no `.litedb-admission`.

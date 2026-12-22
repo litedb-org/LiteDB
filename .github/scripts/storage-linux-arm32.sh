@@ -13,6 +13,7 @@
 #   lock-record     an arm32 process holds the database: the host kernel's /proc/locks shows its OFD write lock on
 #                   the admission byte (long.MaxValue - 4096), so QEMU passed the 32-bit struct flock64 through intact
 #   same-arch       a second arm32 process is refused next to an arm32 holder (Direct and read-only)
+#   read-only       D-24: arm32 and x64 read-only processes coexist with an arm32 read-only holder; a writer is refused
 #   cross-arch      an x64 process on the runner and the arm32 process refuse each other, in both directions
 # The abi-less leg (ubuntu:18.04, glibc 2.27: no fcntl64, so no native lock ABI) runs a real D-27 process instead,
 # with the .NET 8 SDK copied in from the arm32 SDK image: RealStorageAdmission_Tests.A_platform_without_the_native_
@@ -95,18 +96,30 @@ session() { # name filter [docker -e arguments]
 }
 
 # hold <arm|x64> <db>: start a process that holds <db> open for Direct writing until hold_release; waits for "ready".
-hold() {
-  local where=$1 db=$2
+hold() { # <arm|x64> <db> [mode, default direct-host-hold]
+  local where=$1 db=$2 mode=${3:-direct-host-hold}
   rm -f "$work/hold.in" "$work/hold.out"; mkfifo "$work/hold.in"
+  hold_name="hold-$(date +%s%N)"
   if [ "$where" = arm ]; then
-    arm hold -i "$image" timeout 280 dotnet "$harness" mvcc direct-host-hold "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
+    arm "$hold_name" -i "$image" timeout 280 dotnet "$harness" mvcc "$mode" "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
   else
-    timeout 280 dotnet "$harness" mvcc direct-host-hold "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
+    timeout 280 dotnet "$harness" mvcc "$mode" "$db" - < "$work/hold.in" > "$work/hold.out" 2>&1 &
   fi
   holder=$!
   exec 3> "$work/hold.in"
   for _ in $(seq 1 240); do grep -q '^ready' "$work/hold.out" && return 0; kill -0 "$holder" 2> /dev/null || break; sleep 1; done
-  cat "$work/hold.out"; return 1
+  cat "$work/hold.out"; hold_kill; return 1
+}
+# A holder that never reported ready: stop it now (bounded), not at its own 280 s timeout.
+hold_kill() {
+  exec 3>&- || true
+  docker ps -q --filter "name=litedb-arm32-$libc-$hold_name-" | xargs -r docker kill > /dev/null 2>&1 || true
+  pkill -TERM -P "$holder" 2> /dev/null || true # the docker client (arm) or timeout (x64) under the job's subshell
+  kill "$holder" 2> /dev/null || true
+  for _ in $(seq 1 20); do kill -0 "$holder" 2> /dev/null || break; sleep 1; done
+  pkill -KILL -P "$holder" 2> /dev/null || true
+  kill -9 "$holder" 2> /dev/null || true
+  wait "$holder" 2> /dev/null || true
 }
 hold_release() {
   echo >&3 || true; exec 3>&-
@@ -141,6 +154,17 @@ same_arch_step() {
   hold arm "$db" || return 1
   probe arm direct-host-direct-refused "$db" || { hold_release; return 1; }
   probe arm direct-host-readonly-direct-refused "$db" || { hold_release; return 1; }
+  hold_release
+}
+read_only_step() {
+  # D-24: read-only Direct processes coexist next to an arm32 read-only holder; a writer is refused there.
+  local db="$dir/read-only.db"
+  rm -f "$db"*
+  probe arm direct-host-direct-open "$db" || return 1
+  hold arm "$db" direct-host-readonly-hold || return 1
+  probe arm direct-host-readonly-direct-open "$db" || { hold_release; return 1; }
+  probe x64 direct-host-readonly-direct-open "$db" || { hold_release; return 1; }
+  probe arm direct-host-direct-refused "$db" || { hold_release; return 1; }
   hold_release
 }
 cross_arch_step() {
@@ -180,9 +204,10 @@ if [ "$libc" = glibc ]; then
   session cross-process "FullyQualifiedName~$tests.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" \
     -e LITEDB_STORAGE_DIR="$dir" -e LITEDB_STORAGE_EXPECT=native -e LITEDB_STORAGE_FS="$fs"
 else
-  summary "| cross-process | not run on musl: each .NET process starts in about 20 s under QEMU, the test's bound for one child; same-arch and cross-arch cover musl processes | - |"
+  summary "| cross-process | not run on musl: each .NET process starts in about 20 s under QEMU, the test's bound for one child. The steps below cover, across musl processes: the lock record, writer and read-only refusal next to a writer, D-24 read-only coexistence, and x64 refusal both ways. Not covered on musl: the rebuild rekey and the in-process join | - |"
 fi
 step lock-record "arm32 holder: \`/proc/locks\` shows its OFD write lock at $admission" lock_record_step
 step same-arch "a second arm32 process is refused next to an arm32 holder (Direct and read-only)" same_arch_step
+step read-only "D-24: arm32 and x64 read-only opens coexist with an arm32 read-only holder; an arm32 writer is refused" read_only_step
 step cross-arch "x64 and arm32 processes refuse each other's Direct open, both directions" cross_arch_step
 exit $failed

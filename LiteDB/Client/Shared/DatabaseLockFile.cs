@@ -7,20 +7,30 @@ namespace LiteDB.Client.Shared
 {
     // Darwin has a common conflict domain for OFD byte locks and flock. Keep
     // admission away from the data inode's FileStream sharing locks. The sibling
-    // name depends on physical identity, so replacement carries its lock with it;
-    // on FAT and exFAT it depends on the path, so the lock stays with the name.
+    // name depends on physical identity, so replacement carries its lock with it.
     internal static class DatabaseLockFile
     {
         /// <summary>
-        /// The lock name of a database on a volume without stable file IDs: its canonical path, NFC and upper case
-        /// (FAT and exFAT names are case-insensitive), hashed. The prefix keeps it apart from the dev-ino names
-        /// and the path fence's <c>path-*.lock</c> files in the same directory.
+        /// The lock name of a Shared coordination file on macOS FAT or exFAT, whose file ID changes when the file
+        /// gets its first cluster: its path, hashed byte for byte (no culture or normalization API, D-32(b)). Every
+        /// participant names it after the database's one canonical path, which DatabasePathLock enforces. The prefix
+        /// keeps it apart from the dev-ino names and the path fence's <c>path-*.lock</c> files in the same directory.
         /// </summary>
         internal static string PathKey(string canonicalPath)
         {
             using var sha = System.Security.Cryptography.SHA256.Create();
-            var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(canonicalPath.Normalize(System.Text.NormalizationForm.FormC).ToUpperInvariant()));
+            var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(canonicalPath));
             return "name-" + BitConverter.ToString(hash, 0, 16).Replace("-", "");
+        }
+
+        /// <summary>
+        /// Darwin: gives the lock file of <paramref name="from"/> the name of <paramref name="to"/>, replacing a
+        /// stale file of that name. The locks stay on the inode, so an opener of the new name meets them at once.
+        /// </summary>
+        internal static void Rename(string database, string from, string to)
+        {
+            if (DatabaseUnixNative.Api.Rename(Filename(database, from), Filename(database, to)) != 0)
+                throw DatabaseFileLock.Error("Renaming the admission lock file");
         }
 
         internal static string Filename(string database, string identity) =>
