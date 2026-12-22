@@ -4,10 +4,10 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Traverses a segmented BSON document and decodes only registered scalar paths.
+    /// Traverses a segmented BSON or compact document and decodes only registered scalar paths.
     /// The reader and returned values are scoped to one synchronous evaluation.
     /// </summary>
-    internal sealed class BorrowedDocumentReader : IDisposable
+    internal sealed partial class BorrowedDocumentReader : IDisposable
     {
         private readonly BorrowedFieldPath[] _paths;
         private readonly bool _utcDate;
@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         {
             _paths = paths;
             _utcDate = utcDate;
+            _data = data;
             _reader = new BufferReader(data, utcDate);
         }
 
@@ -29,9 +30,12 @@ namespace LiteDB.Engine
             var found = 0UL;
             var discriminator = _reader.ReadInt32();
 
-            // Compact payloads have a negative magic discriminator. This reader
-            // is BSON-only, so let the owning codec path materialize them.
-            if (discriminator < 5) return false;
+            // Compact payloads have a negative magic discriminator; no BSON length is below 5.
+            if (discriminator < 5)
+            {
+                this.ReadCompact(discriminator, address, active, values);
+                return true;
+            }
 
             this.ReadDocument(_reader, active, 0, values, ref found, discriminator);
             return !_requiresFallback;

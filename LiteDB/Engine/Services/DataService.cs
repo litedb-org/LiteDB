@@ -27,15 +27,20 @@ namespace LiteDB.Engine
 
         private Func<SchemaCatalog> _readSchemas;
 
+        /// <summary>Schema catalog of the collection, loaded only when a compact document needs it.</summary>
+        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () => _snapshot.Schemas;
+
+        internal string CollectionName => _snapshot.CollectionName;
+
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
-            DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
+            DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, this.CollectionName, address);
 
         /// <summary>
         /// Insert BsonDocument into new data pages
         /// </summary>
         public PageAddress Insert(BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
@@ -86,7 +91,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Update(CollectionPage col, PageAddress blockAddress, BsonDocument doc)
         {
-            var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
+            using var plan = DocumentStorageCodec.PrepareWrite(doc, _snapshot);
             var bytesLeft = plan.EncodedLength;
             _snapshot.CheckVectorVersion(doc);
 
