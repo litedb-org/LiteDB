@@ -157,8 +157,12 @@ same_arch_step() {
   probe arm direct-host-readonly-direct-refused "$db" || { hold_release; return 1; }
   hold_release
 }
-read_only_step() {
-  # D-24: read-only Direct processes coexist next to an arm32 read-only holder; a writer is refused there.
+read_only_step() (
+  # D-24: read-only Direct processes coexist next to an arm32 read-only holder; a writer is refused there. One file is
+  # opened by both architectures, so every process runs with invariant globalization: a file's collation stamp
+  # belongs to the ICU of the process that created it, and the container's differs from the runner's.
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+  extra+=(-e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1)
   local db="$dir/read-only.db"
   rm -f "$db"*
   probe arm direct-host-direct-open "$db" || return 1
@@ -167,7 +171,7 @@ read_only_step() {
   probe x64 direct-host-readonly-direct-open "$db" || { hold_release; return 1; }
   probe arm direct-host-direct-refused "$db" || { hold_release; return 1; }
   hold_release
-}
+)
 cross_arch_step() {
   # One file per direction: a file's index collation belongs to the process that created it (ICU differs).
   local arm_db="$dir/cross-arch-arm.db" x64_db="$dir/cross-arch-x64.db"
