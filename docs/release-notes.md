@@ -55,6 +55,19 @@ network storage, WinFsp FUSE drives virtual, others unknown). See
 [storage support](storage-support.md). Cross-host admission for network storage
 is planned in [#3186](https://github.com/litedb-org/LiteDB/issues/3186).
 
+**macOS FAT and exFAT: one writer per folder** (D-33, owner decision 2026-12-22;
+breaking against 5.0.21 for these drives). macOS does not give files on FAT and
+exFAT volumes stable IDs: on macOS 15 an ID can even change while the file is
+open. Admission there therefore uses one lock file per directory
+(`.litedb-admission/dir.lock`). Two processes cannot both write databases in
+the same folder on such a drive. Read-only Direct processes still coexist, one
+process may write several databases of a folder, and a Shared database must be
+the only open database of its folder. The refusal names the reason:
+`Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
+Moving an open database into another directory is unsupported on these drives.
+Linux and Windows FAT and exFAT keep per-file admission. See
+[storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder).
+
 ## v6 synchronous transaction handles
 
 Use the [transaction handle migration guide](transaction-handles.md) for bound

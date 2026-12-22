@@ -1,0 +1,163 @@
+using System;
+using System.IO;
+using LiteDB.Engine;
+
+namespace LiteDB.Client.Shared
+{
+    // A rebuild's replacement of the database file under its native admission.
+    internal sealed partial class NativeAdmission
+    {
+        // Called before the recovery marker permits any rename. The path mutex
+        // fences openers across the missing-name interval, and both inodes are locked.
+        internal static Replacement LockReplacement(EngineSettings settings, string candidate)
+        {
+            // D-23: a file open without native admission holds no lock to move, and its unlocked entry is
+            // keyed by path, which the replacement keeps. Rebuild installs under the path fence, which an
+            // unsupported platform cannot take.
+            if (settings.NativeAdmissionOff != null)
+                return new Replacement(DatabaseFileIdentity.SupportedFor(settings.Filename) ? EnterPath(settings.Filename) : null, null, null);
+            var path = EnterPath(settings.Filename);
+            DatabaseFileLock replacement = null;
+            Entry upgraded = null, fenced = null;
+            try
+            {
+                lock (Gate)
+                {
+                    // Storage that does not qualify holds no native entry: only path-keyed unlocked ones.
+                    DatabaseFileLock probe;
+                    try { probe = new DatabaseFileLock(settings.Filename, true, false, admission: true); }
+                    catch (UnqualifiedStorageException) { return new Replacement(path, null, null); }
+                    using var identity = probe;
+                    if (!Entries.TryGetValue(KeyOf(identity), out var entry))
+                        return new Replacement(path, null, null);
+                    // Read-only Direct processes share admission (D-24): replacing the file under one
+                    // leaves it on the old inode (AS2-XPROC-1). Windows converts it like a Shared one.
+                    var readOnlyDirect = !entry.Shared && entry.File.ReadOnly;
+                    if (entry.Shared || (readOnlyDirect && DatabaseFileIdentity.Windows))
+                    {
+                        if (!TryConvertExclusive(entry))
+                            throw DatabaseFileLock.Busy("Database replacement requires all other processes closed: another process holds native database admission.");
+                        upgraded = entry;
+                    }
+                    else if (readOnlyDirect)
+                    {
+                        ReadOnlyReplacementFence.Enter(LockOf(entry));
+                        fenced = entry;
+                    }
+                    replacement = new DatabaseFileLock(candidate, false, false, admission: true);
+                    // D-33: the candidate is in the database's directory, whose lock file the entry holds already.
+                    if (!replacement.FolderKeyed) replacement.Lock(DatabaseFileLock.Admission, true);
+                    var result = new Replacement(path, entry, replacement, upgraded != null, fenced != null);
+                    replacement = null;
+                    upgraded = null;
+                    fenced = null;
+                    return result;
+                }
+            }
+            catch
+            {
+                try
+                {
+                    replacement?.Dispose();
+                    upgraded?.File.Downgrade(DatabaseFileLock.Admission);
+                    if (fenced != null) ReadOnlyReplacementFence.Exit(LockOf(fenced));
+                }
+                finally { path.Dispose(); }
+                throw;
+            }
+        }
+
+        internal sealed class Replacement : IDisposable
+        {
+            private readonly IDisposable _path;
+            private readonly Entry _entry;
+            private readonly DatabaseFileLock _replacement;
+            // The old admission was converted to exclusive (Shared, or read-only Direct on
+            // Windows), or fenced with the Shared-participant byte (read-only Direct on Unix).
+            private readonly bool _converted, _fenced;
+            internal Exception PrimaryFailure;
+            internal bool Published;
+            internal Replacement(IDisposable path, Entry entry, DatabaseFileLock replacement, bool converted = false, bool fenced = false)
+            { _path = path; _entry = entry; _replacement = replacement; _converted = converted; _fenced = fenced; }
+            public void Dispose()
+            {
+                try
+                {
+                    if (_entry == null) return;
+                    lock (Gate)
+                    {
+                        if (_entry.Folder != null)
+                        {
+                            // D-33: the directory's lock file keeps every lock and the key (the path); a published
+                            // replacement only moves the data descriptor.
+                            if (Published) _entry.File.AdoptData(_replacement);
+                            else _replacement.Dispose();
+                            if (_converted) LockOf(_entry).Downgrade(DatabaseFileLock.Admission);
+                            if (_fenced) ReadOnlyReplacementFence.Exit(LockOf(_entry));
+                            return;
+                        }
+                        if (FileHelper.ExistsOrThrow(_entry.Path))
+                        {
+                            using var live = new DatabaseFileLock(_entry.Path, true, false, admission: true);
+                            // A file ID that a rename can change (Linux vfat) cannot prove the installed name; a
+                            // published replacement is at the live path, and its identity there keys the entry.
+                            if (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true))
+                            {
+#if DEBUG || TESTING
+                                ReplacementStage?.Invoke(_entry.Path, "before-rekey");
+#endif
+                                Entries.Remove(_entry.Key);
+#if DEBUG || TESTING
+                                ReplacementStage?.Invoke(_entry.Path, "old-identity-removed");
+#endif
+                                _entry.File.Dispose();
+                                _entry.File = _replacement;
+#if DEBUG || TESTING
+                                ReplacementStage?.Invoke(_entry.Path, "replacement-assigned");
+#endif
+                                _entry.Key = live.Identity;
+                                Entries.Add(_entry.Key, _entry);
+#if DEBUG || TESTING
+                                ReplacementStage?.Invoke(_entry.Path, "replacement-published");
+#endif
+                                if (_entry.Shared)
+                                {
+                                    // Read-only Direct probes this byte (D-24); exclusive admission still fences openers.
+                                    _replacement.Lock(DatabaseFileLock.SharedParticipant, false);
+                                    DatabasePathLock.Claim(_replacement, _entry.Path);
+                                    ClaimFamily(_replacement, _entry.OneFile);
+                                    // Live authorities keep their coordination file: bind it to the
+                                    // new inode before admission is shared again.
+                                    if (_entry.CoordinationUsers > 0)
+                                    {
+                                        _entry.CoordinationPoint = DatabaseCoordinationLock.Claim(_replacement, _entry.Coordination);
+                                        _entry.CoordinationFile = _replacement;
+                                    }
+                                    _replacement.Downgrade(DatabaseFileLock.Admission);
+                                }
+                                return;
+                            }
+                        }
+                        _replacement.Dispose();
+                        if (_converted) _entry.File.Downgrade(DatabaseFileLock.Admission);
+                        if (_fenced) ReadOnlyReplacementFence.Exit(_entry.File);
+                    }
+                }
+                catch (Exception error)
+                {
+                    if (_entry != null) _entry.Faulted = true;
+                    if (PrimaryFailure != null)
+                    {
+                        var previous = PrimaryFailure.Data[RebuildService.RollbackErrorsDataKey] as AggregateException;
+                        PrimaryFailure.Data[RebuildService.RollbackErrorsDataKey] = previous == null
+                            ? new AggregateException(error) : new AggregateException(previous, error);
+                        return;
+                    }
+                    if (Published) error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
+                    throw;
+                }
+                finally { _path?.Dispose(); }
+            }
+        }
+    }
+}

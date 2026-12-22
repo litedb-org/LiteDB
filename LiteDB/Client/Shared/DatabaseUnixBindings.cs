@@ -38,8 +38,6 @@ namespace LiteDB.Client.Shared
             internal static extern int LegacyStat(int version, SafeFileHandle handle, [Out] byte[] data);
             [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockLinux(SafeFileHandle handle, int command, ref LinuxFlock value);
-            [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
-            internal static extern int Rename(string from, string to);
             [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
             internal static extern int StatDarwinX64(SafeFileHandle handle, [Out] byte[] data);
             [DllImport("libc", EntryPoint = "fstatfs$INODE64", SetLastError = true)]
@@ -52,6 +50,11 @@ namespace LiteDB.Client.Shared
             [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockDarwinArm64(SafeFileHandle handle, int command,
                 long x2, long x3, long x4, long x5, long x6, long x7, ref DarwinFlock value);
+            [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwin(SafeFileHandle handle, int command, [Out] byte[] path);
+            [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwinArm64(SafeFileHandle handle, int command,
+                long x2, long x3, long x4, long x5, long x6, long x7, [Out] byte[] path);
         }
 
         internal static class Glibc
@@ -118,8 +121,6 @@ namespace LiteDB.Client.Shared
             internal static extern IntPtr ReadLink(string path, out byte value, UIntPtr size);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "free", SetLastError = true)]
             internal static extern void Free(IntPtr pointer);
-            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "rename", SetLastError = true)]
-            internal static extern int Rename(string from, string to);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstat$INODE64", SetLastError = true)]
             internal static extern int StatDarwinX64(SafeFileHandle handle, [Out] byte[] data);
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fstatfs$INODE64", SetLastError = true)]
@@ -132,6 +133,11 @@ namespace LiteDB.Client.Shared
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
             internal static extern int LockDarwinArm64(SafeFileHandle handle, int command,
                 long x2, long x3, long x4, long x5, long x6, long x7, ref DarwinFlock value);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwin(SafeFileHandle handle, int command, [Out] byte[] path);
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fcntl", SetLastError = true)]
+            internal static extern int PathDarwinArm64(SafeFileHandle handle, int command,
+                long x2, long x3, long x4, long x5, long x6, long x7, [Out] byte[] path);
         }
 
         internal static class MuslX64

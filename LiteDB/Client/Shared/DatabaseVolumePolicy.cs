@@ -62,8 +62,9 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// macOS: the volume is FAT or exFAT (<c>msdos</c>, <c>exfat</c>), whose file IDs are not stable. An empty
-        /// file has a provisional ID that changes when it gets its first cluster.
+        /// macOS: the volume is FAT or exFAT (<c>msdos</c>, <c>exfat</c>), whose file IDs are not stable: an empty
+        /// file has a provisional ID, on macOS 15 FAT32 a file with data can keep it and change it while open, and on
+        /// macOS 15 exFAT IDs count in-memory vnodes. Admission there is per directory (D-33).
         /// </summary>
         internal static bool DarwinUnstableIdentity(SafeFileHandle handle)
         {

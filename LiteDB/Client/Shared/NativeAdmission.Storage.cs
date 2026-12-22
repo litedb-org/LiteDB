@@ -11,8 +11,12 @@ namespace LiteDB.Client.Shared
         {
             // Null for an unlocked entry: the process host shares one core, but no OS lock excludes other processes.
             internal DatabaseFileLock File;
-            // The registry key: the file identity, or the canonical path where identities are unavailable
-            // (unlocked entries).
+            // D-33: the directory whose lock file holds this entry's admission (macOS FAT and exFAT).
+            internal Folder Folder;
+            // D-33: a rebuild's temporary database that joined its directory's admission without a lock of its own.
+            internal bool Candidate;
+            // The registry key: the file identity, or the canonical path where identities are unstable (macOS FAT
+            // and exFAT, D-33) or unavailable (unlocked entries).
             internal string Key;
             internal string Path;
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
@@ -38,12 +42,12 @@ namespace LiteDB.Client.Shared
 
         internal string OffReason => _entry.OffReason;
 
-        // A native entry is keyed by the file's identity, also on FAT/exFAT: the entry's descriptor pins the inode
-        // (and its number) while it is registered. A rename can change a Linux vfat file ID, so a replacement rekeys
-        // by the identity of the file now at the live path. On macOS FAT and exFAT the ID of an empty file changes
-        // with its first cluster: a creator's entry moves to the real ID (Settle, DatabaseCreationGate).
-        // Unlocked entries are keyed by path.
-        private static string KeyOf(DatabaseFileLock file) => file.Identity;
+        // A native entry is keyed by the file's identity, also on Linux and Windows FAT/exFAT: the entry's descriptor
+        // pins the inode (and its number) while it is registered. A rename can change a Linux vfat file ID, so a
+        // replacement rekeys by the identity of the file now at the live path. On macOS FAT and exFAT file IDs are
+        // not stable (D-33): the entry is keyed by the path the volume stores (realpath, ordinal; one process has one
+        // globalization mode), which every spelling and case of the name resolves to. Unlocked entries are keyed by path.
+        private static string KeyOf(DatabaseFileLock file) => file.FolderKeyed ? FolderKey(file) : file.Identity;
 
         private static string PathKey(string path) => "path:" + (DatabaseFileIdentity.Windows ? path.ToUpperInvariant() : path);
 
@@ -61,14 +65,25 @@ namespace LiteDB.Client.Shared
             catch (UnqualifiedStorageException) { }
         }
 
-        // Shared one-file binds its coordination by the data file's identity, which keys every native entry.
-        private static Entry FindByIdentity(string identity)
+        // Shared one-file binds its coordination by the data file's identity, which keys every native entry except
+        // a folder-keyed one (D-33). That one is the only Shared database of its directory in this process, but IDs there
+        // are not unique (macOS 15 exFAT counts in-memory vnodes): two Shared entries with one ID are refused, not guessed.
+        private static Entry FindByIdentity(string identity, string coordination)
         {
             if (Entries.TryGetValue(identity, out var entry)) return entry;
-            if (!Provisional.TryGetValue(identity, out entry)) return null;
-            if (Entries.TryGetValue(entry.Key, out var live) && live == entry) return entry;
-            Provisional.Remove(identity);
-            return null;
+            Entry found = null, bound = null;
+            var matches = 0;
+            foreach (var candidate in Entries.Values)
+            {
+                if (candidate.Folder == null || !candidate.Shared || candidate.File.Identity != identity) continue;
+                matches++;
+                found = candidate;
+                if (candidate.CoordinationUsers > 0 && candidate.Coordination == coordination) bound = candidate;
+            }
+            if (matches > 1 && bound == null)
+                throw new IOException("Database admission refused: " + FolderRule + ": two Shared databases of this process on one volume " +
+                    "have the same file ID; open one of them at a time.");
+            return bound ?? found;
         }
 
         /// <summary>
@@ -79,7 +94,8 @@ namespace LiteDB.Client.Shared
         private static void RequireEnforced(DatabaseFileLock file, string path, bool exclusive, bool dataInodeFallback)
         {
             using var probe = new DatabaseFileLock(path, true, false, path, qualify: false, readOnlyFallback: dataInodeFallback, admission: true);
-            if (probe.Identity != file.Identity) throw new IOException("Database file changed during admission; retry opening.");
+            // A folder-keyed admission has no file ID to compare (D-33): its lock file is the directory's.
+            if (!file.FolderKeyed && probe.Identity != file.Identity) throw new IOException("Database file changed during admission; retry opening.");
             bool enforced;
             try { enforced = probe.Conflicts(DatabaseFileLock.Admission) && file.TrialRefused(probe, exclusive); }
             catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))

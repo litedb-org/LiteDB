@@ -57,10 +57,55 @@ classes below apply there. Other platforms are in the last row.
 | Windows | UNC paths (`\\server\share`), mapped network drives, Cluster Shared Volumes (`CSVFS`) | Network | Windows share modes still refuse a second writing open on SMB, but not a reader, and not a writer that does not use them |
 | Windows | WinFsp FUSE drives (file system name `FUSE-…`) | Virtual | |
 | Windows | any other file system, also on a local drive letter (Dokan, cloud and `rclone` drives, CD-ROM), or an unknown drive type | Unknown | |
-| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT an empty file has a provisional file ID that changes when it gets its first cluster; IDs of files with data are stable, also across a rename while open. Creating a database there takes `.litedb-admission/creating.lock` until the new database has data and its lock file carries the real ID; another process that opens a database in that directory meanwhile waits up to 5 s, then is refused with "retry opening" (D-32). A legacy Shared connection creates the database's content at its first operation, so until then it holds that gate |
+| macOS | APFS, HFS+, exFAT, FAT (`msdos`) and any other volume with `MNT_LOCAL` | Local | Locks live on `.litedb-admission/<device>-<inode>.lock` next to the file. On FAT and exFAT file IDs are not stable, so admission is per directory: **one writer per folder** (D-33, see below). On every macOS volume the lock files are in the database's directory: moving an open database into another directory is unsupported |
 | macOS | smbfs, nfs, afpfs, webdav (no `MNT_LOCAL`) | Network | |
 | macOS | macFUSE and other FUSE volumes | Virtual | |
 | x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM | any local file system | Local, without native admission | Not refused (D-27): LiteDB has no native lock support for these platforms, and the warning reports reason `platform`. On Linux the mount table of the real path (symlinks resolved) still recognises network and virtual mounts, which are refused unless opted in; `$database` then names the storage. Any other format there counts as local, including formats this table does not list (OrangeFS, PVFS2), so checkpoint modes 2 and 1 are accepted on it. Where the storage cannot be classified (other Unixes, no mount table), `nativeAdmissionOff` ends with `; storage not classified` and checkpoint modes 2 and 1 are refused. No `.litedb-admission` directory is created |
+
+## macOS FAT and exFAT: one writer per folder
+
+On macOS, FAT (`msdos`) and exFAT volumes do not give a file a stable ID. On macOS 26
+an empty file has a provisional ID until it gets its first cluster. On macOS 15 a FAT32
+file with data can keep its provisional ID and get another one while it is open, and
+exFAT IDs are a counter for each file the kernel has in memory, not stored with the file. A lock named by the file ID could
+therefore let a second writer in. LiteDB does not key admission there by a file ID, a
+path or a hashed name. Every database in a directory takes its native admission on the
+directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
+
+- **One writer per folder.** While a process has a database of a folder open for
+  writing (Direct or Shared), another process cannot open any database of that folder,
+  the same one or another, except as a Shared peer of the same Shared database.
+- **Read-only Direct openers coexist** (D-24). Processes that open databases of a
+  folder read-only, the same database or different ones, do not refuse each other,
+  but they refuse a writer in that folder, and a writer refuses them.
+- **One process** can write several databases of one folder: each database has its own
+  host, and all of them share the folder's lock. If that process already holds the
+  folder read-only, opening a database there for writing is refused while another
+  process reads in that folder.
+- **A Shared database must be the only open database of its folder.** Its peers in other
+  processes open it under any spelling (NFC or NFD, any case), because the volume
+  resolves all of them to the name it stores. In the same process, opening another
+  database of that folder is also refused.
+- **Spellings and renames.** Inside one process, one database is keyed by the path the
+  volume stores, so every spelling of the name joins the same host. If an open database
+  is renamed and then opened under its new name in the same process, that open is
+  refused as an alias. Renaming an open database inside its folder keeps other
+  processes out. **Moving an open database into another directory is unsupported**:
+  the new directory has its own lock file.
+- **The refusal names the reason.** When another process holds the folder:
+  `Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
+  followed by the lock detail. When this process has a Shared database open in that
+  folder: `Database admission refused: macOS FAT/exFAT: one writer per folder: this process has another database of this directory open in Shared mode.`
+- A process that is refused while it creates a new database leaves that database's
+  file empty. The next writer initializes it.
+- Linux and Windows FAT and exFAT keep per-file admission (file IDs), and so does every
+  other volume.
+- If a Shared database is created under one spelling and the volume stores the name
+  under another, its peers are refused as "a different canonical path". This
+  fails closed, and it was not seen with the macOS 26 and macOS 15 images.
+- Shared one-file coordination still binds by the data file's ID. If two Shared databases
+  of one process ever have the same ID (for example on macOS 15 exFAT, where IDs are
+  counters that are reused), the second open is refused, never confused with the first.
 
 ## The opt-in
 
@@ -124,10 +169,17 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
   rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial
   locks), loopback NFS, a Windows `New-SmbShare` UNC path and macOS exFAT and FAT32
   disk images: [RealStorageAdmission_Tests](../LiteDB.Tests/Engine/RealStorageAdmission_Tests.cs).
-  On the macOS images, every name of an open database (NFC and NFD, also from a process
-  with invariant globalization, another case, a new name after a rename) is refused
-  next to a writer, two processes creating one database admit one, and a rebuild keeps
-  them out: [MacFatAdmission_Tests](../LiteDB.Tests/Engine/MacFatAdmission_Tests.cs).
+  On the macOS images (hosted macOS 26 in CI, also macOS 15 in the fork runs that
+  produced the fifth-round evidence): two writers of one folder are refused, for one
+  database and for two; read-only openers coexist; one process writes two databases of a
+  folder; every spelling of an open database (NFC and NFD, also from a process with
+  invariant globalization, another case), a renamed one and one that grew after its
+  creation are refused; two processes
+  creating one database, or two databases, admit one; a Shared database admits its
+  peers and refuses other databases of its folder; and a rebuild (Direct and Shared)
+  keeps the folder. Every refusal must name the rule, and must not be a busy, retry or
+  timeout refusal:
+  [MacFatAdmission_Tests](../LiteDB.Tests/Engine/MacFatAdmission_Tests.cs).
 - 32-bit ARM (CI `storage-linux-arm32` job, arm32v7 containers under QEMU, glibc
   and musl): the fstat fields against the `stat` command
   ([NativeStatLayout_Tests](../LiteDB.Tests/Internals/NativeStatLayout_Tests.cs)),

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# docs/storage-support.md: local exFAT and FAT (msdos) volumes (MNT_LOCAL) get native admission on macOS: a second
-# writable process is refused and read-only processes coexist (D-24). On both, every name of an open database
-# (another Unicode normalization, another case, a new name after a rename, from a process with invariant
-# globalization) reaches the same admission, two processes creating one database admit one, and a rebuild keeps
-# other processes out (D-32(b), MacFatAdmission_Tests).
+# docs/storage-support.md: local exFAT and FAT (msdos) volumes (MNT_LOCAL) get native admission on macOS, per
+# directory (D-33, one writer per folder): a second writing process is refused, for the same and for another
+# database of the folder, and read-only processes coexist (D-24). Every name of an open database (another Unicode
+# normalization, another case, a new name after a rename, from a process with invariant globalization) is refused
+# next to a writer, two processes creating databases in one folder admit one, and a rebuild keeps other processes
+# out (MacFatAdmission_Tests).
 set -euo pipefail
 out="$PWD/artifacts/storage-matrix"
 mkdir -p "$out"

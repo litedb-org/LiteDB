@@ -35,6 +35,21 @@ internal static class DirectHostHarness
             Console.WriteLine("done");
             return true;
         }
+        if (mode == "direct-host-grow-hold")
+        {
+            // A writer whose database keeps growing after its creation (macOS 15 FAT32 can change a file's ID then).
+            using var database = new LiteDatabase(new ConnectionString { Filename = filename, Password = password });
+            var docs = database.GetCollection("docs");
+            for (var round = 0; round < 4; round++)
+            {
+                docs.InsertBulk(Enumerable.Range(round * 500, 500).Select(i => new BsonDocument { ["_id"] = i, ["pad"] = new string('x', 2000) }));
+                database.Checkpoint();
+            }
+            Console.WriteLine("ready");
+            Console.ReadLine();
+            Console.WriteLine("done");
+            return true;
+        }
         if (mode == "direct-host-create-race")
         {
             // Two of these start on one missing database; "go" releases them together. Each creates or opens it as
@@ -116,12 +131,25 @@ internal static class DirectHostHarness
     }
 
     // A lock another process holds: the admission refusal ("another process holds ...") or the refused lock itself
-    // ("another opener holds an incompatible lock").
+    // ("another opener holds an incompatible lock"). Never a wait that ran out, so a lock that is never released
+    // cannot pass as a refusal. LITEDB_HARNESS_REFUSAL names the reason the refusal must give (MacFatAdmission_Tests:
+    // the D-33 rule); with it, a "busy, retry opening" refusal does not count either.
     private static bool RefusedByAnotherProcess(Exception error)
     {
+        var reason = Environment.GetEnvironmentVariable("LITEDB_HARNESS_REFUSAL");
+        var strict = !string.IsNullOrEmpty(reason);
+        bool conflict = false, named = !strict;
         for (var current = error; current != null; current = current.InnerException)
-            if (current.Message.Contains("another process holds", StringComparison.Ordinal) ||
-                current.Message.Contains("another opener holds an incompatible lock", StringComparison.Ordinal)) return true;
-        return false;
+        {
+            var message = current.Message;
+            if (current is TimeoutException || message.Contains("timed out", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("timeout", StringComparison.OrdinalIgnoreCase)) return false;
+            if (strict && (message.Contains("retry", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("busy", StringComparison.OrdinalIgnoreCase))) return false;
+            conflict |= message.Contains("another process holds", StringComparison.Ordinal) ||
+                message.Contains("another opener holds an incompatible lock", StringComparison.Ordinal);
+            named |= strict && message.Contains(reason, StringComparison.Ordinal);
+        }
+        return conflict && named;
     }
 }

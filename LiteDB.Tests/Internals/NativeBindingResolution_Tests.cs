@@ -26,7 +26,8 @@ namespace LiteDB.Internals
         }
 
         // macOS FAT and exFAT coordination files: the lock file is named by the path's own bytes, with no culture or
-        // normalization API, so a process with invariant globalization derives the same name (D-32(b)).
+        // normalization API, so a process with invariant globalization derives the same name. Database admission there
+        // uses the directory's one lock file instead (D-33).
         [Fact]
         public void The_coordination_path_lock_key_is_ordinal()
         {
@@ -35,6 +36,18 @@ namespace LiteDB.Internals
             var bytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("/Volumes/USB/Data/caf\u00e9.db-shm"));
             key.Should().Be("name-" + System.BitConverter.ToString(bytes, 0, 16).Replace("-", ""));
             DatabaseLockFile.PathKey("/Volumes/USB/Data/cafe\u0301.db-shm").Should().NotBe(key);
+        }
+
+        // D-33: the directory's admission lock file has one fixed name, with nothing derived from a file or a path.
+        [Fact]
+        public void The_folder_admission_lock_file_has_one_fixed_name()
+        {
+            DatabaseLockFile.Folder.Should().Be("dir");
+            foreach (var name in new[] { "caf\u00e9.db", "cafe\u0301.db", "CAFE.DB", "other.db" })
+            {
+                var lockFile = DatabaseLockFile.Filename(System.IO.Path.Combine("Data", name), DatabaseLockFile.Folder);
+                lockFile.Should().Be(System.IO.Path.Combine("Data", ".litedb-admission", "dir.lock"));
+            }
         }
     }
 }

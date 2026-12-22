@@ -99,6 +99,26 @@ Native admission runs on every local file system: any local drive on Windows
 and on Linux ext2/3/4, XFS, btrfs, tmpfs, overlayfs, ZFS and any file system on
 a local block device (exFAT, vfat, f2fs, ntfs3 and others).
 
+**Breaking change on macOS FAT and exFAT drives: one writer per folder** (D-33,
+owner decision 2026-12-22). macOS does not give files on FAT (`msdos`) and exFAT
+volumes a stable ID, so admission there is per directory. While one process
+writes a database in a folder on such a drive (Direct or Shared), another process
+cannot open any database of that folder, except as a Shared peer of the same
+database. The refusal says why:
+
+```
+Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.
+```
+
+Read-only Direct processes still coexist (D-24), and one process can write several
+databases of a folder. A Shared database must be the only open database of its
+folder. In the same process, opening another database of that folder is refused with
+`Database admission refused: macOS FAT/exFAT: one writer per folder: this process has another database of this directory open in Shared mode.`
+To let two processes write at once, put their databases in different folders. Moving
+an open database into another directory is unsupported on these drives. Linux and
+Windows FAT and exFAT are not affected. See
+[storage support](storage-support.md#macos-fat-and-exfat-one-writer-per-folder).
+
 ### Network and virtual storage
 
 **Breaking change against 5.0.21: network and virtual storage is refused by
@@ -370,7 +390,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Last Shared `Dispose` of a process waits (up to 10 s) for the final close; past the bound it returns and raises `DisposeCloseOverdue` (event 3). A call blocked on the writer when its connection is disposed throws `ObjectDisposedException`. With linger on (default) `Dispose` parks the participant and the final close runs at its release | Treat `ObjectDisposedException` from calls racing `Dispose` as expected; call `ReleaseIdle(filename)` (or set `shared linger=0`) before relying on closed files; watch event 3 | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note), [guarantees](shared-one-file-ownership.md#what-dispose-guarantees) |
 | Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
-| Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). 32-bit ARM Linux (glibc 2.28 or later, musl) has native admission too. On platforms without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM) local files open without native admission and warn once per file (D-27) | Nothing; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
+| Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). 32-bit ARM Linux (glibc 2.28 or later, musl) has native admission too. On platforms without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM) local files open without native admission and warn once per file (D-27) **Breaking on macOS FAT/exFAT drives:** one writer per folder (D-33), refused with "macOS FAT/exFAT: one writer per folder". | Nothing; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
 | **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch the warning (`Trace.TraceWarning`, event 1 of `LiteDB.Admission`). Shared one-file and checkpoint modes 2 and 1 stay refused there | [Hosted setups](#network-and-virtual-storage), [storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
 | Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
 | Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |

@@ -178,8 +178,6 @@ namespace LiteDB.Engine
 
                 // initialize disk service (will create database if needed)
                 _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
-                // A database just created on macOS FAT or exFAT has data now: its admission takes the real file ID.
-                LiteDB.Client.Shared.NativeAdmission.SettleCreated();
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.
