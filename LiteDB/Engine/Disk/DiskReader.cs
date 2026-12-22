@@ -25,8 +25,12 @@ namespace LiteDB.Engine
         private readonly StreamPool _dataPool;
         private readonly StreamPool _logPool;
 
-        private readonly Lazy<Stream> _dataStream;
-        private readonly Lazy<Stream> _logStream;
+        // Created with the first read of each file and kept for the reader's lifetime.
+        private Lazy<Stream> _dataStream;
+        private Lazy<Stream> _logStream;
+        private Action<long, BufferSlice> _readData;
+        private Action<long, BufferSlice> _readLog;
+
         private int _disposed;
         private readonly DataChecksumPolicy _checksums;
 
@@ -37,9 +41,6 @@ namespace LiteDB.Engine
             _dataPool = dataPool;
             _logPool = logPool;
             _checksums = checksums;
-
-            _dataStream = new Lazy<Stream>(() => _dataPool.Rent());
-            _logStream = new Lazy<Stream>(() => _logPool.Rent());
         }
 
         public PageBuffer ReadPage(long position, bool writable, FileOrigin origin)
@@ -47,17 +48,26 @@ namespace LiteDB.Engine
             if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(DiskReader));
             ENSURE(position % PAGE_SIZE == 0, "invalid page position");
 
-            var stream = origin == FileOrigin.Data ?
-                _dataStream.Value :
-                _logStream.Value;
+            // rent the stream even if the page is in cache
+            Action<long, BufferSlice> factory;
+            if (origin == FileOrigin.Data)
+            {
+                _ = (_dataStream ??= new Lazy<Stream>(_dataPool.Rent)).Value;
+                factory = _readData ??= this.ReadData;
+            }
+            else
+            {
+                _ = (_logStream ??= new Lazy<Stream>(_logPool.Rent)).Value;
+                factory = _readLog ??= this.ReadLog;
+            }
 
 #if DEBUG || TESTING
             _state.BeforePageRead?.Invoke(position, origin);
 #endif
 
             var page = writable ?
-                _cache.GetWritablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf)) :
-                _cache.GetReadablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf));
+                _cache.GetWritablePage(position, origin, factory) :
+                _cache.GetReadablePage(position, origin, factory);
 
 #if DEBUG || TESTING
             try
@@ -75,6 +85,10 @@ namespace LiteDB.Engine
 
             return page;
         }
+
+        private void ReadData(long position, BufferSlice buffer) => this.ReadStream(_dataStream.Value, position, buffer);
+
+        private void ReadLog(long position, BufferSlice buffer) => this.ReadStream(_logStream.Value, position, buffer);
 
         /// <summary>
         /// Read bytes from stream into buffer slice
@@ -108,11 +122,11 @@ namespace LiteDB.Engine
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             try
             {
-                if (_dataStream.IsValueCreated) _dataPool.Return(_dataStream.Value);
+                if (_dataStream?.IsValueCreated == true) _dataPool.Return(_dataStream.Value);
             }
             finally
             {
-                if (_logStream.IsValueCreated) _logPool.Return(_logStream.Value);
+                if (_logStream?.IsValueCreated == true) _logPool.Return(_logStream.Value);
             }
         }
     }
