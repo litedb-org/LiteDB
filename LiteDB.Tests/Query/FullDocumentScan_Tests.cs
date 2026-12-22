@@ -129,12 +129,11 @@ namespace LiteDB.Tests.QueryTest
                 BorrowedQueryDiagnostics.Reset();
                 var actual = rows.Query().Where(predicate).ToArray();
                 actual.Select(d => d.ToString()).Should().Equal(expected, text);
-                // Rows 33..72 reject Nested.Value; Legacy evaluates it borrowed, so 8 owning
-                // misses return to borrowed filtering. Compact/Auto fall back for most of the
-                // prefix and stay owning. Case-sensitive Name rejects every odd row after 32:
-                // 21 alternating owning rows exhaust the miss budget.
+                // Rows 33..72 reject Nested.Value; every storage format evaluates it borrowed, so 8
+                // owning misses return to borrowed filtering. Case-sensitive Name rejects every odd
+                // row after 32: 21 alternating owning rows exhaust the miss budget.
                 var (executions, materialized) =
-                    text.Contains("Nested.Value") && mode == CompactStorageMode.Legacy ? (64, 40)
+                    text.Contains("Nested.Value") ? (64, 40)
                     : text.Contains("Name") && collation == "en-US/None" ? (51, 63) : (32, documents.Length);
                 BorrowedQueryDiagnostics.BorrowedPredicateExecutions.Should().Be(executions, text);
                 BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(materialized, text);
