@@ -76,8 +76,18 @@ namespace LiteDB.Engine
                 // Released v5 engines wrote only ordinary indexes (IndexType 0) and never cleared the
                 // bytes after the index list, so a dropped index leaves a stale tail there. Every
                 // writer of a vector index (IndexType 1) stores its section right after the list.
-                if (_indexes.Values.Any(x => x.IndexType == 1)) this.ReadVectorSection(r);
+                if (this.HasVectorIndexEntry()) this.ReadVectorSection(r);
             }
+        }
+
+        private bool HasVectorIndexEntry()
+        {
+            foreach (var index in _indexes.Values)
+            {
+                if (index.IndexType == 1) return true;
+            }
+
+            return false;
         }
 
         public override PageBuffer UpdateBuffer()
@@ -138,9 +148,9 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get all indexes in this collection page
+        /// Get all indexes in this collection page. The concrete type gives foreach a struct enumerator.
         /// </summary>
-        public ICollection<CollectionIndex> GetCollectionIndexes()
+        public Dictionary<string, CollectionIndex>.ValueCollection GetCollectionIndexes()
         {
             return _indexes.Values;
         }
@@ -174,7 +184,17 @@ namespace LiteDB.Engine
             return StringEncoding.UTF8.GetByteCount(name) + 1 + VectorIndexMetadata.GetLength();
         }
 
+        /// <summary>
+        /// Get all vector indexes. Every written document asks, so a collection without any costs no iterator.
+        /// </summary>
         public IEnumerable<(CollectionIndex Index, VectorIndexMetadata Metadata)> GetVectorIndexes()
+        {
+            return _vectorIndexes.Count == 0 ?
+                Array.Empty<(CollectionIndex Index, VectorIndexMetadata Metadata)>() :
+                this.EnumerateVectorIndexes();
+        }
+
+        private IEnumerable<(CollectionIndex Index, VectorIndexMetadata Metadata)> EnumerateVectorIndexes()
         {
             foreach (var pair in _vectorIndexes)
             {

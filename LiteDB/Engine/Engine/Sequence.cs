@@ -14,7 +14,38 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonValue GetSequence(Snapshot snapshot, BsonAutoId autoId)
         {
-            var next = _sequences.AddOrUpdate(snapshot.CollectionName, (s) =>
+            var next = this.TryAdvanceSequence(snapshot.CollectionName, out var advanced) ?
+                advanced :
+                this.StartSequence(snapshot, autoId);
+
+            return autoId == BsonAutoId.Int32 ?
+                new BsonValue((int)next) :
+                new BsonValue(next);
+        }
+
+        /// <summary>
+        /// Take the next value of a sequence that is already in memory. Same retry loop as the update half of
+        /// ConcurrentDictionary.AddOrUpdate, without the closure that its "add" delegate needs.
+        /// </summary>
+        private bool TryAdvanceSequence(string collection, out long next)
+        {
+            while (_sequences.TryGetValue(collection, out var value))
+            {
+                next = value + 1;
+
+                if (_sequences.TryUpdate(collection, next, value)) return true;
+            }
+
+            next = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// First use of a sequence: continue after the last _id stored in the collection
+        /// </summary>
+        private long StartSequence(Snapshot snapshot, BsonAutoId autoId)
+        {
+            return _sequences.AddOrUpdate(snapshot.CollectionName, (s) =>
             {
                 var lastId = this.GetLastId(snapshot);
 
@@ -32,13 +63,9 @@ namespace LiteDB.Engine
             },
             (s, value) =>
             {
-                // update last value
+                // another writer started the sequence first: update last value
                 return value + 1;
             });
-
-            return autoId == BsonAutoId.Int32 ?
-                new BsonValue((int)next) :
-                new BsonValue(next);
         }
 
         /// <summary>
@@ -46,6 +73,22 @@ namespace LiteDB.Engine
         /// At this point, newId.Type is Number
         /// </summary>
         private void SetSequence(Snapshot snapshot, BsonValue newId)
+        {
+            while (_sequences.TryGetValue(snapshot.CollectionName, out var value))
+            {
+                // keep max value between current sequence value vs new inserted value
+                var next = Math.Max(value, newId.AsInt64);
+
+                if (next == value || _sequences.TryUpdate(snapshot.CollectionName, next, value)) return;
+            }
+
+            this.StartSequenceWith(snapshot, newId);
+        }
+
+        /// <summary>
+        /// First use of a sequence by a user supplied _id. Only this path needs delegates that capture arguments.
+        /// </summary>
+        private void StartSequenceWith(Snapshot snapshot, BsonValue newId)
         {
             _sequences.AddOrUpdate(snapshot.CollectionName, (s) =>
             {

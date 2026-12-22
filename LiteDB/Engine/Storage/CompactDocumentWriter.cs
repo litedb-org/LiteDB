@@ -64,7 +64,7 @@ namespace LiteDB.Engine
         }
 
         // The order of BsonDocument.GetElements, which the stored bytes depend on.
-        private static int CopyElements(BsonDocument document, KeyValuePair<string, BsonValue>[] elements)
+        internal static int CopyElements(BsonDocument document, KeyValuePair<string, BsonValue>[] elements)
         {
             var values = (Dictionary<string, BsonValue>)document.RawValue;
             var count = 0;
