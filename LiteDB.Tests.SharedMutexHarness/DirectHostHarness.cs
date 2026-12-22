@@ -148,7 +148,7 @@ internal static class DirectHostHarness
                 message.Contains("busy", StringComparison.OrdinalIgnoreCase))) return false;
             conflict |= message.Contains("another process holds", StringComparison.Ordinal) ||
                 message.Contains("another opener holds an incompatible lock", StringComparison.Ordinal);
-            named |= strict && message.Contains(reason, StringComparison.Ordinal);
+            named |= strict && message.Contains(reason!, StringComparison.Ordinal);
         }
         return conflict && named;
     }

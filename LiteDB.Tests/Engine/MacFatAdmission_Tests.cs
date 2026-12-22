@@ -222,6 +222,95 @@ namespace LiteDB.Tests.Engine
             await creator.Finish(release: true);
         }
 
+        // In-process alias refusal: never a second host of one file, never a new file under the old name.
+        private static void RefusedAsAlias(Action open)
+        {
+            var error = open.Should().Throw<IOException>().Which;
+            error.Message.Should().Contain("database alias").And.NotContain("another process");
+        }
+
+        [MacFatStorageFact]
+        public async Task Reopening_the_old_name_of_a_renamed_open_database_is_refused_and_creates_nothing()
+        {
+            using (var writer = new LiteDatabase(At("before.db")))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                File.Move(At("before.db"), At("after.db"));
+                // The host is keyed by the old name; it now writes the file called after.db.
+                RefusedAsAlias(() => Use(At("before.db"), 2));
+                File.Exists(At("before.db")).Should().BeFalse("a refused open creates nothing");
+                writer.GetCollection("docs").Count().Should().Be(1);
+                await MvccProcess.Run("direct-host-direct-refused", At("before.db"), null, environment: Env());
+            }
+            Databases().Select(Path.GetFileName).Should().BeEquivalentTo(new[] { "after.db", "before.db" },
+                "only the refused child's create is left: an empty before.db");
+        }
+
+        [MacFatStorageFact]
+        public async Task An_open_database_moved_to_another_folder_gets_no_second_host()
+        {
+            Directory.CreateDirectory(At("a"));
+            Directory.CreateDirectory(At("b"));
+            using (var writer = new LiteDatabase(At(Path.Combine("a", "moved.db"))))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                File.Move(At(Path.Combine("a", "moved.db")), At(Path.Combine("b", "moved.db")));
+                // The new folder's lock file is not the one this process holds: only the open file's name tells.
+                RefusedAsAlias(() => Use(At(Path.Combine("b", "moved.db")), 2));
+                RefusedAsAlias(() => Use(At(Path.Combine("a", "moved.db")), 2));
+                File.Exists(At(Path.Combine("a", "moved.db"))).Should().BeFalse();
+                writer.GetCollection("docs").Count().Should().Be(1);
+            }
+            await MvccProcess.Run("direct-host-direct-open", At(Path.Combine("b", "moved.db")), null);
+        }
+
+        [MacFatStorageFact]
+        public async Task An_open_database_renamed_to_the_other_normalization_gets_no_second_host()
+        {
+            Directory.CreateDirectory(At("a"));
+            Directory.CreateDirectory(At("b"));
+            using (var writer = new LiteDatabase(At(Path.Combine("a", Nfc))))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                // Into another folder under the decomposed spelling, then opened under either spelling.
+                File.Move(At(Path.Combine("a", Nfc)), At(Path.Combine("b", Nfd)));
+                RefusedAsAlias(() => Use(At(Path.Combine("b", Nfc)), 2));
+                RefusedAsAlias(() => Use(At(Path.Combine("b", Nfd)), 2));
+                // Back into the first folder under the other spelling of a new name.
+                File.Move(At(Path.Combine("b", Nfd)), At(Path.Combine("a", "renamed-" + Nfd)));
+                RefusedAsAlias(() => Use(At(Path.Combine("a", "renamed-" + Nfc)), 2));
+                writer.GetCollection("docs").Count().Should().Be(1);
+                await MvccProcess.Run("direct-host-direct-refused", At(Path.Combine("a", "renamed-" + Nfc)), null, environment: Env());
+            }
+            await MvccProcess.Run("direct-host-direct-open", At(Path.Combine("a", "renamed-" + Nfc)), null);
+        }
+
+        [MacFatStorageFact]
+        public void A_database_created_under_a_spelling_the_volume_does_not_store_has_one_host()
+        {
+            // Created under the decomposed spelling; the volume may store the name in another form. A later open in
+            // this process under the other spelling joins the same host, or is refused: never a second host.
+            using var creator = new LiteDatabase(At(Nfd));
+            creator.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+            var stored = Path.GetFileName(Databases().Single());
+            Exception refused = null;
+            try
+            {
+                using var other = new LiteDatabase(At(Nfc));
+                other.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            }
+            catch (IOException error) { refused = error; }
+            catch (LiteException error) { refused = error; }
+            if (refused == null) creator.GetCollection("docs").Count().Should().Be(2, "the other spelling joined the same host (stored: " + stored + ")");
+            else
+            {
+                refused.Message.Should().ContainAny("database alias", "Incompatible Direct engine settings");
+                creator.GetCollection("docs").Count().Should().Be(1);
+            }
+            Console.WriteLine("created NFD, stored " + (stored == Nfc ? "NFC" : stored == Nfd ? "NFD" : stored) +
+                ", other spelling " + (refused == null ? "joined" : "refused: " + refused.Message));
+        }
+
         [MacFatStorageFact]
         public async Task Two_processes_creating_databases_in_one_folder_admit_one()
         {

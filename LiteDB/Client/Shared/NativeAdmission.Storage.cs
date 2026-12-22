@@ -66,8 +66,9 @@ namespace LiteDB.Client.Shared
         }
 
         // Shared one-file binds its coordination by the data file's identity, which keys every native entry except
-        // a folder-keyed one (D-33). That one is the only Shared database of its directory in this process, but IDs there
-        // are not unique (macOS 15 exFAT counts in-memory vnodes): two Shared entries with one ID are refused, not guessed.
+        // a folder-keyed one (D-33). One-file Shared never runs on macOS FAT/exFAT (SharedMemoryAuthority refuses that
+        // storage before it binds), so the folder loop is defence in depth: IDs there are not unique (macOS 15 exFAT
+        // counts in-memory vnodes), and two Shared entries with one ID are refused, not guessed.
         private static Entry FindByIdentity(string identity, string coordination)
         {
             if (Entries.TryGetValue(identity, out var entry)) return entry;

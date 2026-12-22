@@ -123,6 +123,16 @@ namespace LiteDB.Client.Shared
             return System.Text.Encoding.UTF8.GetString(buffer, 0, length < 0 ? buffer.Length : length);
         }
 
+        /// <summary><see cref="CurrentPath"/>, or null when the volume names the open file no more (deleted while open).</summary>
+        internal string TryCurrentPath()
+        {
+            try { return this.CurrentPath(); }
+            catch (IOException) { return null; }
+        }
+
+        /// <summary>A read-only fallback that holds its locks on the data descriptor itself, not on a lock file.</summary>
+        internal bool LocksDataFile => _lockHandle == _handle;
+
         /// <summary>
         /// D-33: a replacement installed at a <see cref="FolderKeyed"/> admission's path. The directory's lock file
         /// keeps every lock; only the data descriptor (and its identity) moves to the installed file.

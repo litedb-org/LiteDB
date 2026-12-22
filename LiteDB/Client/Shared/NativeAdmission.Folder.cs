@@ -20,7 +20,8 @@ namespace LiteDB.Client.Shared
         {
             internal string Directory;
             // The first admission's file lock. Its description holds the directory's locks until the last
-            // database of the directory in this process closes, also after the first one closed.
+            // database of the directory in this process closes, also after the first one closed; so the first
+            // database's data descriptor stays open until then too (harmless: no lock and no I/O on it).
             internal DatabaseFileLock Lock;
             internal int Writers, Readers, Shared, Candidates;
             // ReadOnlyDirect is held (D-24 marker) while a read-only Direct database is admitted here.
@@ -36,6 +37,35 @@ namespace LiteDB.Client.Shared
         private static Folder HeldFolder(DatabaseFileLock file) =>
             file.FolderKeyed && Folders.TryGetValue(Path.GetDirectoryName(file.StoredPath), out var folder) ? folder : null;
 
+        private const string Alias = "Incompatible local Direct/Shared access or database alias.";
+
+        /// <summary>
+        /// One file, one host. A folder-keyed key is the path the file had when it was opened, and a database can be
+        /// renamed or moved (also into another directory) while open. So every folder-keyed open compares the volume's
+        /// current name of its file (F_GETPATH) with that of every folder-keyed host of this process: two descriptors of
+        /// one file always agree, two files never. The host its key found must be that file; any other host must not.
+        /// </summary>
+        private static void RequireOwnPath(DatabaseFileLock file, Entry hit)
+        {
+            if (!file.FolderKeyed) return;
+            var path = file.CurrentPath();
+            foreach (var other in Entries.Values)
+            {
+                if (other.Folder == null) continue;
+                var same = other.File.TryCurrentPath() == path;
+                if (other == hit ? !same : same) throw new LocalConflictException(Alias);
+            }
+        }
+
+        /// <summary>
+        /// Before a folder-keyed create: a host of this process whose key is this path holds a file that is no longer
+        /// there (renamed, moved or deleted while open). Refused as an alias, before any file is created.
+        /// </summary>
+        private static void RefuseRenamedHost(string filename)
+        {
+            if (Entries.TryGetValue("folder:" + filename, out var stale) && stale.Folder != null)
+                throw new LocalConflictException(Alias);
+        }
         /// <summary>
         /// Another database of the directory is already admitted in this process: share its description. A writer
         /// converts the directory's admission to exclusive (atomically; refused while another process holds a
@@ -44,18 +74,27 @@ namespace LiteDB.Client.Shared
         /// </summary>
         private static void Join(Folder folder, DatabaseFileLock file, bool shared, bool candidate)
         {
-            // A database of the directory renamed while open is the same file under a new name: an alias, refused as
-            // two paths of one file are elsewhere (file IDs cannot tell; the volume's current name of each open file can).
-            foreach (var other in Entries.Values)
-                if (other.Folder == folder && other.File.CurrentPath() == file.StoredPath)
-                    throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+            // A read-only fallback holds its locks on its own data file, not on the directory's lock file: nothing
+            // another database could share.
+            if (folder.Lock.LocksDataFile)
+                throw new LocalConflictException(FolderRule + ": this process reads a database of this directory without its lock file " +
+                    "(the directory is not writable); open one database of this directory at a time.");
             // A rebuild's temporary database, next to the database it rebuilds (which this process holds for writing):
             // the directory's admission already keeps every other process out of it.
             if (candidate) return;
             if (shared || folder.Shared > 0)
                 throw new LocalConflictException(FolderRule + ": this process has another database of this directory open" +
                     (shared ? "; a Shared database must be the only open database of its directory." : " in Shared mode."));
-            if (!file.ReadOnly && folder.Writers == 0) folder.Lock.Lock(DatabaseFileLock.Admission, exclusive: true);
+            if (!file.ReadOnly && folder.Writers == 0)
+            {
+                try { folder.Lock.Lock(DatabaseFileLock.Admission, exclusive: true); }
+                catch (IOException error) when (!(error is AdmissionConflictException) && error.Data[SharedLockFile.ErrnoKey] is int code && code == 9)
+                {
+                    // EBADF: the directory's lock file could only be opened for reading (DatabaseFileLock.OpenLockFile).
+                    throw new LocalConflictException(FolderRule + ": this process holds this directory's lock file read-only " +
+                        "(it cannot be opened for writing here), so it cannot also write a database of this directory.");
+                }
+            }
             if (file.ReadOnly && !folder.ReaderMarked)
             {
                 folder.Lock.Lock(DatabaseFileLock.ReadOnlyDirect, exclusive: false);

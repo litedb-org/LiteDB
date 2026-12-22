@@ -56,84 +56,112 @@
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.One_process_writes_several_databases_of_a_folder_and_keeps_other_processes_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Read_only_openers_of_a_folder_coexist_and_keep_writers_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Other_spellings_of_an_open_database_are_refused_also_with_invariant_globalization",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_created_under_the_decomposed_spelling_with_invariant_globalization_keeps_others_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_case_variant_of_an_open_database_is_refused",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Renaming_an_open_database_keeps_other_writers_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_that_grows_after_its_creation_keeps_other_writers_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Reopening_the_old_name_of_a_renamed_open_database_is_refused_and_creates_nothing",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_moved_to_another_folder_gets_no_second_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_renamed_to_the_other_normalization_gets_no_second_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_database_created_under_a_spelling_the_volume_does_not_store_has_one_host",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.Two_processes_creating_databases_in_one_folder_admit_one",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_database_admits_its_peers_under_any_spelling_and_is_alone_in_its_folder",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_rebuild_keeps_every_spelling_of_the_database_out",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     },
     {
       "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_Shared_rebuild_keeps_the_folder_and_admits_peers_after",
       "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
       "owner": "JKamsker",
       "review": "2027-03-31",
-      "gap": "Not counted by the partition evidence: it covers D-32(b) admission on macOS FAT and exFAT (file-ID keys, the per-directory creation gate and the rename of a creator's provisional lock file) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [
@@ -2110,6 +2138,10 @@
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_case_variant_of_an_open_database_is_refused",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Renaming_an_open_database_keeps_other_writers_out",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_that_grows_after_its_creation_keeps_other_writers_out",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Reopening_the_old_name_of_a_renamed_open_database_is_refused_and_creates_nothing",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#An_open_database_moved_to_another_folder_gets_no_second_host",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#An_open_database_renamed_to_the_other_normalization_gets_no_second_host",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_database_created_under_a_spelling_the_volume_does_not_store_has_one_host",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#Two_processes_creating_databases_in_one_folder_admit_one",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_database_admits_its_peers_under_any_spelling_and_is_alone_in_its_folder",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_rebuild_keeps_every_spelling_of_the_database_out",

@@ -87,12 +87,22 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
   resolves all of them to the name it stores. In the same process, opening another
   database of that folder is also refused.
 - **Spellings and renames.** Inside one process, one database is keyed by the path the
-  volume stores, so every spelling of the name joins the same host. If an open database
-  is renamed and then opened under its new name in the same process, that open is
-  refused as an alias. Renaming an open database inside its folder keeps other
-  processes out. **Moving an open database into another directory is unsupported**:
-  the new directory has its own lock file.
-- **The refusal names the reason.** When another process holds the folder:
+  volume stores, so every spelling of the name finds the same host. Every open also
+  compares the volume's current name of its file (`F_GETPATH`) with that of every host
+  of the process on these volumes: one file has one host. So, in the same process:
+  - an open database that was renamed or moved (also into another directory, also to
+    the other Unicode normalization) is refused as an alias under its new name;
+  - opening its old name is refused as an alias too, and creates no file.
+- **A database created under a spelling the volume does not store** (for example NFD on
+  a volume that stores NFC): a creator's path keeps the spelling it typed. A later open
+  in the same process under the stored spelling joins the same host or is refused
+  ("database alias" or "Incompatible Direct engine settings"); it never gets a second
+  host. Other processes are refused next to it like any other.
+- **Renaming an open database inside its folder** keeps other processes out. **Moving an
+  open database into another directory is unsupported**: the new directory has its own
+  lock file, which nobody holds, so other processes are not kept out of it.
+- **The refusal names the rule.** Every refusal of these volumes names it, followed by the
+  specific conflict. When another process holds the folder:
   `Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
   followed by the lock detail. When this process has a Shared database open in that
   folder: `Database admission refused: macOS FAT/exFAT: one writer per folder: this process has another database of this directory open in Shared mode.`
@@ -103,9 +113,10 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
 - If a Shared database is created under one spelling and the volume stores the name
   under another, its peers are refused as "a different canonical path". This
   fails closed, and it was not seen with the macOS 26 and macOS 15 images.
-- Shared one-file coordination still binds by the data file's ID. If two Shared databases
-  of one process ever have the same ID (for example on macOS 15 exFAT, where IDs are
-  counters that are reused), the second open is refused, never confused with the first.
+- One-file (ABI-2) Shared is not available on FAT and exFAT: it is off by default there,
+  and an explicit `SharedOneFile=true` is refused ("requires qualified coherent local
+  storage") before any file ID is compared. Shared on these volumes is the legacy
+  protocol, so no Shared coordination there depends on a file ID.
 
 ## The opt-in
 
@@ -174,7 +185,9 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
   database and for two; read-only openers coexist; one process writes two databases of a
   folder; every spelling of an open database (NFC and NFD, also from a process with
   invariant globalization, another case), a renamed one and one that grew after its
-  creation are refused; two processes
+  creation are refused; in one process a renamed or moved open database (also into another
+  folder, also to the other normalization) is refused as an alias under its new and its
+  old name, and the old name creates no file; two processes
   creating one database, or two databases, admit one; a Shared database admits its
   peers and refuses other databases of its folder; and a rebuild (Direct and Shared)
   keeps the folder. Every refusal must name the rule, and must not be a busy, retry or

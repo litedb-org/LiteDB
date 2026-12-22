@@ -121,15 +121,20 @@ namespace LiteDB.Client.Shared
                     {
                         // The database existed when the fence was taken without its lock file: it is being replaced.
                         if (pathGate != null && !pathGate.FencesCreation) throw PathBusy();
+                        RefuseRenamedHost(settings.Filename);
                         RebuildRecovery.EnsureAvailable(settings);
                         // Qualify the directory first: a refused create must not leave an empty file.
                         var volume = DatabaseVolumePolicy.QualifyDirectory(settings.Filename);
                         file = new DatabaseFileLock(settings.Filename, false, true, settings.Filename, qualify: false, volume: volume, admission: true);
                     }
-                    if (Entries.TryGetValue(KeyOf(file), out var entry))
+                    Entries.TryGetValue(KeyOf(file), out var entry);
+                    RequireOwnPath(file, entry);
+                    if (entry != null)
                     {
-                        if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || !string.Equals(entry.Path, settings.Filename,
-                            DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
+                        // its first opener typed (D-33: a creator's path keeps the typed name).
+                        if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
+                            DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                             throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
                         var reference = new NativeAdmission(entry);
