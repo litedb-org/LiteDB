@@ -261,7 +261,7 @@ namespace LiteDB
 #endif
         }
 
-        private void WriteBytes(Span<byte> destination)
+        internal void WriteBytes(Span<byte> destination)
         {
             if (destination.Length < ObjectIdByteLength)
             {

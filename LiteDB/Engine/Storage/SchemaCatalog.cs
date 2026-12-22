@@ -42,17 +42,19 @@ namespace LiteDB.Engine
             return schema;
         }
 
-        internal StorageSchema Select(string[] fields, List<StorageSchema> pending, Func<ulong, bool> admit = null)
+        /// <summary>Schema for the names of the first <paramref name="count"/> elements, or null to store them inline.</summary>
+        internal StorageSchema Select(KeyValuePair<string, BsonValue>[] elements, int count, List<StorageSchema> pending, Func<ulong, bool> admit = null)
         {
-            if (fields.Length == 0 || fields.Length > StorageSchema.MaxFields) return null;
-            foreach (var schema in _schemas.Values) if (schema.Matches(fields)) return schema;
-            foreach (var schema in pending) if (schema.Matches(fields)) return schema;
+            if (count == 0 || count > StorageSchema.MaxFields) return null;
+            foreach (var schema in _schemas.Values) if (schema.Matches(elements, count)) return schema;
+            foreach (var schema in pending) if (schema.Matches(elements, count)) return schema;
             if (Count + pending.Count >= StorageSchema.MaxSchemas) return null;
             // Admission is a hint only. Hash collisions can admit a shape earlier,
             // but persisted schemas and references always use the complete verified definition.
             var hash = 14695981039346656037UL;
-            foreach (var field in fields)
+            for (var i = 0; i < count; i++)
             {
+                var field = elements[i].Key;
                 hash = unchecked((hash ^ (uint)field.Length) * 1099511628211UL);
                 foreach (var character in field) hash = unchecked((hash ^ character) * 1099511628211UL);
             }
@@ -63,6 +65,8 @@ namespace LiteDB.Engine
                 if (admit == null) _candidates.Add(hash);
                 return null;
             }
+            var fields = new string[count];
+            for (var i = 0; i < count; i++) fields[i] = elements[i].Key;
             if (fields.Any(f => StorageSchema.Utf8.GetByteCount(f) > StorageSchema.MaxNameBytes || f.IndexOf('\0') >= 0)) return null;
             var candidate = new StorageSchema((uint)(Count + pending.Count + 1), fields);
             if (candidate.Definition.Length + 12 > 4096) return null;
