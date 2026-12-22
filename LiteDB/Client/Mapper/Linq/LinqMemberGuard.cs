@@ -7,7 +7,7 @@ namespace LiteDB
     // list. Validate the exact metadata translation consulted before reusing IR.
     internal sealed class LinqMemberGuard
     {
-        private readonly BsonMapper _mapper;
+        private readonly BsonMapper _mapper; // null for a source-generated entity
         private readonly EntityMapper _entity;
         private readonly MemberMapper _member;
         private readonly MemberInfo _declaredMember;
@@ -42,7 +42,8 @@ namespace LiteDB
             return _member.MemberName == _name && _member.FieldName == _field && _member.IsDbRef == _dbRef &&
                 _member.UnderlyingType == _underlying && _member.DataType == _dataType &&
                 _member.DbRefCollectionName == _collection &&
-                _mapper.ResolveAbstractIdField(_entity, _member) == _resolvedField;
+                // Runtime mapping can redirect an abstract id; a generated map always names the field itself.
+                (_mapper == null ? _member.FieldName : _mapper.ResolveAbstractIdField(_entity, _member)) == _resolvedField;
         }
 
         private MemberMapper SelectedMember()

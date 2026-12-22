@@ -241,25 +241,6 @@ namespace LiteDB
             return expr;
         }
 
-        internal BsonExpression GetGeneratedIndexExpression<T, K>(Expression<Func<T, K>> predicate)
-        {
-            return this.GetGeneratedExpression(predicate, false);
-        }
-
-        internal BsonExpression GetGeneratedExpression<T, K>(Expression<Func<T, K>> expression)
-        {
-            return this.GetGeneratedExpression(expression, typeof(K) == typeof(bool));
-        }
-
-        internal BsonExpression GetGeneratedExpression(Expression expression, bool ensurePredicate)
-        {
-            if (expression == null) throw new ArgumentNullException(nameof(expression));
-
-            var visitor = new LinqExpressionTranslator(this, expression, useGeneratedMappers: true);
-
-            return visitor.Resolve(ensurePredicate);
-        }
-
         #endregion
 
         #region Predefinded Property Resolvers

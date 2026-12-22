@@ -112,6 +112,17 @@ namespace LiteDB
             unchecked { Hash = Hash * 31 + token.GetHashCode(); }
         }
 
+        /// <summary>
+        /// Whether the shape names a type or member of an assembly that can be unloaded.
+        /// </summary>
+        internal bool IsCollectible()
+        {
+#if NET8_0_OR_GREATER
+            foreach (var token in Tokens) if (token.IsCollectible()) return true;
+#endif
+            return false;
+        }
+
         internal struct Token : IEquatable<Token>
         {
             internal ExpressionType Kind;
@@ -119,6 +130,18 @@ namespace LiteDB
             internal MemberInfo Member;
             internal ReadOnlyCollection<MemberInfo> Members;
             internal int Flags;
+
+#if NET8_0_OR_GREATER
+            // Only types are asked: under Native AOT on .NET 8 every member calls itself collectible.
+            // Members belong to the created type, which is Type here.
+            internal readonly bool IsCollectible()
+            {
+                if (Type?.IsCollectible == true || Member?.DeclaringType?.IsCollectible == true) return true;
+                if (Member is MethodInfo { IsGenericMethod: true } method)
+                    foreach (var argument in method.GetGenericArguments()) if (argument.IsCollectible) return true;
+                return false;
+            }
+#endif
 
             public bool Equals(Token other)
             {
