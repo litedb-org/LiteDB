@@ -22,30 +22,40 @@ gh workflow run allocation-report.yml -R JKamsker/LiteDB --ref <harness branch> 
   -f candidate_repository=litedb-org/LiteDB -f baseline_ref=<before SHA> -f candidate_ref=<after SHA>
 # subset, no traces
 gh workflow run allocation-report.yml -R JKamsker/LiteDB --ref <harness branch> -f filter='generated/small/' -f trace=false
+# also measure the candidate with documents stored as BSON (CompactStorage=Legacy)
+gh workflow run allocation-report.yml -R JKamsker/LiteDB --ref <harness branch> -f storage=true
 ```
 
 Each job (ubuntu-24.04; net8.0 and net10.0) builds production libraries (Release,
 `TestingEnabled=false`). The v6 build takes the library and `LiteDB.SourceGenerator` from the same
-checkout. It runs two fresh processes per library in alternating order, then (by default) one
-traced process per library, and uploads `allocation-report-<framework>` with raw JSON, logs,
+checkout. It runs two rounds of one fresh process per library and API, then (by default) one traced
+process per library and API, and uploads `allocation-report-<framework>` with raw JSON, logs,
 `report/allocations.md`, `report/allocations.csv` and `results/attribution-*.json`. The Markdown
 is also the job summary.
 
 ## What is measured
 
+- One API per process. LiteDB draws index node levels from one process-wide generator with a constant
+  seed, so the same inserts build the same skip lists in every process. That makes the `doc`, `mapped`
+  and `generated` rows, and the before/after rows, comparable to the byte. Do not measure two APIs in one
+  process: `delete_single`, which maps nothing, then differed by up to 25% between them.
 - Direct connection, ordinal invariant collation, no encryption. v6 uses `DurableCommits=false`
   (owner decision D-12: compare like with like).
 - Each scenario: one warmup execution, then three measured windows. Before each window a full
   collection removes inherited garbage, then a forced blocking gen0 collection retires every
   allocation context, so the thread counter is exact (litedb-org/LiteDB#3159).
 - Reported value: `GC.GetTotalAllocatedBytes(precise: true)` delta per operation, median over the
-  six windows (two processes × three). This includes background threads (5.0.21 writes its log
+  six windows (two rounds x three). This includes background threads (5.0.21 writes its log
   on a worker thread). The CSV also has the measuring thread's own bytes and the min/max.
+  The windows of a write scenario touch different ids, so they differ from each other (up to about
+  20% for bulk), but window i repeats almost exactly in every process. Differences are therefore taken
+  window by window, and small ones are real.
 - `DOTNET_TieredCompilation=0`: optimized code from the first call. Tier-0 code keeps boxes and
   allocations that the optimizing JIT removes, which would make the first windows differ.
 - Entities and documents are built in the untimed preparation, so the `doc` rows are the engine
   and BSON cost of an operation and the typed rows add their mapping cost (`mapped - doc` and
-  `generated - doc` estimate the mapping share). LINQ lambdas are built inside the window, as
+  `generated - doc`). That reading holds for `find_by_id*`, `scan_all` and the writes. In the query rows
+  the `doc` API uses `Query.EQ` and friends, which parse differently from a translated lambda. LINQ lambdas are built inside the window, as
   in user code, so typed query rows include expression-tree construction and translation.
 - Timing (`msPerOp` in the CSV) is recorded for same-job comparisons only.
 
@@ -58,7 +68,8 @@ Scenarios (`Shared/ReadScenarios.cs`, `Shared/WriteScenarios.cs`): writes on an 
 collection (`insert_single`, `update_single`, `upsert_single`, `delete_single` with one auto-commit
 transaction each; `insert_bulk`, `update_bulk` with 1000 documents in one explicit transaction).
 Reads on a 10,000-document collection with a unique index on `Key`: `find_by_id`,
-`query_index_eq`, `exists_index_eq`, `scan_filter_1pct` (unindexed `Value >= 990`), `scan_all`,
+`find_by_id_1doc` (a one-document collection, so mostly the fixed cost of opening a query),
+`find_by_id_in_tx` (all lookups in one explicit transaction), `query_index_eq`, `exists_index_eq`, `scan_filter_1pct` (unindexed `Value >= 990`), `scan_all`,
 `count_filter`, `projection_range` (100-key index range, scalar projection), `order_by_top10`
 (unindexed sort). The small `doc` group adds `sql_find_by_id`, `tx_empty` (BeginTrans/Commit),
 and on v6 `tx_handle_empty` and `tx_handle_find_by_id` (`BeginTransaction`). Every scenario
@@ -73,19 +84,20 @@ on at process start, so the workflow also starts a process-wide session through
 `DOTNET_EnableEventPipe` (its file carries the type names). Tracing slows every allocation; the
 traced process is never used for the byte counts.
 
-`Analyzer/` (TraceEvent) reports per scenario: bytes and objects by type, by phase and by call
-site (innermost LiteDB frame and its LiteDB caller). Phases (`Analyzer/Phases.cs`): `mapping`,
-`linq`, `expression`, `bson-codec` (page bytes ↔ document), `query` (pipeline, index lookups,
-sort), `engine` (transactions, snapshots, pages, index maintenance, WAL), `client`. BSON object
-model frames are neutral: a `BsonValue` built by the mapper counts as mapping. Sampled weights
-are bucketed per type, so a type allocated at two sites is credited to the busier one; the
-coarser AllocationTick table (`byTickSite`) is unbiased. Object counts come from the sampled
-buckets and are approximate (within one bucket per type).
+`Analyzer/` (TraceEvent) reports per scenario: bytes and objects by phase, by type, by call site
+(innermost LiteDB frame and two LiteDB callers) and by method (inclusive: everything allocated below
+it). Phases (`Analyzer/Phases.cs`): `mapping`, `linq`, `expression`, `client`, `query-plan`,
+`query-pipe`, `index` (walks and node maintenance), `data-blocks`, `codec` (page bytes to document and
+back), `pages`, `transaction`, `commit`, `engine-op`. BSON object model and page slice frames are
+neutral: a `BsonValue` built by the mapper counts as mapping, one built by the page reader as codec.
+Shares come from AllocationTick events (one per ~100 KB, about 2000 per read scenario; writes always
+trace four slots), so a 10% share is good to about one point, and a write scenario's to about two.
+Object counts are estimates: tick bytes per type divided by that type's average size.
 
 ## Local validation (no measurements)
 
 ```sh
 dotnet build tools/Ab5021Benchmarks/Allocations/V5/AllocV5.csproj -c Release -f net8.0 -p:TestingEnabled=false -p:GitVersionEnabled=false
 dotnet build tools/Ab5021Benchmarks/Allocations/V6/AllocV6.csproj -c Release -f net8.0 -p:TestingEnabled=false -p:GitVersionEnabled=false
-dotnet tools/Ab5021Benchmarks/Allocations/V6/bin/Release/net8.0/AllocV6.dll --smoke
+dotnet tools/Ab5021Benchmarks/Allocations/V6/bin/Release/net8.0/AllocV6.dll --api generated --smoke
 ```
