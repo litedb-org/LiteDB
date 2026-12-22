@@ -3,7 +3,8 @@
 # The tests built on the x64 runner (the IL is the same) run in an arm32v7 container under QEMU binfmt, one
 # VSTest session per focused selection, each under tests.runsettings' 300 s session bound:
 #   layout          NativeStatLayout_Tests (fstat fields against the stat command), StorageClassification_Tests,
-#                   UnstableIdentityAdmission_Tests
+#                   UnstableIdentityAdmission_Tests (on musl without its one test that starts a .NET child, the
+#                   rebuild rekey across processes: see cross-process)
 #   opt-in          UnsafeSharedStorage_Tests (refusals, the opt-in, the trial lock, the ABI-less D-27 path)
 #   cross-process   RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes on the
 #                   runner's own disk: native admission, child processes refused while it is held, rebuild
@@ -198,7 +199,10 @@ if [ "$libc" = abi-less ]; then
   exit $failed
 fi
 
-session layout "FullyQualifiedName~LiteDB.Internals.NativeStatLayout_Tests|FullyQualifiedName~$tests.StorageClassification_Tests|FullyQualifiedName~$tests.UnstableIdentityAdmission_Tests"
+layout="FullyQualifiedName~LiteDB.Internals.NativeStatLayout_Tests|FullyQualifiedName~$tests.StorageClassification_Tests|FullyQualifiedName~$tests.UnstableIdentityAdmission_Tests"
+# musl: no test that starts a .NET child process (about 20 s to start under QEMU, the tests' bound for one child).
+[ "$libc" = glibc ] || layout="($layout)&FullyQualifiedName!~$tests.UnstableIdentityAdmission_Tests.Facades_join_after_a_rebuild_and_other_processes_stay_excluded"
+session layout "$layout"
 session opt-in "FullyQualifiedName~$tests.UnsafeSharedStorage_Tests"
 if [ "$libc" = glibc ]; then
   session cross-process "FullyQualifiedName~$tests.RealStorageAdmission_Tests.Local_storage_gets_native_admission_across_processes" \
