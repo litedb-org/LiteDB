@@ -1933,6 +1933,19 @@
         "LiteDB.Tests/Engine/CompactBorrowedRead_Tests.cs",
         "LiteDB.Tests/Engine/CompactDecoderParity_Tests.cs"
       ]
+    },
+    {
+      "id": "perf-s4-expression-field-inventory",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Tests/Expressions/ExpressionCacheControl_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every instance field of BsonExpression is either copied by BindCore or listed with the reason it is not. Any other new field still fails the test.",
+      "reason": "Fields is no longer an auto-property. Its storage is now _sharedFields, which bound copies share, and _callerFields, the copy a caller gets from the public property and may change. The inventory lists the first as copied and the second as caller-owned. The assertion itself is unchanged; ExpressionFieldSet_Tests checks that a caller's change stays with its own expression.",
+      "coveredBy": [
+        "LiteDB.Tests/Expressions/ExpressionFieldSet_Tests.cs"
+      ]
     }
   ]
 }

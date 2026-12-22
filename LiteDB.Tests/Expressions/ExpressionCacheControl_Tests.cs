@@ -58,12 +58,14 @@ namespace LiteDB.Tests.Expressions
         {
             var copied = new[]
             {
-                "Expression", "Fields", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
+                "Expression", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
                 "IsVolatile", "Left", "Parameters", "RequiresExactSort", "Right", "Source", "Type",
-                "UseSource", "_funcEnumerable", "_funcScalar"
+                "UseSource", "_funcEnumerable", "_funcScalar", "_sharedFields"
             };
             var parseOnly = new[] { "SelectAliases", "SelectContext", "_selectAliasCompiled" };
-            var expected = copied.Concat(parseOnly).OrderBy(x => x).ToArray();
+            // One caller's changes to the public Fields set. A bound copy starts from them, never with them.
+            var callerOwned = new[] { "_callerFields" };
+            var expected = copied.Concat(parseOnly).Concat(callerOwned).OrderBy(x => x).ToArray();
             var actual = typeof(BsonExpression)
                 .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 .Select(field => Normalize(field.Name))
@@ -71,7 +73,7 @@ namespace LiteDB.Tests.Expressions
                 .ToArray();
 
             actual.Should().Equal(expected,
-                "every new BsonExpression field must be copied by BindCore or listed as parse-only here");
+                "every new BsonExpression field must be copied by BindCore or listed as parse-only or caller-owned here");
         }
 
         private static string Normalize(string name)

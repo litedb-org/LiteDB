@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -61,7 +60,7 @@ namespace LiteDB.Engine
 
             // create index instance
             this.Index = value.IsScalar ? this.CreateIndex(exprType, index.Name, value.ExecuteScalar(collation), collation) :
-                value.Execute(collation).Select(x => this.CreateIndex(exprType, index.Name, x, collation)).FirstOrDefault();
+                this.CreateFirstIndex(exprType, index.Name, value, collation);
 
             ENSURE(this.Index != null, "index must be not null");
             var field = ReferenceEquals(value, expr.Right) ? expr.Left : expr.Right;
@@ -91,6 +90,15 @@ namespace LiteDB.Engine
             this.Index.SingleKeyPerDocument = scalarKeys || (keyExpression?.IsScalar == true && IndexExpressionIdentity.Matches(index.Expression, keyExpression));
             this.Cost = this.Index.GetCost(index);
             this.IndexExpression = index.Expression;
+        }
+
+        /// <summary>
+        /// Create index based on the first value only - returns null when there is none
+        /// </summary>
+        private Index CreateFirstIndex(BsonExpressionType type, string name, BsonExpression values, Collation collation)
+        {
+            foreach (var value in values.Execute(collation)) return this.CreateIndex(type, name, value, collation);
+            return null;
         }
 
         /// <summary>

@@ -1,8 +1,5 @@
-using LiteDB.Utils.Extensions;
-
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using static LiteDB.Constants;
 
@@ -74,19 +71,16 @@ namespace LiteDB.Engine
 
             transaction.AddCursor(_cursor);
 
-            var enumerable = RunQuery();
-
-            enumerable = enumerable.OnDispose(() => transaction.RemoveCursor(_cursor));
-
-            if (isNew)
-            {
-                enumerable = enumerable.OnDispose(() => _monitor.ReleaseTransaction(transaction));
-            }
-
             // return new BsonDataReader with IEnumerable source
-            return new BsonDataReader(enumerable, _collection, _state);
+            return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
+        }
 
-            IEnumerable<BsonDocument> RunQuery()
+        /// <summary>
+        /// Plan and run the query. The cursor (and a transaction created for it) is released when the enumerator ends or is disposed
+        /// </summary>
+        private IEnumerable<BsonDocument> RunQuery(TransactionService transaction, bool isNew, bool executionPlan)
+        {
+            try
             {
                 var snapshot = transaction.CreateSnapshot(_query.ForUpdate ? LockMode.Write : LockMode.Read, _collection, false);
 
@@ -127,45 +121,55 @@ namespace LiteDB.Engine
                 var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
 
                 // start cursor elapsed timer which stops on dispose
-                using var _ = _cursor.Elapsed.StartDisposable();
+                _cursor.Elapsed.Start();
 
-                using (var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator())
+                try
                 {
-                    var read = false;
-
-                    try
+                    using (var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator())
                     {
-                        read = enumerator.MoveNext();
-                    }
-                    catch (Exception ex)
-                    {
-                        _state.Handle(ex);
-                        throw;
-                    }
-
-                    while (read)
-                    {
-                        _cursor.Fetched++;
-                        _cursor.Elapsed.Stop();
-
-                        yield return enumerator.Current;
-
-                        if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
-
-                        _cursor.Elapsed.Start();
-
-                        try
+                        while (this.MoveNext(enumerator))
                         {
-                            read = enumerator.MoveNext();
-                        }
-                        catch (Exception ex)
-                        {
-                            _state.Handle(ex);
-                            throw;
+                            _cursor.Fetched++;
+                            _cursor.Elapsed.Stop();
+
+                            yield return enumerator.Current;
+
+                            if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
+
+                            _cursor.Elapsed.Start();
                         }
                     }
                 }
-            };
+                finally
+                {
+                    _cursor.Elapsed.Stop();
+                }
+            }
+            finally
+            {
+                // a failure to remove the cursor must not keep the transaction
+                try
+                {
+                    transaction.RemoveCursor(_cursor);
+                }
+                finally
+                {
+                    if (isNew) _monitor.ReleaseTransaction(transaction);
+                }
+            }
+        }
+
+        private bool MoveNext(IEnumerator<BsonDocument> enumerator)
+        {
+            try
+            {
+                return enumerator.MoveNext();
+            }
+            catch (Exception ex)
+            {
+                _state.Handle(ex);
+                throw;
+            }
         }
 
         /// <summary>
