@@ -59,14 +59,14 @@ namespace LiteDB.Engine
         internal bool TryEnterReadLock(TimeSpan timeout, object owner)
         {
             if (owner == null) throw new ArgumentNullException(nameof(owner));
-            var elapsed = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var thread = owner;
             lock (_sync)
             {
                 ThrowIfDisposed();
                 while (_writer != null || (_waitingWriters != 0 && !_readers.ContainsKey(thread)))
                 {
-                    if (!Wait(timeout, elapsed)) return false;
+                    if (!Wait(timeout, started)) return false;
                 }
                 _readers.TryGetValue(thread, out var count);
                 _readers[thread] = count + 1;
@@ -91,7 +91,7 @@ namespace LiteDB.Engine
 
         public bool TryEnterWriteLock(TimeSpan timeout)
         {
-            var elapsed = Stopwatch.StartNew();
+            var started = Stopwatch.GetTimestamp();
             var thread = Thread.CurrentThread;
             lock (_sync)
             {
@@ -109,7 +109,7 @@ namespace LiteDB.Engine
                 {
                     while (_writer != null || _readerCount != 0)
                     {
-                        if (!Wait(timeout, elapsed)) return false;
+                        if (!Wait(timeout, started)) return false;
                     }
                     _writer = thread;
                     return true;
@@ -134,11 +134,12 @@ namespace LiteDB.Engine
             }
         }
 
-        private bool Wait(TimeSpan timeout, Stopwatch elapsed)
+        private bool Wait(TimeSpan timeout, long started)
         {
             foreach (var owner in _readers.Keys)
                 if (TransactionContext.IsExecutingOwner(owner)) throw new TransactionWaitRefusedException(null);
-            var remaining = timeout - elapsed.Elapsed;
+            var elapsed = Stopwatch.GetTimestamp() - started;
+            var remaining = timeout - TimeSpan.FromTicks((long)(elapsed * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
             var budget = TransactionWaitBudget.Remaining(timeout);
             if (budget < remaining) remaining = budget;
             if (remaining <= TimeSpan.Zero) return false;

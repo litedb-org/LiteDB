@@ -29,7 +29,8 @@ namespace LiteDB.Engine
         public string Expression { get; }
 
         /// <summary>
-        /// Get BsonExpression from Expression
+        /// Get BsonExpression from Expression. The instance can be shared with other index
+        /// definitions of the same expression, so it must only be read and executed.
         /// </summary>
         public BsonExpression BsonExpr
         {
@@ -37,7 +38,7 @@ namespace LiteDB.Engine
             {
                 var expression = Volatile.Read(ref _bsonExpr);
                 if (expression != null) return expression;
-                expression = BsonExpression.Create(this.Expression);
+                expression = BsonExpression.CreateShared(this.Expression);
                 return Interlocked.CompareExchange(ref _bsonExpr, expression, null) ?? expression;
             }
         }

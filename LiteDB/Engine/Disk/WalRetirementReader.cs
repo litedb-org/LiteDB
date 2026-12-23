@@ -13,10 +13,17 @@ namespace LiteDB.Engine
         /// acknowledged transactions; its later confirmation still needs a matching
         /// count and digest. Root records themselves are never reusable.
         /// </summary>
+        /// <remarks>
+        /// The bytes of a returned frame are only valid until the next one is read. With
+        /// <paramref name="reusePage"/> the same holds for its position and metadata: for a caller that
+        /// looks at each frame once, one page object then serves the whole WAL.
+        /// </remarks>
         internal static IEnumerable<PageBuffer> Read(Stream raw, WalChecksum checksum, long length,
-            Action<byte[]> observe = null, long from = 0)
+            Action<byte[]> observe = null, long from = 0, bool reusePage = false)
         {
             var bytes = new byte[WalChecksum.FrameSize];
+            var metadata = new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize);
+            PageBuffer page = null;
             for (long position = from; position < length; position += PAGE_SIZE)
             {
                 checksum.Retirement.Slots.TryGetValue(position, out var witnesses);
@@ -26,9 +33,10 @@ namespace LiteDB.Engine
                 var count = raw.ReadFully(bytes, 0, bytes.Length);
                 if (count != bytes.Length) throw new PageChecksumException(FileOrigin.Log, position);
                 observe?.Invoke(bytes);
-                var page = new PageBuffer(bytes, 0, 0) { Position = position, Origin = FileOrigin.Log };
+                if (page == null || !reusePage) page = new PageBuffer(bytes, 0, 0) { Origin = FileOrigin.Log };
+                page.Position = position;
                 var valid = true;
-                try { page.WalFrame = checksum.Validate(page, new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize), position); }
+                try { page.WalFrame = checksum.Validate(page, metadata, position); }
                 catch (PageChecksumException) when (witnesses != null) { valid = false; }
                 if (!valid) continue;
                 if (page.WalFrame.RetirementRecord) continue;

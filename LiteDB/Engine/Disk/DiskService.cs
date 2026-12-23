@@ -189,14 +189,16 @@ namespace LiteDB.Engine
         /// </summary>
         public void DiscardCleanPages(IEnumerable<PageBuffer> pages)
         {
-            foreach (var page in pages)
+            foreach (var page in pages) this.DiscardCleanPage(page);
+        }
+
+        internal void DiscardCleanPage(PageBuffer page)
+        {
+            // if page was not modified, try move to readable list
+            if (_cache.TryMoveToReadable(page) == false)
             {
-                // if page was not modified, try move to readable list
-                if (_cache.TryMoveToReadable(page) == false)
-                {
-                    // if already in readable list, just discard
-                    _cache.DiscardPage(page);
-                }
+                // if already in readable list, just discard
+                _cache.DiscardPage(page);
             }
         }
 

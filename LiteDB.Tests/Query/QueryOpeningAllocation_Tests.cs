@@ -55,8 +55,8 @@ namespace LiteDB.Tests.QueryTest
             var engine = QueryPlanCorpus.Engine(db);
 
             // No collection: nothing is planned or read, so only the cost of opening and closing a cursor remains.
-            // 2208 before, 1912 after.
-            this.Check("open and close", 2060, () => engine.Query("missing", new Query()).Dispose());
+            // 2208 before, 1912 after; 1760 and 1464 since a transaction allocates less.
+            this.Check("open and close", 1610, () => engine.Query("missing", new Query()).Dispose());
         }
 #endif
 
