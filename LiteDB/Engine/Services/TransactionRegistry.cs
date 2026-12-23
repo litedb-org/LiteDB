@@ -89,14 +89,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Remove a transaction. Exactly one caller gets true, and that caller returns the lease.
+        /// Remove a transaction. At most one caller gets true, and nobody does once <see cref="Close"/> took it.
+        /// Releasing a finished transaction returns its lease only on true. A registration that failed returns
+        /// the lease it has just taken whatever this answers, and leases of transactions that closing took end
+        /// with the lock service.
         /// </summary>
         public bool Remove(TransactionService transaction)
         {
             // The reference returned by a CompareExchange that stores null must not decide this:
             // on ARM64 without LSE atomics (every Native AOT build for Linux and Windows) a
             // collection can move the object before the comparison, so a successful swap looks
-            // failed and nobody returns the lease (#3206).
+            // failed and nobody returns the lease (#3206, dotnet/runtime#139805).
             if (!transaction.ClaimRegistration()) return false;
 #if DEBUG || TESTING
             RegistrationStage?.Invoke("claimed");
