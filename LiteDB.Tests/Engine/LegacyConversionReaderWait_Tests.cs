@@ -287,7 +287,11 @@ namespace LiteDB.Tests.Engine
             reading.GetCollection("other").Count().Should().Be(4);
         }
 
-        /// <summary>The wait is part of the call's TIMEOUT: a call that used it up elsewhere looks once and refuses.</summary>
+        /// <summary>
+        /// The wait is part of the call's TIMEOUT: a call that used it up elsewhere looks once and refuses. A call that
+        /// starts with nothing left may not even get so far: its connection's own last release of the mutex runs
+        /// on another thread and can still be under way. That is the same refusal by the same TIMEOUT.
+        /// </summary>
         [Theory]
         [InlineData(Mode.DefaultShared)]
         [InlineData(Mode.TwoFileShared)]
@@ -299,8 +303,14 @@ namespace LiteDB.Tests.Engine
             rows.MoveNext().Should().BeTrue();
             using var waits = new Waits();
             using var writing = waits.Open(file.Filename, null, mode);
-            void Refused() => writing.GetCollection("other").Invoking(x => x.Insert(new BsonDocument { ["_id"] = 1 }))
-                .Should().ThrowExactly<LiteException>().WithMessage("Cannot convert*").Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+            void Refused(bool spent = false)
+            {
+                var refused = Record.Exception(() => writing.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 }))
+                    .Should().BeOfType<LiteException>().Which;
+                refused.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
+                if (!spent || !refused.Message.StartsWith("Database lock timeout when entering in Shared local owner mode after 00:00:00", StringComparison.Ordinal))
+                    refused.Message.Should().StartWith("Cannot convert");
+            }
 
             // A call inside another scope of this thread shares its budget.
             using (new TransactionWaitBudget(TimeSpan.FromMinutes(5)))
@@ -311,7 +321,7 @@ namespace LiteDB.Tests.Engine
                 (TimeSpan.FromMinutes(5) - TransactionWaitBudget.Remaining(TimeSpan.Zero)).Should().BeGreaterThan(TimeSpan.FromMilliseconds(waits.Count / 2));
             }
             waits.Count = 0;
-            using (new TransactionWaitBudget(TimeSpan.Zero)) Refused();
+            using (new TransactionWaitBudget(TimeSpan.Zero)) Refused(spent: true);
             waits.Count.Should().Be(0, "nothing is left of the TIMEOUT");
             using (new TransactionWaitBudget(TimeSpan.FromMinutes(5)))
             {
