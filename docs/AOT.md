@@ -252,7 +252,7 @@ in the validation report. Both wrappers retain their logs and generated output u
 
 ## Performance
 
-LiteDB compiles every `BsonExpression` (filters, projections, index expressions, LINQ translations) to a delegate. A Native AOT application has no JIT, so these expressions run through the `System.Linq.Expressions` interpreter instead. `LiteDB.AotBenchmark` runs the same workloads as a JIT application and as a Native AOT binary:
+LiteDB compiles the `BsonExpression`s it executes (filters, projections, index expressions, LINQ translations) to delegates. A Native AOT application has no JIT, so these expressions run through the `System.Linq.Expressions` interpreter instead. `LiteDB.AotBenchmark` runs the same workloads as a JIT application and as a Native AOT binary:
 
 ```bash
 dotnet publish LiteDB.AotBenchmark/LiteDB.AotBenchmark.csproj -c Release -r win-x64 --self-contained true -p:PublishAot=false -o artifacts/aot-benchmark/jit

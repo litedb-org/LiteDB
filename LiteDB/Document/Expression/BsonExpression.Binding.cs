@@ -32,7 +32,7 @@ namespace LiteDB
                 Fields = ShareFields(),
                 // Grouping fills these renamed @key parameters on the bound copy.
                 GroupKeyAliases = GroupKeyAliases == null ? null : new HashSet<string>(GroupKeyAliases, GroupKeyAliases.Comparer),
-                _funcScalar = _funcScalar, _funcEnumerable = _funcEnumerable
+                _function = _function
             };
         }
 
@@ -40,7 +40,7 @@ namespace LiteDB
         // delegate accepts parameter values at execution time, including nested lambdas.
         internal Expression Invoke(ExpressionContext context)
         {
-            var function = IsScalar ? (Delegate)_funcScalar : _funcEnumerable;
+            var function = _function is DeferredScalar deferred ? (BsonExpressionScalarDelegate)deferred.Execute : _function;
             return System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(function),
                 context.Source, context.Root, context.Current, context.Collation, context.Parameters);
         }

@@ -25,11 +25,11 @@ namespace LiteDB
                 Visit(expression.Expression);
                 if (expression.IsScalar)
                 {
-                    expression._funcScalar = BsonExpressionCompiler.CompileScalar(expression.Expression, context);
+                    expression._function = BsonExpressionCompiler.CompileScalar(expression.Expression, context);
                 }
                 else
                 {
-                    expression._funcEnumerable = BsonExpressionCompiler.CompileEnumerable(expression.Expression, context);
+                    expression._function = BsonExpressionCompiler.CompileEnumerable(expression.Expression, context);
                 }
                 expression._selectAliasCompiled = true;
             }

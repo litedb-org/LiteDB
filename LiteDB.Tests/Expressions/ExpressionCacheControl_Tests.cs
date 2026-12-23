@@ -60,7 +60,7 @@ namespace LiteDB.Tests.Expressions
             {
                 "Expression", "GroupKeyAliases", "IsANY", "IsImmutable", "IsScalar",
                 "IsVolatile", "Left", "Parameters", "RequiresExactSort", "Right", "Source", "Type",
-                "UseSource", "_funcEnumerable", "_funcScalar", "_sharedFields"
+                "UseSource", "_function", "_sharedFields"
             };
             var parseOnly = new[] { "SelectAliases", "SelectContext", "_selectAliasCompiled" };
             // One caller's changes to the public Fields set. A bound copy starts from them, never with them.

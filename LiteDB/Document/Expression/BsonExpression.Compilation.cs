@@ -143,7 +143,7 @@ namespace LiteDB
             // such an expression against the outer context produces an
             // invalid lambda. Its instance delegate is already complete and
             // remains valid independently of cache eviction.
-            if (expr.IsScalar ? expr._funcScalar != null : expr._funcEnumerable != null)
+            if (expr._function != null)
             {
                 return;
             }
@@ -153,20 +153,10 @@ namespace LiteDB
             if (expr.IsScalar)
             {
 #if DEBUG || TESTING
-                var cached = UseCache ? _compiledCache.Get<BsonExpressionScalarDelegate>(expr.Source) : null;
-#else
-                var cached = _compiledCache.Get<BsonExpressionScalarDelegate>(expr.Source);
+                if (!UseCache) expr._function = BsonExpressionCompiler.CompileScalar(expr.Expression, context);
+                else
 #endif
-                if (cached == null)
-                {
-#if DEBUG || TESTING
-                    cached = UseCache ? CompileScalarWhenNeeded(expr, context) : BsonExpressionCompiler.CompileScalar(expr.Expression, context);
-#else
-                    cached = CompileScalarWhenNeeded(expr, context);
-#endif
-                }
-
-                expr._funcScalar = cached;
+                CompileScalarWhenNeeded(expr, context);
             }
             else
             {
@@ -185,7 +175,7 @@ namespace LiteDB
 #endif
                 }
 
-                expr._funcEnumerable = cached;
+                expr._function = cached;
             }
 
             // compile child expressions (left/right)
