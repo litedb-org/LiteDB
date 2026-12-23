@@ -16,7 +16,7 @@ namespace LiteDB.Tests.Issues
     /// <summary>
     /// Every admission lease is returned exactly once. The defect needs ARM64 without LSE atomics: Native AOT
     /// for Linux and Windows, or the JIT with DOTNET_EnableArm64Atomics=0. The first tests guard the rule on
-    /// every platform by forcing each order; the last two reproduce the defect itself.
+    /// every platform by forcing each order and by racing two removals; the last two reproduce the defect itself.
     /// </summary>
     public class Issue3206_Tests
     {
@@ -149,6 +149,82 @@ namespace LiteDB.Tests.Issues
             registry.Remove(late).Should().BeFalse();
             registry.Snapshot().Should().BeEmpty();
             Count(registry).Should().Be(0);
+        }
+
+        [Fact]
+        public void Two_threads_removing_the_same_transaction_have_exactly_one_winner()
+        {
+            // Guards that the claim is one atomic step, which no forced order can show.
+            var registry = new TransactionRegistry();
+            TransactionService contested = null;
+            int round = 0, answered = 0, wins = 0;
+            var other = Task.Factory.StartNew(() =>
+            {
+                for (var seen = 1; ; seen++)
+                {
+                    var wait = new SpinWait();
+                    while (Volatile.Read(ref round) != seen) wait.SpinOnce();
+                    if (contested == null) return;
+                    if (registry.Remove(contested)) Interlocked.Increment(ref wins);
+                    Volatile.Write(ref answered, seen);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var wrong = new List<int>();
+            var clock = Stopwatch.StartNew();
+
+            while (clock.Elapsed < TimeSpan.FromSeconds(1) && wrong.Count == 0)
+            {
+                registry.Add(contested = Transaction());
+                wins = 0;
+                var current = round + 1;
+                Volatile.Write(ref round, current);
+                if (registry.Remove(contested)) Interlocked.Increment(ref wins);
+                var wait = new SpinWait();
+                while (Volatile.Read(ref answered) != current) wait.SpinOnce();
+                if (wins != 1) wrong.Add(wins);
+            }
+            contested = null;
+            Volatile.Write(ref round, round + 1);
+            other.Wait();
+
+            wrong.Should().BeEmpty("one of the two removals returns the lease, in each of {0} rounds", round);
+            registry.Snapshot().Should().BeEmpty();
+            Count(registry).Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData("full")]
+        [InlineData("before publication")]
+        [InlineData("closing")]
+        public void A_registration_that_fails_returns_its_own_lease_and_no_other(string failure)
+        {
+            using var file = new TempFile();
+            var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            using var db = new LiteDatabase(engine);
+            var rows = db.GetCollection("rows");
+            rows.Insert(new[] { new BsonDocument { ["_id"] = 1 }, new BsonDocument { ["_id"] = 2 } });
+            var registry = (TransactionRegistry)Field(engine.GetMonitor(), "_transactions");
+            var locker = (LockService)Field(engine, "_locker");
+            // Open readers of the same thread: their leases are counted under the same owner.
+            var readers = Enumerable.Range(0, failure == "full" ? 100 : 1).Select(_ => rows.Query().ExecuteReader()).ToList();
+            var leases = locker.TransactionsCount;
+            leases.Should().Be(readers.Count);
+            if (failure == "before publication") At(registry, "publishing", () => throw new InvalidOperationException("injected"));
+            if (failure == "closing") At(registry, "publishing", engine.GetMonitor().Dispose);
+
+            Action query = () => rows.Query().ExecuteReader();
+            if (failure == "full") query.Should().Throw<LiteException>().WithMessage("Maximum number of transactions reached");
+            if (failure == "before publication") query.Should().Throw<InvalidOperationException>().WithMessage("injected");
+            if (failure == "closing") query.Should().Throw<ObjectDisposedException>();
+
+            locker.TransactionsCount.Should().Be(leases, "the failed call returns what it took");
+            if (failure == "closing") return; // the engine's close releases what the registry handed over
+            Count(registry).Should().Be(readers.Count);
+            var held = new List<int>();
+            registry.RegistrationStage = stage => { if (stage == "claimed") held.Add(locker.TransactionsCount); };
+            readers.ForEach(reader => reader.Dispose());
+            held.Should().Equal(Enumerable.Range(1, leases).Reverse(), "a lease is returned after its registration is gone");
+            locker.TransactionsCount.Should().Be(0);
         }
 
         [Fact]
