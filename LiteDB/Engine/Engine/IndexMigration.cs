@@ -14,8 +14,10 @@ namespace LiteDB.Engine
         /// anything persistent changes. In two-file Shared a cached snapshot starts reads without the
         /// main mutex. The structural fence sends them back to it, so the readers of the WAL can only
         /// become fewer from here until it is empty: a read that starts during the validation cannot
-        /// refuse the conversion, and short reads that follow each other without a gap cannot outlast
-        /// the wait. A mapped table admits no such read before the open that converts has completed.
+        /// refuse the conversion, and short reads that follow each other without a gap cannot keep the
+        /// file busy. A mapped table admits no such read before the open that converts has completed.
+        /// A Shared call gives this open only a part of its wait and opens again after a pause without
+        /// any lock (<see cref="ConversionWait"/>). Nothing found here outlives the open.
         /// </summary>
         private void PrepareMigration(bool sole)
         {
@@ -26,7 +28,8 @@ namespace LiteDB.Engine
             // key was validated; in shared mode each operation retries while a lease lasts. Refuse
             // before validating when it is already known that the drain cannot run. Short reads
             // get a bounded time to finish.
-            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole)) throw ConversionBlocked();
+            var wait = _settings.ConversionWait;
+            if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole, wait)) throw ReaderOpen();
 
             // Traverse links, never seek using the new comparer in an old skip list.
             // Inspect all structures and unique keys before any persistent mutation.
@@ -92,7 +95,13 @@ namespace LiteDB.Engine
             // A lease-aware checkpoint skips or limits its work while other connections may
             // read the WAL; discarding what it left would lose committed transactions. A
             // refused conversion changes neither file; a drain trims partial pages first.
-            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ConversionBlocked();
+            if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ReaderOpen();
+
+            LiteException ReaderOpen()
+            {
+                if (wait != null) wait.ReaderOpen = true;
+                return ConversionBlocked();
+            }
         }
 
         private void MigrateIndexOrdering()

@@ -338,6 +338,11 @@ namespace LiteDB
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
                 this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
             }
+            catch (LiteException) when (_conversionWait.ReaderOpen)
+            {
+                // A 5.x file that this connection only read, and a reader that started meanwhile.
+                this.NoteReaderCleanup("conversion-reader-open");
+            }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 this.NoteReaderCleanup("io: " + ex.GetType().Name + ": " + ex.Message);
@@ -373,8 +378,6 @@ namespace LiteDB
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
-                // This connection wrote nothing: do not wait for the same reader once more.
-                if (_conversionRefused) return;
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is LiteException)

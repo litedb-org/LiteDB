@@ -71,25 +71,36 @@ namespace LiteDB
         private T Call<T>(Func<T> call)
         {
             using var budget = new TransactionWaitBudget(SharedHandleTimeout);
-            this.ThrowIfTeardownReentry();
-            // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
-            if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
-            if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
-            var depth = this.AdmittedDepth();
-            var frame = this.OwnershipFrame(this.CallRetains);
-            try
+            var readers = default(ConversionTurns);
+            while (true)
             {
-                return call();
-            }
-            finally
-            {
-                frame.Dispose();
-                this.EndAdmissions(depth);
-                if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
+                this.ThrowIfTeardownReentry();
+                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
+                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+                var depth = this.AdmittedDepth();
+                var frame = this.OwnershipFrame(this.CallRetains);
+                try
                 {
-                    Volatile.Write(ref _disposeAfterCall, null);
-                    this.CompleteDeferredDispose();
+                    return call();
                 }
+                // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
+                // the operation, changed nothing, and has given back the mutex and the fence by now.
+                catch (LiteException error) when (IsReaderRefusal(error))
+                {
+                    if (!readers.Next()) throw;
+                }
+                finally
+                {
+                    frame.Dispose();
+                    this.EndAdmissions(depth);
+                    if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
+                    {
+                        Volatile.Write(ref _disposeAfterCall, null);
+                        this.CompleteDeferredDispose();
+                    }
+                }
+                readers.Pause();
             }
         }
 

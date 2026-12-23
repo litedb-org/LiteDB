@@ -42,6 +42,26 @@
     },
     {
       "family": "checkpoint-stage",
+      "name": "conversion-wait",
+      "protocol": "legacy WAL conversion next to open readers",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/LegacyConversionReaderWait_Tests.cs#A_reader_that_ends_during_the_wait_lets_the_writer_convert",
+          "model": "interleaving",
+          "proves": "The writable open of a 5.x file with a log meets an open reader at the stage and has changed neither file; the reader then returns all its rows, and the same write converts the file and commits.",
+          "via": []
+        },
+        {
+          "test": "LiteDB.Tests/Engine/LegacyConversionReaderWait_Tests.cs#Waiting_writers_start_again_from_the_file_as_it_is",
+          "model": "interleaving",
+          "proves": "Five writers are at the stage when the reader ends. The first one converts the file between two turns of the others, which start again from the converted, changed or rebuilt file; every commit is kept.",
+          "via": []
+        }
+      ],
+      "gap": "Interleaving only: nothing durable changes while the open waits, so no process-death or power-loss claim is made for this stage."
+    },
+    {
+      "family": "checkpoint-stage",
       "name": "drain-wait",
       "protocol": "checkpoint truncation next to attached processes",
       "evidence": [

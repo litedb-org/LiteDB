@@ -51,6 +51,20 @@ namespace LiteDB.Engine
             return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
 
+        /// <summary>As <see cref="Remaining(TimeSpan)"/>, for a call that learned of a shorter <paramref name="timeout"/>.</summary>
+        internal static TimeSpan Remaining(TimeSpan fallback, TimeSpan timeout)
+        {
+            var budget = _current?._budget;
+            if (budget == null) return fallback < timeout ? fallback : timeout;
+            var remaining = (budget._timeout < timeout ? budget._timeout : timeout) - budget._spent;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+
+#if DEBUG || TESTING
+        /// <summary>Tests: time that a call spent waiting.</summary>
+        internal static void Charge(TimeSpan spent) => _current._budget._spent += spent;
+#endif
+
         internal static void Wait(object gate, TimeSpan remaining)
         {
             var budget = _current?._budget;

@@ -21,6 +21,7 @@ namespace LiteDB
             var recovering = false;
             SharedMemoryReaderTable mapped = null;
 #endif
+            this.BeginConversionWait(final);
             try
             {
 #if NET8_0_OR_GREATER
@@ -54,14 +55,13 @@ namespace LiteDB
                 }
 #endif
                 _engine = opened;
-                _conversionRefused = false;
                 this.ObserveHandleTimeout(opened.HandleTimeout);
             }
             catch (Exception error)
             {
                 // Opening is not complete until publication succeeds. Keep failed
                 // engines out of connection state and preserve the original error.
-                _conversionRefused = error is LiteException { ErrorCode: LiteException.LOCK_TIMEOUT };
+                this.EndConversionWait(error, final);
 #if NET8_0_OR_GREATER
                 try { if (writableMapped && _mappedWriterHeld) mapped?.Stopped(_settings.SharedWriterTenure); }
                 catch (Exception) { /* Unavailable authority already refuses readers. */ }
