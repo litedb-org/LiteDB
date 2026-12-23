@@ -41,6 +41,12 @@ namespace LiteDB.Internals
         internal long EmptyLength => Password == null ? 0 : Constants.PAGE_SIZE;
         internal long LogLength => File.Exists(Log) ? new FileInfo(Log).Length : -1;
 
+        /// <summary>
+        /// Pages in an unencrypted log, as the engine counts them for its checkpoint thresholds. The file is
+        /// longer: each page has a trailer, and the end is padded by less than a page.
+        /// </summary>
+        internal long LogPages => LogLength / WalChecksum.FrameSize;
+
         internal EngineSettings Settings(bool on = true)
         {
             var settings = Files.Settings;
