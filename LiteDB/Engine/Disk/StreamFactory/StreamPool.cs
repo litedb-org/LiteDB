@@ -67,6 +67,14 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Close a rented reader instead of returning it.
+        /// </summary>
+        public void Close(Stream stream)
+        {
+            if (_factory.CloseOnDispose) stream.Dispose();
+        }
+
         private Stream CreateWriter(bool appendOnly)
         {
             this.ThrowIfDisposed();

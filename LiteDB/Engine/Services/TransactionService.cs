@@ -97,7 +97,7 @@ namespace LiteDB.Engine
 
         public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
 
-        // 1 while the monitor's registry owns this transaction's admission lease
+        // 1 while this transaction is in the monitor's registry
         private int _registered;
 
         /// <summary>
@@ -141,6 +141,7 @@ namespace LiteDB.Engine
         /// </summary>
         public Snapshot CreateSnapshot(LockMode mode, string collection, bool addIfNotExists)
         {
+            this.ThrowIfCutOff();
             ENSURE(_state == TransactionState.Active, "transaction must be active to create new snapshot");
             // Its snapshots still name pages the failed write handed to the disk writer: a point read
             // (no safepoint) could return another page's document. Only Rollback may use it now.
@@ -183,6 +184,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Safepoint()
         {
+            this.ThrowIfCutOff();
             if (_state != TransactionState.Active) throw new LiteException(0, "This transaction are invalid state");
             if (this.WriteFailure != null) throw WriteFailed(this.WriteFailure);
 

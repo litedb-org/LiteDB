@@ -9,8 +9,8 @@ namespace LiteDB.Engine
     /// Bounded transaction registration without a monitor lock. Each slot owns
     /// one transaction reference; readers copy references with acquire semantics
     /// and never enumerate a collection that another thread can resize.
-    /// A slot only publishes the reference. Who removed a transaction, and so returns
-    /// its admission lease, is decided by <see cref="TransactionService.ClaimRegistration"/>.
+    /// A slot only publishes the reference. Who removed a transaction, and so gives back
+    /// its capacity, is decided by <see cref="TransactionService.ClaimRegistration"/>.
     /// </summary>
     internal sealed class TransactionRegistry
     {
@@ -21,6 +21,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         /// <summary>
         /// Test hook between the steps of an operation: "publishing" (registered, not in a slot yet),
+        /// "published" (in a slot, not returned to its creator yet),
         /// "drained" (closing emptied a slot, not claimed yet), "claimed" (removal won, slot not empty yet).
         /// </summary>
         internal Action<string> RegistrationStage;
@@ -58,6 +59,9 @@ namespace LiteDB.Engine
                             this.Remove(transaction);
                             throw new ObjectDisposedException(nameof(TransactionRegistry));
                         }
+#if DEBUG || TESTING
+                        RegistrationStage?.Invoke("published");
+#endif
                         return;
                     }
                 }
@@ -75,13 +79,15 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                 RegistrationStage?.Invoke("drained");
 #endif
-                // A removal that claimed it first gives back the capacity and the lease.
+                // A removal that claimed it first gives back the capacity.
                 if (!transaction.ClaimRegistration()) continue;
                 Interlocked.Decrement(ref _count);
                 transactions.Add(transaction);
             }
             return transactions;
         }
+
+        internal bool Closed => Volatile.Read(ref _closed) != 0;
 
         private void ThrowIfClosed()
         {
@@ -90,16 +96,14 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Remove a transaction. At most one caller gets true, and nobody does once <see cref="Close"/> took it.
-        /// Releasing a finished transaction returns its lease only on true. A registration that failed returns
-        /// the lease it has just taken whatever this answers, and leases of transactions that closing took end
-        /// with the lock service.
+        /// The answer does not decide who returns the lease: <see cref="TransactionLease.TryReturn"/> does.
         /// </summary>
         public bool Remove(TransactionService transaction)
         {
             // The reference returned by a CompareExchange that stores null must not decide this:
             // on ARM64 without LSE atomics (every Native AOT build for Linux and Windows) a
             // collection can move the object before the comparison, so a successful swap looks
-            // failed and nobody returns the lease (#3206, dotnet/runtime#139805).
+            // failed and the capacity is never given back (#3206, dotnet/runtime#139805).
             if (!transaction.ClaimRegistration()) return false;
 #if DEBUG || TESTING
             RegistrationStage?.Invoke("claimed");

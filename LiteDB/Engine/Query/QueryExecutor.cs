@@ -1,8 +1,5 @@
-using LiteDB.Utils.Extensions;
-
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using static LiteDB.Constants;
 
@@ -70,23 +67,35 @@ namespace LiteDB.Engine
         internal BsonDataReader ExecuteQuery(bool executionPlan)
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
-            var transaction = _monitor.GetTransaction(true, true, out var isNew);
+            var transaction = _monitor.EnterTransaction(true, true, out var isNew);
 
-            transaction.AddCursor(_cursor);
-
-            var enumerable = RunQuery();
-
-            enumerable = enumerable.OnDispose(() => transaction.RemoveCursor(_cursor));
-
-            if (isNew)
+            try
             {
-                enumerable = enumerable.OnDispose(() => _monitor.ReleaseTransaction(transaction));
+                transaction.AddCursor(_cursor);
+
+                // return new BsonDataReader with IEnumerable source; this reads the first document
+                return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
             }
+            catch (ObjectDisposedException ex) when (transaction.IsCutOff && !_state.Stopped)
+            {
+                // the engine closed its files under this call
+                throw LiteException.CallCutOff(ex);
+            }
+            finally
+            {
+                transaction.ExitCall();
+            }
+        }
 
-            // return new BsonDataReader with IEnumerable source
-            return new BsonDataReader(enumerable, _collection, _state);
+        /// <summary>
+        /// Plan and run the query. The cursor (and a transaction created for it) is released when the enumerator ends or is disposed
+        /// </summary>
+        private IEnumerable<BsonDocument> RunQuery(TransactionService transaction, bool isNew, bool executionPlan)
+        {
+            // the call that opens the reader covers everything up to the first document
+            var call = new CursorCall();
 
-            IEnumerable<BsonDocument> RunQuery()
+            try
             {
                 // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
                 // make Commit write a commit record to the log of a file that is open for reading only.
@@ -104,6 +113,7 @@ namespace LiteDB.Engine
                     // if query use Source (*) need runs with empty data source
                     if (_query.Select.UseSource)
                     {
+                        call.Pause(transaction);
                         yield return _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
                     }
 
@@ -118,7 +128,9 @@ namespace LiteDB.Engine
                 // if execution is just to get explan plan, return as single document result
                 if (executionPlan)
                 {
-                    yield return this.ExplainPlan(queryPlan, snapshot);
+                    var plan = this.ExplainPlan(queryPlan, snapshot);
+                    call.Pause(transaction);
+                    yield return plan;
                     yield break;
                 }
 
@@ -130,45 +142,123 @@ namespace LiteDB.Engine
                 var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
 
                 // start cursor elapsed timer which stops on dispose
-                using var _ = _cursor.Elapsed.StartDisposable();
+                _cursor.Elapsed.Start();
 
-                using (var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator())
+                var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator();
+
+                try
                 {
-                    var read = false;
-
-                    try
-                    {
-                        read = enumerator.MoveNext();
-                    }
-                    catch (Exception ex)
-                    {
-                        _state.Handle(ex);
-                        throw;
-                    }
+                    var read = this.MoveNext(enumerator, transaction);
 
                     while (read)
                     {
                         _cursor.Fetched++;
                         _cursor.Elapsed.Stop();
 
-                        yield return enumerator.Current;
+                        // the caller has the document: until it asks for the next one, a Dispose of
+                        // the engine on another thread may end the transaction
+                        var current = enumerator.Current;
+                        call.Pause(transaction);
+                        yield return current;
 
+                        if (!call.Resume(transaction)) throw LiteException.CallCutOff();
                         if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
 
                         _cursor.Elapsed.Start();
 
-                        try
-                        {
-                            read = enumerator.MoveNext();
-                        }
-                        catch (Exception ex)
-                        {
-                            _state.Handle(ex);
-                            throw;
-                        }
+                        read = this.MoveNext(enumerator, transaction);
                     }
                 }
-            };
+                finally
+                {
+                    try
+                    {
+                        // Also when the caller disposes the reader between two documents: releasing the
+                        // pipeline can still read pages.
+                        if (call.Resume(transaction)) enumerator.Dispose();
+                        else DisposeCutOff(enumerator);
+                    }
+                    finally
+                    {
+                        _cursor.Elapsed.Stop();
+                    }
+                }
+            }
+            finally
+            {
+                // A transaction that was cut off between two documents is no longer this reader's.
+                var entered = call.Resume(transaction);
+                try
+                {
+                    transaction.RemoveCursor(_cursor);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (entered && isNew) _monitor.ReleaseTransaction(transaction);
+                    }
+                    finally
+                    {
+                        call.Pause(transaction);
+                    }
+                }
+            }
+        }
+
+        private bool MoveNext(IEnumerator<BsonDocument> enumerator, TransactionService transaction)
+        {
+            try
+            {
+                return enumerator.MoveNext();
+            }
+            catch (Exception ex)
+            {
+                _state.Handle(ex);
+                // the engine closed its files under this call
+                if (ex is ObjectDisposedException && transaction.IsCutOff && !_state.Stopped) throw LiteException.CallCutOff(ex);
+                throw;
+            }
+        }
+
+        private static void DisposeCutOff(IDisposable pipeline)
+        {
+            try
+            {
+                pipeline.Dispose();
+            }
+            catch (Exception ex)
+            {
+                // It looked for more documents in a transaction that is gone. The caller only closes its reader.
+                LOG($"releasing a cut off query: {ex.Message}", "QUERY");
+            }
+        }
+
+        /// <summary>
+        /// The call in which a reader's pipeline runs: the one that opens the reader up to the first
+        /// document, then one for each further document and one to release the reader.
+        /// </summary>
+        private struct CursorCall
+        {
+            private enum Phase : byte { Opening, Paused, Entered }
+
+            private Phase _phase;
+
+            public void Pause(TransactionService transaction)
+            {
+                var entered = _phase == Phase.Entered;
+                _phase = Phase.Paused;
+                if (entered) transaction.ExitCall();
+            }
+
+            /// <summary>
+            /// False when the transaction was cut off meanwhile.
+            /// </summary>
+            public bool Resume(TransactionService transaction)
+            {
+                if (_phase == Phase.Paused && transaction.TryEnterCall()) _phase = Phase.Entered;
+                return _phase != Phase.Paused;
+            }
         }
 
         /// <summary>

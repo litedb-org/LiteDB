@@ -67,6 +67,23 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// The cache refuses to go while a page is in use, so a call that was running when the engine
+        /// closed releases it when it ends.
+        /// </summary>
+        internal void DisposeIdleCache()
+        {
+            if (Volatile.Read(ref _disposed) == 0) return;
+            try
+            {
+                _cache.Dispose();
+            }
+            catch (InvalidOperationException)
+            {
+                // Another call still holds a page.
+            }
+        }
+
         private static void TryDispose(IDisposable disposable)
         {
             try

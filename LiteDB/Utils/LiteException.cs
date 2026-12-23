@@ -391,6 +391,20 @@ namespace LiteDB
             return new LiteException(ENGINE_DISPOSED, "This engine instance already disposed.");
         }
 
+        /// <summary>Another thread disposed the database while this call was running.</summary>
+        internal static LiteException CallCutOff(Exception inner = null)
+        {
+            return new LiteException(ENGINE_DISPOSED, inner,
+                "This engine instance was disposed while the operation was running. The operation was stopped and changes it had not committed were rolled back.");
+        }
+
+        /// <summary>Another thread closed the engine while this call was committing.</summary>
+        internal static LiteException CommitCutOff(Exception inner)
+        {
+            return new LiteException(ENGINE_DISPOSED, inner,
+                "This engine instance was disposed while a commit was running. Reopen the database to see whether the commit was saved: {0}", inner.Message);
+        }
+
         internal static LiteException InvalidNullCharInString()
         {
             return new LiteException(INVALID_NULL_CHAR_STRING, "Invalid null character (\\0) was found in the string");
