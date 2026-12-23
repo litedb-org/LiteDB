@@ -2148,6 +2148,96 @@
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_rebuild_keeps_the_folder_and_admits_peers_after",
         "LiteDB.Tests/Internals/NativeBindingResolution_Tests.cs#The_folder_admission_lock_file_has_one_fixed_name"
       ]
+    },
+    {
+      "id": "v6-compat-global-mapper-is-not-cloned",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.MapperOwnership_Tests.Mapperless_databases_clone_global_configuration_independently",
+        "LiteDB.Tests.Database.MapperColdClone_Tests.Base_mapper_clone_keeps_overridden_and_builtin_serializers_and_independent_mappings",
+        "LiteDB.Tests.Mapper.AttributeMappingClone_Tests.Later_registrations_are_isolated_in_both_directions"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(a) (implementing agent), docs/v6-decisions.md",
+      "invariant": "A database that gets its own mapper is isolated from BsonMapper.Global and from other databases in both directions; a mapper subclass keeps its overrides; custom converters win over the built-in ones.",
+      "reason": "The removed tests pinned the copy of BsonMapper.Global that a database opened without a mapper made. The copy ignored settings applied after the open, which stored a value in plain text although a converter was registered. Such databases use Global itself again, as 5.0.21 did, and BsonMapper.Clone is gone, so there is no copy left to assert. The replacements assert what 5.0.21 stored for each late setting, Global identity, derived Global mappers, and the isolation of a database with its own mapper.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Late_RegisterType_stores_and_reads_through_the_converter",
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#Every_database_without_a_mapper_uses_Global_itself",
+        "LiteDB.Tests/Database/LateGlobalMapper_Tests.cs#A_database_with_its_own_mapper_is_not_reached_by_Global_and_does_not_reach_it",
+        "LiteDB.Tests/Database/MapperOwnership_Tests.cs#Mapperless_database_keeps_a_derived_global_mapper_and_its_overrides",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
+      ]
+    },
+    {
+      "id": "v6-compat-delimiter-regex-test-moved",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.MapperColdClone_Tests.Shared_delimiter_regex_keeps_each_mappers_resolver_and_persisted_field_names_independent"
+      ],
+      "disposition": "relocated",
+      "invariant": "Mappers with different delimiters keep their own field names, also in persisted documents and index lookups.",
+      "reason": "Moved with the same name to MapperOwnership_Tests, because its old file tested the removed BsonMapper.Clone. It uses two independent mappers instead of a clone.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/MapperOwnership_Tests.cs#Shared_delimiter_regex_keeps_each_mappers_resolver_and_persisted_field_names_independent"
+      ]
+    },
+    {
+      "id": "v6-compat-v4-cache-size",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.ConnectionString_Tests.ConnectionString_Requires_Units_For_Small_Cache_Sizes"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(d) (implementing agent), docs/v6-decisions.md",
+      "invariant": "A cache size below 1 MB without a unit is never taken as a number of bytes.",
+      "reason": "The refusal broke a leftover LiteDB 4 option that 5.0.21 ignored. The value now selects the default cache, and a small explicit size survives a round trip through the connection string.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/ConnectionString_Tests.cs#ConnectionString_Ignores_A_V4_Cache_Size_Page_Count",
+        "LiteDB.Tests/Database/ConnectionString_Tests.cs#ConnectionString_Round_Trips_Small_Cache_Sizes"
+      ]
+    },
+    {
+      "id": "v6-compat-readonly-opens-read-the-data",
+      "kind": "assertions-reduced",
+      "subjects": [
+        "LiteDB.Tests/Internals/ChecksumCheckpointCrash_Tests.cs",
+        "LiteDB.Tests/Internals/EncryptedWalCreation_Tests.cs",
+        "LiteDB.Tests/Internals/LegacyJournalTail_Tests.cs",
+        "LiteDB.Tests/Internals/PageChecksum_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A read-only open of a legacy file, also with an outstanding WAL or an interrupted conversion, changes no byte of data or WAL.",
+      "reason": "These tests expected a read-only open of an unmigrated file to be refused and then only compared bytes. The open now succeeds (D-35b), so the same assertions that check the writable case read every document through the read-only engine first and then compare the bytes. The lower count is the removed refusal branch."
+    },
+    {
+      "id": "v6-compat-readonly-harnesses",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-v8-differential.py",
+        "tools/V8Differential/Program.cs",
+        "tools/V9Compatibility/Program.cs",
+        "tools/VectorCompatibility/Current/CompactCompatibility.cs",
+        "tools/VectorCompatibility/Current/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A read-only open of a file from a released engine never changes it, and its refusal names the writable open.",
+      "reason": "The refusal is now requested with legacy index scan=false and still checked. The V8 differential also verifies the default read-only open: documents, _id order and the order by a secondary key must equal what 5.0.21 read from the same plain or encrypted file. The V9 bridge and the compact check read the documents the same way."
+    },
+    {
+      "id": "v6-compat-clone-attribute-proof-guard",
+      "kind": "proof-guard-removed",
+      "subjects": [
+        "Issue_2722_MapperCloneAttributes"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-35(a) (implementing agent), docs/v6-decisions.md",
+      "invariant": "Opt-in id and ignore attribute registrations made on BsonMapper.Global shape the documents of databases opened without a mapper.",
+      "reason": "The renamed guard asserted that registrations made after the open stay out of the copied mapper. There is no copy any more: they must reach the open database, and must not reach one with its own mapper. The persistence guard of the same proof is unchanged.",
+      "coveredBy": [
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
+        "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
+      ]
     }
   ]
 }
