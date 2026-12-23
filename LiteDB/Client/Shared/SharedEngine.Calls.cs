@@ -29,17 +29,19 @@ namespace LiteDB
         /// </summary>
         private void AdmitLocked()
         {
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                Reachability.Sometimes("refusal:shared-call-after-dispose");
-                throw new ObjectDisposedException(nameof(SharedEngine));
-            }
+            if (Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
             // Parked (Shared linger): nothing reaches the connection until an opener adopts it.
             if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
             var thread = Environment.CurrentManagedThreadId;
             _admitted.TryGetValue(thread, out var depth);
             _admitted[thread] = depth + 1;
             _admittedCalls++;
+        }
+
+        private static ObjectDisposedException RefusedAfterDispose()
+        {
+            Reachability.Sometimes("refusal:shared-call-after-dispose");
+            return new ObjectDisposedException(nameof(SharedEngine));
         }
 
         private int AdmittedDepth()

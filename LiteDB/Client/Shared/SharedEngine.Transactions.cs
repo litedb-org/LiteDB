@@ -112,8 +112,8 @@ namespace LiteDB
             if (!pinned && !_owner.TryEnter(out _))
             {
                 if (ReportLost(this.TakeLostTransaction(), commit)) return false;
-                // Rolling back nothing is safe and must not replace the error a catch block is handling.
-                if (!_transactionRunning || !commit) return false;
+                // A Dispose that has not ended the transaction yet also keeps its own thread out.
+                if (!_transactionRunning || !commit || Volatile.Read(ref _disposed) != 0) return this.NothingToComplete(commit);
                 Reachability.Sometimes("refusal:shared-commit-foreign-thread");
                 throw ForeignTransactionCompletion();
             }
@@ -137,11 +137,11 @@ namespace LiteDB
                 // whenever: "my writes are gone" never reads as "nothing to commit".
                 this.ReconcileTransaction();
                 if (ReportLost(this.TakeLostTransaction(), commit)) return false;
-                if (!_transactionRunning || _engine == null) return false;
+                if (!_transactionRunning || _engine == null) return this.NothingToComplete(commit);
                 // Read the core once: a retained result released on another thread can
                 // reconcile after the inner completion and close it (_engine = null).
                 var engine = _engine;
-                if (engine == null) return false;
+                if (engine == null) return this.NothingToComplete(commit);
                 try
                 {
                     this.AtOwnershipStage(commit ? "before-commit" : "before-rollback");
@@ -173,6 +173,19 @@ namespace LiteDB
                 }
                 else _owner.Exit();
             }
+        }
+
+        /// <summary>
+        /// This thread has no transaction to complete. A Dispose may have ended it, or be about to: the pin's
+        /// holder does that before it releases the mutex, so the call can get here instead of to the admission that refuses
+        /// it. A commit then says so, since its writes are gone (#3212). Rolling back nothing is safe and must
+        /// not replace the error a catch block is handling.
+        /// </summary>
+        private bool NothingToComplete(bool commit)
+        {
+            // Dispose sets the flag before it ends a transaction, so whoever saw the end also sees the flag.
+            if (commit && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
+            return false;
         }
 
         private void RejectAbandonedTransaction()

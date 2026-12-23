@@ -27,6 +27,10 @@ operation on that instance rejects the abandoned transaction and discards its un
 The database can then be disposed normally. Foreign completion while the owner
 is still alive preserves that owner's transaction: `Commit` throws, `Rollback` returns false.
 
+`Dispose` on another thread rolls the open transaction back. Its owner's `Commit` then throws
+(`ObjectDisposedException` or `LiteException` 137), also while that `Dispose` is still running and
+also when it is repeated. It never returns `false` for that work (#3212); `Rollback` may.
+
 ## A storage failure that discards the transaction (Shared)
 
 An I/O failure that stops the engine discards every uncommitted write of the
