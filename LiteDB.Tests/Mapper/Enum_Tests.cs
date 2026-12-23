@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using FluentAssertions;
 using Xunit;
 
@@ -61,6 +62,33 @@ namespace LiteDB.Tests.Mapper
 
             expr2.Parameters["p0"].AsInt32.Should().Be(2);
 
+        }
+
+        /// <summary>5.0.21 compared the stored names, so this range silently returned the wrong customers.</summary>
+        [Fact]
+        public void Range_on_enum_stored_by_name_names_the_fix_and_the_fix_works()
+        {
+            using var db = new LiteDatabase(new System.IO.MemoryStream(), new BsonMapper());
+            var customers = db.GetCollection<Customer>();
+            customers.Insert(new Customer { Id = 1, Type = CustomerType.Potential });
+            customers.Insert(new Customer { Id = 2, Type = CustomerType.New });
+            customers.Insert(new Customer { Id = 3, Type = CustomerType.Loyal });
+
+            Action range = () => customers.Find(x => x.Type >= CustomerType.New).ToList();
+
+            range.Should().Throw<InvalidOperationException>()
+                .WithMessage("*CustomerType values are stored as text*x.Level == Level.Mid || x.Level == Level.High*levels.Contains(x.Level)*EnumAsInteger*");
+
+            var wanted = new List<CustomerType> { CustomerType.New, CustomerType.Loyal };
+            customers.Find(x => x.Type == CustomerType.New || x.Type == CustomerType.Loyal)
+                .Select(x => x.Id).Should().BeEquivalentTo(new[] { 2, 3 });
+            customers.Find(x => wanted.Contains(x.Type))
+                .Select(x => x.Id).Should().BeEquivalentTo(new[] { 2, 3 });
+
+            using var numeric = new LiteDatabase(new System.IO.MemoryStream(), new BsonMapper { EnumAsInteger = true });
+            numeric.GetCollection<Customer>().Insert(customers.FindAll().ToList());
+            numeric.GetCollection<Customer>().Find(x => x.Type >= CustomerType.New)
+                .Select(x => x.Id).Should().BeEquivalentTo(new[] { 2, 3 });
         }
 
         [Fact]
