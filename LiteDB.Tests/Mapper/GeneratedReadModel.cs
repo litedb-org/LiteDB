@@ -155,6 +155,8 @@ namespace LiteDB.Tests.Mapper
                     DataType = property.PropertyType, UnderlyingType = property.PropertyType
                 });
             }
+            entity.Members[0].AutoId = true;
+            entity.Members[0].Setter = (record, id) => ((ReadRecord)record).Id = (int)id;
 
             var mapper = new BsonMapper();
             mapper.RegisterGeneratedEntityMapper(entity);

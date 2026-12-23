@@ -78,6 +78,14 @@ internal static class GeneratedMappingCheck
         return record;
     }
 
+    /// <summary>A record derived from an id and a value alone, for targets that keep their own model.</summary>
+    internal static GeneratedFuzzRecord Record(int id, int value)
+    {
+        var record = new GeneratedFuzzRecord { Id = id, Name = "g" + value, Score = value, State = (GeneratedFuzzState)(value % 3), Optional = value % 2 == 0 ? null : value };
+        record.SetDetails(new Random(DetailSeed(record)));
+        return record;
+    }
+
     private static int DetailSeed(GeneratedFuzzRecord record) => unchecked((int)(record.Score * 397) ^ record.Id);
 }
 

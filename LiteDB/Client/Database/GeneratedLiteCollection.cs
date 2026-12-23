@@ -43,6 +43,25 @@ namespace LiteDB
             _autoId = ResolveAutoId(_id, autoId);
         }
 
+        /// <summary>The collection of a database or transaction whose mapper has a usable generated map for the entity.</summary>
+        internal static GeneratedLiteCollection<T> Create(string name, BsonAutoId autoId, LiteDatabaseContext context)
+        {
+            var mapper = context.Mapper;
+            if (mapper.HasGeneratedEntityMapper(typeof(T)) == false)
+            {
+                throw new InvalidOperationException($"No source-generated entity mapper is registered for '{typeof(T).FullName}'.");
+            }
+
+            if (mapper.TryGetGeneratedExecutionMap<T>(out var map) == false)
+            {
+                throw new InvalidOperationException($"No source-generated execution map is registered for '{typeof(T).FullName}'.");
+            }
+
+            mapper.ValidateGeneratedExecutionConfiguration(map);
+            return new GeneratedLiteCollection<T>(name, autoId, context, mapper.GetGeneratedEntityMapper(typeof(T)), map,
+                () => mapper.ValidateGeneratedExecutionConfiguration(map));
+        }
+
         public BsonValue Insert(T entity)
         {
             var options = _getExecutionOptions();

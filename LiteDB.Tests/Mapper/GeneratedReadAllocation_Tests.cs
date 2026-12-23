@@ -110,11 +110,14 @@ namespace LiteDB.Tests.Mapper
         [InlineData(CompactStorageMode.Legacy, 0, "sort", 3100)] // 3546 / 2682, mostly the sorter
         [InlineData(CompactStorageMode.Legacy, 10, "all", 1700)] // 2719 / 896
         [InlineData(CompactStorageMode.Compact, 10, "all", 1400)] // 2107 / 894
+        [InlineData(CompactStorageMode.Legacy, 0, "transaction", 700)]
+        [InlineData(CompactStorageMode.Compact, 0, "transaction", 650)]
         public void Row_allocates_little_more_than_its_entity(CompactStorageMode mode, int tags, string operation, long limit)
         {
             using var engine = Row.Open(mode, tags);
             using var db = Row.Connect(engine, direct: true);
-            var rows = db.GetGeneratedCollection<Row>("rows");
+            using var transaction = operation == "transaction" ? db.BeginTransaction() : null;
+            var rows = transaction?.GetGeneratedCollection<Row>("rows") ?? db.GetGeneratedCollection<Row>("rows");
             var total = 0L;
             void Run()
             {

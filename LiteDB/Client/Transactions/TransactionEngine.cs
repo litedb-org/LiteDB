@@ -11,6 +11,10 @@ namespace LiteDB
         protected override ILiteEngine Inner => _owner.Storage;
         protected override T Invoke<T>(Func<T> action) => _owner.Dispatch(action);
         public override IBsonDataReader Query(string collection, Query query) => _owner.Query(collection, query);
+
+        /// <summary>A query of a generated collection; see <see cref="UnboundEngine.Query(ILiteEngine, string, Query, MappedFields)"/>.</summary>
+        internal IBsonDataReader Query(string collection, Query query, MappedFields mappedFields) => _owner.Query(collection, query, mappedFields);
+
         private static NotSupportedException Unsupported() => new NotSupportedException("Use the transaction handle for completion; nested transactions, maintenance and pragma changes are not transaction-bound operations.");
         public override bool BeginTrans() => throw Unsupported();
         public override bool Commit() => throw Unsupported();

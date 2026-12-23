@@ -1804,6 +1804,30 @@
       "gateReason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations."
     },
     {
+      "name": "api:LiteTransactionExtensions.GetGeneratedCollection",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Transactions/ILiteTransaction.cs"
+      ],
+      "targets": [
+        "transaction-handle"
+      ],
+      "doc": "docs/transaction-handles.md",
+      "reason": "Each turn of the target upserts and reads a source-generated entity through its handle; cold reopens compare the entities with the model of committed turns."
+    },
+    {
+      "name": "api:ILiteGeneratedCollectionProvider.GetGeneratedCollection",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Transactions/LiteTransaction.Generated.cs"
+      ],
+      "targets": [
+        "transaction-handle"
+      ],
+      "doc": "docs/transaction-handles.md",
+      "reason": "The extension method calls it on the handle of each turn; cold reopens compare the entities with the model of committed turns."
+    },
+    {
       "name": "api:BsonSourceGeneratedAttribute",
       "kind": "api",
       "paths": [

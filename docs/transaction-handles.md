@@ -15,6 +15,13 @@ from inside one of its own handle operations, even through an ordinary database
 call nested in a callback, throws `InvalidOperationException`. Close bound readers before
 commit; bound objects cannot be reused after completion or disposal.
 
+`transaction.GetGeneratedCollection<T>(name)` returns a collection that maps its entities only with
+[source-generated code](AOT.md), for example under Native AOT. It follows the same rules as
+`transaction.GetCollection<T>(name)`. It is an extension method for transactions that implement the optional
+`ILiteGeneratedCollectionProvider`, as LiteDB's own do; for any other implementation of `ILiteTransaction` it throws
+`NotSupportedException`. A missing generated map or an unsupported mapper configuration is refused with
+`InvalidOperationException` and leaves the transaction usable.
+
 The following complete program is extracted, compiled with warnings as errors and
 executed by the transaction-handle compatibility workflow on .NET 8 and 10.
 

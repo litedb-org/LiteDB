@@ -8,7 +8,7 @@ using LiteDB.Engine;
 namespace LiteDB
 {
     /// <summary>One explicit transaction and all of its bound objects.</summary>
-    internal sealed class LiteTransaction : ILiteTransaction
+    internal sealed partial class LiteTransaction : ILiteTransaction
     {
         private readonly object _gate = new object();
         private TransactionContext _transaction;
@@ -284,13 +284,13 @@ namespace LiteDB
             finally { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(cause); }
         }
 
-        internal IBsonDataReader Query(string collection, Query query) => Dispatch((owner: this, collection, query), static state =>
+        internal IBsonDataReader Query(string collection, Query query, MappedFields fields = null) => Dispatch((owner: this, collection, query, fields), static state =>
         {
-            var (owner, collection, query) = state;
+            var (owner, collection, query, fields) = state;
             if ((collection.StartsWith("$") && collection != "$indexes" && collection != "$cols") ||
                 query.Into?.StartsWith("$") == true)
                 throw new TransactionCapabilityException("External/system collection I/O is not supported inside transaction handles.");
-            var reader = new TransactionReader(owner, owner._transaction.Engine.Query(collection, query));
+            var reader = new TransactionReader(owner, owner._transaction.Engine.Query(collection, query, fields));
             owner._readers.Add(reader);
             return (IBsonDataReader)reader;
         });

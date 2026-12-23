@@ -36,7 +36,8 @@ namespace LiteDB
         /// document. Only LiteDB's own local engine returns them; every other engine sees an ordinary query.
         /// </summary>
         internal static IBsonDataReader Query(ILiteEngine engine, string collection, Query query, MappedFields mappedFields) =>
-            engine is UnboundEngine unbound ? unbound.Query(collection, query, mappedFields) : engine.Query(collection, query);
+            engine is UnboundEngine unbound ? unbound.Query(collection, query, mappedFields) :
+            engine is TransactionEngine bound ? bound.Query(collection, query, mappedFields) : engine.Query(collection, query);
 
         private IBsonDataReader Query(string collection, Query query, MappedFields mappedFields)
         {
