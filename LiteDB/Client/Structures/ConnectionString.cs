@@ -89,6 +89,7 @@ namespace LiteDB
         /// <summary>
         /// "cache size": Soft page-cache target in bytes. Supports KB, MB,
         /// and GB suffixes. Zero selects the profile's storage-specific default.
+        /// A connection-string value below 1 MB without a unit is a LiteDB 4 page count, and is ignored.
         /// </summary>
         public long CacheSize { get; set; } = 0;
 
@@ -340,7 +341,9 @@ namespace LiteDB
 
             if (value > 0 && value < 1024L * 1024 && unit.Length == 0 && match.Groups[3].Length == 0)
             {
-                throw new LiteException(0, "`cache size` values below 1 MB must include a size unit (for example, `512KB`)");
+                // A page count from a LiteDB 4 connection string (`cache size=5000`), which 5.x ignored
+                // like the other v4 options. As bytes it could only be a mistake: keep the default.
+                return 0;
             }
 
             return value;

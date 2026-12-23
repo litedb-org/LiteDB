@@ -198,13 +198,33 @@ namespace LiteDB.Tests.Database
             connection.TransactionPageLimit.Should().Be(32);
         }
 
-        [Fact]
-        public void ConnectionString_Requires_Units_For_Small_Cache_Sizes()
+        /// <summary>LiteDB 4 counted pages here. 5.0.21 ignored the option, like the other v4 leftovers.</summary>
+        [Theory]
+        [InlineData("cache size=5000")]
+        [InlineData("cache size=512")]
+        [InlineData("cache size=1048575")]
+        [InlineData("mode=exclusive;flush=true;journal=false;timeout=00:01:00;log=255;Cache Size=5000")]
+        public void ConnectionString_Ignores_A_V4_Cache_Size_Page_Count(string options)
         {
-            Action parse = () => new ConnectionString("filename=test.db;cache size=512");
+            using var file = new TempFile();
+            var connection = new ConnectionString("filename=" + file.Filename + ";" + options);
 
-            parse.Should().Throw<LiteException>()
-                .WithMessage("*below 1 MB*include a size unit*");
+            connection.CacheSize.Should().Be(0, "the default cache is used");
+            using var db = new LiteDatabase(connection);
+            db.GetCollection("a").Insert(new BsonDocument { ["_id"] = 1 });
+            db.GetCollection("a").Count().Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(512 * 1024)]
+        [InlineData(1024 * 1024 - 1)]
+        [InlineData(1024 * 1024)]
+        public void ConnectionString_Round_Trips_Small_Cache_Sizes(long bytes)
+        {
+            var original = new ConnectionString { Filename = "test.db", CacheSize = bytes };
+
+            new ConnectionString(original.ToString()).CacheSize.Should().Be(bytes);
         }
 
         [Fact]
