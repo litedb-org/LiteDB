@@ -11,9 +11,13 @@ v6 opens a 5.0.21 file in place, also encrypted, read-only or from a stream.
 1. Back up the database. The first writable open converts the file, and 5.x cannot
    read it afterwards.
 2. Stop every process that still uses 5.x before the first v6 process opens the file.
+   With Shared connections in several processes, let a writable one open it first: a
+   long-running read-only one would otherwise
+   [keep the others out](connection-string-parsing.md#read-only-files-from-5x).
 3. Recompile every project of yours that references LiteDB. A NuGet package built
    against 5.x can still fail; see [compiled packages](#compiled-packages).
-4. On .NET Framework, target 4.6.2 or later.
+4. On .NET Framework, target 4.6.2 or later. A web application also needs
+   [binding redirects](#binding-redirect).
 
 **If your code does one of these**, make the edit. The list starts with what a
 normal app is most likely to hit.
@@ -34,6 +38,8 @@ normal app is most likely to hit.
 | `var q = col.Query().Select(x => x.Name); q = q.Limit(10);` | Does not compile (CS0266) | `ILiteQueryableResult<string> q = …` |
 | `new Query { OrderBy = "$.Name", Order = Query.Descending }` | Does not compile | `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }` |
 | A class whose only id-like member is inherited and named after the class: `Invoice : InvoiceBase` with `InvoiceBase.InvoiceId` | v6 uses it as `_id`. Existing documents fail to read | `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping |
+| Reads a 5.0.21 file with `ReadOnly=true` and takes `FindOne(…)`, or `Find(…, skip, limit)`, without an order | Rows come in `_id` order until a writable open has converted the file, so other documents can be returned | Add an `OrderBy`, or open the file writable once |
+| Unit tests: a Moq setup of `ILiteRepository.Insert`, `Update` or `Upsert` with `IEnumerable<T>` | On .NET 8+, code that passes an array or a `List<T>` no longer reaches it | `CallBase = true`; see [mocks](repository-bulk-overloads.md#mocks) |
 | Implements `ILiteQueryable<T>` or `ILiteEngine`, or mocks `Select` | Does not compile | See [API changes](#api-mapper-and-package-changes-since-5021) |
 
 **These need no edit**: settings applied to `BsonMapper.Global` after a database was
@@ -468,7 +474,7 @@ Listed here until the tables above absorb them; details are in the release notes
 | A Shared explicit transaction discarded by a storage failure (also one another thread's read caused) makes the owner's `Commit` throw that failure; `Rollback` returns false | Treat the exception as "writes lost"; dispose and reopen before retrying | [Release notes](release-notes.md#shared-explicit-transactions-after-a-storage-failure-v6-migration-note) |
 | One-file Shared checkpoints empty the WAL next to attached processes; only an open read keeps it (`WalHeldByReader` event) | Dispose results and cursors promptly | [Release notes](release-notes.md#the-wal-while-several-processes-have-the-database-open) |
 | Unix Shared mode takes an exclusive flock on a persistent empty `<database>-lock` with every mutex acquisition | Give every account read access; move or delete it with the database only after all participants closed | [Cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix) |
-| A Unix read-only Shared open in a directory the account cannot write, or on a read-only file system, is refused unless `<database>-lock` exists (5.0.21 and earlier v6 builds read there through the legacy read-only fallback without creating a file) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights; on a read-only mount, pre-create it before mounting the file system read-only, or mount it writable | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
+| <a id="unix-read-only-shared"></a>A Unix read-only Shared open in a directory the account cannot write, or on a read-only file system, is refused unless `<database>-lock` exists (5.0.21 and earlier v6 builds read there through the legacy read-only fallback without creating a file) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights; on a read-only mount, pre-create it before mounting the file system read-only, or mount it writable | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
 | A default read-only Shared open whose one-file coordination files cannot be created or opened for lack of permission, or on a read-only file system, falls back to protected legacy reads (as dev did); any other one-file attach failure throws from the constructor, with no fallback | On Unix also provide `<database>-lock` (row above); otherwise fix the reported cause and reopen | [Mapped reads scope](shared-mapped-operations.md), [default policy](shared-one-file-prototype.md) |
 | A stopped 5.x database whose WAL is not empty converts on the first writable open, including the default Shared open when it is the only participant. It is refused with 120 (`LOCK_TIMEOUT`) while another connection may still read the WAL, and with 103 when the WAL is invalid or belongs to another database; neither file changes | Stop every 5.x process and keep the WAL beside the data file; never delete the WAL to get past a refusal | [Legacy WAL conversion](release-notes.md#legacy-wal-conversion-5x-files) |
 
@@ -482,7 +488,7 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | `ILiteQueryable.Select` returns `ILiteQueryable<K>`, so `Where` and `OrderBy` work after `Select`. Code that assigns the result again (`var q = ….Select(…); q = q.Limit(10);`, CS0266), wraps it (`Task.FromResult(….Select(…))`, CS0029) or mocks it (CS1503) needs an edit | Declare the variable as `ILiteQueryableResult<K>`; write `Task.FromResult<ILiteQueryableResult<K>>(…)`; return an `ILiteQueryable<K>` from the mock. Recompile callers | [Release notes](release-notes.md#api-mapper-and-package-changes-since-5021-v6-migration-note) |
 | `Query.OrderBy` is a `List<QueryOrder>` without a setter; `Query.Order` removed | `new Query { OrderBy = { new QueryOrder(expression, order) } }`, or `query.OrderBy.Add(…)`. `Query.All("Name", Query.Descending)` still works | same |
 | `ILiteQueryable<T>` has new members | An implementation adds `ThenBy` ×2, `ThenByDescending` ×2, `GroupBy<K>` and `SingleOrDefaultById`, and changes the return type of `Select` ×2 | same |
-| `ILiteRepository`: no new members to implement. `SingleOrDefaultById` is an extension method. On .NET 8+ the array and `List<T>` overloads of `Insert`, `Update` and `Upsert` are default interface members | Nothing | [Repository overloads](repository-bulk-overloads.md) |
+| `ILiteRepository`: no new members to implement. `SingleOrDefaultById` is an extension method. On .NET 8+ the array and `List<T>` overloads of `Insert`, `Update` and `Upsert` are default interface members, and a third overload takes collection expressions, `repo.Insert<Item>([a, b])` | Nothing in an implementation or a caller. A Moq mock needs `CallBase = true` or a setup of the array or list overload | [Repository overloads](repository-bulk-overloads.md) |
 | New method `ILiteDatabase.BeginTransaction()` | Your own `BeginTransaction()` extension method is no longer called: rename it. With `var` this compiles and silently uses v6's transaction | [Transaction handles](transaction-handles.md) |
 | New public types in namespace `LiteDB`, such as `QueryOrder` and `MemoryProfile`, can clash with yours (CS0104) | `using QueryOrder = MyApp.QueryOrder;` | same |
 | `collation.Compare(left:, rigth:)`: the parameter name is now `right` (CS1739) | `right:` | same |
@@ -495,7 +501,7 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | `Min`/`Max` on an empty collection return null or the default; 5.0.21 threw | Nothing | same |
 | `Commit()` on another thread than `BeginTrans()`, typically after an `await`, throws; 5.0.21 returned `false` and had lost the work | Do not `await` between them, or use [`BeginTransaction()`](transaction-handles.md) | same |
 | Use after `Dispose` throws `LiteException` 137 (5.0.21: `ObjectDisposedException`); a missing file opened read-only throws `LiteException` 101 (5.0.21: `FileNotFoundException`) | Change the `catch` | same |
-| New files beside the database: on Unix a `.litedb-admission` folder, in Shared mode also `<database>-lock` and `<database>-shm`. They stay after closing | `Directory.Delete(folder, recursive: true)` | same |
+| New files beside the database: on Unix a `.litedb-admission` folder, in Shared mode also `<database>-lock` and `<database>-shm`, or `<database>-readers` in the two-file protocol. They stay after closing | `Directory.Delete(folder, recursive: true)` | same |
 | Trimmed and Native AOT apps get new warnings (IL2026, IL3050) from typed collections. 5.0.21 gave none, though it was no safer | [AOT guide](AOT.md) | same |
 | Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys are the exception: still written with the current culture, read as invariant (known open bug; under de-DE they read back wrong) | Rewrite those keys to the invariant spelling before upgrading | same |
 | Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id`; documents 5.0.21 wrote then fail to read (221) | Without another id member: `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping. With one: mark that one with `[BsonId]` or `Entity<T>().Id(...)` | same |

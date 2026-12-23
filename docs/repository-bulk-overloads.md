@@ -11,12 +11,16 @@ preserve `collectionName`. Insert returns the inserted count, Update the updated
 count, and Upsert the count of newly inserted documents. Ordinary single-entity
 calls keep their ID or Boolean return values.
 
+A collection expression, `repo.Insert<Item>([a, b])`, compiles as it did against
+5.0.21. It fits an array and a list equally well, so it has overloads of its own, which
+take `RepositoryItems<T>`. The compiler creates that type; do not write it yourself.
+
 ## Through `ILiteRepository`
 
 A class that implements `ILiteRepository` and was written for 5.0.21 compiles and
 loads without a change.
 
-- On .NET 8 and later the six overloads are default interface members that forward
+- On .NET 8 and later these overloads are default interface members that forward
   to the `IEnumerable<T>` methods. A call through the interface works as on the class.
 - The `netstandard2.0` build (.NET Framework, .NET 6 and 7) cannot have default
   interface members, and an extension method never wins over the applicable
@@ -32,3 +36,20 @@ For other collection types, use an explicit element type, such as
 `repo.Insert<Item>(items)`, or pass a variable typed as `IEnumerable<Item>`.
 Existing binaries continue to target their original overload and should be
 recompiled rather than relying on a runtime change in generic inference.
+
+## Mocks
+
+On .NET 8 and later, code that passes an array, a `List<T>` or a collection expression
+through `ILiteRepository` calls the overload for it. A Moq setup of the
+`IEnumerable<T>` method does not see that call: a default mock returns 0 and `Verify`
+fails, and a mock with `MockBehavior.Strict` throws `MockException`. Do one of these:
+
+```csharp
+// The interface's own overloads run and forward to the IEnumerable<T> setup.
+var mock = new Mock<ILiteRepository> { CallBase = true };
+
+// Or set up the overload that the code calls.
+mock.Setup(x => x.Insert(It.IsAny<List<Item>>(), It.IsAny<string>())).Returns(7);
+```
+
+NSubstitute, and tests that run on the `netstandard2.0` build, need no change.

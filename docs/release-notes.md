@@ -135,7 +135,7 @@ retirement in place. Interrupted retirement is retryable; ephemeral
 entries may reappear after power loss and are revalidated on the next open.
 
 Facades in one process using ABI-2 must match Password, DurableCommits,
-CompactStorage, LegacyIndexScan, effective CacheSize, TransactionPageLimit,
+CompactStorage, effective CacheSize, TransactionPageLimit,
 InitialSize, IndexMigrationLimitSize, Upgrade, AutoRebuild, RejectInvalidLocalTime,
 LocalTimeZone, ReadTransform delegate identity, SharedMutexNameStrategy and the
 internal SharedReaderFiles delegate identity. An explicit Collation must match the
@@ -795,8 +795,10 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   type of `Select` and add `ThenBy` (2), `ThenByDescending` (2), `GroupBy<K>` and
   `SingleOrDefaultById`.
 - **`ILiteRepository` has no new members to implement.** `SingleOrDefaultById` is an
-  extension method; the array and list overloads are default interface members on
-  .NET 8+. See [repository overloads](repository-bulk-overloads.md).
+  extension method; the array and list overloads, and the one for collection
+  expressions (`RepositoryItems<T>`), are default interface members on .NET 8+. Moq
+  mocks of the `IEnumerable<T>` methods need `CallBase = true` there. See
+  [repository overloads](repository-bulk-overloads.md).
 - **`BsonMapper.ResolveCollectionName` is a property** (a field in 5.0.21). Source
   compiles unchanged; compiled callers fail with `MissingFieldException`.
 - **`AesStream` constructors changed**: compiled callers must be rebuilt.
