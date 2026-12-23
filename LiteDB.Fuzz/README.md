@@ -43,7 +43,8 @@ allowance of the budget divided by the process slots for the databases its steps
 on; everything retained plus every active run's bytes beyond that allowance must fit the
 budget, so the root holds at most about the budget plus one allowance per slot. Before
 each epoch the runner stops scheduling further epochs for that target/worker once the
-accounted bytes reach the budget (`ARTIFACT BUDGET ... reached`). While runs execute,
+bytes that stay reach the budget (`ARTIFACT BUDGET ... reached`); bytes of runs that are
+still writing do not count there, as their own polls stop them. While runs execute,
 an overflow stops the largest active run first, one at a time. If its own excess caused
 the overflow, its databases are dropped and it fails as `ARTIFACT_BUDGET_<TARGET>` with
 its replay input, so an artifact regression is fixed rather than silently filling the

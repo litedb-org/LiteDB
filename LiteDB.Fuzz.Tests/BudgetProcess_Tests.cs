@@ -84,16 +84,23 @@ public sealed class BudgetProcess_Tests
             "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
             "--duration", "20s", "--epoch-duration", "10s", "--workers", "2"
         });
+        // The offender is bound by steps, 25 MiB in all, not by time: on a stalled machine a 10-second epoch could
+        // end before it had written enough, or before a poll saw it, and pass. A count-bound run always writes
+        // everything, and is judged once more after it exits.
+        var unbounded = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2", "--count", "100"
+        });
         var target = new BudgetFillerSelfTestFuzzer();
 
         var shards = await Task.WhenAll(
-            FuzzProcessRunner.RunEpochsAsync(target, options, 0, TimeSpan.FromSeconds(10)),
+            FuzzProcessRunner.RunEpochsAsync(target, unbounded, 0),
             FuzzProcessRunner.RunEpochsAsync(target, options, 1, TimeSpan.FromSeconds(10)));
 
         var offender = Assert.Single(shards[0]);
         Assert.False(offender.Passed);
         Assert.False(offender.BudgetStopped);
-        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", offender.Finding.FailureId);
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzFindingRegistry.Classify(offender).Finding.FailureId);
         Assert.Contains("scratch allowance", File.ReadAllText(Path.Combine(offender.Directory, "stdout.txt")));
         Assert.NotEmpty(shards[1]);
         Assert.All(shards[1], result => Assert.True(result.Passed, $"{result.Directory} did not pass"));
