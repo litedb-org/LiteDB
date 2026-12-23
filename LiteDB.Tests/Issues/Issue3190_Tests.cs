@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Vector;
@@ -91,6 +92,41 @@ namespace LiteDB.Tests.Issues
             vector.CompareTo(BsonValue.MinValue).Should().Be(1);
             vector.CompareTo(BsonValue.MaxValue).Should().Be(-1);
             BsonValue.MaxValue.CompareTo(vector).Should().Be(1);
+        }
+
+        [Fact]
+        public void Nested_vector_keeps_the_stored_index_order_above_max_value()
+        {
+            // Existing indexes hold document and array keys in this order.
+            BsonValue vector = Vector(1f);
+
+            foreach (var wrap in new Func<BsonValue, BsonValue>[]
+            {
+                x => new BsonDocument { ["v"] = x },
+                x => new BsonArray(x),
+                x => new BsonDocument { ["v"] = new BsonArray(x) }
+            })
+            {
+                wrap(BsonValue.MaxValue).CompareTo(wrap(vector)).Should().Be(-1);
+                wrap(vector).CompareTo(wrap(BsonValue.MaxValue)).Should().Be(1);
+            }
+        }
+
+        [Theory]
+        [InlineData(2, true)]
+        [InlineData(3, false)]
+        [InlineData(ushort.MaxValue, false)]
+        public void Vector_key_longer_than_its_node_is_reported_as_damage(int storedLength, bool valid)
+        {
+            // The key node sits inside a larger page buffer.
+            var key = new BufferSlice(new byte[8192], 100, 11);
+            key.WriteIndexKey(Vector(1f, 2f), 0);
+            key.Write((ushort)storedLength, 1);
+
+            Func<BsonValue> read = () => key.ReadIndexKey(0);
+
+            if (valid) read().Should().Be(Vector(1f, 2f));
+            else read.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
         }
     }
 }

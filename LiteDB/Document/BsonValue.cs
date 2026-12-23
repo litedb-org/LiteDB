@@ -625,6 +625,11 @@ namespace LiteDB
             }
         }
 
+        // Existing indexes store document and array keys with a nested Vector above MaxValue; keep that order.
+        internal int CompareNestedTo(BsonValue other, Collation collation) =>
+            this.IsMaxValue && other.IsVector ? -1 :
+            this.IsVector && other.IsMaxValue ? +1 : this.CompareTo(other, collation);
+
         public bool Equals(BsonValue other)
         {
             return this.CompareTo(other) == 0;

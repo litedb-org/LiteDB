@@ -132,6 +132,7 @@ namespace LiteDB
             buffer.EnsureReadable();
             var count = buffer.ReadUInt16(offset); 
             offset += 2; // move offset to first float
+            ENSURE(count * 4 <= buffer.Count - offset, "vector length exceeds the buffer segment");
             var vector = new float[count];
             for (var i = 0; i < count; i++)
             {
