@@ -52,13 +52,12 @@ namespace LiteDB.Engine
             {
                 // As in DisposeOwner: the lease belongs to whoever removes the registration
                 // (a concurrent completion may have released this snapshot's transaction).
-                var removed = false;
                 try
                 {
                     if (transaction.State == TransactionState.Active) transaction.Rollback();
-                    this.RemoveTransaction(transaction, out removed);
+                    this.RemoveTransaction(transaction);
                 }
-                finally { if (removed) _locker.ExitTransaction(transaction.Lease.Admission); }
+                finally { this.ReturnLease(transaction.Lease); }
             }
             _handleOperations.Drain();
         }
@@ -75,10 +74,6 @@ namespace LiteDB.Engine
             foreach (var transaction in _transactions.Snapshot())
             {
                 if (!ReferenceEquals(transaction.FacadeOwner, _owner)) continue;
-                // The lease belongs to whoever removes the registration. A concurrent Commit can
-                // release this snapshot's transaction first; its thread may then hold a newer lease
-                // (keyed by the same thread) on a surviving facade, which this Dispose must keep.
-                var removed = false;
                 try
                 {
 #if TESTING
@@ -90,12 +85,12 @@ namespace LiteDB.Engine
                             throw new InvalidOperationException("Dispose a Direct facade's active write transaction on its owning thread.");
                         if (transaction.Lease.Kind == TransactionOwnerKind.Handle || transaction.OwnerThread == Thread.CurrentThread) transaction.Rollback();
                     }
-                    this.RemoveTransaction(transaction, out removed);
+                    this.RemoveTransaction(transaction);
                 }
                 finally
                 {
                     if (ReferenceEquals(_slot.Value, transaction)) _slot.Value = null;
-                    if (removed) _locker.ExitTransaction(transaction.Lease.Admission);
+                    this.ReturnLease(transaction.Lease);
                 }
             }
             _explicitAborted.Dispose();
@@ -171,16 +166,14 @@ namespace LiteDB.Engine
 #endif
                 this.ThrowIfDisposed();
 
-                var enteredTransaction = false;
-                var owner = TransactionLease.Legacy(_owner);
+                var lease = TransactionLease.Legacy(_owner);
                 try
                 {
                     // Checkpoint can reset the WAL ID sequence only while holding
                     // exclusive admission. Take our lease before reserving an ID.
-                    _locker.EnterTransaction(owner.Admission);
-                    enteredTransaction = true;
+                    if (_locker.EnterTransaction(lease.Admission)) lease.Take();
                     this.ThrowIfDisposed();
-                    transaction = new TransactionService(_header, _locker, _disk, _walIndex, _transactionPageLimit, this, queryOnly, owner);
+                    transaction = new TransactionService(_header, _locker, _disk, _walIndex, _transactionPageLimit, this, queryOnly, lease);
                     _transactions.Add(transaction);
 
                     this.ThrowIfDisposed();
@@ -195,7 +188,7 @@ namespace LiteDB.Engine
                     }
                     finally
                     {
-                        if (enteredTransaction) _locker.ExitTransaction(owner.Admission);
+                        this.ReturnLease(lease);
                     }
                     throw;
                 }
@@ -240,10 +233,10 @@ namespace LiteDB.Engine
             if (_slot.Value != null && _slot.Value.State != TransactionState.Disposed)
                 throw LiteException.SameThreadTransaction();
             lease.Claim();
-            _locker.EnterTransaction(lease.Admission);
             TransactionService transaction = null;
             try
             {
+                if (_locker.EnterTransaction(lease.Admission)) lease.Take();
                 ThrowIfDisposed();
                 transaction = new TransactionService(_header, _locker, _disk, _walIndex,
                     _transactionPageLimit, this, false, lease);
@@ -255,7 +248,7 @@ namespace LiteDB.Engine
             {
                 if (transaction != null) _transactions.Remove(transaction);
                 try { transaction?.Dispose(); }
-                finally { _locker.ExitTransaction(lease.Admission); }
+                finally { this.ReturnLease(lease); }
                 throw;
             }
         }
@@ -264,17 +257,26 @@ namespace LiteDB.Engine
         /// Dispose and remove transaction from monitor
         /// without releasing thread lock
         /// </summary>
-        private void RemoveTransaction(TransactionService transaction, out bool removed)
+        private void RemoveTransaction(TransactionService transaction)
         {
-            removed = false;
             try
             {
                 transaction.Dispose();
             }
             finally
             {
-                removed = _transactions.Remove(transaction);
+                _transactions.Remove(transaction);
             }
+        }
+
+        /// <summary>
+        /// The only place that gives a lease back to the gate, once per lease.
+        /// </summary>
+        private bool ReturnLease(TransactionLease lease)
+        {
+            if (!lease.TryReturn()) return false;
+            _locker.ExitTransaction(lease.Admission);
+            return true;
         }
 
         /// <summary>
@@ -282,10 +284,9 @@ namespace LiteDB.Engine
         /// </summary>
         public void ReleaseTransaction(TransactionService transaction)
         {
-            var removed = false;
             try
             {
-                this.RemoveTransaction(transaction, out removed);
+                this.RemoveTransaction(transaction);
             }
             finally
             {
@@ -302,13 +303,10 @@ namespace LiteDB.Engine
                 }
                 finally
                 {
-                    if (removed)
-                    {
-                        _locker.ExitTransaction(transaction.Lease.Admission);
+                    var returned = this.ReturnLease(transaction.Lease);
 #if DEBUG || TESTING
-                        AfterTransactionExit?.Invoke();
+                    if (returned) AfterTransactionExit?.Invoke();
 #endif
-                    }
                 }
             }
         }

@@ -52,19 +52,24 @@ namespace LiteDB.Engine
         /// </summary>
         public void EnterTransaction() => EnterTransaction(Thread.CurrentThread);
 
-        internal void EnterTransaction(object owner)
+        /// <summary>
+        /// False when the current thread is inside its own exclusive operation: no lease was taken,
+        /// and none may be returned.
+        /// </summary>
+        internal bool EnterTransaction(object owner)
         {
 #if DEBUG || TESTING
             BeforeTransactionAdmission?.Invoke();
 #endif
             // if current thread already in exclusive mode, just exit
-            if (_transaction.IsWriteLockHeld) return;
+            if (_transaction.IsWriteLockHeld) return false;
 
             try
             {
                 var timeout = TransactionWaitBudget.Timeout(_getTimeout());
                 if (_transaction.TryEnterReadLock(timeout, owner) == false)
                     throw LiteException.LockTimeout("transaction", timeout);
+                return true;
             }
             catch (ObjectDisposedException) when (!TransactionBeginScope.Token.IsCancellationRequested)
             {
