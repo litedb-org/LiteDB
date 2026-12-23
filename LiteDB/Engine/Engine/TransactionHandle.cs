@@ -39,6 +39,11 @@ namespace LiteDB.Engine
 
         internal TransactionMonitor HandleMonitor => _monitor;
 
+        /// <summary>
+        /// The database is closing: see <see cref="TransactionMonitor.EndOrdinaryTransactions"/>.
+        /// </summary>
+        internal void EndOrdinaryTransactions() => _monitor.EndOrdinaryTransactions();
+
         internal TimeSpan HandleTimeout => _header.Pragmas.Timeout;
 
         internal bool IsHandleReadOnly => _settings.ReadOnly || _settings.ReadOnlyStorage;

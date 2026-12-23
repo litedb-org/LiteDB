@@ -28,6 +28,20 @@ namespace LiteDB.Engine
             if (transaction.LeaveCall()) this.EndCutOff(transaction);
         }
 
+        /// <summary>
+        /// This facade closes, but its handles have running calls to wait for. End its ordinary
+        /// transactions before that wait: nobody can complete them any more, and a handle call that waits
+        /// for a lock of one would keep Dispose, and every facade that needs that lock, until its timeout.
+        /// </summary>
+        internal void EndOrdinaryTransactions()
+        {
+            foreach (var transaction in _transactions.Snapshot())
+            {
+                if (transaction.Lease.Kind == TransactionOwnerKind.Legacy &&
+                    ReferenceEquals(transaction.FacadeOwner, _owner) && transaction.CutOff()) this.EndCutOff(transaction);
+            }
+        }
+
         private void EndCutOff(TransactionService transaction)
         {
             try

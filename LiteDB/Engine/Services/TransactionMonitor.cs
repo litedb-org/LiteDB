@@ -45,6 +45,8 @@ namespace LiteDB.Engine
         internal void DrainHandleCalls()
         {
             _handleOperations.Refuse();
+            // One of them may hold what an executing handle call waits for.
+            if (_handleOperations.Running) this.EndOrdinaryTransactions();
             var handles = _transactions.Snapshot().Where(t => ReferenceEquals(t.FacadeOwner, _owner) &&
                 t.Lease.Kind == TransactionOwnerKind.Handle).ToArray();
             foreach (var transaction in handles) transaction.Lease.Calls.Refuse();

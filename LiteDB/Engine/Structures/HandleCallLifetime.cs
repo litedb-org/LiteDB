@@ -46,6 +46,7 @@ namespace LiteDB.Engine
         {
             lock (_calls) { call.Exit(); _calls.Remove(call); Monitor.PulseAll(_calls); }
         }
+        internal bool Running { get { lock (_calls) return _calls.Count != 0; } }
         internal void Refuse() { lock (_calls) _closing = true; }
         internal void Drain() { lock (_calls) while (_calls.Count != 0) Monitor.Wait(_calls); }
     }

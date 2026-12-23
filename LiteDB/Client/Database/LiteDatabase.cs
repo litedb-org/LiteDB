@@ -467,7 +467,9 @@ namespace LiteDB
             Exception failure = null;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
-            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName); }
+            // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
+            var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
+            try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
             catch (Exception error) { failure = error; settled = true; throw; }
             finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
         }

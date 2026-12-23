@@ -101,8 +101,10 @@ namespace LiteDB
         /// their handles back and then calls <paramref name="release"/> with the close failure,
         /// if any. No call is abandoned and the engine stays open under it until then. A later
         /// close waits for that thread within the same bound and returns false.
+        /// <paramref name="endOrdinary"/> ends the database's ordinary transactions first: their threads
+        /// can no longer complete them, and an executing handle call may wait for a lock of one.
         /// </summary>
-        internal bool Close(Action<Exception> release, string name)
+        internal bool Close(Action<Exception> release, string name, Action endOrdinary = null)
         {
             this.ThrowIfClosingFromHandleCall();
             Thread finisher;
@@ -130,6 +132,8 @@ namespace LiteDB
             void Settle()
             {
                 List<Exception> failures = null;
+                try { endOrdinary?.Invoke(); }
+                catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
                 try { this.Settle(null, ref failures); }
                 catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
                 lock (_gate)
@@ -155,6 +159,8 @@ namespace LiteDB
             {
                 // No thread could be started: settle on this one, as an unbounded close would.
                 List<Exception> errors = null;
+                try { endOrdinary?.Invoke(); }
+                catch (Exception error) { (errors ??= new List<Exception>()).Add(error); }
                 this.Settle(null, ref errors);
                 Throw(errors);
                 return true;
