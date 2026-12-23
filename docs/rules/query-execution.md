@@ -37,6 +37,8 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   `Snapshot.Mode`, not `Query.ForUpdate`: a plain query gets the write snapshot when
   its transaction already wrote to the collection or a write call consumes the query.
   Read snapshots never change, so their one-key scans stream without an address set.
+  Vector queries and index creation need no filter: the first collect or sort all hits
+  before returning a row, and no caller code runs while the second scans.
   Test key-moving updates, read order, duplicate keys, page release, and rollback for
   new access paths.
 - `UpdateMany`, `DeleteMany` and `ForUpdate` loops change the document that a scan just
