@@ -96,6 +96,11 @@
         <PropertyGroup>
             <_ShippedSystemBuffers>$([MSBuild]::NormalizePath('$(PkgSystem_Buffers)', 'lib', 'netstandard2.0', 'System.Buffers.dll'))</_ShippedSystemBuffers>
         </PropertyGroup>
+        <GetAssemblyIdentity AssemblyFiles="$(_ShippedSystemBuffers)">
+            <Output TaskParameter="Assemblies" ItemName="_ShippedSystemBuffersIdentity"/>
+        </GetAssemblyIdentity>
+        <Error Condition="'%(_ShippedSystemBuffersIdentity.Version)' != '4.0.3.0'"
+               Text="The System.Buffers package ships assembly version %(_ShippedSystemBuffersIdentity.Version), not 4.0.3.0. Check that LiteDB still needs no binding redirect on .NET Framework (D-37(b) in docs/v6-decisions.md), then change this version."/>
         <ItemGroup>
             <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)" Condition="'%(FileName)' == 'System.Buffers'"/>
             <ResolvedCompileFileDefinitions Include="$(_ShippedSystemBuffers)" HintPath="$(_ShippedSystemBuffers)"
