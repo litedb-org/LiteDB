@@ -1689,6 +1689,58 @@
       "gateReason": "Phase 4 step 3 public contract is exercised by hosted deterministic Direct tests; integrated logical handle fuzz qualification remains step 8. Parser-derived Obsolete and ILiteCollection names represent attributes and generic return declarations."
     },
     {
+      "name": "api:ILiteRepository.Insert",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Insert on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:ILiteRepository.Update",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Update on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:ILiteRepository.Upsert",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/ILiteRepository.Collections.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#Arrays_and_lists_through_such_an_implementation_reach_its_sequence_methods"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "The array and list overloads of Upsert on an implementation that has only the 5.0.21 members forward to its IEnumerable<T> method (.NET 8+ default interface members)."
+    },
+    {
+      "name": "api:LiteRepositoryExtensions.SingleOrDefaultById",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/LiteRepositoryExtensions.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#An_implementation_written_for_5_0_21_needs_no_new_member"
+      ],
+      "gate": "advisory",
+      "gateReason": "A forwarding wrapper without storage behavior of its own; the listed xUnit tests call it and do not record markers.",
+      "reason": "SingleOrDefaultById works on every ILiteRepository without a member to implement."
+    },
+    {
       "name": "api:ILiteTransaction.CollectionExists",
       "kind": "api",
       "paths": [

@@ -69,7 +69,12 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void Interface_overloads_preserve_named_collection_and_bulk_counts()
         {
+#if NET8_0_OR_GREATER
             using ILiteRepository repository = new LiteRepository(":memory:");
+#else
+            // The netstandard2.0 interface cannot carry the overloads without breaking its implementations.
+            using var repository = new LiteRepository(":memory:");
+#endif
             var values = new[] { new Item { Id = 1 }, new Item { Id = 2 } };
             repository.Insert(values, "named").Should().Be(2);
             repository.Update(values.ToList(), "named").Should().Be(2);
