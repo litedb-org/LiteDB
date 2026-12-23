@@ -57,16 +57,20 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(null, "direct", false)]
-        [InlineData(LegacyIndexFixtures.Password, "direct", false)]
-        [InlineData(null, "shared", false)]
-        [InlineData(LegacyIndexFixtures.Password, "shared", false)]
-#if NET8_0_OR_GREATER // One-file Shared.
-        [InlineData(null, "shared", true)]
-        [InlineData(LegacyIndexFixtures.Password, "shared", true)]
+        [InlineData(null, "direct")]
+        [InlineData(LegacyIndexFixtures.Password, "direct")]
+        [InlineData(null, "shared")]
+        [InlineData(LegacyIndexFixtures.Password, "shared")]
+        public void Read_only_open_of_a_5_0_21_file_needs_no_setting(string password, string connection) =>
+            ScanAnswersAsTheMigratedIndexes(password, connection, sharedOneFile: false, legacyIndexScan: null);
+
+#if NET8_0_OR_GREATER
+        [OneFileTheory]
+        [InlineData(null)]
+        [InlineData(LegacyIndexFixtures.Password)]
+        public void Read_only_one_file_shared_open_of_a_5_0_21_file_needs_no_setting(string password) =>
+            ScanAnswersAsTheMigratedIndexes(password, "shared", sharedOneFile: true, legacyIndexScan: null);
 #endif
-        public void Read_only_open_of_a_5_0_21_file_needs_no_setting(string password, string connection, bool sharedOneFile) =>
-            ScanAnswersAsTheMigratedIndexes(password, connection, sharedOneFile, legacyIndexScan: null);
 
         [Theory]
         [InlineData(null, "direct")]
@@ -158,12 +162,15 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>A writable connection reads through read-only snapshots, which must not skip its migration.</summary>
-        [Theory]
-        [InlineData(false)]
-#if NET8_0_OR_GREATER // One-file Shared.
-        [InlineData(true)]
+        [Fact]
+        public void Shared_writable_connection_that_reads_first_migrates() => WritableConnectionThatReadsFirstMigrates(sharedOneFile: false);
+
+#if NET8_0_OR_GREATER
+        [OneFileFact]
+        public void One_file_shared_writable_connection_that_reads_first_migrates() => WritableConnectionThatReadsFirstMigrates(sharedOneFile: true);
 #endif
-        public void Shared_writable_connection_that_reads_first_migrates(bool sharedOneFile)
+
+        private static void WritableConnectionThatReadsFirstMigrates(bool sharedOneFile)
         {
             using var file = LegacyIndexFixtures.Extract("indexes", null);
             using (var db = new LiteDatabase(new ConnectionString
