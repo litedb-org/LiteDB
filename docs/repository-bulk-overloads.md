@@ -13,7 +13,8 @@ calls keep their ID or Boolean return values.
 
 A collection expression, `repo.Insert<Item>([a, b])`, compiles as it did against
 5.0.21. It fits an array and a list equally well, so it has overloads of its own, which
-take `RepositoryItems<T>`. The compiler creates that type; do not write it yourself.
+take `RepositoryItems<T>`. The compiler creates that type; only the setup of a
+[mock](#mocks) names it.
 
 ## Through `ILiteRepository`
 
@@ -42,14 +43,23 @@ recompiled rather than relying on a runtime change in generic inference.
 On .NET 8 and later, code that passes an array, a `List<T>` or a collection expression
 through `ILiteRepository` calls the overload for it. A Moq setup of the
 `IEnumerable<T>` method does not see that call: a default mock returns 0 and `Verify`
-fails, and a mock with `MockBehavior.Strict` throws `MockException`. Do one of these:
+fails, and a mock with `MockBehavior.Strict` throws `MockException`.
+
+With a default mock, let the interface's own overloads run. They forward to the
+`IEnumerable<T>` setup:
 
 ```csharp
-// The interface's own overloads run and forward to the IEnumerable<T> setup.
 var mock = new Mock<ILiteRepository> { CallBase = true };
+```
 
-// Or set up the overload that the code calls.
+A strict mock ignores `CallBase` for this. There, set up each overload that the code
+calls. A setup of one of them does not cover the others:
+
+```csharp
+mock.Setup(x => x.Insert(It.IsAny<Item[]>(), It.IsAny<string>())).Returns(7);
 mock.Setup(x => x.Insert(It.IsAny<List<Item>>(), It.IsAny<string>())).Returns(7);
+// Collection expressions: repo.Insert<Item>([a, b])
+mock.Setup(x => x.Insert(It.IsAny<RepositoryItems<Item>>(), It.IsAny<string>())).Returns(7);
 ```
 
 NSubstitute, and tests that run on the `netstandard2.0` build, need no change.

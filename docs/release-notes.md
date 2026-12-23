@@ -465,6 +465,11 @@ registry keeps refusing until it can be read, and the file converts once the rea
 Before, the conversion checkpointed only what the readers allowed and then emptied the WAL
 anyway, losing the transactions 5.0.21 had committed there.
 
+The same holds for an open query result or snapshot in the process that converts. Before,
+the default Shared mode checked only that no other process was attached and emptied the WAL
+under a reader of its own process, which then failed. The writable open now gets
+`LOCK_TIMEOUT` at once, without waiting, and succeeds after the result is disposed.
+
 A stopped 5.x database whose WAL is not empty also converts on the first writable default
 (one-file) Shared open: that open proves it is the only participant (bootstrap mutex and
 exclusive DMS) before it drains the WAL. Earlier v6 builds refused it with `LOCK_TIMEOUT`
@@ -797,7 +802,8 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **`ILiteRepository` has no new members to implement.** `SingleOrDefaultById` is an
   extension method; the array and list overloads, and the one for collection
   expressions (`RepositoryItems<T>`), are default interface members on .NET 8+. Moq
-  mocks of the `IEnumerable<T>` methods need `CallBase = true` there. See
+  mocks of the `IEnumerable<T>` methods need `CallBase = true` there, strict ones
+  a setup of each overload. See
   [repository overloads](repository-bulk-overloads.md).
 - **`BsonMapper.ResolveCollectionName` is a property** (a field in 5.0.21). Source
   compiles unchanged; compiled callers fail with `MissingFieldException`.
@@ -870,7 +876,10 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   the file version carries the full version. Signed .NET Framework applications can
   reference v6. A library compiled against 5.x runs with v6 through a
   [binding redirect](migration-v6.md#binding-redirect), except for calls to the
-  changed members above. The v6 prereleases before this change were unsigned:
+  changed members above. LiteDB's own dependencies need no redirect on .NET
+  Framework 4.7.2 and later: the `netstandard2.0` build is compiled against the
+  `System.Buffers.dll` that its package ships (4.0.3.0). .NET Core 2.0 has an older
+  one and can no longer load LiteDB; .NET Core 2.1 can. The v6 prereleases before this change were unsigned:
   recompile what was built against one of them on .NET Framework.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or

@@ -16,8 +16,8 @@ v6 opens a 5.0.21 file in place, also encrypted, read-only or from a stream.
    [keep the others out](connection-string-parsing.md#read-only-files-from-5x).
 3. Recompile every project of yours that references LiteDB. A NuGet package built
    against 5.x can still fail; see [compiled packages](#compiled-packages).
-4. On .NET Framework, target 4.6.2 or later. A web application also needs
-   [binding redirects](#binding-redirect).
+4. On .NET Framework, target 4.6.2 or later, best 4.7.2 or later. If you use a library
+   built against 5.x, a web application also needs a [binding redirect](#binding-redirect).
 
 **If your code does one of these**, make the edit. The list starts with what a
 normal app is most likely to hit.
@@ -38,8 +38,8 @@ normal app is most likely to hit.
 | `var q = col.Query().Select(x => x.Name); q = q.Limit(10);` | Does not compile (CS0266) | `ILiteQueryableResult<string> q = …` |
 | `new Query { OrderBy = "$.Name", Order = Query.Descending }` | Does not compile | `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }` |
 | A class whose only id-like member is inherited and named after the class: `Invoice : InvoiceBase` with `InvoiceBase.InvoiceId` | v6 uses it as `_id`. Existing documents fail to read | `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping |
-| Reads a 5.0.21 file with `ReadOnly=true` and takes `FindOne(…)`, or `Find(…, skip, limit)`, without an order | Rows come in `_id` order until a writable open has converted the file, so other documents can be returned | Add an `OrderBy`, or open the file writable once |
-| Unit tests: a Moq setup of `ILiteRepository.Insert`, `Update` or `Upsert` with `IEnumerable<T>` | On .NET 8+, code that passes an array or a `List<T>` no longer reaches it | `CallBase = true`; see [mocks](repository-bulk-overloads.md#mocks) |
+| Reads a 5.0.21 file with `ReadOnly=true` and takes `FindOne(…)`, or `Find(…, skip, limit)`, without an order | Rows come in `_id` order until a writable open has converted the file, so other documents can be returned | Add an `OrderBy`, or open the file writable once and read something |
+| Unit tests: a Moq setup of `ILiteRepository.Insert`, `Update` or `Upsert` with `IEnumerable<T>` | On .NET 8+, code that passes an array or a `List<T>` no longer reaches it | `CallBase = true`, or in a strict mock a setup of each overload; see [mocks](repository-bulk-overloads.md#mocks) |
 | Implements `ILiteQueryable<T>` or `ILiteEngine`, or mocks `Select` | Does not compile | See [API changes](#api-mapper-and-package-changes-since-5021) |
 
 **These need no edit**: settings applied to `BsonMapper.Global` after a database was
@@ -449,7 +449,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | A read through another connection on the thread that owns a legacy explicit transaction throws `InvalidOperationException` at once, in Direct and in Shared mode and on every target framework. In Shared mode on .NET 8+ it still works on a snapshot that connection already holds. 5.0.21 let the read through | Complete the transaction first, or read through the owning connection | [Same-thread work](shared-mode-safety.md#connection-identity-and-lifetime) |
 | Pre-existing `ILiteEngine.EnsureVectorIndex` ABI break for 5.0.21-compiled implementers | Recompile implementers/decorators and implement/forward the vector member; unchanged client callers are a separate tested case | [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
 | Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback | [Formats](rules/compatibility.md) |
-| A read-only open of a file last written by 5.x leaves it unchanged and answers queries with full scans instead of its indexes. Results and `ORDER BY` are correct; rows of a query without `ORDER BY` come in `_id` order, not in the order of the index 5.0.21 used | Nothing. Open the file writable once to get indexed lookups back, for example before you ship a prebuilt database. `legacy index scan=false` refuses such files instead | [Read-only opens](connection-string-parsing.md#read-only-files-from-5x) |
+| A read-only open of a file last written by 5.x leaves it unchanged and answers queries with full scans instead of its indexes. Results and `ORDER BY` are correct; rows of a query without `ORDER BY` come in `_id` order, not in the order of the index 5.0.21 used | Nothing. Open the file writable once to get indexed lookups back, for example before you ship a prebuilt database. Direct and one-file Shared connections convert it when they open; a two-file Shared connection converts it on its first read or write, so opening and closing it is not enough. `legacy index scan=false` refuses such files instead | [Read-only opens](connection-string-parsing.md#read-only-files-from-5x) |
 | Exact numeric equality and corrected index ordering | Use one numeric type per field; compare decimal fields with decimal parameters, and resolve unique collisions before migration | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
 | LINQ: a cast between `decimal` and `double` compares exactly too: `(double)x.Price == d` and `x.Price == (decimal)d` no longer match a stored `31.6m` for `d = 31.6` | Use a `decimal` variable: `x.Price == 31.6m`. In SQL and string expressions: `Price = DECIMAL(31.6)` | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
 | LINQ range operators on an enum stored by name throw `InvalidOperationException`; 5.0.21 compared the names as text and returned wrong rows | List the values: `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)`. `BsonMapper.EnumAsInteger` makes ranges work for data stored that way from the start | [Release notes](release-notes.md#linq-changes) |
@@ -476,7 +476,7 @@ Listed here until the tables above absorb them; details are in the release notes
 | Unix Shared mode takes an exclusive flock on a persistent empty `<database>-lock` with every mutex acquisition | Give every account read access; move or delete it with the database only after all participants closed | [Cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix) |
 | <a id="unix-read-only-shared"></a>A Unix read-only Shared open in a directory the account cannot write, or on a read-only file system, is refused unless `<database>-lock` exists (5.0.21 and earlier v6 builds read there through the legacy read-only fallback without creating a file) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights; on a read-only mount, pre-create it before mounting the file system read-only, or mount it writable | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
 | A default read-only Shared open whose one-file coordination files cannot be created or opened for lack of permission, or on a read-only file system, falls back to protected legacy reads (as dev did); any other one-file attach failure throws from the constructor, with no fallback | On Unix also provide `<database>-lock` (row above); otherwise fix the reported cause and reopen | [Mapped reads scope](shared-mapped-operations.md), [default policy](shared-one-file-prototype.md) |
-| A stopped 5.x database whose WAL is not empty converts on the first writable open, including the default Shared open when it is the only participant. It is refused with 120 (`LOCK_TIMEOUT`) while another connection may still read the WAL, and with 103 when the WAL is invalid or belongs to another database; neither file changes | Stop every 5.x process and keep the WAL beside the data file; never delete the WAL to get past a refusal | [Legacy WAL conversion](release-notes.md#legacy-wal-conversion-5x-files) |
+| A stopped 5.x database whose WAL is not empty converts on the first writable open, including the default Shared open when it is the only participant. It is refused with 120 (`LOCK_TIMEOUT`) while another connection may still read the WAL: a Shared connection in another process, or an open query result or snapshot in the same one. It is refused with 103 when the WAL is invalid or belongs to another database; neither file changes | Stop every 5.x process and keep the WAL beside the data file; dispose open readers before the first writable open; never delete the WAL to get past a refusal | [Legacy WAL conversion](release-notes.md#legacy-wal-conversion-5x-files) |
 
 ### API, mapper and package changes since 5.0.21
 
@@ -488,7 +488,7 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | `ILiteQueryable.Select` returns `ILiteQueryable<K>`, so `Where` and `OrderBy` work after `Select`. Code that assigns the result again (`var q = ….Select(…); q = q.Limit(10);`, CS0266), wraps it (`Task.FromResult(….Select(…))`, CS0029) or mocks it (CS1503) needs an edit | Declare the variable as `ILiteQueryableResult<K>`; write `Task.FromResult<ILiteQueryableResult<K>>(…)`; return an `ILiteQueryable<K>` from the mock. Recompile callers | [Release notes](release-notes.md#api-mapper-and-package-changes-since-5021-v6-migration-note) |
 | `Query.OrderBy` is a `List<QueryOrder>` without a setter; `Query.Order` removed | `new Query { OrderBy = { new QueryOrder(expression, order) } }`, or `query.OrderBy.Add(…)`. `Query.All("Name", Query.Descending)` still works | same |
 | `ILiteQueryable<T>` has new members | An implementation adds `ThenBy` ×2, `ThenByDescending` ×2, `GroupBy<K>` and `SingleOrDefaultById`, and changes the return type of `Select` ×2 | same |
-| `ILiteRepository`: no new members to implement. `SingleOrDefaultById` is an extension method. On .NET 8+ the array and `List<T>` overloads of `Insert`, `Update` and `Upsert` are default interface members, and a third overload takes collection expressions, `repo.Insert<Item>([a, b])` | Nothing in an implementation or a caller. A Moq mock needs `CallBase = true` or a setup of the array or list overload | [Repository overloads](repository-bulk-overloads.md) |
+| `ILiteRepository`: no new members to implement. `SingleOrDefaultById` is an extension method. On .NET 8+ the array and `List<T>` overloads of `Insert`, `Update` and `Upsert` are default interface members, and a third overload takes collection expressions, `repo.Insert<Item>([a, b])` | Nothing in an implementation or a caller. A Moq mock needs `CallBase = true`; a strict one needs a setup of each overload the code calls: array, `List<T>`, `RepositoryItems<T>` | [Repository overloads](repository-bulk-overloads.md) |
 | New method `ILiteDatabase.BeginTransaction()` | Your own `BeginTransaction()` extension method is no longer called: rename it. With `var` this compiles and silently uses v6's transaction | [Transaction handles](transaction-handles.md) |
 | New public types in namespace `LiteDB`, such as `QueryOrder` and `MemoryProfile`, can clash with yours (CS0104) | `using QueryOrder = MyApp.QueryOrder;` | same |
 | `collation.Compare(left:, rigth:)`: the parameter name is now `right` (CS1739) | `right:` | same |
@@ -506,8 +506,8 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys are the exception: still written with the current culture, read as invariant (known open bug; under de-DE they read back wrong) | Rewrite those keys to the invariant spelling before upgrading | same |
 | Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id`; documents 5.0.21 wrote then fail to read (221) | Without another id member: `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping. With one: mark that one with `[BsonId]` or `Entity<T>().Id(...)` | same |
 | Constructor-bound members (`[BsonCtor]`, or the parameterized constructor picked for a type without a parameterless one, such as a record) are not set again when the constructor's value `Equals` the stored one | Make `Equals` compare the full state, or keep the constructor argument | same |
-| The assembly has the strong name of 5.x (public key token `4ee40123013c9f27`) and version 6.0.0.0 in every 6.x release | .NET Framework only: [binding redirects](#binding-redirect), which most builds generate | [Compiled packages](#compiled-packages) |
-| Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET | same |
+| The assembly has the strong name of 5.x (public key token `4ee40123013c9f27`) and version 6.0.0.0 in every 6.x release | .NET Framework only: a [binding redirect](#binding-redirect) if a library was built against 5.x. Most builds generate it | [Compiled packages](#compiled-packages) |
+| Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET. .NET Core 2.1 and later still load the `netstandard2.0` build; .NET Core 2.0 does not | same |
 
 ### Compiled packages
 
@@ -519,11 +519,9 @@ that changed shape. Those calls fail with `MissingMethodException`,
 implement `ILiteEngine` or `ILiteQueryable<T>`.
 
 <a id="binding-redirect"></a>
-On .NET Framework two assemblies need a binding redirect: `System.Buffers`, for every
-application on v6, and `LiteDB`, when a library in it was compiled against 5.x.
-Executables that target .NET Framework 4.7.2 or later get both from the build. In
-projects for an older target, in projects that switch `AutoGenerateBindingRedirects`
-off, and in every `web.config`, add them by hand:
+On .NET Framework 4.7.2 and later, an application that uses LiteDB only from its own
+code needs no binding redirect. If a library in it was compiled against 5.x, it needs
+this one:
 
 ```xml
 <configuration>
@@ -533,20 +531,32 @@ off, and in every `web.config`, add them by hand:
         <assemblyIdentity name="LiteDB" publicKeyToken="4ee40123013c9f27" culture="neutral" />
         <bindingRedirect oldVersion="0.0.0.0-6.0.0.0" newVersion="6.0.0.0" />
       </dependentAssembly>
-      <dependentAssembly>
-        <assemblyIdentity name="System.Buffers" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
-        <bindingRedirect oldVersion="0.0.0.0-4.0.3.0" newVersion="4.0.3.0" />
-      </dependentAssembly>
     </assemblyBinding>
   </runtime>
 </configuration>
 ```
 
-Without them the first use fails with `FileLoadException` naming
-`LiteDB, Version=5.0.21.0` or `System.Buffers, Version=4.0.2.0`. The LiteDB redirect
-covers every 6.x release. If another package brings a newer `System.Buffers.dll`, write
-its version instead of 4.0.3.0. .NET (Core) needs none of this. The early v6 prereleases
-had no strong name: recompile anything that was built against one of them.
+The build writes it for executables: always in SDK-style projects, and in older project
+files that target 4.7.2 or later. Add it by hand in every `web.config` and where
+`AutoGenerateBindingRedirects` is `false`. Without it the first use fails with
+`FileLoadException` naming `LiteDB, Version=5.0.21.0`. It covers every 6.x release. If
+another package brings a newer version of a library that LiteDB uses, such as
+`System.Buffers`, that needs a redirect of its own, as with any package.
+
+**.NET Framework 4.6.2 to 4.7.1** lacks parts of .NET Standard 2.0. The build adds them
+as separate assemblies, and they need about 50 redirects even without a 5.x library.
+Target 4.7.2 or later if you can. Otherwise use an SDK-style project, or set
+`<AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>`. For a `web.config`,
+build a small executable with the same target and packages and copy the redirects from its
+`.exe.config`.
+
+Documents can need the LiteDB redirect too. 5.0.21 stored the name of a type in `_type`
+when a member was declared as `object` or a base class. For a generic class of yours with
+a LiteDB type argument, such as `Box<ObjectId>`, that name contains
+`LiteDB, Version=5.0.21.0`.
+
+.NET (Core) needs none of this. The early v6 prereleases had no strong name: recompile
+anything that was built against one of them.
 
 ### Diagnostic events
 
@@ -580,7 +590,7 @@ Use the exception message as well as its type/code; admission errors often have
 | 999 `INVALID_DATAFILE_STATE` ("Vector index ... has no usable metadata ... Rebuild the database before querying or writing") | A collection page's vector section is checksum-valid but cannot be decoded or names the wrong slot, dimensions or metric. Earlier builds could answer a Euclidean query with cosine distance and acknowledge writes without index maintenance | Vector queries (`TopKNear`, `WhereNear`), `DropIndex` and every write to that collection refuse without changing files; other queries still work. As the only participant run `Rebuild`: it records the discarded index in `_rebuild_errors`, keeps documents and healthy indexes; then recreate the vector index. An unmigrated legacy file reports missing vector metadata at its writable open instead: open it with `Auto-Rebuild=true`. [Damage tests](../LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs), [rebuild matrix](../LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs), [format rule](rules/compatibility.md) |
 | 221 `MAPPING_ERROR` on a dictionary member | Typed dictionary keys 5.0.21 wrote in a decimal-comma culture | Rewrite the keys to the invariant spelling. [API changes](#api-mapper-and-package-changes-since-5021) |
 | `MissingMethodException`; `TypeLoadException` naming a custom `ILiteQueryable` implementation | An assembly compiled against 5.0.21 calls `Select`, `Query.OrderBy`/`Order` or `EntityMapper(Type)`, or implements `ILiteQueryable` (the `Select` return type changed) | Recompile it against v6. [API changes](#api-mapper-and-package-changes-since-5021) |
-| `FileLoadException` naming `LiteDB, Version=5.…` or `System.Buffers` (.NET Framework) | No binding redirect in the configuration file of the application | Add the [binding redirects](#binding-redirect); no recompile |
+| `FileLoadException` naming `LiteDB, Version=5.…` (.NET Framework) | No binding redirect in the configuration file of the application | Add the [binding redirect](#binding-redirect); no recompile |
 | `ObjectDisposedException` | A call was waiting for the writer when another thread disposed its Shared connection | Expected; do not use a connection while disposing it. [Dispose](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | `InvalidOperationException` "Close transaction-bound readers before committing." | A reader created through the handle is still open, possibly abandoned | Dispose or finish the reader, or roll back. [Handle lifetime](transaction-handles/lifetime.md) |
 | No error: vector queries became slow; plan shows `VECTOR EXACT SCAN (REPAIR DEFERRED)`, `$indexes.vectorRepairDeferred` is true | A delete or update could not certify the graph repair within its budget (always in files above 8,192 pages); queries scan exactly, with correct results | As the only participant run `Rebuild` to restore approximate search; the state returns on the next such write above the limit ([3156](https://github.com/litedb-org/LiteDB/issues/3156)). Error 142 appears only on internal graph searches. [Vector connectivity](vector-query-compatibility.md#hnsw-graph-connectivity) |
