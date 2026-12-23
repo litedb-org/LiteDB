@@ -55,12 +55,20 @@ namespace LiteDB.Engine
             var end = (long)reader.Position + length - 5;
             ENSURE(end <= int.MaxValue, "BSON document length exceeds the supported buffer range");
 
+            var seen = 0UL;
+
             while (reader.Position < end)
             {
                 var type = reader.ReadByte();
                 ENSURE(type != 0, "unexpected BSON terminator");
 
                 var matches = this.ReadFieldMask(reader, active, depth);
+
+                // Only damage or another program can store a field twice. The last value counts in a document, so let
+                // the document decide.
+                if ((seen & matches) != 0) _requiresFallback = true;
+                seen |= matches;
+
                 var terminal = 0UL;
                 var children = 0UL;
 
@@ -227,8 +235,8 @@ namespace LiteDB.Engine
 
         private DateTime ReadDateTime(long timestamp)
         {
-            if (timestamp == 253402300800000) return DateTime.MaxValue;
-            if (timestamp == -62135596800000) return DateTime.MinValue;
+            if (timestamp >= 253402300800000) return DateTime.MaxValue;
+            if (timestamp <= -62135596800000) return DateTime.MinValue;
 
             var date = BsonValue.UnixEpoch.AddMilliseconds(timestamp);
             return _utcDate ? date : date.ToLocalTime();

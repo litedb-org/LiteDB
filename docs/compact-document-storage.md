@@ -109,7 +109,13 @@ others. Skipping decodes nothing but still validates everything, including text 
 field names as strict UTF-8, duplicate names, counts, depth and the exact payload
 length. A damaged compact document is therefore refused by every query that reads
 it, whichever fields the query uses. This is stricter than BSON, where text is
-checked only when it is read. A write encodes into one rented buffer. The write plan
+checked only when it is read: a query can pass over a damaged BSON document that
+its filter rejects, or report the damage, depending on how it reads the documents
+at that point. It never returns a document that it could not decode completely,
+unless the query needs only some of its fields. If a damaged BSON document holds a
+field twice, the document has the last value, but a query that reads only some fields,
+such as `Count` with a filter, takes the first one, so `Count` and `Find` can differ
+for it. A write encodes into one rented buffer. The write plan
 owns that buffer and returns it whether the write succeeds or fails.
 
 Decoders bound lengths/counts before allocation, enforce nesting and schema-chain
