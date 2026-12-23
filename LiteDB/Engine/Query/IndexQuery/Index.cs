@@ -57,15 +57,20 @@ namespace LiteDB.Engine
 
             if (index == null) throw LiteException.IndexNotFound(this.Name);
 
-            var nodes = this.Execute(indexer, index);
             // Primary and unique indexes have one key/node per document: index
             // creation rejects unique multikey expressions. A matched scalar IR
             // expression proves the same guarantee. IN already deduplicates seek
             // values; other scans retain their multikey address filtering.
             // All of this holds only while the index does not change: scans of a
             // write snapshot always filter by address, including the primary key.
-            return !OnWriteSnapshot && (index.Slot == 0 || index.Unique || SingleKeyPerDocument)
-                ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
+            var singleKey = index.Slot == 0 || index.Unique || SingleKeyPerDocument;
+
+            // The scan must also survive the change of the document it just returned.
+            indexer.StepOverDocument = OnWriteSnapshot && !singleKey;
+
+            var nodes = this.Execute(indexer, index);
+
+            return !OnWriteSnapshot && singleKey ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
         }
 
         public IEnumerable<IndexNode> Run(CollectionPage col, IndexService indexer, bool onWriteSnapshot)

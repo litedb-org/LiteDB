@@ -68,6 +68,7 @@ namespace LiteDB.Engine
                 if (!isBelow && !isAbove && node.Key.IsString && node.DataBlock.IsEmpty == false &&
                     node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
+                    next = indexer.GetFollowing(node, this.Order);
                     yield return node;
                 }
 
@@ -99,15 +100,18 @@ namespace LiteDB.Engine
         private IEnumerable<IndexNode> ExecuteStartsWith(IndexService indexer, CollectionIndex index)
         {
             // find first indexNode
-            var first = indexer.Find(index, _startsWith, true, this.Order);
-            var node = first;
+            // The backward pass below can return a document that also owns the first node of the
+            // forward pass. When the consumer may change it, start before all equal keys instead.
+            var first = indexer.StepOverDocument ? this.FindRangeStart(indexer, index, _startsWith) :
+                indexer.Find(index, _startsWith, true, this.Order);
+            var node = indexer.StepOverDocument ? null : first;
 
             // if collection exists but are empty
             if (first == null) yield break;
 
             // A safepoint can release every page backing an IndexNode. Keep only
             // the address needed to begin the forward scan before yielding.
-            var forward = first.GetNextPrev(0, this.Order);
+            var forward = indexer.StepOverDocument ? first.Position : first.GetNextPrev(0, this.Order);
             first = null;
 
             // first, go backward to get all same values
@@ -163,6 +167,7 @@ namespace LiteDB.Engine
                         ((_testSqlLike == false) ||
                         (_testSqlLike == true && valueString.SqlLike(_pattern, indexer.Collation) == true)))
                     {
+                        next = indexer.GetFollowing(node, this.Order);
                         yield return node;
                     }
                 }
@@ -178,11 +183,9 @@ namespace LiteDB.Engine
 
         private IEnumerable<IndexNode> ExecuteLike(IndexService indexer, CollectionIndex index)
         {
-            foreach (var node in indexer.FindAll(index, this.Order))
+            foreach (var node in indexer.FindAll(index, this.Order, key => key.IsString && key.AsString.SqlLike(_pattern, indexer.Collation)))
             {
-                var matches = node.Key.IsString && node.Key.AsString.SqlLike(_pattern, indexer.Collation);
-
-                if (matches) yield return node;
+                yield return node;
 
                 indexer.Safepoint();
             }

@@ -39,6 +39,12 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   Read snapshots never change, so their one-key scans stream without an address set.
   Test key-moving updates, read order, duplicate keys, page release, and rollback for
   new access paths.
+- `UpdateMany`, `DeleteMany` and `ForUpdate` loops change the document that a scan just
+  returned, which frees all its entries in a multikey index. On a write snapshot take
+  the next address from `IndexService.GetFollowing`, which skips that document, before
+  returning a row, and never go back to a node chosen before an earlier row. Skip only
+  for returned rows: after a key that does not match, the next entry of the same
+  document still counts.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 

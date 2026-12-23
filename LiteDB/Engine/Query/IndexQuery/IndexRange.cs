@@ -58,6 +58,44 @@ namespace LiteDB.Engine
             return 20;
         }
 
+        /// <summary>
+        /// Walk the range in one direction and keep only the next address, never a node, while the consumer changes the
+        /// returned document. The passes of <see cref="Execute"/> return to a node that this document can own too.
+        /// </summary>
+        private IEnumerable<IndexNode> ExecuteForward(IndexService indexer, CollectionIndex index,
+            BsonValue start, BsonValue end, bool startEquals, bool endEquals)
+        {
+            PageAddress next;
+
+            if (startEquals)
+            {
+                // last node before all keys equal to start, or the head/tail
+                var before = indexer.Find(index, start, true, -this.Order, skipEqual: true) ??
+                    indexer.GetNode(this.Order == Query.Ascending ? index.Head : index.Tail);
+
+                next = before.GetNextPrev(0, this.Order);
+            }
+            else
+            {
+                next = indexer.Find(index, start, true, this.Order, skipEqual: true)?.Position ?? PageAddress.Empty;
+            }
+
+            while (!next.IsEmpty)
+            {
+                var node = indexer.GetNode(next);
+
+                if (node.Key.IsMinValue || node.Key.IsMaxValue) yield break;
+
+                var diff = node.Key.CompareTo(end, indexer.Collation);
+
+                if (diff == this.Order || (diff == 0 && !endEquals)) yield break;
+
+                next = indexer.GetFollowing(node, this.Order);
+                yield return node;
+                indexer.Safepoint();
+            }
+        }
+
         public override IEnumerable<IndexNode> Execute(IndexService indexer, CollectionIndex index)
         {
             // Validate before emitting duplicate start keys. BETWEEN can reach
@@ -77,6 +115,13 @@ namespace LiteDB.Engine
             var bounds = _start.CompareTo(_end, indexer.Collation);
 
             if (bounds > 0 || (bounds == 0 && !(_startEquals && _endEquals))) yield break;
+
+            if (indexer.StepOverDocument)
+            {
+                foreach (var next in this.ExecuteForward(indexer, index, start, end, startEquals, endEquals)) yield return next;
+
+                yield break;
+            }
 
             // find first indexNode (or get from head/tail if Min/Max value)
             var first = 

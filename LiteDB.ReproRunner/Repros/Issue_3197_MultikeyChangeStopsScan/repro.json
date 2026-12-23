@@ -1,0 +1,16 @@
+{
+  "id": "Issue_3197_MultikeyChangeStopsScan",
+  "title": "Changing documents found by an array item index skips or stops",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3197"
+  ],
+  "failingSince": "5.0.21",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green"
+}
