@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -101,11 +102,21 @@ namespace LiteDB.Tests.Engine
         /// that after its last row.
         /// </summary>
         [OneFileTheory]
-        [InlineData(null)]
-        [InlineData("wal-secret")]
-        public async Task A_finished_read_does_not_fail_because_another_process_is_attached(string password)
+        [InlineData(null, -1)]
+        [InlineData("wal-secret", -1)]
+        [InlineData("wal-secret", 8192)] // 5.x stopped after a checkpoint: an encrypted log keeps its salt page
+        [InlineData("wal-secret", 1)] // or while it wrote that page
+        [InlineData(null, 100)] // or its first page
+        public async Task A_finished_read_does_not_fail_because_another_process_is_attached(string password, int logLength)
         {
             using var file = Extract(password, withLog: true, out var data, out var log);
+            if (logLength >= 0)
+            {
+                using var closed = Extract(password, withLog: false, out data, out _);
+                Array.Resize(ref log, logLength);
+                File.WriteAllBytes(file.Filename, data);
+                File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), log);
+            }
             using var reading = new LiteDatabase(Connection(file.Filename, password, Mode.DefaultShared, readOnly: true));
             using var writing = new LiteDatabase(Connection(file.Filename, password, Mode.DefaultShared, readOnly: false));
             using (var other = new MvccProcess("legacy-readonly-attach", file.Filename, password))

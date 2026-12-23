@@ -240,7 +240,7 @@ namespace LiteDB.Engine
                 _walIndex = new WalIndexService(_disk, _locker, _settings.SharedReaderVersions, () => _header,
                     _settings.CheckpointBackoff, _settings.CoordinationSignals);
 
-                this.ReadsLegacyLog = !_disk.ChecksumsEnabled && _disk.GetFileLength(FileOrigin.Log) > 0;
+                this.ReadsLegacyLog = !_disk.ChecksumsEnabled && !_settings.SharedLogIsEmpty();
 
                 // if exists log file, restore wal index references (can update full _header instance)
                 if (_disk.GetFileLength(FileOrigin.Log) > 0 || _disk.ChecksumsEnabled)

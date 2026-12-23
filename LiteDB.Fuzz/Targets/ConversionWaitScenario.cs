@@ -46,8 +46,15 @@ internal static class ConversionWaitScenario
         using (var reading = new LiteDatabase(Connection(file, password, twoFile, readOnly: true)))
         {
             using var met = new ManualResetEventSlim();
+            // The writer's second starts at its first look, whenever this thread wakes up.
+            var firstLook = 0L;
             using var writing = new LiteDatabase(Connection(file, password, twoFile, readOnly: false).CreateEngine(settings =>
-                settings.CheckpointStage = stage => { if (stage == "conversion-wait") met.Set(); }));
+                settings.CheckpointStage = stage =>
+                {
+                    if (stage != "conversion-wait") return;
+                    Interlocked.CompareExchange(ref firstLook, Stopwatch.GetTimestamp(), 0);
+                    met.Set();
+                }));
             Exception failure;
             TimeSpan open;
             using (var result = reading.GetCollection("rows").FindAll().GetEnumerator())
@@ -62,7 +69,6 @@ internal static class ConversionWaitScenario
                 }) { IsBackground = true };
                 writer.Start();
                 context.Check(met.Wait(Limit), $"The first write did not wait for the open result ({about}): {thrown}");
-                var waiting = Stopwatch.StartNew();
                 context.Check(original.SequenceEqual(Bytes(file, log)), $"A waiting write changed the file ({about}).");
 
                 if (ending == Ending.StayOpen) Join();
@@ -77,7 +83,7 @@ internal static class ConversionWaitScenario
                     context.Check(!result.MoveNext(), $"The open result returned more rows than it started from ({about}).");
                 }
                 result.Dispose();
-                open = waiting.Elapsed;
+                open = Stopwatch.GetElapsedTime(Interlocked.Read(ref firstLook));
                 Join();
                 failure = thrown;
 
