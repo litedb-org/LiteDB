@@ -73,6 +73,12 @@ pattern exhaustion, and make input progress on wildcard retries. Terminal `%`
 accepts the remainder immediately. Compare changes against the independent test
 reference, including `_` after `%` and repeated trailing characters.
 
+Only ordinal collations keep all keys with a LIKE prefix next to each other. Walk them
+in index order from the end where the scan starts: a descending scan starts at the last
+key with the prefix, which can exist when no key equals the prefix. .NET sorts half a
+surrogate pair at the end of a text before every whole pair when it ignores case, so
+never seek with one.
+
 Temporary sort keys use the extended string/binary headers from index pages.
 Decode with `ExtendedLengthHelper`: lengths count UTF-8 bytes, can exceed 255,
 and must preserve full non-length type codes, including vectors. During multi-block

@@ -22,6 +22,12 @@ namespace LiteDB.Engine
         {
             _pattern = value.AsString;
             _startsWith = _pattern.SqlLikeStartsWith(out _testSqlLike);
+            // .NET sorts half a surrogate pair at the end of a text before every whole pair when it ignores case, so the
+            // keys that continue it are not next to it: seek without it, SqlLike tests the rest.
+            if (collation.SortOptions == CompareOptions.OrdinalIgnoreCase && _startsWith.Length > 0 && char.IsHighSurrogate(_startsWith[_startsWith.Length - 1]))
+            {
+                _startsWith = _startsWith.Substring(0, _startsWith.Length - 1);
+            }
             _equals = _pattern == _startsWith;
             var isOrdinal = collation.SortOptions == CompareOptions.Ordinal || collation.SortOptions == CompareOptions.OrdinalIgnoreCase;
             // Linguistic sort order can interleave nonmatching prefixes; an early range exit loses matches.
@@ -97,89 +103,71 @@ namespace LiteDB.Engine
             return node;
         }
 
+        /// <summary>
+        /// Under an ordinal collation all keys that start with the prefix are neighbours. Walk them once, in index order.
+        /// </summary>
         private IEnumerable<IndexNode> ExecuteStartsWith(IndexService indexer, CollectionIndex index)
         {
-            // find first indexNode
-            // The backward pass below can return a document that also owns the first node of the
-            // forward pass. When the consumer may change it, start before all equal keys instead.
-            var first = indexer.StepOverDocument ? this.FindRangeStart(indexer, index, _startsWith) :
-                indexer.Find(index, _startsWith, true, this.Order);
-            var node = indexer.StepOverDocument ? null : first;
+            var prefix = new BsonValue(_startsWith);
 
-            // if collection exists but are empty
-            if (first == null) yield break;
+            // ascending: last node before the keys with the prefix, descending: the last of them (or the node before)
+            var start = FindLast(indexer, index, key => key.CompareTo(prefix, indexer.Collation) < 0 ||
+                (this.Order == Query.Descending && this.HasPrefix(key)));
 
-            // A safepoint can release every page backing an IndexNode. Keep only
-            // the address needed to begin the forward scan before yielding.
-            var forward = indexer.StepOverDocument ? first.Position : first.GetNextPrev(0, this.Order);
-            first = null;
+            var next = this.Order == Query.Ascending ? start.GetNextPrev(0, Query.Ascending) : start.Position;
 
-            // first, go backward to get all same values
-            while (node != null)
+            while (!next.IsEmpty)
             {
-                // if current node are edges exit while
-                if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
+                var node = indexer.GetNode(next);
 
-                var next = node.GetNextPrev(0, -this.Order);
+                // head and tail have no string key
+                if (!this.HasPrefix(node.Key)) yield break;
 
-                if (!node.Key.IsString) break;
-                var valueString = node.Key.AsString;
+                // read before yielding: a safepoint can release the page backing this node
+                next = node.GetNextPrev(0, this.Order);
 
-                if (_equals ?
-                    valueString.Equals(_startsWith, _comparison) :
-                    valueString.StartsWith(_startsWith, _comparison))
+                // must still test the rest of the pattern - only if there is more to test (avoid slow SqlLike test)
+                if (!_testSqlLike || node.Key.AsString.SqlLike(_pattern, indexer.Collation))
                 {
-                    // must still testing SqlLike method for rest of pattern - only if exists more to test (avoid slow SqlLike test)
-                    if ((_testSqlLike == false) ||
-                        (_testSqlLike == true && valueString.SqlLike(_pattern, indexer.Collation) == true))
-                    {
-                        yield return node;
-                    }
-                }
-                else
-                {
-                    break;
+                    next = indexer.GetFollowing(node, this.Order);
+                    yield return node;
                 }
 
                 indexer.Safepoint();
-                node = indexer.GetNode(next);
-            }
-
-            // move forward
-            node = indexer.GetNode(forward);
-
-            while (node != null)
-            {
-                // if current node are edges exit while
-                if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
-
-                var next = node.GetNextPrev(0, this.Order);
-
-                if (!node.Key.IsString) break;
-                var valueString = node.Key.AsString;
-
-                if (_equals ?
-                    valueString.Equals(_pattern, _comparison) :
-                    valueString.StartsWith(_startsWith, _comparison))
-                {
-                    // must still testing SqlLike method for rest of pattern - only if exists more to test (avoid slow SqlLike test)
-                    if (node.DataBlock.IsEmpty == false &&
-                        ((_testSqlLike == false) ||
-                        (_testSqlLike == true && valueString.SqlLike(_pattern, indexer.Collation) == true)))
-                    {
-                        next = indexer.GetFollowing(node, this.Order);
-                        yield return node;
-                    }
-                }
-                else
-                {
-                    break;
-                }
-
-                indexer.Safepoint();
-                node = indexer.GetNode(next);
             }
         }
+
+        /// <summary>
+        /// Find the last node, in ascending order, whose key matches - or the head if none does.
+        /// The condition must hold for all keys up to some position in the index and for none after it.
+        /// </summary>
+        private static IndexNode FindLast(IndexService indexer, CollectionIndex index, Func<BsonValue, bool> match)
+        {
+            var node = indexer.GetNode(index.Head);
+            var counter = 0ul;
+
+            for (int level = MAX_LEVEL_LENGTH - 1; level >= 0; level--)
+            {
+                var right = node.GetNextPrev((byte)level, Query.Ascending);
+
+                while (!right.IsEmpty && right != index.Tail)
+                {
+                    ENSURE(counter++ < indexer.MaxTraversalItemsCount, "Detected loop in FindLast({0})", index.Name);
+
+                    var rightNode = indexer.GetNode(right);
+
+                    if (!match(rightNode.Key)) break; // go down one level
+
+                    node = rightNode;
+                    right = node.GetNextPrev((byte)level, Query.Ascending);
+                }
+            }
+
+            return node;
+        }
+
+        private bool HasPrefix(BsonValue key) => key.IsString &&
+            (_equals ? key.AsString.Equals(_pattern, _comparison) : key.AsString.StartsWith(_startsWith, _comparison));
 
         private IEnumerable<IndexNode> ExecuteLike(IndexService indexer, CollectionIndex index)
         {

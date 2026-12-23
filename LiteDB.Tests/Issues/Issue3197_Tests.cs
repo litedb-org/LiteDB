@@ -59,6 +59,69 @@ namespace LiteDB.Tests.Issues
             rows.FindAll().Select(x => x["changes"].AsInt32).Should().Equal(Enumerable.Range(1, 20).Select(i => i <= matches ? 1 : 0));
         }
 
+        // Under an ordinal collation the scan started at the prefix and walked away from the longer keys.
+        [Theory]
+        [InlineData("/Ordinal", true)]
+        [InlineData("/Ordinal", false)]
+        [InlineData("/OrdinalIgnoreCase", true)]
+        [InlineData("/OrdinalIgnoreCase", false)]
+        public void Descending_prefix_scan_of_array_items_changes_every_match(string collation, bool loop)
+        {
+            using var db = new LiteDatabase(new ConnectionString { Filename = ":memory:", Collation = new Collation(collation) });
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("words", "$.words[*]");
+            rows.Insert(new[] { "a", "ab", "ab1", "abc", "ac1", "b", "0" }.Select((x, i) => new BsonDocument { ["_id"] = i + 1, ["words"] = new BsonArray(x, "x" + x) }));
+            var returned = new List<int>();
+            BsonDocument Change(BsonDocument row)
+            {
+                returned.Add(row["_id"].AsInt32);
+                row["words"] = new BsonArray("zz");
+                return row;
+            }
+
+            var query = rows.Query().Where("$.words[*] ANY LIKE 'a%'").OrderByDescending("$.words[*]");
+            db.BeginTrans();
+            if (loop) foreach (var row in query.ForUpdate().ToEnumerable()) rows.Update(Change(row)).Should().BeTrue();
+            else rows.Update(query.ToEnumerable().Select(Change)).Should().Be(5);
+            db.Commit();
+
+            returned.Should().Equal(5, 4, 3, 2, 1);
+            rows.Count("$.words[*] ANY = 'zz'").Should().Be(5);
+            rows.Count("$.words[*] ANY LIKE 'a%'").Should().Be(0);
+        }
+
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void Only_changing_scans_of_multikey_indexes_read_the_following_entry()
+        {
+            const int documents = 10000;
+            const long entry = 100 * documents; // per document an address set allocates about 72 bytes, reading one more entry at least 140
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("multi", "$.multi[*]");
+            rows.EnsureIndex("scalar", "$.scalar");
+            rows.EnsureIndex("unique", "$.unique", true);
+            rows.Insert(Enumerable.Range(1, documents).Select(i => new BsonDocument { ["_id"] = i, ["scalar"] = i, ["unique"] = i, ["multi"] = new BsonArray(i) }));
+
+            var predicates = new[] { "$.multi[*] ANY >= 1", "$.scalar >= 1", "$.unique >= 1", "$._id >= 1" };
+            var read = predicates.Select(Scan).ToArray();
+            db.BeginTrans();
+            rows.Update(rows.FindById(1)); // the scans below get this write snapshot
+            var write = predicates.Select(Scan).ToArray();
+            db.Rollback();
+
+            read[0].Should().BeLessThan(read[1] + entry, "a read snapshot does not change");
+            write[0].Should().BeGreaterThan(read[0] + entry);
+            for (var i = 1; i < predicates.Length; i++) write[i].Should().BeLessThan(read[i] + entry, predicates[i] + " finds one entry per document");
+
+            // the first runs warm the page cache and the compiled expressions
+            long Scan(string predicate) => Enumerable.Range(0, 4).Min(_ => ThreadAllocation.Measure(() =>
+            {
+                if (rows.Query().Where(predicate).Count() != documents) throw new InvalidOperationException("wrong count");
+            }));
+        }
+#endif
+
         // query, index the planner must use, expression of that index
         private static readonly Dictionary<string, (string Where, string Index, string Expression)> _queries = new Dictionary<string, (string, string, string)>
         {
@@ -91,12 +154,12 @@ namespace LiteDB.Tests.Issues
         [MemberData(nameof(Changes))]
         public void Changes_equal_those_of_a_scan_without_index(string query, Change change)
         {
-            var collations = new[] { "en-US/None", "/IgnoreCase", "en-US/IgnoreCase" };
+            var collations = new[] { "/Ordinal", "/OrdinalIgnoreCase", "en-US/None", "/IgnoreCase", "en-US/IgnoreCase" };
 
             for (var seed = 1; seed <= 6; seed++)
             {
                 // a limit of one page writes the pages out whenever the scan continues
-                var settings = new ConnectionString { Filename = ":memory:", Collation = new Collation(collations[seed % 3]) };
+                var settings = new ConnectionString { Filename = ":memory:", Collation = new Collation(collations[seed % 5]) };
                 if (seed % 2 == 0) settings.TransactionPageLimit = 1;
 
                 using var db = new LiteDatabase(settings);
