@@ -70,6 +70,20 @@ namespace LiteDB.Engine
             return decoder.Result;
         }
 
+        /// <summary>Read the mapped fields of a document. Refuses what <see cref="Read"/> refuses for the whole document.</summary>
+        internal static void ReadMapped(BufferReader reader, MappedValues values,
+            Func<SchemaCatalog> catalog, bool utcDate, string collection, PageAddress address)
+        {
+            var discriminator = reader.ReadInt32();
+            if (discriminator >= 5)
+            {
+                MappedBsonDecoder.Read(reader, discriminator, utcDate, values);
+                return;
+            }
+            var decoder = new MappedCompactDecoder(values);
+            reader.Compact.Read(discriminator, catalog, utcDate, collection, address, ref decoder);
+        }
+
         /// <summary>Failures that mean the stored payload, its schema or its blocks cannot be read.</summary>
         internal static bool IsDamage(Exception ex) => ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException;
 

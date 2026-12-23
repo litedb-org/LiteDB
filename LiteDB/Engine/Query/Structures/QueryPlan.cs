@@ -82,6 +82,21 @@ namespace LiteDB.Engine
 
         internal RowAggregate RowAggregate { get; set; }
 
+        /// <summary>The fields a generated collection wants instead of whole documents, or null.</summary>
+        internal MappedFields MappedFields { get; set; }
+
+        /// <summary>
+        /// The query returns whole stored documents and nothing on the way needs one: filters and sort keys
+        /// read the stored bytes, and there is no include, projection, grouping or score.
+        /// </summary>
+        internal bool ReturnsMappedRows =>
+            this.MappedFields != null && this.Fields.Count == 0 && this.GroupBy == null &&
+            this.Select.Expression.Source == "$" && !this.Select.All &&
+            this.RowAggregate == null && this.VectorScore == null &&
+            this.IncludeBefore.Count == 0 && this.IncludeAfter.Count == 0 &&
+            (this.Filters.Count == 0 || this.BorrowedFilter != null) &&
+            (this.OrderBy == null || this.BorrowedOrderBy != null);
+
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>

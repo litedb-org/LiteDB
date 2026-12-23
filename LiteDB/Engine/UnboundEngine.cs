@@ -29,8 +29,27 @@ namespace LiteDB
         { return Call(() => _inner.Commit()); }
         public bool Rollback()
         { return Call(() => _inner.Rollback()); }
-        public IBsonDataReader Query(string collection, Query query)
-        { return new Reader(Call(() => _inner.Query(collection, query))); }
+        public IBsonDataReader Query(string collection, Query query) => this.Query(collection, query, null);
+
+        /// <summary>
+        /// Run a query for a generated collection, which maps each <see cref="MappedRow"/> it gets instead of a
+        /// document. Only LiteDB's own local engine returns them; every other engine sees an ordinary query.
+        /// </summary>
+        internal static IBsonDataReader Query(ILiteEngine engine, string collection, Query query, MappedFields mappedFields) =>
+            engine is UnboundEngine unbound ? unbound.Query(collection, query, mappedFields) : engine.Query(collection, query);
+
+        private IBsonDataReader Query(string collection, Query query, MappedFields mappedFields)
+        {
+            // What Call does, without a closure for every query.
+            if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
+            using (TransactionContext.MaskBinding())
+            {
+                return new Reader(mappedFields != null && _inner.GetType() == typeof(LiteEngine)
+                    ? ((LiteEngine)_inner).Query(collection, query, mappedFields)
+                    : _inner.Query(collection, query));
+            }
+        }
+
         public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId)
         { return Call(() => _inner.Insert(collection, docs, autoId)); }
         public int Update(string collection, IEnumerable<BsonDocument> docs)

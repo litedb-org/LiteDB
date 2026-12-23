@@ -75,6 +75,18 @@ namespace LiteDB.Tests.Engine
             finally { _owning.Dispose(); }
         }
 
+        /// <summary>Read the fields of a generated entity into <paramref name="values"/>, which can be reused.</summary>
+        internal void ReadMapped(MappedValues values)
+        {
+            try
+            {
+                _owning.Reset(Address);
+                values.Clear();
+                _data.ReadMapped(_owning, values, UtcDate, Address);
+            }
+            finally { _owning.Dispose(); }
+        }
+
         /// <summary>Run a consumer on the reused owning reader.</summary>
         internal void Read<TConsumer>(ref TConsumer consumer) where TConsumer : struct, ICompactDocumentConsumer
         {

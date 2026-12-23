@@ -1819,6 +1819,214 @@
       "reason": "The attribute has no runtime code; the marker counts the source generator's registration of the entity mapper it emitted for a [BsonSourceGenerated] fuzz entity, whose documents and objects then match runtime mapping."
     },
     {
+      "name": "api:GeneratedDocumentReader.HasValue",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls HasValue while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.IsNull",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls IsNull while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.IsString",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls IsString while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadBinary",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadBinary while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadBoolean",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadBoolean while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadDateTime",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadDateTime while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadDecimal",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadDecimal while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadDouble",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadDouble while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadGuid",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadGuid while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadInt32",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadInt32 while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadInt64",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadInt64 while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadObjectId",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadObjectId while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadString",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadString while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadStringArray",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadStringArray while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadStringList",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadStringList while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
+      "name": "api:GeneratedDocumentReader.ReadValue",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Mapper/GeneratedDocumentReader.cs",
+        "LiteDB.Fuzz/Targets/GeneratedMappingCheck.cs"
+      ],
+      "targets": [
+        "mapper"
+      ],
+      "doc": "docs/AOT.md",
+      "reason": "The generated read method of a [BsonSourceGenerated] fuzz entity calls ReadValue while GetGeneratedCollection reads the entity from its stored fields, and the entity equals the one runtime mapping builds."
+    },
+    {
       "name": "api:GeneratedEntityMap.GeneratedEntityMap",
       "kind": "api",
       "paths": [

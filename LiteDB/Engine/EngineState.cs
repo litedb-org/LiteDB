@@ -285,9 +285,12 @@ namespace LiteDB.Engine
             return new LiteException(LiteException.ENGINE_DISPOSED, ex, "Engine closed after a transaction completion failure. " + RECOVERY + "{0}", ex.Message);
         }
 
+        internal bool TransformsReads => _settings?.ReadTransform != null;
+
         public BsonValue ReadTransform(string collection, BsonValue value)
         {
-            if (_settings?.ReadTransform is null) return value;
+            // A transform set while a query is running applies to later queries of a generated collection.
+            if (_settings?.ReadTransform is null || value is MappedRow) return value;
 
             var result = _settings.ReadTransform(collection, value);
             if (value is BsonDocument source && result is BsonDocument target)

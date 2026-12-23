@@ -35,6 +35,9 @@ namespace LiteDB.Engine
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
             DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, this.CollectionName, address);
 
+        internal void ReadMapped(BufferReader reader, MappedValues values, bool utcDate, PageAddress address) =>
+            DocumentStorageCodec.ReadMapped(reader, values, this.ReadSchemas, utcDate, this.CollectionName, address);
+
         /// <summary>
         /// Insert BsonDocument into new data pages
         /// </summary>

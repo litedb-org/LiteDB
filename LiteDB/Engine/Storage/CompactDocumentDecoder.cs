@@ -33,7 +33,7 @@ namespace LiteDB.Engine
             while (fields.MoveNext())
             {
                 var name = fields.Name;
-                if (selected.Contains(name)) result.Add(name, ReadValue(reader));
+                if (selected.Contains(name)) result.Add(name, ReadValue(reader, reader.ReadType()));
                 else reader.SkipValue();
             }
             return result;
@@ -46,22 +46,23 @@ namespace LiteDB.Engine
             while (fields.MoveNext())
             {
                 var name = fields.Name;
-                var value = ReadValue(reader);
+                var value = ReadValue(reader, reader.ReadType());
                 if (result.ContainsKey(name)) throw CompactDocumentFields.Duplicate();
                 result.Add(name, value);
             }
             return result;
         }
 
-        private static BsonValue ReadValue(CompactDocumentReader reader)
+        /// <summary>Read a value whose type was already read.</summary>
+        internal static BsonValue ReadValue(CompactDocumentReader reader, BsonType type)
         {
-            switch (reader.ReadType())
+            switch (type)
             {
                 case BsonType.Document: return ReadDocument(reader);
                 case BsonType.Array:
                     var items = reader.EnterArray();
                     var values = new List<BsonValue>(Math.Min(items.Count, InitialCapacity));
-                    while (items.MoveNext()) values.Add(ReadValue(reader));
+                    while (items.MoveNext()) values.Add(ReadValue(reader, reader.ReadType()));
                     return new BsonArray(values, true);
                 case BsonType.Int32: return reader.ReadInt32();
                 case BsonType.Int64: return reader.ReadInt64();

@@ -226,6 +226,18 @@ class ReachabilityTests(unittest.TestCase):
         self.assertIn("api:Handle.Commit", output)
         self.assertNotIn("api:Handle.Hidden", output)
 
+    def test_an_array_type_does_not_hide_the_member_name(self):
+        code, output = self.run_check({"LiteDB/Client/Handle.cs": "namespace LiteDB { public sealed class Handle "
+                                       "{ public byte[] ReadBinary(int field) { } public int[,] Grid(int size) { } "
+                                       "public byte[] Salt { get; } public float[] Values => _values; public int[][] Rows; "
+                                       "public static implicit operator Byte[] (Handle value) => null; "
+                                       "public string this[int index] { get; } } }"})
+        self.assertEqual(code, 1)
+        for member in ("ReadBinary", "Grid", "Salt", "Values", "Rows", "Byte", "Item"):
+            self.assertIn(f"api:Handle.{member}", output)
+        for keyword in ("byte", "int", "string", "float"):
+            self.assertNotIn(f"api:Handle.{keyword}", output)
+
     def test_an_attribute_change_declares_the_member_it_annotates(self):
         base = API_SOURCE.replace("bool BeginTrans();",
                                   "bool BeginTrans();\n        ILiteCollection<T> GetCollection<T>(string name);\n"

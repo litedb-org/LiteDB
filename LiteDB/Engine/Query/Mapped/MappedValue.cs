@@ -1,0 +1,51 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace LiteDB.Engine
+{
+    /// <summary>One stored value without a box. It owns what it refers to; nothing in it points into a page.</summary>
+    internal struct MappedValue
+    {
+        /// <summary>
+        /// The object of a string, binary or ObjectId; otherwise the complete <see cref="BsonValue"/> of a type
+        /// without a form of its own here. Null for scalars and for arrays kept as items.
+        /// </summary>
+        internal object Reference;
+
+        internal MappedBits Bits;
+        internal BsonType Type;
+
+        /// <summary>Whether the document has the field at all.</summary>
+        internal bool IsPresent;
+
+        internal void Set(BsonType type) { Type = type; IsPresent = true; }
+        internal void SetObject(BsonType type, object reference) { this.Set(type); Reference = reference; }
+        internal void SetBits(BsonType type, long value) { this.Set(type); Bits.Int64 = value; }
+        internal void Set(double value) { this.Set(BsonType.Double); Bits.Double = value; }
+        internal void Set(decimal value) { this.Set(BsonType.Decimal); Bits.Decimal = value; }
+        internal void Set(Guid value) { this.Set(BsonType.Guid); Bits.Guid = value; }
+        internal void Set(DateTime value) { this.Set(BsonType.DateTime); Bits.DateTime = value; }
+
+        /// <summary>The value as a complete object, for the types the generated reader has no form for.</summary>
+        internal void SetBson(BsonValue value) => this.SetObject(value.Type, value);
+    }
+
+    /// <summary>The bits of a scalar, or the position and number of the items of an array.</summary>
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct MappedBits
+    {
+        [FieldOffset(0)] internal long Int64;
+        [FieldOffset(0)] internal double Double;
+        [FieldOffset(0)] internal decimal Decimal;
+        [FieldOffset(0)] internal Guid Guid;
+        [FieldOffset(8)] private int _kind;
+        [FieldOffset(0)] internal int First;
+        [FieldOffset(4)] internal int Count;
+
+        internal DateTime DateTime
+        {
+            get => new DateTime(Int64, (DateTimeKind)_kind);
+            set { Int64 = value.Ticks; _kind = (int)value.Kind; }
+        }
+    }
+}

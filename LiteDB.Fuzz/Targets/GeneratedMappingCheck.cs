@@ -32,9 +32,10 @@ internal static class GeneratedMappingCheck
             context.Check(stored.TryGetValue(row.Id, out var document) && document.Equals(expected),
                 $"Source-generated document for {row.Id} differed from the runtime mapper's document.");
             var decoded = generatedRows.FindById(row.Id);
-            var reference = runtime.ToObject<GeneratedFuzzRecord>(expected);
-            context.Check(decoded != null && decoded.Name == reference.Name && decoded.Score == reference.Score &&
-                decoded.State == reference.State && decoded.Optional == reference.Optional,
+            var reference = runtimeRows.FindById(row.Id);
+            context.Check(decoded != null && reference != null && decoded.Name == reference.Name && decoded.Score == reference.Score &&
+                decoded.State == reference.State && decoded.Optional == reference.Optional &&
+                decoded.HasSameDetails(reference),
                 $"Source-generated object for {row.Id} differed from the runtime mapper's object.");
         }
 
@@ -62,14 +63,22 @@ internal static class GeneratedMappingCheck
             "Custom-ID file storage did not read back the uploaded file.");
     }
 
-    private static GeneratedFuzzRecord Record(Random random, int id) => new()
+    private static GeneratedFuzzRecord Record(Random random, int id)
     {
-        Id = id,
-        Name = random.Next(5) switch { 0 => null, 1 => "", 2 => " padded ", _ => "g" + random.Next(1000) },
-        Score = random.NextInt64(-1000, 1000),
-        State = (GeneratedFuzzState)random.Next(3),
-        Optional = random.Next(3) == 0 ? null : random.Next(-50, 50)
-    };
+        var record = new GeneratedFuzzRecord
+        {
+            Id = id,
+            Name = random.Next(5) switch { 0 => null, 1 => "", 2 => " padded ", _ => "g" + random.Next(1000) },
+            Score = random.NextInt64(-1000, 1000),
+            State = (GeneratedFuzzState)random.Next(3),
+            Optional = random.Next(3) == 0 ? null : random.Next(-50, 50)
+        };
+        // Derived values, so that recorded inputs of this target keep their meaning.
+        record.SetDetails(new Random(DetailSeed(record)));
+        return record;
+    }
+
+    private static int DetailSeed(GeneratedFuzzRecord record) => unchecked((int)(record.Score * 397) ^ record.Id);
 }
 
 public enum GeneratedFuzzState { Idle, Busy, Done }
@@ -82,4 +91,39 @@ public sealed class GeneratedFuzzRecord
     public long Score { get; set; }
     public GeneratedFuzzState State { get; set; }
     public int? Optional { get; set; }
+    public bool Flag { get; set; }
+    public double Ratio { get; set; }
+    public decimal Price { get; set; }
+    public DateTime Created { get; set; }
+    public Guid Key { get; set; }
+    public ObjectId Reference { get; set; }
+    public byte[] Payload { get; set; }
+    public List<string> Tags { get; set; }
+    public string[] Lines { get; set; }
+    public Dictionary<string, object> Extra { get; set; }
+
+    internal void SetDetails(Random random)
+    {
+        var bytes = new byte[16];
+        random.NextBytes(bytes);
+        Flag = random.Next(2) == 0;
+        Ratio = random.NextDouble() * 1000 - 500;
+        Price = random.Next(-100000, 100000) / 100m;
+        Created = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(random.Next());
+        Key = new Guid(bytes);
+        Reference = new ObjectId(random.Next(), random.Next(1 << 23), (short)random.Next(short.MaxValue), random.Next(1 << 23));
+        Payload = random.Next(4) == 0 ? null : bytes[..random.Next(17)];
+        Tags = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => "t" + n).ToList();
+        Lines = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => "l" + n).ToArray();
+        Extra = random.Next(4) == 0 ? null : new Dictionary<string, object> { ["n"] = random.Next(), ["s"] = "x" };
+    }
+
+    internal bool HasSameDetails(GeneratedFuzzRecord other) =>
+        Flag == other.Flag && Ratio.Equals(other.Ratio) && Price == other.Price && Created == other.Created &&
+        Created.Kind == other.Created.Kind && Key == other.Key && Reference == other.Reference &&
+        Same(Payload, other.Payload) && Same(Tags, other.Tags) && Same(Lines, other.Lines) &&
+        Same(Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal), other.Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal));
+
+    private static bool Same<T>(IEnumerable<T> left, IEnumerable<T> right) =>
+        left == null || right == null ? left == null && right == null : left.SequenceEqual(right);
 }
