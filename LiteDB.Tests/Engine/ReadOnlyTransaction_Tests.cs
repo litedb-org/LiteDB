@@ -92,6 +92,60 @@ namespace LiteDB.Tests.Engine
             writer.GetCollection("rows").Count().Should().Be(401);
         }
 
+        /// <summary>
+        /// FOR UPDATE has nothing to lock on a read-only connection. Commit must not write a commit record
+        /// for it: without a log that failed, and in Direct mode it closed the engine for the whole process.
+        /// </summary>
+        [Theory]
+        [InlineData(Mode.Direct, false)]
+        [InlineData(Mode.Direct, true)]
+        [InlineData(Mode.TwoFileShared, false)]
+        [InlineData(Mode.TwoFileShared, true)]
+        public void For_update_in_a_read_only_transaction_reads_and_commits(Mode mode, bool log) => CheckForUpdate(mode, log);
+
+#if NET8_0_OR_GREATER
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void For_update_in_a_read_only_one_file_shared_transaction_reads_and_commits(bool log) =>
+            CheckForUpdate(Mode.OneFileShared, log);
+#endif
+
+        private static void CheckForUpdate(Mode mode, bool withLog)
+        {
+            using var file = new TempFile();
+            var log = FileHelper.GetLogFile(file.Filename);
+            var prefix = withLog ? "" : "closed-";
+            File.WriteAllBytes(file.Filename, ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", prefix + "plain.db"));
+            if (withLog) File.WriteAllBytes(log, ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "plain-log.db"));
+            var before = File.ReadAllBytes(file.Filename);
+            var logBefore = withLog ? File.ReadAllBytes(log) : null;
+
+            using (var db = new LiteDatabase(Connection(file.Filename, null, mode, readOnly: true)))
+            {
+                var rows = db.GetCollection("rows");
+                foreach (var commit in new[] { true, false })
+                {
+                    db.BeginTrans().Should().BeTrue();
+                    rows.Query().ForUpdate().ToList().Should().HaveCount(400);
+                    using (var reader = db.Execute("SELECT $ FROM rows FOR UPDATE")) reader.ToEnumerable().Should().HaveCount(400);
+                    rows.Invoking(x => x.Delete(1)).Should().Throw<IOException>().WithMessage("*read-only*");
+                    rows.Count().Should().Be(400);
+                    (commit ? db.Commit() : db.Rollback()).Should().BeTrue();
+
+                    using var transaction = db.BeginTransaction();
+                    transaction.GetCollection("rows").Query().ForUpdate().ToList().Should().HaveCount(400);
+                    if (commit) transaction.Commit();
+                    else transaction.Rollback();
+                }
+                rows.Query().ForUpdate().Count().Should().Be(400, "it also works without a transaction");
+                using var second = new LiteDatabase(Connection(file.Filename, null, mode, readOnly: true));
+                second.GetCollection("rows").Count().Should().Be(400);
+            }
+            File.ReadAllBytes(file.Filename).Should().Equal(before);
+            (File.Exists(log) ? File.ReadAllBytes(log) : null).Should().Equal(logBefore);
+        }
+
         private static ConnectionString Connection(string filename, string password, Mode mode, bool readOnly)
         {
             var connection = new ConnectionString { Filename = filename, Password = password, ReadOnly = readOnly };

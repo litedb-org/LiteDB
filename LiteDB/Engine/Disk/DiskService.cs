@@ -22,6 +22,9 @@ namespace LiteDB.Engine
         private readonly Action<int> _durableCommitPublication;
         internal bool CompactStorage { get; }
 
+        /// <summary>The connection asked for read-only access; its files are open for reading only.</summary>
+        internal bool IsReadOnly => _readOnly;
+
         private IStreamFactory _dataFactory;
         private readonly IStreamFactory _logFactory;
 
