@@ -61,8 +61,10 @@ namespace LiteDB.Tests.Engine
         [InlineData(LegacyIndexFixtures.Password, "direct", false)]
         [InlineData(null, "shared", false)]
         [InlineData(LegacyIndexFixtures.Password, "shared", false)]
+#if NET8_0_OR_GREATER // One-file Shared.
         [InlineData(null, "shared", true)]
         [InlineData(LegacyIndexFixtures.Password, "shared", true)]
+#endif
         public void Read_only_open_of_a_5_0_21_file_needs_no_setting(string password, string connection, bool sharedOneFile) =>
             ScanAnswersAsTheMigratedIndexes(password, connection, sharedOneFile, legacyIndexScan: null);
 
@@ -158,7 +160,9 @@ namespace LiteDB.Tests.Engine
         /// <summary>A writable connection reads through read-only snapshots, which must not skip its migration.</summary>
         [Theory]
         [InlineData(false)]
+#if NET8_0_OR_GREATER // One-file Shared.
         [InlineData(true)]
+#endif
         public void Shared_writable_connection_that_reads_first_migrates(bool sharedOneFile)
         {
             using var file = LegacyIndexFixtures.Extract("indexes", null);
