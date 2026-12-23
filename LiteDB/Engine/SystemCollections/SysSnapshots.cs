@@ -20,7 +20,7 @@ namespace LiteDB.Engine
                         ["collection"] = snapshot.CollectionName,
                         ["mode"] = snapshot.Mode.ToString(),
                         ["readVersion"] = snapshot.ReadVersion,
-                        ["pagesInMemory"] = snapshot.LocalPages.Count,
+                        ["pagesInMemory"] = Math.Max(0, snapshot.LocalPages.Count),
                         ["collectionDirty"] = snapshot.CollectionPage?.IsDirty ?? false
                     };
                 }

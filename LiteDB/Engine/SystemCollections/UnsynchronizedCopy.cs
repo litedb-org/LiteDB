@@ -21,14 +21,17 @@ namespace LiteDB.Engine
         {
             for (var attempt = 1; ; attempt++)
             {
-                var count = source.Count;
+                // A dictionary that is being cleared reports -1 for a moment if it had removed entries.
+                var count = Math.Max(0, source.Count);
                 var items = new T[count + count / 4 + 4];
 
                 try
                 {
                     source.CopyTo(items, 0);
                 }
-                catch (Exception ex) when (attempt < Attempts && (ex is ArgumentException || ex is IndexOutOfRangeException))
+                // With weak memory ordering (ARM64) the first entry's count can be visible before its array: null.
+                catch (Exception ex) when (attempt < Attempts &&
+                    (ex is ArgumentException || ex is IndexOutOfRangeException || ex is NullReferenceException))
                 {
                     continue;
                 }

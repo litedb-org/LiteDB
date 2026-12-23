@@ -75,11 +75,14 @@ namespace LiteDB.Tests.Issues
         {
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("second").Insert(Enumerable.Range(1, 100).Select(Document));
             db.BeginTrans().Should().BeTrue();
             db.GetCollection("first").Insert(Enumerable.Range(1, 50).Select(Document));
-            db.GetCollection("second").Insert(Document(1));
-            db.GetCollection("second").FindAll().Should().HaveCount(1);
+            db.GetCollection("second").Insert(Document(101));
+            db.GetCollection("second").FindAll().Should().HaveCount(101);
             var running = engine.GetMonitor().GetThreadTransaction();
+            running.Snapshots.Sum(x => x.GetWritablePages(false, true).Count())
+                .Should().BeGreaterThan(4, "the transaction also holds pages it only read");
             var expected = running.Snapshots.Sum(x => x.GetWritablePages(true, true).Count());
             expected.Should().BeGreaterThan(4);
 
@@ -131,6 +134,26 @@ namespace LiteDB.Tests.Issues
             copy.Should().Throw<ArgumentException>();
 
             source.Copies.Should().Be(UnsynchronizedCopy.Attempts);
+        }
+
+        // Dictionary.Clear resets its two counters one after the other, so Count is negative in between
+        // when an entry was removed before. This collection stands still in that state.
+        [Fact]
+        public void Copy_accepts_a_negative_count()
+        {
+            var source = new ChangingCollection(growingCopies: 0, reportedCount: -1);
+
+            UnsynchronizedCopy.Of(source).Should().Equal("first");
+        }
+
+        [Fact]
+        public void Copy_tries_again_when_the_array_was_not_visible_yet()
+        {
+            var source = new ChangingCollection(growingCopies: 1, failure: new NullReferenceException());
+
+            UnsynchronizedCopy.Of(source).Should().Equal(source.Items);
+
+            source.Copies.Should().Be(2);
         }
 
         [Fact]
@@ -190,21 +213,32 @@ namespace LiteDB.Tests.Issues
                 return reader.ToEnumerable().Select(x => x.AsDocument).ToList();
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
 
-        /// <summary>Grows far past the size it just reported, for a number of copies.</summary>
+        /// <summary>Grows far past the size it just reported, or fails, for a number of copies.</summary>
         private sealed class ChangingCollection : ICollection<string>
         {
             private readonly int _growingCopies;
+            private readonly int? _reportedCount;
+            private readonly Exception _failure;
 
-            public ChangingCollection(int growingCopies) => _growingCopies = growingCopies;
+            public ChangingCollection(int growingCopies, int? reportedCount = null, Exception failure = null)
+            {
+                _growingCopies = growingCopies;
+                _reportedCount = reportedCount;
+                _failure = failure;
+            }
 
             public List<string> Items { get; } = new List<string> { "first" };
             public int Copies { get; private set; }
-            public int Count => this.Items.Count;
+            public int Count => _reportedCount ?? this.Items.Count;
             public bool IsReadOnly => true;
 
             public void CopyTo(string[] array, int arrayIndex)
             {
-                if (this.Copies++ < _growingCopies) this.Items.AddRange(Enumerable.Repeat("more", array.Length));
+                if (this.Copies++ < _growingCopies)
+                {
+                    if (_failure != null) throw _failure;
+                    this.Items.AddRange(Enumerable.Repeat("more", array.Length));
+                }
                 this.Items.CopyTo(array, arrayIndex);
             }
 
