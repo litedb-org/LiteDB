@@ -345,6 +345,16 @@
       "followUp": "https://github.com/litedb-org/LiteDB/issues/3141"
     },
     {
+      "id": "ci-arm64-registration-without-lse-atomics",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The full tier's ARM64 legs still run every partition of the complete suite with unchanged filters, limits and guards.",
+      "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
+    },
+    {
       "id": "3163-unix-lock-file-coordination-artifact",
       "kind": "harness-changed",
       "subjects": [
