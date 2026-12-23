@@ -2249,6 +2249,20 @@
       "decision": "D-36 (orchestrating agent, 2026-12-23), docs/v6-decisions.md",
       "invariant": "The current engine's vector compatibility program sees LiteDB internals and runs the same checks.",
       "reason": "LiteDB is strong-named again (D-36), so InternalsVisibleTo names a public key and this program is signed with the same key. No check changed."
+    },
+    {
+      "id": "v6-compat-read-only-transactions-parity",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-transaction-handle-compatibility.py"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-34 (owner, 2026-12-22) and D-37(c) (implementing agent), docs/v6-decisions.md",
+      "invariant": "Every legacy transaction outcome is the same on the PR base and the head, except one exact line: BeginTrans and Rollback on a read-only connection succeed, and the write between them is still refused with the same exception and changes no row.",
+      "reason": "BeginTrans on a read-only connection is accepted again, as 5.0.21 did. The base refuses it, so the comparison needs this one difference. Only the exact pair of old and new line passes; the reverse and any other outcome of the scenario still fail.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
+      ]
     }
   ]
 }

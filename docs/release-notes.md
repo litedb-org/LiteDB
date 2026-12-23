@@ -842,6 +842,10 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   type, such as `QueryOrder` or `MemoryProfile`, needs an alias (CS0104). Your own
   `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
   method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
+- **A read-only connection accepts `BeginTrans`, `Commit` and `Rollback` again**, as
+  in 5.0.21, in every mode; the v6 prereleases threw `IOException` from `BeginTrans`.
+  A write throws `IOException` when it is made and leaves the transaction open.
+  5.0.21 accepted the write and failed at `Commit`.
   `right`.
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).

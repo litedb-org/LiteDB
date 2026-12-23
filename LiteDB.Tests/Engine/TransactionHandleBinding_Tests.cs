@@ -141,7 +141,8 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(new ConnectionString { Filename = file, ReadOnly = true,
                 Connection = shared ? ConnectionType.Shared : ConnectionType.Direct }))
             {
-                Assert.ThrowsAny<Exception>(() => db.BeginTrans());
+                Assert.True(db.BeginTrans());
+                Assert.True(db.Rollback());
                 using var tx = db.BeginTransaction();
                 var rows = tx.GetCollection<Entity>("rows");
                 Assert.Equal(10, rows.FindById(1).Value);
