@@ -532,6 +532,10 @@ jobs:
             LiteDB.Tests.SharedMutexHarness/bin/Release
             LiteDB.Tests.SharedMutexHarness/obj/Release
 
+      # Last, because packing rebuilds LiteDB without its test hooks.
+      - name: Verify the strong name and binding redirect on .NET Framework
+        run: python scripts/test-strong-name-compatibility.py
+
   test-windows:
     name: Test (Windows ${{ matrix.os }} - ${{ matrix.arch }} - ${{ matrix.item.display }})
     runs-on: ${{ matrix.os }}

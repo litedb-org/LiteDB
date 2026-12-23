@@ -500,7 +500,7 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys are the exception: still written with the current culture, read as invariant (known open bug; under de-DE they read back wrong) | Rewrite those keys to the invariant spelling before upgrading | same |
 | Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id`; documents 5.0.21 wrote then fail to read (221) | Without another id member: `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping. With one: mark that one with `[BsonId]` or `Entity<T>().Id(...)` | same |
 | Constructor-bound members (`[BsonCtor]`, or the parameterized constructor picked for a type without a parameterless one, such as a record) are not set again when the constructor's value `Equals` the stored one | Make `Equals` compare the full state, or keep the constructor argument | same |
-| No strong-name signature | Recompile signed .NET Framework plugins and applications against v6 | same |
+| The assembly has the strong name of 5.x (public key token `4ee40123013c9f27`) and version 6.0.0.0 in every 6.x release | .NET Framework only: [binding redirects](#binding-redirect), which most builds generate | [Compiled packages](#compiled-packages) |
 | Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET | same |
 
 ### Compiled packages
@@ -510,8 +510,37 @@ that changed shape. Those calls fail with `MissingMethodException`,
 `MissingFieldException` or `TypeLoadException` until the author rebuilds the package:
 `ILiteQueryable.Select`, `BsonMapper.ResolveCollectionName`, `Query.OrderBy` and
 `Query.Order`, `new EntityMapper(Type)`, `new AesStream(…)`, and classes that
-implement `ILiteEngine` or `ILiteQueryable<T>`. On .NET Framework every such package
-fails to load, because v6 has no strong name.
+implement `ILiteEngine` or `ILiteQueryable<T>`.
+
+<a id="binding-redirect"></a>
+On .NET Framework two assemblies need a binding redirect: `System.Buffers`, for every
+application on v6, and `LiteDB`, when a library in it was compiled against 5.x.
+Executables that target .NET Framework 4.7.2 or later get both from the build. In
+projects for an older target, in projects that switch `AutoGenerateBindingRedirects`
+off, and in every `web.config`, add them by hand:
+
+```xml
+<configuration>
+  <runtime>
+    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+      <dependentAssembly>
+        <assemblyIdentity name="LiteDB" publicKeyToken="4ee40123013c9f27" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-6.0.0.0" newVersion="6.0.0.0" />
+      </dependentAssembly>
+      <dependentAssembly>
+        <assemblyIdentity name="System.Buffers" publicKeyToken="cc7b13ffcd2ddd51" culture="neutral" />
+        <bindingRedirect oldVersion="0.0.0.0-4.0.3.0" newVersion="4.0.3.0" />
+      </dependentAssembly>
+    </assemblyBinding>
+  </runtime>
+</configuration>
+```
+
+Without them the first use fails with `FileLoadException` naming
+`LiteDB, Version=5.0.21.0` or `System.Buffers, Version=4.0.2.0`. The LiteDB redirect
+covers every 6.x release. If another package brings a newer `System.Buffers.dll`, write
+its version instead of 4.0.3.0. .NET (Core) needs none of this. The early v6 prereleases
+had no strong name: recompile anything that was built against one of them.
 
 ### Diagnostic events
 
@@ -544,7 +573,8 @@ Use the exception message as well as its type/code; admission errors often have
 | `InvalidOperationException` (no numeric code) | Incompatible host settings, maintenance with peers, overlapping/completed handle use | Align settings, close peers/results, serialize handle calls. [Host](direct-process-host.md), [handles](transaction-handles.md) |
 | 999 `INVALID_DATAFILE_STATE` ("Vector index ... has no usable metadata ... Rebuild the database before querying or writing") | A collection page's vector section is checksum-valid but cannot be decoded or names the wrong slot, dimensions or metric. Earlier builds could answer a Euclidean query with cosine distance and acknowledge writes without index maintenance | Vector queries (`TopKNear`, `WhereNear`), `DropIndex` and every write to that collection refuse without changing files; other queries still work. As the only participant run `Rebuild`: it records the discarded index in `_rebuild_errors`, keeps documents and healthy indexes; then recreate the vector index. An unmigrated legacy file reports missing vector metadata at its writable open instead: open it with `Auto-Rebuild=true`. [Damage tests](../LiteDB.Tests/Regressions/VectorMetadataDamage_Tests.cs), [rebuild matrix](../LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs), [format rule](rules/compatibility.md) |
 | 221 `MAPPING_ERROR` on a dictionary member | Typed dictionary keys 5.0.21 wrote in a decimal-comma culture | Rewrite the keys to the invariant spelling. [API changes](#api-mapper-and-package-changes-since-5021) |
-| `MissingMethodException`; `TypeLoadException` naming a custom `ILiteQueryable` implementation; `FileLoadException` on .NET Framework | An assembly compiled against 5.0.21 calls `Select`, `Query.OrderBy`/`Order` or `EntityMapper(Type)`, or implements `ILiteQueryable` (the `Select` return type changed); on .NET Framework any 5.0.21-compiled reference fails to bind first, because v6 has no strong name | Recompile it against v6. [API changes](#api-mapper-and-package-changes-since-5021) |
+| `MissingMethodException`; `TypeLoadException` naming a custom `ILiteQueryable` implementation | An assembly compiled against 5.0.21 calls `Select`, `Query.OrderBy`/`Order` or `EntityMapper(Type)`, or implements `ILiteQueryable` (the `Select` return type changed) | Recompile it against v6. [API changes](#api-mapper-and-package-changes-since-5021) |
+| `FileLoadException` naming `LiteDB, Version=5.…` or `System.Buffers` (.NET Framework) | No binding redirect in the configuration file of the application | Add the [binding redirects](#binding-redirect); no recompile |
 | `ObjectDisposedException` | A call was waiting for the writer when another thread disposed its Shared connection | Expected; do not use a connection while disposing it. [Dispose](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | `InvalidOperationException` "Close transaction-bound readers before committing." | A reader created through the handle is still open, possibly abandoned | Dispose or finish the reader, or roll back. [Handle lifetime](transaction-handles/lifetime.md) |
 | No error: vector queries became slow; plan shows `VECTOR EXACT SCAN (REPAIR DEFERRED)`, `$indexes.vectorRepairDeferred` is true | A delete or update could not certify the graph repair within its budget (always in files above 8,192 pages); queries scan exactly, with correct results | As the only participant run `Rebuild` to restore approximate search; the state returns on the next such write above the limit ([3156](https://github.com/litedb-org/LiteDB/issues/3156)). Error 142 appears only on internal graph searches. [Vector connectivity](vector-query-compatibility.md#hnsw-graph-connectivity) |

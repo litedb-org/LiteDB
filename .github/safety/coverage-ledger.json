@@ -2238,6 +2238,17 @@
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Registered_attributes_survive_database_persistence",
         "LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs#Later_registrations_reach_open_databases_except_those_with_their_own_mapper"
       ]
+    },
+    {
+      "id": "v6-compat-strong-name-harness",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Current/Current.csproj"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-36 (orchestrating agent, 2026-12-23), docs/v6-decisions.md",
+      "invariant": "The current engine's vector compatibility program sees LiteDB internals and runs the same checks.",
+      "reason": "LiteDB is strong-named again (D-36), so InternalsVisibleTo names a public key and this program is signed with the same key. No check changed."
     }
   ]
 }

@@ -863,9 +863,13 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   whose constructor substitutes another object keeps that object, and re-saving
   persists it. Make `Equals` compare the full state, or have the
   constructor keep the argument.
-- **The assembly is no longer strong-name signed.** .NET Framework applications
-  and signed plugins that reference the 5.0.21 identity (public key token) cannot
-  bind to v6, even with a binding redirect: recompile them against v6.
+- **The assembly keeps the strong name of 5.x** (public key token
+  `4ee40123013c9f27`), and its assembly version is 6.0.0.0 in every 6.x release;
+  the file version carries the full version. Signed .NET Framework applications can
+  reference v6. A library compiled against 5.x runs with v6 through a
+  [binding redirect](migration-v6.md#binding-redirect), except for calls to the
+  changed members above. The v6 prereleases before this change were unsigned:
+  recompile what was built against one of them on .NET Framework.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
   later (through `netstandard2.0`).

@@ -20,6 +20,16 @@
       ],
       "reason": "v6 phase 3 makes the shared target run the held-lease checkpoint scenario after each round (SharedHeldLeaseCheckpoint, traced as held-lease-checkpoint) and changes the Shared engine paths in its children's FailFast stacks. The two retained shared cases phase 1 and 2 still reproduced (922047339 and 923047342) drift on phase 3 only by the added held-lease-checkpoint lines and the child stack, passing all oracles (run 49718142507).",
       "decision": "docs/fuzz-generation-contracts.md"
+    },
+    {
+      "version": 3,
+      "id": "v6-strong-name",
+      "targets": [
+        "shared",
+        "shared-legacy"
+      ],
+      "reason": "LiteDB and LiteDB.Fuzz are strong-named again (D-36). The FailFast stack of a killed child names generic type arguments with their assembly, so PublicKeyToken=null became PublicKeyToken=4ee40123013c9f27 in the traced output. For seed 2947, count 30, the traces of both targets before and after are byte-identical once that token is removed, and every oracle passes.",
+      "decision": "docs/fuzz-generation-contracts.md"
     }
   ]
 }

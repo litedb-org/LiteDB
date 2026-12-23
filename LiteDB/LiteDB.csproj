@@ -26,6 +26,10 @@
         <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
         <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
         <LangVersion>latest</LangVersion>
+        <!-- The key of LiteDB 5.x. It is public, so it proves nothing about origin; it only keeps the assembly identity,
+             which .NET Framework needs for signed applications and for libraries compiled against 5.x (D-36). -->
+        <SignAssembly>true</SignAssembly>
+        <AssemblyOriginatorKeyFile>LiteDB.snk</AssemblyOriginatorKeyFile>
     </PropertyGroup>
 
     <!--

@@ -8,6 +8,8 @@
     <OutputPath Condition="'$(TestingEnabled)' == 'true'">bin/$(Configuration)/testing/</OutputPath>
     <IntermediateOutputPath Condition="'$(TestingEnabled)' == 'true'">obj/$(Configuration)/testing/</IntermediateOutputPath>
     <DefineConstants Condition="'$(TestingEnabled)' == 'true'">$(DefineConstants);TESTING</DefineConstants>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>../LiteDB/LiteDB.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LiteDB\LiteDB.csproj" />

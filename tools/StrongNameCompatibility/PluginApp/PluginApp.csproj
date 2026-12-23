@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- false: the script supplies the configuration file itself. -->
+    <AutoGenerateBindingRedirects Condition="'$(WithGeneratedRedirects)' != 'true'">false</AutoGenerateBindingRedirects>
+    <!-- MSB3277/MSB3276: the versions of LiteDB differ and no redirect is generated. That is the point here. -->
+    <NoWarn>$(NoWarn);MSB3276;MSB3277</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LiteDB" Version="$(LiteDBPackageVersion)" />
+    <ProjectReference Include="../PluginLibrary/PluginLibrary.csproj" />
+    <Compile Include="../LoadedLibrary.cs" Link="LoadedLibrary.cs" />
+  </ItemGroup>
+</Project>
