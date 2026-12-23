@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -32,14 +33,24 @@ namespace LiteDB.Engine
         /// This facade closes, but its handles have running calls to wait for. End its ordinary
         /// transactions before that wait: nobody can complete them any more, and a handle call that waits
         /// for a lock of one would keep Dispose, and every facade that needs that lock, until its timeout.
+        /// No new one may start: it could block a handle call again, and a thread that has forgotten its
+        /// ended transaction would save part of it as separate writes.
         /// </summary>
         internal void EndOrdinaryTransactions()
         {
+            Volatile.Write(ref _ordinaryEnded, true);
             foreach (var transaction in _transactions.Snapshot())
             {
                 if (transaction.Lease.Kind == TransactionOwnerKind.Legacy &&
                     ReferenceEquals(transaction.FacadeOwner, _owner) && transaction.CutOff()) this.EndCutOff(transaction);
             }
+        }
+
+        private bool _ordinaryEnded;
+
+        private void ThrowIfOrdinaryEnded()
+        {
+            if (Volatile.Read(ref _ordinaryEnded)) throw LiteException.EngineDisposed();
         }
 
         private void EndCutOff(TransactionService transaction)

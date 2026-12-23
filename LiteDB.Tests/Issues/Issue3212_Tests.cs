@@ -140,6 +140,61 @@ namespace LiteDB.Tests.Issues
             this.OnlyTheFirstRowIsSaved();
         }
 
+        /// <summary>
+        /// A closing Direct engine ends its ordinary transactions first and then waits for its handle calls. A
+        /// thread that used another engine of the file meanwhile has forgotten the ended transaction.
+        /// </summary>
+        [Theory]
+        [InlineData("commit", false)]
+        [InlineData("commit", true)]
+        [InlineData("insert", false)]
+        [InlineData("begin", false)]
+        public void A_direct_engine_that_waits_for_a_handle_call_refuses_ordinary_calls(string call, bool otherTransaction)
+        {
+            using (var sibling = this.OpenDirect())
+            using (var engine = this.OpenDirect())
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                BeginAndInsert(engine.BeginTrans, id => engine.Insert("rows", new[] { Row(id) }, BsonAutoId.Int32));
+                using var inHandleCall = new ManualResetEventSlim();
+                using var finish = new ManualResetEventSlim();
+                IEnumerable<BsonDocument> Documents()
+                {
+                    inHandleCall.Set();
+                    finish.Wait(Bound);
+                    yield return Row(100);
+                }
+                var handleCall = OnAnotherThread(() =>
+                {
+                    using var handle = db.BeginTransaction();
+                    handle.GetCollection("other").Insert(Documents());
+                });
+                inHandleCall.Wait(Bound).Should().BeTrue();
+                var closing = OnAnotherThread(engine.Dispose);
+                try
+                {
+                    // Until the transaction has been ended, the other engine refuses this thread.
+                    SpinWait.SpinUntil(() => Record.Exception(() => sibling.BeginTrans()) == null, Bound).Should().BeTrue();
+                    if (!otherTransaction) sibling.Rollback().Should().BeTrue();
+                    closing.IsCompleted.Should().BeFalse("the handle call is still running");
+
+                    CutOff(() => Run(engine, call));
+                    CutOff(() => engine.Commit());
+                }
+                finally
+                {
+                    finish.Set();
+                }
+                closing.Wait(Bound).Should().BeTrue();
+                // The running call may still succeed; only its handle is rolled back, by either thread.
+                Record.Exception(() => handleCall.Wait(Bound));
+                handleCall.IsCompleted.Should().BeTrue();
+                CutOff(() => engine.Commit());
+                if (otherTransaction) sibling.Rollback().Should().BeTrue();
+            }
+            this.OnlyTheFirstRowIsSaved();
+        }
+
         private static void Run(ILiteEngine engine, string call)
         {
             if (call == "commit") engine.Commit();
@@ -166,7 +221,12 @@ namespace LiteDB.Tests.Issues
         private LiteDatabase OpenShared(int linger) =>
             new LiteDatabase($"filename={_file.Filename};connection=shared;shared linger={linger}");
 
+        private LiteEngine OpenDirect() => new LiteEngine(new EngineSettings { Filename = _file.Filename });
+
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id };
+
+        private static void CutOff(Action call) =>
+            call.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
 
         private static Task OnAnotherThread(Action action) =>
             Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

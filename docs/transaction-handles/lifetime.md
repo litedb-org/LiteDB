@@ -44,7 +44,8 @@ handle calls without a bound: closing storage under a running call is not safe.
 
 A database that waits for its handles first ends its own ordinary transactions
 (`BeginTrans`). Their threads can no longer complete them, and an executing handle
-call may be waiting for a lock that one of them holds.
+call may be waiting for a lock that one of them holds. From then on it
+starts no new one: ordinary reads and writes of that database are refused.
 
 A begin published before close
 is owned and settled by close; a begin still pending when close wins throws

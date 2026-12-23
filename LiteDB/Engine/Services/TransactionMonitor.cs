@@ -149,6 +149,9 @@ namespace LiteDB.Engine
                 return bound;
             }
             var transaction = _slot.Value;
+            // A transaction of this facade that was ended answers for itself (see EnterTransaction). Its
+            // thread may have forgotten it for another facade's: "no transaction" would be wrong then.
+            if (!ReferenceEquals(transaction?.FacadeOwner, _owner)) this.ThrowIfOrdinaryEnded();
 
             if (create && transaction == null)
             {
@@ -175,6 +178,7 @@ namespace LiteDB.Engine
                     _transactions.Add(transaction);
 
                     this.ThrowIfDisposed();
+                    this.ThrowIfOrdinaryEnded();
                     if (queryOnly == false) _slot.Value = transaction;
                 }
                 catch
