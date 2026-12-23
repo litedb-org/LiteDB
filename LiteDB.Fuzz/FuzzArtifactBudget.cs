@@ -36,6 +36,8 @@ internal sealed class FuzzArtifactBudget
     // Corpus/replay runs: bounded, never stopped or blamed, but their bytes and allowance count like a run's.
     private readonly HashSet<string> _exempt = new(StringComparer.Ordinal);
     private long _exemptExcess;
+    // Bytes of the polled runs beyond their allowances: a poll stops the run that causes an overflow.
+    private long _activeExcess;
     private DateTimeOffset _measuredAt = DateTimeOffset.MinValue;
     private long _used;
     private long _accounted;
@@ -84,15 +86,16 @@ internal sealed class FuzzArtifactBudget
     }
 
     /// <summary>
-    /// The pre-epoch gate: true when the accounted bytes, apart from running corpus runs' excess, already
-    /// reach the whole budget.
+    /// The pre-epoch gate: true when the bytes outside every tracked run already reach the whole budget. A
+    /// running run's excess does not close it: if it overflows the root, that run's poll stops it and frees its
+    /// bytes, and a shard that starts an epoch meanwhile must not be ended for another run's overflow.
     /// </summary>
     internal bool Exhausted()
     {
         lock (_sync)
         {
             Measure(force: true);
-            return _accounted - _exemptExcess >= MaxBytes;
+            return _accounted - _exemptExcess - _activeExcess >= MaxBytes;
         }
     }
 
@@ -181,11 +184,17 @@ internal sealed class FuzzArtifactBudget
         _accounted = _used;
         _activeSizes.Clear();
         _exemptExcess = 0;
+        _activeExcess = 0;
         foreach (var (path, size) in runs)
         {
             _accounted -= Math.Min(size, RunShare);
-            if (_active.ContainsKey(path)) _activeSizes[path] = size;
-            else _exemptExcess += Math.Max(0, size - RunShare);
+            var excess = Math.Max(0, size - RunShare);
+            if (_active.ContainsKey(path))
+            {
+                _activeSizes[path] = size;
+                _activeExcess += excess;
+            }
+            else _exemptExcess += excess;
         }
         _measuredAt = now;
     }

@@ -74,17 +74,31 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
-    public void The_gate_counts_active_runs_beyond_their_allowance()
+    public void The_gate_counts_what_stays_and_leaves_active_runs_to_their_polls()
     {
         using var root = new ScratchDirectory();
         var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
         var active = Run(root, "active", budget);
-        Write(active, 1000);
+        Write(active, 1300);
+        // The active run overflows the root alone. Its poll stops it; another shard's epoch may still start.
         Assert.False(budget.Exhausted());
-        Write(active, 250);
+        Assert.Equal(1300, budget.Used);
+        Assert.Equal(1050, budget.Accounted);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(active));
+        Assert.False(budget.Exhausted());
+
+        // Bytes that no run will free close the gate at the limit, whatever the active run holds.
+        var retained = Path.Combine(root.Path, "retained");
+        Write(retained, 999);
+        Assert.False(budget.Exhausted());
+        Write(retained, 1);
         Assert.True(budget.Exhausted());
-        Assert.Equal(1250, budget.Used);
-        Assert.Equal(1000, budget.Accounted);
+
+        // A finished run's bytes are retained bytes.
+        Directory.Delete(retained, true);
+        Assert.False(budget.Exhausted());
+        budget.Unregister(active);
+        Assert.True(budget.Exhausted());
     }
 
     [Fact]
@@ -201,7 +215,8 @@ public sealed class FuzzArtifactBudget_Tests
         var running = Run(root, "running", budget);
         Write(retiring, 900);
         Write(running, 1000);
-        Assert.True(budget.Exhausted());
+        budget.Exhausted();
+        Assert.Equal(1600, budget.Accounted);
 
         budget.Retire(retiring);
 
