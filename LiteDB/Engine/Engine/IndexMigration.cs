@@ -9,39 +9,23 @@ namespace LiteDB.Engine
 {
     public partial class LiteEngine
     {
-        private void MigrateIndexOrdering()
+        /// <summary>
+        /// Validate everything a migration depends on and empty the WAL of a legacy file, before
+        /// anything persistent changes. In two-file Shared a cached snapshot starts reads without the
+        /// main mutex. The structural fence sends them back to it, so the readers of the WAL can only
+        /// become fewer from here until it is empty: a read that starts during the validation cannot
+        /// refuse the conversion, and short reads that follow each other without a gap cannot outlast
+        /// the wait. A mapped table admits no such read before the open that converts has completed.
+        /// </summary>
+        private void PrepareMigration(bool sole)
         {
-            if (_header.Pragmas.IndexOrderVersion == EnginePragmas.INDEX_ORDER_VERSION)
-            {
-                this.ValidateLegacyCollation();
-                return;
-            }
-
-            if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
-            if (_settings.ReadOnly)
-            {
-                // The stale ordering stays visible through EnginePragmas.IndexesOrdered;
-                // queries then use full scans instead of seeking these indexes.
-                if (_settings.LegacyIndexScan) return;
-                Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
-                throw IndexMigrationRequired();
-            }
-
-            // Hold sole DMS across the complete legacy-WAL conversion, including
-            // an initially empty WAL. A successful drain alone cannot protect the
-            // subsequent Clear/EnableChecksums from a newly attaching process.
-            using var conversion = !_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals mapped
-                ? mapped.TryEnterTruncate() : null;
-            if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
-                throw ConversionBlocked();
-            // The lease proves this is the only process: no other one is attached or can attach
-            // until it ends. This (bootstrap) core has no published registry, so the drain asks
-            // for the readers of this process instead; an open one refuses the conversion.
-            var sole = conversion != null;
+            var signals = _settings.CoordinationSignals;
+            using var fence = new StructuralScope(_disk.ChecksumsEnabled || signals is IWriteAdmissionSignals ? null : signals);
 
             // A drain that cannot run refuses the conversion below, after every document and unique
             // key was validated; in shared mode each operation retries while a lease lasts. Refuse
-            // before validating when it is already known that the drain cannot run.
+            // before validating when it is already known that the drain cannot run. Short reads
+            // get a bounded time to finish.
             if (!_disk.ChecksumsEnabled && _walIndex.DrainBlocked(sole)) throw ConversionBlocked();
 
             // Traverse links, never seek using the new comparer in an old skip list.
@@ -109,6 +93,39 @@ namespace LiteDB.Engine
             // read the WAL; discarding what it left would lose committed transactions. A
             // refused conversion changes neither file; a drain trims partial pages first.
             if (!_disk.ChecksumsEnabled && !_walIndex.TryDrain(sole)) throw ConversionBlocked();
+        }
+
+        private void MigrateIndexOrdering()
+        {
+            if (_header.Pragmas.IndexOrderVersion == EnginePragmas.INDEX_ORDER_VERSION)
+            {
+                this.ValidateLegacyCollation();
+                return;
+            }
+
+            if (_settings.ReadOnlyStorage && !_settings.ReadOnly) throw new ReadOnlyOpenRequiredException();
+            if (_settings.ReadOnly)
+            {
+                // The stale ordering stays visible through EnginePragmas.IndexesOrdered;
+                // queries then use full scans instead of seeking these indexes.
+                if (_settings.LegacyIndexScan) return;
+                Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
+                throw IndexMigrationRequired();
+            }
+
+            // Hold sole DMS across the complete legacy-WAL conversion, including
+            // an initially empty WAL. A successful drain alone cannot protect the
+            // subsequent Clear/EnableChecksums from a newly attaching process.
+            using var conversion = !_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals mapped
+                ? mapped.TryEnterTruncate() : null;
+            if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
+                throw ConversionBlocked();
+            // The lease proves this is the only process: no other one is attached or can attach
+            // until it ends. This (bootstrap) core has no published registry, so the drain asks
+            // for the readers of this process instead; one that stays open refuses the conversion.
+            var sole = conversion != null;
+
+            this.PrepareMigration(sole);
             _disk.TrimTrailingPages();
             if (!_disk.ChecksumsEnabled)
             {

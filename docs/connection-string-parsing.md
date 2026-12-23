@@ -165,9 +165,13 @@ read-only connections, open the database writable once, and start them again: fr
 then on readers and writers run side by side, as in 5.0.21.
 
 The same error comes from a writable open next to an open query result or snapshot of the
-same process, if the file still has a 5.x log. Dispose the result, or read it to its end,
-and open the database writable again. An idle connection does not count, and neither does
-a reader when 5.x closed the file cleanly and left no log.
+same process, if the file still has a 5.x log. The writer first waits up to one second for
+open results to end, so short reads on other threads do not refuse it. A result that stays
+open does, always on the thread that also writes. Dispose it and open the database writable
+again. A loop over `Find`, `FindAll` or `Query` disposes its result when it ends. A reader
+from `Execute` counts until you dispose it, also when it was read to its end. An idle
+connection does not count, and neither does a reader when 5.x closed the file cleanly and
+left no log.
 
 ## Integration with pending parser and serializer changes
 

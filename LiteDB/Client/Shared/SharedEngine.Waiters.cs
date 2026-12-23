@@ -5,6 +5,9 @@ namespace LiteDB
 {
     public partial class SharedEngine
     {
+        // The last open could not convert a 5.x file because of an open reader, after waiting for it.
+        private bool _conversionRefused;
+
         // Threads of this instance blocked on the mutex. A pin ends for them and no new
         // pin starts: a one-shot release request is lost when the owner re-pins first.
         private int _mutexWaiters;

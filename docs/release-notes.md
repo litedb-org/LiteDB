@@ -467,8 +467,12 @@ anyway, losing the transactions 5.0.21 had committed there.
 
 The same holds for an open query result or snapshot in the process that converts. Before,
 the default Shared mode checked only that no other process was attached and emptied the WAL
-under a reader of its own process, which then failed. The writable open now gets
-`LOCK_TIMEOUT` at once, without waiting, and succeeds after the result is disposed.
+under a reader of its own process, which then failed. The writable open now waits up to one
+second for the open results of its process to end, holding back new reads meanwhile, so short
+reads on other threads do not refuse it. It gets `LOCK_TIMEOUT` if one stays open, and
+succeeds after that result is disposed. Two-file Shared waits in the same way, also for the
+results of other processes. Next to another process that has the file open in one-file Shared
+it still refuses at once.
 
 A stopped 5.x database whose WAL is not empty also converts on the first writable default
 (one-file) Shared open: that open proves it is the only participant (bootstrap mutex and
@@ -838,14 +842,14 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Other exception types**: use after `Dispose` throws `LiteException` 137 instead
   of `ObjectDisposedException`, and a missing file opened read-only throws
   `LiteException` 101 instead of `FileNotFoundException`.
-- **New names can clash with yours.** A type of your own named like a new public
-  type, such as `QueryOrder` or `MemoryProfile`, needs an alias (CS0104). Your own
-  `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
-  method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
 - **A read-only connection accepts `BeginTrans`, `Commit` and `Rollback` again**, as
   in 5.0.21, in every mode; the v6 prereleases threw `IOException` from `BeginTrans`.
   A write throws `IOException` when it is made and leaves the transaction open.
   5.0.21 accepted the write and failed at `Commit`.
+- **New names can clash with yours.** A type of your own named like a new public
+  type, such as `QueryOrder` or `MemoryProfile`, needs an alias (CS0104). Your own
+  `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
+  method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
   `right`.
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).

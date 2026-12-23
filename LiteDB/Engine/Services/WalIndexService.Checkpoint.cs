@@ -86,17 +86,6 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Whether a drain would change nothing now because another connection may read the WAL:
-        /// it is not empty and a shared reader holds a snapshot, or the registry cannot be inspected.
-        /// </summary>
-        public bool DrainBlocked(bool soleParticipant = false)
-        {
-            if (_disk.GetFileLength(FileOrigin.Log) == 0) return false;
-            var shared = this.SharedReaders(soleParticipant);
-            return shared == null || shared.Length > 0;
-        }
-
-        /// <summary>
         /// Snapshot versions other connections hold, or null when the registry cannot be
         /// inspected. A caller that proved it is the only participant (a mapped legacy
         /// conversion holds the bootstrap mutex and exclusive DMS, so no other process can be

@@ -373,6 +373,8 @@ namespace LiteDB
             try
             {
                 if (abandoned || _engine != null || _transactionRunning) return;
+                // This connection wrote nothing: do not wait for the same reader once more.
+                if (_conversionRefused) return;
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is LiteException)

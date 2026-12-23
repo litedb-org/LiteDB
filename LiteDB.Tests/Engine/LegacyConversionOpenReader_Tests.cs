@@ -16,7 +16,7 @@ namespace LiteDB.Tests.Engine
     /// same process may still read rows from that log, which being the only process does not exclude. The
     /// fixture's 400 rows are in the log only, and a reader fetches them page by page: 100 per batch.
     /// </summary>
-    public class LegacyConversionOpenReader_Tests
+    public partial class LegacyConversionOpenReader_Tests
     {
         private const int Rows = 400;
         private const string Fixture = "LegacyWalLarge_5_0_21.zip";
@@ -42,10 +42,11 @@ namespace LiteDB.Tests.Engine
                 rows.MoveNext().Should().BeTrue();
                 for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    // On this thread a wait for its own reader could never end; the mutex timeout is 60 s.
+                    // The writer gives short reads up to one second to finish. This one stays open, on the
+                    // same thread it even has to; the timeout of the database is 60 s.
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     var refused = Run(sameThread, () => InsertOther(file.Filename, password, mode));
-                    clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), "the refusal must not wait for the reader");
+                    clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30), "the wait for a reader is bounded");
                     var error = refused.Should().BeOfType<LiteException>().Which;
                     error.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
                     error.Message.Should().StartWith("Cannot convert this legacy database").And.Contain("open results of this process");
