@@ -230,8 +230,17 @@ namespace LiteDB.Engine
         /// With <see cref="ReadOnly"/>, open a file whose indexes still need the v11 ordering
         /// migration without changing it. Queries ignore those indexes and use full scans,
         /// so results stay correct but lookups become linear. Writable opens always migrate.
+        /// Defaults to <see cref="ReadOnly"/>, so a 5.0.21 file opens read-only as before; an explicit
+        /// false refuses such a file instead.
         /// </summary>
-        public bool LegacyIndexScan { get; set; } = false;
+        public bool LegacyIndexScan
+        {
+            get => this.LegacyIndexScanOverride ?? this.ReadOnly;
+            set => this.LegacyIndexScanOverride = value;
+        }
+
+        /// <summary>Null until <see cref="LegacyIndexScan"/> is set; it then follows <see cref="ReadOnly"/>.</summary>
+        internal bool? LegacyIndexScanOverride { get; set; }
 
         /// <summary>
         /// After a Close with exception do a database rebuild on next open

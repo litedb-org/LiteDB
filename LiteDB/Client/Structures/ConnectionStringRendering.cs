@@ -58,9 +58,9 @@ namespace LiteDB
                     .Append(';');
             }
 
-            if (connection.LegacyIndexScan)
+            if (connection.LegacyIndexScanOverride is bool legacyIndexScan)
             {
-                bld.Append("legacy index scan=true;");
+                bld.Append(legacyIndexScan ? "legacy index scan=true;" : "legacy index scan=false;");
             }
 
             if (connection.Collation != null)

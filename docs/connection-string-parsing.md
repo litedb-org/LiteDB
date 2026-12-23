@@ -122,26 +122,32 @@ thread-independent transaction handles.
 A write through another facade while a legacy explicit transaction is open on the
 current thread fails immediately with `LiteException.SAME_THREAD_TRANSACTION`.
 Phase 4 will introduce thread-independent transaction handles for coordinated
-cross-thread completion. Reads keep their existing semantics; legacy transactions
+cross-thread completion. A read there fails immediately too, with
+`InvalidOperationException`, unless a Shared connection can use a snapshot it already
+holds (see [Shared mode safety](shared-mode-safety.md)). Legacy transactions
 still must be completed on the thread that began them.
 
-## Reading files that await index migration read-only
+## Read-only files from 5.x
 
 Writable opens migrate v8/v9/v10 indexes to the v11 ordering (see
 [the compatibility contract](collation-runtime-compatibility.md)). A read-only
-open cannot, so by default it fails and asks for one writable open. When that is
-impossible, for example for a database shipped on read-only media, add
-`legacy index scan=true` (`ConnectionString.LegacyIndexScan`,
-`EngineSettings.LegacyIndexScan`) to the read-only connection:
+open cannot, so it scans instead. No setting is needed; this also covers a database
+shipped on read-only media:
 
 - The file opens without changing any byte of the data file or WAL.
 - Queries ignore the unmigrated indexes: every lookup, including `FindById`,
   `Exists`, `Count`, `Min`/`Max`, ordering, grouping and `Include`, scans the
   collection and applies the current comparer to the documents. Results match
   a migrated file; cost becomes linear in the collection size.
+  Open the file writable once to get indexed lookups back.
 - Vector indexes do not depend on key order and remain usable.
-- Writable opens ignore the option and migrate as usual; files that need no
-  migration are unaffected.
+- Rows of a query without an order come in `_id` order.
+- Files that need no migration are unaffected.
+
+`legacy index scan=false` (`ConnectionString.LegacyIndexScan`,
+`EngineSettings.LegacyIndexScan`) makes a read-only open refuse such a file and ask
+for one writable open, for an application that prefers an error to slow lookups.
+Unset, the option follows `ReadOnly`. Writable opens ignore it and migrate as usual.
 
 ## Integration with pending parser and serializer changes
 

@@ -137,6 +137,8 @@ namespace LiteDB.Engine
         /// <summary>Properties that only expose another compared property.</summary>
         internal static readonly string[] FingerprintDerived =
         {
+            // What LegacyIndexScan was set to; the compared property is the effective value.
+            nameof(LegacyIndexScanOverride),
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
             // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in

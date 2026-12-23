@@ -48,10 +48,21 @@ foreach (var dirty in new[] { false, true })
         var before = Bytes(original);
         var beforeLog = Bytes(Log(original));
         var rejected = false;
-        try { using var readOnly = Open(original, password, readOnly: true); }
+        try
+        {
+            using var readOnly = new LiteDatabase(new ConnectionString
+                { Filename = original, Password = password, ReadOnly = true, LegacyIndexScan = false });
+        }
         catch (LiteException error) when (error.Message.Contains("requires migration")) { rejected = true; }
         Require(rejected && Same(before, Bytes(original)) && Same(beforeLog, Bytes(Log(original))),
-            "Read-only pending migration must reject without mutation.");
+            "Read-only pending migration must reject without mutation when legacy scans are off.");
+        using (var scanned = Open(original, password, readOnly: true))
+        {
+            var rows = scanned.GetCollection("rows");
+            Equal(rows.FindAll().ToArray(), Documents(1));
+            Equal(rows.Find(Query.EQ("bucket", 1)).ToArray(), Documents(1).Where(doc => doc["bucket"].AsInt32 == 1).ToArray());
+        }
+        Require(Same(before, Bytes(original)) && Same(beforeLog, Bytes(Log(original))), "Read-only scan changed sources.");
         using var engine = new LiteEngine(new EngineSettings { Filename = original, Password = password });
         using var db = new LiteDatabase(engine, disposeOnClose: false);
         Verify(db, 11);

@@ -184,16 +184,7 @@ namespace LiteDB.Internals
             using var data = ChecksumTestFiles.Copy(bytes);
             using var log = ChecksumTestFiles.Copy(wal);
             var settings = new EngineSettings { DataStream = data, LogStream = log, Password = password, ReadOnly = readOnly };
-            LiteEngine recovered;
-            try { recovered = new LiteEngine(settings); }
-            catch (LiteException error) when (readOnly && error.Message.Contains("index ordering/collation requires migration"))
-            {
-                data.ToArray().Should().Equal(bytes);
-                log.ToArray().Should().Equal(wal);
-                AssertRecovered(bytes, wal, password, names, count, value);
-                return;
-            }
-            using (var engine = recovered)
+            using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 foreach (var name in names)

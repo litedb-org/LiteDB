@@ -9,9 +9,10 @@ using Xunit;
 namespace LiteDB.Tests.Engine
 {
     /// <summary>
-    /// A read-only open of a file awaiting the v11 index migration fails by default.
-    /// <c>legacy index scan=true</c> opens it unchanged and answers every query with
-    /// full scans, so results must equal those of a migrated copy using its indexes.
+    /// A read-only open of a file awaiting the v11 index migration leaves it unchanged and answers
+    /// every query with full scans, as 5.0.21 opened its own files without a setting, so results
+    /// must equal those of a migrated copy using its indexes. An explicit
+    /// <c>legacy index scan=false</c> refuses the file.
     /// </summary>
     public class LegacyIndexScan_Tests
     {
@@ -56,10 +57,23 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(null, "direct", false)]
+        [InlineData(LegacyIndexFixtures.Password, "direct", false)]
+        [InlineData(null, "shared", false)]
+        [InlineData(LegacyIndexFixtures.Password, "shared", false)]
+        [InlineData(null, "shared", true)]
+        [InlineData(LegacyIndexFixtures.Password, "shared", true)]
+        public void Read_only_open_of_a_5_0_21_file_needs_no_setting(string password, string connection, bool sharedOneFile) =>
+            ScanAnswersAsTheMigratedIndexes(password, connection, sharedOneFile, legacyIndexScan: null);
+
+        [Theory]
         [InlineData(null, "direct")]
         [InlineData(LegacyIndexFixtures.Password, "direct")]
         [InlineData(null, "shared")]
-        public void Legacy_index_scan_returns_the_results_of_the_migrated_indexes(string password, string connection)
+        public void Legacy_index_scan_returns_the_results_of_the_migrated_indexes(string password, string connection) =>
+            ScanAnswersAsTheMigratedIndexes(password, connection, sharedOneFile: false, legacyIndexScan: true);
+
+        private static void ScanAnswersAsTheMigratedIndexes(string password, string connection, bool sharedOneFile, bool? legacyIndexScan)
         {
             using var legacy = LegacyIndexFixtures.Extract("indexes", password);
             using var migrated = LegacyIndexFixtures.Extract("indexes", password);
@@ -67,7 +81,8 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = migrated.Filename, Password = password }))
                 db.Checkpoint();
 
-            var cs = Connection(legacy.Filename, password, legacyIndexScan: true);
+            var cs = Connection(legacy.Filename, password, legacyIndexScan);
+            cs.SharedOneFile = sharedOneFile;
             cs.Connection = connection == "shared" ? ConnectionType.Shared : ConnectionType.Direct;
             using (var scan = new LiteDatabase(cs))
             using (var seek = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = migrated.Filename, Password = password, ReadOnly = true }))
@@ -130,6 +145,32 @@ namespace LiteDB.Tests.Engine
             parsed.LegacyIndexScan.Should().BeTrue();
             new ConnectionString(parsed.ToString()).LegacyIndexScan.Should().BeTrue();
             new ConnectionString("filename=data.db").LegacyIndexScan.Should().BeFalse();
+
+            var refused = new ConnectionString("filename=data.db;readonly=true;legacy index scan=false");
+            refused.LegacyIndexScan.Should().BeFalse("an explicit setting wins");
+            new ConnectionString(refused.ToString()).LegacyIndexScan.Should().BeFalse();
+
+            var unset = new ConnectionString("filename=data.db;readonly=true");
+            unset.LegacyIndexScan.Should().BeTrue();
+            unset.ToString().Should().NotContain("legacy index scan");
+        }
+
+        /// <summary>A writable connection reads through read-only snapshots, which must not skip its migration.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Shared_writable_connection_that_reads_first_migrates(bool sharedOneFile)
+        {
+            using var file = LegacyIndexFixtures.Extract("indexes", null);
+            using (var db = new LiteDatabase(new ConnectionString
+                { Connection = ConnectionType.Shared, SharedOneFile = sharedOneFile, Filename = file.Filename }))
+            {
+                db.GetCollection("people").Count(Query.EQ("name", "a")).Should().Be(8);
+                db.GetCollection("people").Query().Where("$.name = 'a'").GetPlan()["index"]["mode"].AsString
+                    .Should().NotStartWith("FULL INDEX SCAN(_id)");
+            }
+
+            IndexMigration_Tests.ReadHeader(file.Filename, null)[EnginePragmas.P_INDEX_ORDER_VERSION].Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         private static void ShouldAnswerAlike(ILiteCollection<BsonDocument> scan, ILiteCollection<BsonDocument> seek)
@@ -172,8 +213,12 @@ namespace LiteDB.Tests.Engine
             return ordered.ToList().Select(x => key.ExecuteScalar(x).ToString()).ToList();
         }
 
-        private static ConnectionString Connection(string file, string password, bool legacyIndexScan) =>
-            new ConnectionString { SharedOneFile = false, Filename = file, Password = password, ReadOnly = true, LegacyIndexScan = legacyIndexScan };
+        private static ConnectionString Connection(string file, string password, bool? legacyIndexScan)
+        {
+            var connection = new ConnectionString { SharedOneFile = false, Filename = file, Password = password, ReadOnly = true };
+            if (legacyIndexScan.HasValue) connection.LegacyIndexScan = legacyIndexScan.Value;
+            return connection;
+        }
 
         private static void MarkLegacy(string file) =>
             IndexMigration_Tests.RewriteHeaders(file, null, header =>

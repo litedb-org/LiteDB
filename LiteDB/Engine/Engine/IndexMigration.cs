@@ -25,9 +25,9 @@ namespace LiteDB.Engine
                 if (_settings.LegacyIndexScan) return;
                 Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
                 throw new LiteException(0, "Database index ordering/collation requires migration. " +
-                    "Open the database writable once to automatically rebuild its indexes, or add " +
-                    "`legacy index scan=true` (LegacyIndexScan) to this read-only connection to query " +
-                    "it with full scans instead of its indexes.");
+                    "Open the database writable once to automatically rebuild its indexes, or set " +
+                    "`legacy index scan=true` (LegacyIndexScan), the default, on this read-only connection " +
+                    "to query it with full scans instead of its indexes.");
             }
 
             // Hold sole DMS across the complete legacy-WAL conversion, including

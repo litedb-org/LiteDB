@@ -73,8 +73,11 @@ namespace LiteDB.Tests.Engine
                 Array.Clear(header, EnginePragmas.P_COLLATION_STAMP, 4);
             });
             var before = File.ReadAllBytes(file.Filename);
-            Action open = () => { using var db = Open(file.Filename, password, true); };
+            Action open = () => { using var engine = new LiteEngine(new EngineSettings
+                { Filename = file.Filename, Password = password, ReadOnly = true, LegacyIndexScan = false }); };
             open.Should().Throw<LiteException>().WithMessage("*writable*rebuild*");
+            File.ReadAllBytes(file.Filename).Should().Equal(before);
+            using (var db = Open(file.Filename, password, true)) db.GetCollection("rows").Count().Should().Be(1);
             File.ReadAllBytes(file.Filename).Should().Equal(before);
             using (var db = Open(file.Filename, password)) db.GetCollection("rows").Count().Should().Be(1);
         }

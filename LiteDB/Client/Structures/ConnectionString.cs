@@ -82,9 +82,17 @@ namespace LiteDB
         /// <summary>
         /// "legacy index scan": With ReadOnly, open a file whose indexes still need the v11
         /// ordering migration without migrating it; queries then use full scans instead of
-        /// those indexes. Ignored by writable opens, which always migrate (default: false).
+        /// those indexes. Ignored by writable opens, which always migrate. An explicit false
+        /// makes a read-only open refuse such a file (default: the value of ReadOnly).
         /// </summary>
-        public bool LegacyIndexScan { get; set; } = false;
+        public bool LegacyIndexScan
+        {
+            get => this.LegacyIndexScanOverride ?? this.ReadOnly;
+            set => this.LegacyIndexScanOverride = value;
+        }
+
+        /// <summary>Null until <see cref="LegacyIndexScan"/> is set or parsed.</summary>
+        internal bool? LegacyIndexScanOverride { get; set; }
 
         /// <summary>
         /// "cache size": Soft page-cache target in bytes. Supports KB, MB,
@@ -224,7 +232,7 @@ namespace LiteDB
             if (_values.ContainsKey("index migration limit size"))
                 this.IndexMigrationLimitSize = _values.GetFileSize("index migration limit size", 0);
             this.ReadOnly = _values.GetValue("readonly", this.ReadOnly);
-            this.LegacyIndexScan = _values.GetValue("legacy index scan", this.LegacyIndexScan);
+            if (_values.ContainsKey("legacy index scan")) this.LegacyIndexScan = _values.GetValue("legacy index scan", false);
 
             this.Collation = _values.ContainsKey("collation") ? new Collation(_values.GetValue<string>("collation")) : this.Collation;
 
@@ -365,7 +373,7 @@ namespace LiteDB
                 TransactionPageLimit = this.TransactionPageLimit,
                 ReadOnly = this.ReadOnly,
                 CompactStorage = this.CompactStorage,
-                LegacyIndexScan = this.LegacyIndexScan,
+                LegacyIndexScanOverride = this.LegacyIndexScanOverride,
                 Collation = this.Collation,
                 Upgrade = this.Upgrade,
                 AutoRebuild = this.AutoRebuild,
