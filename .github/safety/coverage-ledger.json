@@ -1933,6 +1933,19 @@
         "LiteDB.Tests/Engine/CompactBorrowedRead_Tests.cs",
         "LiteDB.Tests/Engine/CompactDecoderParity_Tests.cs"
       ]
+    },
+    {
+      "id": "perf-s10-expression-field-inventory",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.Tests/Expressions/ExpressionCacheControl_Tests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every field of BsonExpression is still listed as copied by BindCore or as parse-only, and the test still fails for any other field. No assertion is removed.",
+      "reason": "_funcScalar and _funcEnumerable, of which only one was ever used, are now one field, _function, which can also hold a comparison that is not compiled yet. BindCore copies it, so the copied list names it instead of the two. That copies share it and compile once is asserted by the new tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Expressions/ExpressionDeferral_Tests.cs"
+      ]
     }
   ]
 }

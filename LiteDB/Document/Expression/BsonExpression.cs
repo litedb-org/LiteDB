@@ -123,14 +123,10 @@ namespace LiteDB
         internal bool IsANY { get; set; }
 
         /// <summary>
-        /// Compiled Expression into a function to be executed: func(source[], root, current, parameters)[]
+        /// The compiled function: a BsonExpressionScalarDelegate if IsScalar, a BsonExpressionEnumerableDelegate if not.
+        /// A DeferredScalar until a comparison, AND or OR is first executed.
         /// </summary>
-        private BsonExpressionEnumerableDelegate _funcEnumerable;
-
-        /// <summary>
-        /// Compiled Expression into a scalar function to be executed: func(source[], root, current, parameters)1
-        /// </summary>
-        private BsonExpressionScalarDelegate _funcScalar;
+        private object _function;
 
         /// <summary>
         /// Get default field name when need convert simple BsonValue into BsonDocument
@@ -208,13 +204,13 @@ namespace LiteDB
             // Nested expressions can belong to a cached delegate; use the current execution's parameters.
             if (this.IsScalar)
             {
-                var value = _funcScalar(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
+                var value = ScalarFunction(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
 
                 yield return value;
             }
             else
             {
-                var values = _funcEnumerable(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
+                var values = EnumerableFunction(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
 
                 foreach (var value in values)
                 {
@@ -276,7 +272,7 @@ namespace LiteDB
         {
             if (this.IsScalar)
             {
-                return _funcScalar(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
+                return ScalarFunction(source, root, current, collation ?? Collation.Binary, parameters ?? this.Parameters);
             }
             else
             {
