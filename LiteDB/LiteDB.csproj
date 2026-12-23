@@ -84,10 +84,24 @@
     </ItemGroup>
 
     <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-        <PackageReference Include="System.Buffers" Version="4.5.1"/>
+        <PackageReference Include="System.Buffers" Version="4.5.1" GeneratePathProperty="true"/>
         <PackageReference Include="System.Memory" Version="4.5.5"/>
         <PackageReference Include="System.ComponentModel.TypeConverter" Version="4.3.0"/>
     </ItemGroup>
+
+    <!-- System.Buffers 4.5.1 offers assembly version 4.0.2.0 for compiling but ships 4.0.3.0, so a
+         LiteDB compiled against the former needs a binding redirect in every .NET Framework application.
+         Compile against the assembly that ships. The package dependency and its asset flags stay as they are. -->
+    <Target Name="CompileAgainstShippedSystemBuffers" AfterTargets="ResolvePackageAssets" Condition="'$(TargetFramework)' == 'netstandard2.0'">
+        <PropertyGroup>
+            <_ShippedSystemBuffers>$([MSBuild]::NormalizePath('$(PkgSystem_Buffers)', 'lib', 'netstandard2.0', 'System.Buffers.dll'))</_ShippedSystemBuffers>
+        </PropertyGroup>
+        <ItemGroup>
+            <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)" Condition="'%(FileName)' == 'System.Buffers'"/>
+            <ResolvedCompileFileDefinitions Include="$(_ShippedSystemBuffers)" HintPath="$(_ShippedSystemBuffers)"
+                                            NuGetPackageId="System.Buffers" NuGetPackageVersion="4.5.1" Private="false" ExternallyResolved="true"/>
+        </ItemGroup>
+    </Target>
 
     <!-- End References -->
 
