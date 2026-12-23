@@ -240,6 +240,8 @@ namespace LiteDB.Engine
                 _walIndex = new WalIndexService(_disk, _locker, _settings.SharedReaderVersions, () => _header,
                     _settings.CheckpointBackoff, _settings.CoordinationSignals);
 
+                this.ReadsLegacyLog = !_disk.ChecksumsEnabled && _disk.GetFileLength(FileOrigin.Log) > 0;
+
                 // if exists log file, restore wal index references (can update full _header instance)
                 if (_disk.GetFileLength(FileOrigin.Log) > 0 || _disk.ChecksumsEnabled)
                 {
@@ -284,6 +286,9 @@ namespace LiteDB.Engine
         /// </summary>
         /// <summary>The opened header marks the data file invalid (a rebuild is due).</summary>
         internal bool InvalidDatafileState { get; private set; }
+
+        /// <summary>Opened on a file with a log that 5.x wrote: it stays so while this read-only engine has a reader.</summary>
+        internal bool ReadsLegacyLog { get; private set; }
 
         internal bool HasActiveTransaction => _monitor != null && _monitor.HasActiveTransaction(_monitor.Owner);
 

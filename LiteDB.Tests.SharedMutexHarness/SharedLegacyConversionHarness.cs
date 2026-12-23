@@ -7,13 +7,14 @@ internal static class SharedLegacyConversionHarness
 {
     internal static bool TryRun(string mode, string filename, string? password, string[] args)
     {
-        if (mode == "legacy-readonly-hold")
+        if (mode == "legacy-readonly-hold" || mode == "legacy-readonly-attach")
         {
-            // A read-only one-file participant streaming the replayed 5.x content.
+            // A read-only one-file participant: streaming the replayed 5.x content, or only attached.
             using var reader = new SharedEngine(new EngineSettings { Filename = filename, Password = password, ReadOnly = true, LegacyIndexScan = true });
             if (reader.MappedReaderTable == null) throw new InvalidOperationException("The read-only default open did not select the one-file participant.");
             using var rows = reader.Query("rows", new Query());
             if (!rows.Read()) throw new InvalidOperationException("No legacy row.");
+            if (mode == "legacy-readonly-attach") rows.Dispose();
             Console.WriteLine("ready");
             Console.ReadLine();
             Console.WriteLine("done");

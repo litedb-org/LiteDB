@@ -156,7 +156,7 @@ namespace LiteDB
                     finally
                     {
                         try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner); }
+                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
                 // The escaping result now owns disposal; a lease finalizer must
@@ -315,7 +315,7 @@ namespace LiteDB
                     finally
                     {
                         try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner); }
+                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
                     }
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
                 // The escaping result now owns disposal; a lease finalizer must

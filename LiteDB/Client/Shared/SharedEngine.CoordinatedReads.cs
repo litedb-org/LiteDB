@@ -351,8 +351,8 @@ namespace LiteDB
             }
             finally
             {
-                if (local != null) this.RemoveLocalReader(local);
-                else if (checkpoint) this.CheckpointAfterLastReader();
+                if (local != null) this.RemoveLocalReader(local, snapshot.Engine);
+                else if (checkpoint) this.CheckpointAfterLastReader(snapshot.Engine);
             }
         }
 

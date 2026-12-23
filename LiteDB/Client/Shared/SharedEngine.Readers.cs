@@ -47,7 +47,7 @@ namespace LiteDB
             return thread;
         }
 
-        private void RemoveLocalReader(Thread owner)
+        private void RemoveLocalReader(Thread owner, Engine.LiteEngine snapshot)
         {
             lock (_localReaders)
             {
@@ -68,7 +68,7 @@ namespace LiteDB
                 pin.WaitReleased();
                 this.NoteReaderCleanup("pin-released");
             }
-            this.CheckpointAfterLastReader();
+            this.CheckpointAfterLastReader(snapshot);
         }
 
         private bool HasLocalReaders(Thread thread)
@@ -296,9 +296,17 @@ namespace LiteDB
         /// engine here so the data file alone is again the whole database, as it
         /// was after the pre-v13 reader closed its engine. Best effort: it never
         /// waits for another owner of the mutex, whose own close checkpoints.
+        /// Beside a <paramref name="snapshot"/> of a log of 5.x there were no such writes: the first one
+        /// converts the file, which waits for the reader. Closing an engine here would do the same, for a
+        /// caller that only read, and its refusal would reach that caller after the last row.
         /// </summary>
-        private void CheckpointAfterLastReader()
+        private void CheckpointAfterLastReader(Engine.LiteEngine snapshot)
         {
+            if (snapshot.ReadsLegacyLog)
+            {
+                this.NoteReaderCleanup("legacy-log");
+                return;
+            }
             if (_settings.ReadOnly || !LogHasContent(_settings.Filename))
             {
                 this.NoteReaderCleanup(_settings.ReadOnly ? "read-only" : "no-log-content");
@@ -337,11 +345,6 @@ namespace LiteDB
                 }
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally();
                 this.NoteReaderCleanup(LogHasContent(_settings.Filename) ? "closed-log-left" : "truncated");
-            }
-            catch (LiteException) when (_conversionWait.ReaderOpen)
-            {
-                // A 5.x file that this connection only read, and a reader that started meanwhile.
-                this.NoteReaderCleanup("conversion-reader-open");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
