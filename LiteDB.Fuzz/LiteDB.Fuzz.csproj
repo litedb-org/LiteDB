@@ -28,6 +28,7 @@
     <None Include="Corpus\known-findings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Corpus\generation-contracts.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\LiteDB.Tests\Resources\Issue2255_Before2753.db" Link="Corpus\Legacy\Issue2255_Before2753.db" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\LiteDB.Tests\Resources\LegacyWalLarge_5_0_21.zip" Link="Corpus\Legacy\LegacyWalLarge_5_0_21.zip" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\LiteDB.Tests\Resources\v4.db" Link="Corpus\Legacy\v4.db" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\LiteDB.Tests\Resources\Issue_2494_EncryptedV4.db" Link="Corpus\Legacy\Issue_2494_EncryptedV4.db" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

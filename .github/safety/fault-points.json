@@ -52,6 +52,14 @@
           "via": []
         },
         {
+          "fuzz": "read-only",
+          "model": "interleaving",
+          "proves": "The first write to a plain or encrypted 5.0.21 file, in default and two-file Shared, meets an open result at the stage and has changed neither file. The result ends after more rows, early, after reads inside its loop, or not before the write is refused; a refusal is accepted only when the result stayed open for most of a second, and the refused write works afterwards. Both connections, a cold open and the integrity check then agree with the model.",
+          "via": [
+            "LiteDB.Fuzz/Targets/ConversionWaitScenario.cs"
+          ]
+        },
+        {
           "test": "LiteDB.Tests/Engine/LegacyConversionReaderWait_Tests.cs#Waiting_writers_start_again_from_the_file_as_it_is",
           "model": "interleaving",
           "proves": "Five writers are at the stage when the reader ends. The first one converts the file between two turns of the others, which start again from the converted, changed or rebuilt file; every commit is kept.",
