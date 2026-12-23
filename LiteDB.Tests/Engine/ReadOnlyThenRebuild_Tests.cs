@@ -13,7 +13,7 @@ namespace LiteDB.Tests.Engine
     /// closes, also after the first one did. That descriptor was read-only when a read-only connection came
     /// first, and Linux and macOS then refuse the exclusive lock a rebuild needs. 5.0.21 rebuilds in each case.
     /// </summary>
-    public class ReadOnlyThenRebuild_Tests
+    public partial class ReadOnlyThenRebuild_Tests
     {
         public enum Mode { DefaultShared, TwoFileShared }
 
