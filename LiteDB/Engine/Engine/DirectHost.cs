@@ -6,6 +6,7 @@ namespace LiteDB.Engine
     {
         internal void ValidateHost() => _state.Validate();
         internal void StopHost(Exception error) => _state.Stop(error);
+        internal bool IndexesOrdered => _header.Pragmas.IndexesOrdered;
 
         private void CopyHostServices()
         {

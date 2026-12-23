@@ -24,10 +24,7 @@ namespace LiteDB.Engine
                 // queries then use full scans instead of seeking these indexes.
                 if (_settings.LegacyIndexScan) return;
                 Reachability.Sometimes("refusal:readonly-open-needs-index-migration");
-                throw new LiteException(0, "Database index ordering/collation requires migration. " +
-                    "Open the database writable once to automatically rebuild its indexes, or set " +
-                    "`legacy index scan=true` (LegacyIndexScan), the default, on this read-only connection " +
-                    "to query it with full scans instead of its indexes.");
+                throw IndexMigrationRequired();
             }
 
             // Hold sole DMS across the complete legacy-WAL conversion, including
@@ -211,10 +208,18 @@ namespace LiteDB.Engine
             snapshot.CollectionPage.IsDirty = true;
         }
 
+        internal static LiteException IndexMigrationRequired() => new LiteException(0,
+            "Database index ordering/collation requires migration. " +
+            "Open the database writable once to automatically rebuild its indexes, or set " +
+            "`legacy index scan=true` (LegacyIndexScan), the default, on this read-only connection " +
+            "to query it with full scans instead of its indexes.");
+
         private static LiteException ConversionBlocked() => new LiteException(LiteException.LOCK_TIMEOUT,
-            "Cannot convert this legacy database while another connection may still read its log " +
-            "file (a shared reader holds a snapshot, another mapped process is attached, or the reader registry cannot be inspected). " +
-            "Close the other connections, or make the registry readable, and open it again.");
+            "Cannot convert this legacy database while another connection may still read its log file. " +
+            "LiteDB 5.x wrote it last, and the first writable open converts it, which needs the file alone. " +
+            "Another process has it open in Shared mode (a read-only connection counts), a shared reader holds a snapshot, " +
+            "or the reader registry cannot be inspected. Close the other connections in every process, or make the registry " +
+            "readable, and open it writable again. Read-only connections can be opened again after that.");
 
         private void ValidateVectorMigration(Snapshot snapshot, IndexService indexer, CollectionIndex index, IndexMigrationCapacity capacity)
         {

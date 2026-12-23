@@ -12,7 +12,12 @@ namespace LiteDB
         {
 #if NET8_0_OR_GREATER
             if (this.CanScope && _settings.SharedOneFile && _settings.SharedLinger > 0)
-                return (_readers as SharedMemoryReaders)?.Table.ProtectedSnapshot.Take(abandoned);
+            {
+                var snapshot = (_readers as SharedMemoryReaders)?.Table.ProtectedSnapshot.Take(abandoned);
+                // A connection that may scan an unmigrated file parked it. One that refuses such a file opens its own, which throws.
+                if (snapshot == null || snapshot.IndexesOrdered || !_settings.ReadOnly || _settings.LegacyIndexScan) return snapshot;
+                snapshot.Dispose();
+            }
 #endif
             return null;
         }
