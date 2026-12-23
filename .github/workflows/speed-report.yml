@@ -1,0 +1,121 @@
+name: Speed report
+
+# Report-only timings by document size and API, and throughput by callers (tools/Ab5021Benchmarks/Speed/README.md).
+# Never a required check; no thresholds. The Phase 1 gate is benchmark-gate.yml and does not depend on this.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_ref:
+        description: 'Optional library SHA/ref to measure (empty uses this branch); the harness always comes from the workflow ref'
+        required: false
+        type: string
+      baseline_ref:
+        description: 'Optional before SHA/ref (same repository as the candidate); adds same-job after/before columns'
+        required: false
+        type: string
+      candidate_repository:
+        description: 'Repository for candidate_ref and baseline_ref (empty uses this repository)'
+        required: false
+        type: string
+      sets:
+        description: 'JSON list of the sets to run'
+        required: false
+        type: string
+        default: '["small","medium","heavy","lookup","commit","fields","reads","inserts","inserts_durable","scaling","commit_memory","writers_memory"]'
+      filter:
+        description: 'Optional regex over scenario names; the other scenarios still run, unreported'
+        required: false
+        type: string
+  # Bootstrap dispatch on the fork without installing this workflow on its default branch.
+  push:
+    branches: ['v6/wip-perf-speed*']
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'JKamsker/LiteDB'
+    name: Speed (${{ matrix.set }}, ${{ matrix.os }}, ${{ matrix.framework }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        set: ${{ fromJson(inputs.sets || '["small","medium","heavy","lookup","commit","fields","reads","inserts","inserts_durable","scaling","commit_memory","writers_memory"]') }}
+        os: [ubuntu-24.04, windows-2025]
+        framework: [net8.0, net10.0]
+        exclude:  # no RAM disk there
+          - { set: commit_memory, os: windows-2025 }
+          - { set: writers_memory, os: windows-2025 }
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Check out harness
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out candidate library
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.candidate_repository || github.repository }}
+          ref: ${{ inputs.candidate_ref || github.sha }}
+          path: artifacts_temp/after
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out before library
+        if: inputs.baseline_ref != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.candidate_repository || github.repository }}
+          ref: ${{ inputs.baseline_ref }}
+          path: artifacts_temp/before
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Validate the report script
+        run: python -m unittest discover -s .github/scripts -p test_speed_report.py
+      - name: Build production programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=tools/Ab5021Benchmarks/Speed
+          common=(-c Release -f '${{ matrix.framework }}' -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo)
+          echo "SPEED_SHA_HARNESS=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SPEED_SHA_V5=5.0.21" >> "$GITHUB_ENV"
+          dotnet build "$root/V5/SpeedV5.csproj" "${common[@]}" -o artifacts_temp/programs/v5
+          for library in before after; do
+            if [ ! -d "artifacts_temp/$library" ]; then continue; fi
+            echo "SPEED_SHA_${library^^}=$(git -C "artifacts_temp/$library" rev-parse HEAD)" >> "$GITHUB_ENV"
+            # A project directory per library: the two builds must not share intermediate files.
+            mkdir -p "$root/V6-$library"
+            cp "$root/V6/SpeedV6.csproj" "$root/V6-$library/SpeedV6.csproj"
+            dotnet build "$root/V6-$library/SpeedV6.csproj" "${common[@]}" "-p:CandidateRoot=$GITHUB_WORKSPACE/artifacts_temp/$library/" -o "artifacts_temp/programs/$library"
+          done
+      - name: Measure
+        env:
+          SPEED_FILTER: ${{ inputs.filter }}
+        run: python tools/Ab5021Benchmarks/Speed/run.py --set '${{ matrix.set }}' --programs artifacts_temp/programs --out artifacts_temp/speed "--filter=$SPEED_FILTER"
+        shell: bash
+      - name: Report
+        shell: bash
+        run: |
+          python tools/Ab5021Benchmarks/Speed/report.py artifacts_temp/speed
+          cat artifacts_temp/speed/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve results and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: speed-${{ matrix.set }}-${{ matrix.os }}-${{ matrix.framework }}
+          path: artifacts_temp/speed/
+          if-no-files-found: warn
+          retention-days: 30
