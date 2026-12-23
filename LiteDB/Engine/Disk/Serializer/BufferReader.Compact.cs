@@ -56,19 +56,23 @@ namespace LiteDB.Engine
             return name;
         }
 
+        /// <summary>Skip and validate text in the current segment. False when it continues in another one.</summary>
+        internal bool TrySkipStrictString(int count)
+        {
+            // Empty text can end the payload, where no current segment is left.
+            if (count == 0) return true;
+            if (!this.TryGetContiguousSpan(count, out _)) return false;
+
+            // The throwing decoder fallback makes counting a complete validation.
+            StorageSchema.Utf8.GetCharCount(_current.Array, _current.Offset + _currentPosition, count);
+            this.MoveForward(count);
+            return true;
+        }
+
         /// <summary>Skip text, refusing what <see cref="ReadStrictString"/> refuses.</summary>
         internal void SkipStrictString(int count)
         {
-            // Empty text can end the payload, where no current segment is left.
-            if (count == 0) return;
-
-            if (this.TryGetContiguousSpan(count, out _))
-            {
-                // The throwing decoder fallback makes counting a complete validation.
-                StorageSchema.Utf8.GetCharCount(_current.Array, _current.Offset + _currentPosition, count);
-                this.MoveForward(count);
-                return;
-            }
+            if (this.TrySkipStrictString(count)) return;
 
             var rented = _bufferPool.Rent(count);
             try

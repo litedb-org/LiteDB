@@ -51,6 +51,9 @@ namespace LiteDB.Engine
         /// <summary>Number of fields the payload claims to have. Do not reserve memory for all of them.</summary>
         internal int Count { get; }
 
+        /// <summary>Whether the document carries its own names, which it could repeat. A schema's names are distinct.</summary>
+        internal bool HasOwnNames => _fields == null;
+
         /// <summary>Name of the current field. Not available while a nested document or array is open.</summary>
         internal string Name
         {

@@ -15,7 +15,17 @@ internal static class GeneratedExecutionEmitter
         source.AppendLine();
         source.Append("        private static global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).Append("> CreateExecutionMap").Append(index).AppendLine("()");
         source.AppendLine("        {");
-        source.Append("            return new global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).Append(">(SerializeExecution").Append(index).Append(", DeserializeExecution").Append(index).AppendLine(");");
+        source.Append("            return new global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).AppendLine(">(");
+        source.Append("                SerializeExecution").Append(index).AppendLine(",");
+        source.Append("                DeserializeExecution").Append(index).AppendLine(",");
+        source.Append("                new string[] { ");
+        for (var field = 0; field < model.Properties.Count; field++)
+        {
+            if (field > 0) source.Append(", ");
+            source.Append(SymbolDisplay.FormatLiteral(model.Properties[field].FieldName, true));
+        }
+        source.AppendLine(" },");
+        source.Append("                ReadExecution").Append(index).AppendLine(");");
         source.AppendLine("        }");
         source.AppendLine();
         source.Append("        private static global::LiteDB.BsonDocument SerializeExecution").Append(index).Append("(").Append(model.TypeName).AppendLine(" entity, global::LiteDB.GeneratedExecutionOptions options)");
@@ -29,19 +39,8 @@ internal static class GeneratedExecutionEmitter
 
         source.AppendLine("            return document;");
         source.AppendLine("        }");
-        source.AppendLine();
-        source.Append("        private static ").Append(model.TypeName).Append(" DeserializeExecution").Append(index).Append("(global::LiteDB.BsonDocument document, global::LiteDB.GeneratedExecutionOptions _)").AppendLine();
-        source.AppendLine("        {");
-        source.Append("            var entity = new ").Append(model.TypeName).AppendLine("();");
 
-        for (var propertyIndex = 0; propertyIndex < model.Properties.Count; propertyIndex++)
-        {
-            var property = model.Properties[propertyIndex];
-            AppendDeserializeExecutionProperty(source, property, SymbolDisplay.FormatLiteral(property.FieldName, true), propertyIndex);
-        }
-
-        source.AppendLine("            return entity;");
-        source.AppendLine("        }");
+        GeneratedReadEmitter.AppendReadMethods(source, model, index);
     }
 
     private static void AppendSerializeExecutionProperty(StringBuilder source, PropertyDescriptor property, string fieldLiteral)
@@ -131,51 +130,7 @@ internal static class GeneratedExecutionEmitter
         source.Append("            document[").Append(fieldLiteral).Append("] = ").Append(GetSerializeExpression(property, access)).AppendLine(";");
     }
 
-    private static void AppendDeserializeExecutionProperty(StringBuilder source, PropertyDescriptor property, string fieldLiteral, int propertyIndex)
-    {
-        var value = "value" + propertyIndex;
-        source.Append("            if (document.TryGetValue(").Append(fieldLiteral).Append(", out var ").Append(value).AppendLine(") && " + value + ".IsNull == false)");
-        source.AppendLine("            {");
-        if (property.Kind == PropertyKind.DynamicDictionary)
-        {
-            source.Append("                entity.").Append(property.Identifier).Append(" = DeserializeDynamicDictionary(").Append(value).AppendLine(")!;");
-        }
-        else if (property.Kind == PropertyKind.StringList)
-        {
-            source.Append("                var result").Append(propertyIndex).Append(" = new global::System.Collections.Generic.List<string>(").Append(value).AppendLine(".AsArray.Count);");
-            source.Append("                foreach (var item in ").Append(value).AppendLine(".AsArray)");
-            source.AppendLine("                {");
-            source.Append("                    result").Append(propertyIndex).AppendLine(".Add(item.IsNull ? null! : item.AsString);");
-            source.AppendLine("                }");
-            source.Append("                entity.").Append(property.Identifier).Append(" = result").Append(propertyIndex).AppendLine(";");
-        }
-        else if (property.Kind == PropertyKind.StringArray)
-        {
-            source.Append("                var array").Append(propertyIndex).Append(" = ").Append(value).AppendLine(".AsArray;");
-            source.Append("                var result").Append(propertyIndex).Append(" = new string[array").Append(propertyIndex).AppendLine(".Count];");
-            source.Append("                for (var index = 0; index < array").Append(propertyIndex).AppendLine(".Count; index++)");
-            source.AppendLine("                {");
-            source.Append("                    var item = array").Append(propertyIndex).AppendLine("[index];");
-            source.Append("                    result").Append(propertyIndex).AppendLine("[index] = item.IsNull ? null! : item.AsString;");
-            source.AppendLine("                }");
-            source.Append("                entity.").Append(property.Identifier).Append(" = result").Append(propertyIndex).AppendLine(";");
-        }
-        else
-        {
-            source.Append("                entity.").Append(property.Identifier).Append(" = ").Append(GetDeserializeExpression(property, value)).AppendLine(";");
-        }
-        source.AppendLine("            }");
-        if (property.IsNullableScalar || IsReferenceScalar(property.ScalarKind) ||
-            property.Kind is PropertyKind.StringList or PropertyKind.StringArray or PropertyKind.DynamicDictionary)
-        {
-            source.Append("            else if (document.TryGetValue(").Append(fieldLiteral).Append(", out ").Append(value).Append(") && ").Append(value).AppendLine(".IsNull)");
-            source.AppendLine("            {");
-            source.Append("                entity.").Append(property.Identifier).AppendLine(" = null!;");
-            source.AppendLine("            }");
-        }
-    }
-
-    private static bool IsReferenceScalar(ScalarConversionKind kind)
+    internal static bool IsReferenceScalar(ScalarConversionKind kind)
     {
         return kind is ScalarConversionKind.String or ScalarConversionKind.ByteArray or ScalarConversionKind.ObjectId;
     }
@@ -207,34 +162,6 @@ internal static class GeneratedExecutionEmitter
         };
     }
 
-    private static string GetDeserializeExpression(PropertyDescriptor property, string value)
-    {
-        return property.ScalarKind switch
-        {
-            ScalarConversionKind.Boolean => value + ".AsBoolean",
-            ScalarConversionKind.Byte => "(byte)" + value + ".AsInt32",
-            ScalarConversionKind.SByte => "(sbyte)" + value + ".AsInt32",
-            ScalarConversionKind.Char => value + ".AsString[0]",
-            ScalarConversionKind.Int16 => "(short)" + value + ".AsInt32",
-            ScalarConversionKind.UInt16 => "(ushort)" + value + ".AsInt32",
-            ScalarConversionKind.Int32 => value + ".AsInt32",
-            ScalarConversionKind.UInt32 => "(uint)" + value + ".AsInt64",
-            ScalarConversionKind.Int64 => value + ".AsInt64",
-            ScalarConversionKind.UInt64 => "unchecked((global::System.UInt64)" + value + ".AsInt64)",
-            ScalarConversionKind.Single => "(float)" + value + ".AsDouble",
-            ScalarConversionKind.Double => value + ".AsDouble",
-            ScalarConversionKind.Decimal => value + ".AsDecimal",
-            ScalarConversionKind.String => value + ".AsString",
-            ScalarConversionKind.ByteArray => value + ".AsBinary",
-            ScalarConversionKind.DateTime => value + ".AsDateTime",
-            ScalarConversionKind.DateTimeOffset => "(global::System.DateTimeOffset)DeserializeDateTimeOffset(" + value + ")",
-            ScalarConversionKind.Guid => value + ".AsGuid",
-            ScalarConversionKind.ObjectId => value + ".AsObjectId",
-            ScalarConversionKind.Enum => GetDeserializeEnumExpression(property, value),
-            _ => throw new InvalidOperationException("Unsupported generated execution scalar conversion.")
-        };
-    }
-
     private static string GetSerializeEnumExpression(PropertyDescriptor property, string value)
     {
         var integerExpression = property.EnumUnderlyingKind switch
@@ -252,21 +179,4 @@ internal static class GeneratedExecutionEmitter
         return "options.EnumAsInteger ? " + integerExpression +
             " : new global::LiteDB.BsonValue(" + value + ".ToString())";
     }
-
-    private static string GetDeserializeEnumExpression(PropertyDescriptor property, string value)
-    {
-        var integerExpression = property.EnumUnderlyingKind switch
-        {
-            ScalarConversionKind.UInt32 or ScalarConversionKind.Int64 or ScalarConversionKind.UInt64 =>
-                "unchecked((" + property.ScalarTypeName + ")" + value + ".AsInt64)",
-            ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Int16 or
-                ScalarConversionKind.UInt16 or ScalarConversionKind.Int32 =>
-                "(" + property.ScalarTypeName + ")" + value + ".AsInt32",
-            _ => throw new InvalidOperationException("Unsupported generated enum underlying type.")
-        };
-
-        return value + ".IsString ? global::System.Enum.Parse<" + property.ScalarTypeName + ">(" + value +
-            ".AsString) : " + integerExpression;
-    }
-
 }

@@ -76,12 +76,6 @@ internal static class GeneratedMappingsEmitter
         source.AppendLine("            var dateTimeOffset = (global::System.DateTimeOffset)value;");
         source.AppendLine("            return new global::LiteDB.BsonValue(dateTimeOffset.UtcDateTime);");
         source.AppendLine("        }");
-        source.AppendLine();
-        source.AppendLine("        private static object DeserializeDateTimeOffset(global::LiteDB.BsonValue value)");
-        source.AppendLine("        {");
-        source.AppendLine("            if (value.IsNull) return null!;");
-        source.AppendLine("            return new global::System.DateTimeOffset(value.AsDateTime.ToUniversalTime());");
-        source.AppendLine("        }");
     }
 
     private static void AppendDynamicDictionaryHelpers(StringBuilder source)

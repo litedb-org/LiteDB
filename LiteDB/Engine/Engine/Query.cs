@@ -12,7 +12,13 @@ namespace LiteDB.Engine
         /// Run query over collection using a query definition. 
         /// Returns a new IBsonDataReader that run and return first document result (open transaction)
         /// </summary>
-        public IBsonDataReader Query(string collection, Query query)
+        public IBsonDataReader Query(string collection, Query query) => this.Query(collection, query, null);
+
+        /// <summary>
+        /// Run a query for a generated collection. When nothing in the query needs whole documents, the reader
+        /// returns a <see cref="MappedRow"/> with <paramref name="mappedFields"/> for each of them.
+        /// </summary>
+        internal IBsonDataReader Query(string collection, Query query, MappedFields mappedFields)
         {
             this.ValidatePublicDispatch();
             if (string.IsNullOrWhiteSpace(collection)) throw new ArgumentNullException(nameof(collection));
@@ -45,7 +51,8 @@ namespace LiteDB.Engine
                 _header.Pragmas, 
                 collection, 
                 query, 
-                source);
+                source,
+                mappedFields);
 
             return exec.ExecuteQuery();
         }

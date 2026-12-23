@@ -18,6 +18,7 @@ namespace LiteDB
         protected readonly Query _query;
         private readonly Func<BsonDocument, T> _deserialize;
         private readonly bool _useGeneratedMappers;
+        private readonly MappedFields _mappedFields; // null unless _deserialize accepts mapped rows
 
         protected ILiteEngine _engine => _context.Engine;
 
@@ -38,13 +39,14 @@ namespace LiteDB
         {
         }
 
-        internal LiteQueryable(LiteDatabaseContext context, string collection, Query query, Func<BsonDocument, T> deserialize, bool useGeneratedMappers)
+        internal LiteQueryable(LiteDatabaseContext context, string collection, Query query, Func<BsonDocument, T> deserialize, bool useGeneratedMappers, MappedFields mappedFields = null)
         {
             _context = context;
             _collection = collection;
             _query = query;
             _deserialize = deserialize;
             _useGeneratedMappers = useGeneratedMappers;
+            _mappedFields = mappedFields;
         }
 
         /// <summary>
@@ -353,11 +355,13 @@ namespace LiteDB
         /// <summary>
         /// Execute query and returns resultset as generic BsonDataReader
         /// </summary>
-        public IBsonDataReader ExecuteReader()
+        public IBsonDataReader ExecuteReader() => this.ExecuteReader(null);
+
+        private IBsonDataReader ExecuteReader(MappedFields mappedFields)
         {
             _query.ExplainPlan = false;
 
-            return _engine.Query(_collection, _query);
+            return UnboundEngine.Query(_engine, _collection, _query, mappedFields);
         }
 
         /// <summary>
@@ -386,6 +390,21 @@ namespace LiteDB
             }
         }
 
+        // What a generated map creates its entities from: mapped rows or documents
+        private IEnumerable<BsonDocument> ReadGeneratedRows()
+        {
+            using (var reader = this.ExecuteReader(_mappedFields))
+            {
+                while (reader.Read())
+                {
+                    var row = reader.Current as BsonDocument;
+                    row.IsProjectionValue = false;
+
+                    yield return row;
+                }
+            }
+        }
+
         /// <summary>
         /// Execute query and return resultset as IEnumerable of T. If T is a ValueType or String, return values only (not documents)
         /// </summary>
@@ -393,7 +412,7 @@ namespace LiteDB
         {
             if (_deserialize != null)
             {
-                return this.ToDocuments().Select(_deserialize);
+                return this.ReadGeneratedRows().Select(_deserialize);
             }
 
             this.EnsureRuntimeMappingAllowed();

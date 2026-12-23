@@ -31,7 +31,10 @@ namespace LiteDB.Engine
             var nodeSource = nodes;
             var borrowed = false;
             var datafile = _lookup as DatafileLookup;
-            var fullDocumentFilter = datafile != null && FullDocumentScanStrategy.CanUse(query);
+            var mapped = datafile != null && query.ReturnsMappedRows;
+            var fullDocumentFilter = datafile != null && !mapped && FullDocumentScanStrategy.CanUse(query);
+
+            if (mapped) datafile.ReturnMappedRows(query.MappedFields);
 
             // When the index already determines membership and ordering, skip
             // nodes before loading document payloads. Other plans must paginate
@@ -105,7 +108,8 @@ namespace LiteDB.Engine
                     if (query.Limit < int.MaxValue) nodeSource = nodeSource.Take(query.Limit);
                 }
 
-                source = fullDocumentFilter
+                source = mapped ? this.LoadResults(nodeSource, datafile)
+                    : fullDocumentFilter
                     ? this.FilterFullDocuments(nodeSource, datafile, query.BorrowedFilter, query.Filters)
                     : this.LoadDocument(nodeSource);
 
@@ -135,6 +139,9 @@ namespace LiteDB.Engine
                     if (!borrowed && !paginateNodes && query.Limit < int.MaxValue) source = source.Take(query.Limit);
                 }
             }
+
+            // a mapped row has no elements to include, score or select from
+            if (mapped) return source;
 
             // do includes in result after filter
             foreach (var path in query.IncludeAfter)

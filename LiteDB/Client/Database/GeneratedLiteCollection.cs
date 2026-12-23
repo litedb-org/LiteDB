@@ -78,7 +78,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            using var reader = _engine.Query(_collection, query);
+            using var reader = UnboundEngine.Query(_engine, _collection, query, _map.MappedFields);
             return reader.Read() ? _map.Deserialize(reader.Current.AsDocument, options) : default;
         }
 
@@ -425,7 +425,7 @@ namespace LiteDB
         {
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
-            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true);
+            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true, _map.MappedFields);
         }
 
         private BsonValue ExecuteExtreme(BsonExpression keySelector, int order)

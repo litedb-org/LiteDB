@@ -284,13 +284,14 @@ namespace LiteDB
             finally { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(cause); }
         }
 
-        internal IBsonDataReader Query(string collection, Query query) => Dispatch(() =>
+        internal IBsonDataReader Query(string collection, Query query) => Dispatch((owner: this, collection, query), static state =>
         {
+            var (owner, collection, query) = state;
             if ((collection.StartsWith("$") && collection != "$indexes" && collection != "$cols") ||
                 query.Into?.StartsWith("$") == true)
                 throw new TransactionCapabilityException("External/system collection I/O is not supported inside transaction handles.");
-            var reader = new TransactionReader(this, _transaction.Engine.Query(collection, query));
-            _readers.Add(reader);
+            var reader = new TransactionReader(owner, owner._transaction.Engine.Query(collection, query));
+            owner._readers.Add(reader);
             return (IBsonDataReader)reader;
         });
 
