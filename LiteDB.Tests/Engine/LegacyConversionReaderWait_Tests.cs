@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -219,7 +220,9 @@ namespace LiteDB.Tests.Engine
             try
             {
                 warm.Wait(TimeSpan.FromMinutes(1)).Should().BeTrue();
-                refused = Run(false, () => InsertOther(file.Filename, null, mode));
+                // Open until the files are compared: its Dispose may convert the file, if it meets no result.
+                using var writing = new LiteDatabase(Connection(file.Filename, null, mode, readOnly: false));
+                refused = Run(false, () => writing.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 }));
                 if (refused != null)
                 {
                     refused.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
@@ -236,7 +239,9 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>
         /// Several writers wait at once. The first one converts the file between two turns of the others, which
-        /// must then see the file as it is: converted, written to, and in two-file Shared also rebuilt.
+        /// must then see the file as it is: converted, written to, and in two-file Shared also rebuilt. The
+        /// result stays open until all of them have met it. On a slow machine that is more than the second one
+        /// writer waits; then it must have been refused for that reason, and its write works afterwards.
         /// </summary>
         [Theory]
         [InlineData(Mode.DefaultShared, null)]
@@ -250,16 +255,32 @@ namespace LiteDB.Tests.Engine
             using var waits = new Waits(writers: 5);
             var rows = reading.GetCollection("rows").FindAll().GetEnumerator();
             rows.MoveNext().Should().BeTrue();
+            using var ended = new ManualResetEventSlim();
+            var end = 0L;
             var writers = Enumerable.Range(1, 5).Select(id => Task.Factory.StartNew(() =>
             {
                 using var writing = waits.Open(file.Filename, password, mode);
-                if (id == 5 && mode == Mode.TwoFileShared) writing.Rebuild(new RebuildOptions { Password = password });
-                else if (id == 5) writing.Checkpoint();
-                else writing.GetCollection("other").Insert(new BsonDocument { ["_id"] = id });
+                void Write()
+                {
+                    if (id == 5 && mode == Mode.TwoFileShared) writing.Rebuild(new RebuildOptions { Password = password });
+                    else if (id == 5) writing.Checkpoint();
+                    else writing.GetCollection("other").Insert(new BsonDocument { ["_id"] = id });
+                }
+                try { Write(); }
+                catch (LiteException refused) when (refused.ErrorCode == LiteException.LOCK_TIMEOUT)
+                {
+                    ended.Wait(TimeSpan.FromMinutes(1)).Should().BeTrue();
+                    // The last look at the readers comes almost a second after the first.
+                    TimeSpan.FromSeconds((end - waits.FirstOf(writing)) / (double)Stopwatch.Frequency)
+                        .Should().BeGreaterThan(TimeSpan.FromMilliseconds(800), "only a result that stays open refuses a writer");
+                    Write();
+                }
             }, TaskCreationOptions.LongRunning)).ToArray();
             waits.Started();
             Finish(rows).Should().Equal(Enumerable.Range(1, Rows));
             rows.Dispose();
+            end = Stopwatch.GetTimestamp();
+            ended.Set();
 
             Task.WaitAll(writers, TimeSpan.FromMinutes(1)).Should().BeTrue();
             reading.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, Rows));
@@ -351,7 +372,7 @@ namespace LiteDB.Tests.Engine
         private sealed class Waits : IDisposable
         {
             private readonly CountdownEvent _started;
-            private readonly ConcurrentDictionary<LiteDatabase, bool> _seen = new ConcurrentDictionary<LiteDatabase, bool>();
+            private readonly ConcurrentDictionary<LiteDatabase, long> _seen = new ConcurrentDictionary<LiteDatabase, long>();
             internal int Count;
             internal Action First;
 
@@ -365,12 +386,15 @@ namespace LiteDB.Tests.Engine
                     {
                         if (stage != "conversion-wait") return;
                         Interlocked.Increment(ref Count);
-                        if (!_seen.TryAdd(db, true)) return;
+                        if (!_seen.TryAdd(db, Stopwatch.GetTimestamp())) return;
                         First?.Invoke();
                         _started.Signal();
                     }));
                 return db;
             }
+
+            /// <summary>When this connection met a reader for the first time.</summary>
+            internal long FirstOf(LiteDatabase db) => _seen[db];
 
             internal void Started() => _started.Wait(TimeSpan.FromMinutes(1)).Should().BeTrue("every writer meets the open reader");
 
