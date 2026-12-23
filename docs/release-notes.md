@@ -467,10 +467,12 @@ anyway, losing the transactions 5.0.21 had committed there.
 
 The same holds for an open query result or snapshot in the process that converts. Before,
 the default Shared mode checked only that no other process was attached and emptied the WAL
-under a reader of its own process, which then failed. The writable open now waits up to one
-second for the open results of its process to end, holding back new reads meanwhile, so short
-reads on other threads do not refuse it. It gets `LOCK_TIMEOUT` if one stays open, and
-succeeds after that result is disposed. Two-file Shared waits in the same way, also for the
+under a reader of its own process, which then failed. The writable call now waits up to about
+one second for the open results of its process to end, so short reads on other threads do not
+refuse it. It waits in short turns that hold back new reads. Between them it holds nothing, so
+that a loop over one result which reads again inside can go on and end. It gets `LOCK_TIMEOUT`
+if a result stays open, and succeeds after that result is disposed. Several threads that run
+such loops without any pause can still keep it out: one of their results is always open. Two-file Shared waits in the same way, also for the
 results of other processes. Next to another process that has the file open in one-file Shared
 it still refuses at once.
 
