@@ -177,7 +177,12 @@ namespace LiteDB
         /// </summary>
         public static BsonValue ReadIndexKey(this BufferSlice buffer, int offset)
         {
-            ExtendedLengthHelper.ReadLength(buffer[offset++], buffer[offset], out var type, out var len);
+            var typeByte = buffer[offset++];
+
+            // Vector (100) does not fit in the 6 type bits used by string/binary lengths
+            if (typeByte == (byte)BsonType.Vector) return buffer.ReadVector(offset);
+
+            ExtendedLengthHelper.ReadLength(typeByte, buffer[offset], out var type, out var len);
 
             switch (type)
             {
@@ -216,7 +221,6 @@ namespace LiteDB
 
                 case BsonType.MinValue: return BsonValue.MinValue;
                 case BsonType.MaxValue: return BsonValue.MaxValue;
-                case BsonType.Vector: return buffer.ReadVector(offset);
 
                 default: throw new NotImplementedException();
             }

@@ -492,6 +492,17 @@
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_with_a_truncated_first_trailer",
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Damaged_modern_wal_beside_legacy_data_refuses_twice_without_mutation"
       ]
+    },
+    {
+      "repro": "Issue_3190_VectorIndexKey",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Collection_stays_usable_when_an_ordinary_index_holds_a_vector",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Range_query_returns_the_same_rows_with_and_without_the_index"
+      ]
     }
   ]
 }

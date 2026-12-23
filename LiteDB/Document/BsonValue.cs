@@ -559,6 +559,11 @@ namespace LiteDB
                 {
                     return BsonNumberComparison.Compare(this, other);
                 }
+                // MaxValue stays above every type, including Vector whose type number is higher
+                else if (this.IsMaxValue || other.IsMaxValue)
+                {
+                    return this.IsMaxValue ? +1 : -1;
+                }
                 // if not, order by sort type order
                 else
                 {
