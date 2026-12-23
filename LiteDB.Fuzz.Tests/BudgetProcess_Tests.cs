@@ -103,6 +103,31 @@ public sealed class BudgetProcess_Tests
     }
 
     [Fact]
+    public async Task An_epoch_starts_while_another_run_is_over_its_allowance()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "3s", "--epoch-duration", "3s", "--workers", "2"
+        });
+        // Worker 0 has overflowed the root, and its next poll has not stopped it yet. Worker 1, which waited for
+        // a process slot until now, reaches its first pre-epoch gate in exactly that moment.
+        var offender = Path.Combine(root.Path, "offender");
+        Directory.CreateDirectory(offender);
+        File.WriteAllBytes(Path.Combine(offender, "filler.db"), new byte[2 * BudgetMb * 1024 * 1024]);
+        var budget = FuzzArtifactBudget.For(options, FuzzProcessRunner.MaxParallelism);
+        budget.Register(offender);
+
+        var results = await FuzzProcessRunner.RunEpochsAsync(
+            new BudgetFillerSelfTestFuzzer(), options, 1, TimeSpan.FromSeconds(3));
+
+        Assert.NotEmpty(results);
+        Assert.All(results, result => Assert.True(result.Passed, $"{result} did not pass"));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(offender, force: true));
+    }
+
+    [Fact]
     public async Task A_child_that_exits_before_the_first_poll_is_still_judged()
     {
         using var root = new ScratchDirectory();

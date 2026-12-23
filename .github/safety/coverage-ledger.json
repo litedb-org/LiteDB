@@ -180,6 +180,20 @@
       "reason": "Only adds tests: the run summary now reports retained corpus cases the harness dropped for a missing input (count, reasons, targets) and adds nothing when none were dropped. No existing test or assertion changed."
     },
     {
+      "id": "fuzz-budget-gate-counts-retained-bytes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.FuzzArtifactBudget_Tests.The_gate_counts_active_runs_beyond_their_allowance"
+      ],
+      "disposition": "replaced",
+      "invariant": "No epoch starts once the bytes that stay in the artifact root reach the budget. A running run that overflows the root is still stopped and blamed by its own poll, and the limits and the poll interval are unchanged.",
+      "reason": "The old test pinned that one running run beyond its allowance closes the pre-epoch check. That ended an innocent shard for good while the offender was about to be stopped, and it made Concurrent_child_processes_share_one_budget_and_only_the_offender_is_blamed fail now and then (Fuzz runs 50220835781, 50297375525, 50379795460, 50917072601 and 51429504078). The check now counts only bytes outside running runs; the renamed test asserts that, the limit itself, and that a finished run's bytes count.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/FuzzArtifactBudget_Tests.cs#The_gate_counts_what_stays_and_leaves_active_runs_to_their_polls",
+        "LiteDB.Fuzz.Tests/BudgetProcess_Tests.cs#An_epoch_starts_while_another_run_is_over_its_allowance"
+      ]
+    },
+    {
       "id": "3060-preserve-corpus-producer",
       "kind": "harness-changed",
       "subjects": [
