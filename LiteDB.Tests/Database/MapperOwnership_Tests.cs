@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using FluentAssertions;
 using Xunit;
 
@@ -19,86 +23,72 @@ namespace LiteDB.Tests.Database
             public string Name { get; set; }
         }
 
-        private sealed class CustomValue
-        {
-            public string Value { get; set; }
-        }
-
         private sealed class CustomMapper : BsonMapper
         {
-            public string Marker { get; set; }
-
-            protected override BsonMapper CreateCloneInstance()
-            {
-                return new CustomMapper { Marker = this.Marker };
-            }
-        }
-
-        private sealed class Referenced
-        {
-            public int Id { get; set; }
-
-            public int AlternateId { get; set; }
-        }
-
-        private sealed class Owner
-        {
-            public int Id { get; set; }
-
-            public Referenced Reference { get; set; }
+            protected override MemberInfo GetIdMember(IEnumerable<MemberInfo> members) =>
+                members.Single(x => x.Name == nameof(Row.Name));
         }
 
         [Fact]
-        public void Mapperless_databases_clone_global_configuration_independently()
+        public void Mapperless_database_keeps_a_derived_global_mapper_and_its_overrides()
         {
             var original = BsonMapper.Global;
-            var global = new CustomMapper
-            {
-                EnumAsInteger = true,
-                Marker = "cloned"
-            };
-            global.RegisterType<CustomValue>(x => x.Value, x => new CustomValue { Value = x.AsString });
-            global.Entity<Row>().Field(x => x.Name, "global_name");
-            global.Entity<Owner>().DbRef(x => x.Reference, "references");
+            var global = new CustomMapper();
             BsonMapper.Global = global;
-
             try
             {
-                using var first = new LiteDatabase(":memory:");
+                using var database = new LiteDatabase(":memory:");
 
-                first.Mapper.Should().NotBeSameAs(global);
-                first.Mapper.Should().BeOfType<CustomMapper>()
-                    .Which.Marker.Should().Be("cloned");
-                first.Mapper.EnumAsInteger.Should().BeTrue();
-                first.Mapper.Serialize(new CustomValue { Value = "registered" }).AsString.Should().Be("registered");
-                first.Mapper.ToDocument(new Row { Id = 1, Name = "mapped" })
-                    .ContainsKey("global_name").Should().BeTrue();
-
-                global.EnumAsInteger = false;
-                global.Entity<Row>().Field(x => x.Name, "changed_name");
-                global.Entity<Referenced>().Id(x => x.AlternateId);
-
-                var reference = new Referenced { Id = 10, AlternateId = 20 };
-                var clonedReference = first.Mapper.ToDocument(new Owner { Id = 1, Reference = reference });
-                clonedReference["Reference"]["$id"].AsInt32.Should().Be(10);
-                first.Mapper.EnumAsInteger.Should().BeTrue();
-                first.Mapper.ToDocument(new Row { Id = 1, Name = "mapped" })
-                    .ContainsKey("global_name").Should().BeTrue();
-
-                using var second = new LiteDatabase(":memory:");
-
-                second.Mapper.Should().NotBeSameAs(global);
-                second.Mapper.Should().NotBeSameAs(first.Mapper);
-                second.Mapper.EnumAsInteger.Should().BeFalse();
-                second.Mapper.ToDocument(new Row { Id = 1, Name = "mapped" })
-                    .ContainsKey("changed_name").Should().BeTrue();
-                var secondReference = second.Mapper.ToDocument(new Owner { Id = 2, Reference = reference });
-                secondReference["Reference"]["$id"].AsInt32.Should().Be(20);
+                database.Mapper.Should().BeSameAs(global);
+                database.GetCollection<Row>("rows").Insert(new Row { Id = 1, Name = "key" });
+                database.GetCollection("rows").FindById("key")["Id"].AsInt32.Should().Be(1);
             }
             finally
             {
                 BsonMapper.Global = original;
             }
+        }
+
+        [Fact]
+        public void Mapperless_database_requires_a_global_mapper()
+        {
+            var original = BsonMapper.Global;
+            BsonMapper.Global = null;
+            try
+            {
+                Action open = () => new LiteDatabase(":memory:").Dispose();
+                open.Should().Throw<InvalidOperationException>().WithMessage("*BsonMapper.Global*");
+                using var explicitMapper = new LiteDatabase(":memory:", new BsonMapper());
+            }
+            finally
+            {
+                BsonMapper.Global = original;
+            }
+        }
+
+        [Fact]
+        public void Shared_delimiter_regex_keeps_each_mappers_resolver_and_persisted_field_names_independent()
+        {
+            using var file = new TempFile();
+            var underscore = new BsonMapper().UseLowerCaseDelimiter('_');
+            var hyphen = new BsonMapper().UseLowerCaseDelimiter('-');
+            hyphen.ToDocument(new DelimitedRow { Id = 9, SomeName = "other" }).ContainsKey("some-name").Should().BeTrue();
+            using (var db = new LiteDatabase(file.Filename, underscore))
+            {
+                var rows = db.GetCollection<DelimitedRow>("rows");
+                rows.Insert(new DelimitedRow { Id = 1, SomeName = "kept" });
+                rows.EnsureIndex(row => row.SomeName);
+            }
+            using var reopened = new LiteDatabase(file.Filename, new BsonMapper().UseLowerCaseDelimiter('_'));
+            reopened.GetCollection<DelimitedRow>("rows").FindOne(row => row.SomeName == "kept").Id.Should().Be(1);
+            reopened.GetCollection("rows").FindById(1)["some_name"].AsString.Should().Be("kept");
+        }
+
+        private sealed class DelimitedRow
+        {
+            public int Id { get; set; }
+
+            public string SomeName { get; set; }
         }
 
         [Fact]
