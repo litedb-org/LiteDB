@@ -32,7 +32,9 @@ namespace LiteDB.Engine
             var borrowed = false;
             var datafile = _lookup as DatafileLookup;
             var mapped = datafile != null && query.ReturnsMappedRows;
-            var fullDocumentFilter = datafile != null && !mapped && FullDocumentScanStrategy.CanUse(query);
+            var fullDocumentFilter = datafile != null && FullDocumentScanStrategy.CanUse(query);
+            var mappedFilter = mapped && fullDocumentFilter ? MappedFilter.TryCreate(query.BorrowedFilter, query.MappedFields) : null;
+            if (mapped) fullDocumentFilter = mappedFilter != null;
 
             if (mapped) datafile.ReturnMappedRows(query.MappedFields);
 
@@ -108,7 +110,9 @@ namespace LiteDB.Engine
                     if (query.Limit < int.MaxValue) nodeSource = nodeSource.Take(query.Limit);
                 }
 
-                source = mapped ? this.LoadResults(nodeSource, datafile)
+                source = mappedFilter != null
+                    ? this.FilterMappedRows(nodeSource, datafile, mappedFilter, query.BorrowedFilter, query.Filters)
+                    : mapped ? this.LoadResults(nodeSource, datafile)
                     : fullDocumentFilter
                     ? this.FilterFullDocuments(nodeSource, datafile, query.BorrowedFilter, query.Filters)
                     : this.LoadDocument(nodeSource);

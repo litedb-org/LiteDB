@@ -28,7 +28,19 @@ namespace LiteDB.Engine
         private Func<SchemaCatalog> _readSchemas;
 
         /// <summary>Schema catalog of the collection, loaded only when a compact document needs it.</summary>
-        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () => _snapshot.Schemas;
+        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () =>
+        {
+            this.IsReadingPage = true;
+            var schemas = _snapshot.Schemas;
+            this.IsReadingPage = false;
+            return schemas;
+        };
+
+        /// <summary>
+        /// Whether pages are being read for a document. It stays true when that fails, which tells the failure from a
+        /// value that cannot be decoded: the exceptions can be the same.
+        /// </summary>
+        internal bool IsReadingPage { get; private set; }
 
         internal string CollectionName => _snapshot.CollectionName;
 
@@ -202,6 +214,8 @@ namespace LiteDB.Engine
                 return false;
             }
 
+            this.IsReadingPage = true;
+
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
@@ -210,6 +224,8 @@ namespace LiteDB.Engine
 
             buffer = dataPage.ReadBlock(address.Index, out var nextBlock);
             address = nextBlock;
+
+            this.IsReadingPage = false;
             return true;
         }
 

@@ -131,6 +131,34 @@ namespace LiteDB.Tests.Mapper
             total.Should().BeGreaterThan(0);
         }
 
+        // With ForUpdate the filter always reads the stored bytes first, and the row is read after it. After the first 32
+        // rows the other query has only the second read. It saves about 105 bytes per row on 64 bits, 48 of them the text.
+        [Theory]
+        [InlineData(CompactStorageMode.Legacy)]
+        [InlineData(CompactStorageMode.Compact)]
+        public void Filter_that_most_rows_match_reads_the_text_it_judges_once(CompactStorageMode mode)
+        {
+            using var engine = Row.Open(mode, 0);
+            using var db = Row.Connect(engine, direct: true);
+            var rows = db.GetGeneratedCollection<Row>("rows");
+            long Measure(bool twice)
+            {
+                void Run()
+                {
+                    var query = rows.Query().Where("CustomerName >= 'customer'");
+                    if (twice) query.ForUpdate();
+                    if (query.ToEnumerable().Count() != Rows) throw new InvalidOperationException();
+                }
+                for (var i = 0; i < 4; i++) Run(); // caches, lazy state and tiering
+                return Least(Run) / Rows;
+            }
+
+            var once = Measure(twice: false);
+            var saved = Measure(twice: true) - once;
+            _output.WriteLine($"{mode}: {once} B per row, {saved} B saved");
+            saved.Should().BeGreaterThan(40);
+        }
+
         // Opening the query costs far more than the document, so compare with a map that can only read documents. Both
         // read one database: the levels of index nodes are random, so in another one a seek visits other nodes.
         [Theory]
