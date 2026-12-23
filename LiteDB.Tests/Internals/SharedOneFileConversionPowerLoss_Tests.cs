@@ -107,6 +107,7 @@ namespace LiteDB.Internals
             public void Stopped(long tenure) { }
             public void BindState(EngineState state, long tenure) { }
             public IDisposable TryEnterTruncate() => new Lease();
+            public int[] LocalReaders() => new int[0];
             // The product default, as the bootstrap core's reader table reports it.
             public bool TruncateWithPeers => true;
             public IDisposable TryEnterReset() => new Lease();

@@ -164,6 +164,11 @@ file", because the conversion replaces the log that the reader depends on. Close
 read-only connections, open the database writable once, and start them again: from
 then on readers and writers run side by side, as in 5.0.21.
 
+The same error comes from a writable open next to an open query result or snapshot of the
+same process, if the file still has a 5.x log. Dispose the result, or read it to its end,
+and open the database writable again. An idle connection does not count, and neither does
+a reader when 5.x closed the file cleanly and left no log.
+
 ## Integration with pending parser and serializer changes
 
 [PR #944](https://github.com/litedb-org/LiteDB/pull/944) replaces option parsing.

@@ -34,9 +34,9 @@ namespace LiteDB.Engine
                 ? mapped.TryEnterTruncate() : null;
             if (!_disk.ChecksumsEnabled && _settings.CoordinationSignals is IWriteAdmissionSignals && conversion == null)
                 throw ConversionBlocked();
-            // The lease proves this is the only participant: no other process is attached or can
-            // attach until it ends, and this (bootstrap) core has no published registry, so none
-            // that could be inspected. Its reader set is empty, not unknown.
+            // The lease proves this is the only process: no other one is attached or can attach
+            // until it ends. This (bootstrap) core has no published registry, so the drain asks
+            // for the readers of this process instead; an open one refuses the conversion.
             var sole = conversion != null;
 
             // A drain that cannot run refuses the conversion below, after every document and unique
@@ -217,9 +217,10 @@ namespace LiteDB.Engine
         private static LiteException ConversionBlocked() => new LiteException(LiteException.LOCK_TIMEOUT,
             "Cannot convert this legacy database while another connection may still read its log file. " +
             "LiteDB 5.x wrote it last, and the first writable open converts it, which needs the file alone. " +
-            "Another process has it open in Shared mode (a read-only connection counts), a shared reader holds a snapshot, " +
-            "or the reader registry cannot be inspected. Close the other connections in every process, or make the registry " +
-            "readable, and open it writable again. Read-only connections can be opened again after that.");
+            "Another process has it open in Shared mode (a read-only connection counts), a query result or snapshot of this " +
+            "process is still open, or the reader registry cannot be inspected. Dispose the open results of this process. " +
+            "Close the other connections in every process, or make the registry readable, and open it writable again. " +
+            "Read-only connections can be opened again after that.");
 
         private void ValidateVectorMigration(Snapshot snapshot, IndexService indexer, CollectionIndex index, IndexMigrationCapacity capacity)
         {

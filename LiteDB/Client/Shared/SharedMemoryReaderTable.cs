@@ -68,6 +68,7 @@ namespace LiteDB.Client.Shared
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);
+        public int[] LocalReaders() { lock (_gate) return _versions.Keys.ToArray(); }
         public bool TruncateWithPeers => Settings.SharedTruncateWithPeers;
         public IDisposable TryEnterReset() => SharedMemoryTruncate.TryEnterReset(Authority, Settings.Filename);
         private readonly SharedWalReport _walReport = new SharedWalReport();

@@ -327,7 +327,7 @@ namespace LiteDB.Internals
             {
                 await peer.Expect("ready");
                 Action open = () => { using var engine = new SharedEngine(fixture.Settings()); };
-                open.Should().Throw<LiteException>().WithMessage("*another mapped process*");
+                open.Should().Throw<LiteException>().WithMessage("*Another process has it open in Shared mode*");
                 MappedPlatformTestNative.ReadAllBytes(files.Filename).Should().Equal(before);
                 await peer.Finish(release: true);
             }

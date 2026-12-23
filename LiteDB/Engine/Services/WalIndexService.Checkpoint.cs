@@ -100,11 +100,14 @@ namespace LiteDB.Engine
         /// Snapshot versions other connections hold, or null when the registry cannot be
         /// inspected. A caller that proved it is the only participant (a mapped legacy
         /// conversion holds the bootstrap mutex and exclusive DMS, so no other process can be
-        /// attached or attach, and admission excludes every other family) has none, also while
-        /// its own registry is not published yet and so cannot be inspected.
+        /// attached or attach, and admission excludes every other family) asks this process
+        /// alone, also while its own registry is not published yet and so cannot be inspected.
+        /// Being the only process does not mean that nobody reads: another connection of this
+        /// process may hold a snapshot.
         /// </summary>
         private int[] SharedReaders(bool soleParticipant) =>
-            _sharedReaders == null || soleParticipant ? new int[0] : _sharedReaders();
+            soleParticipant && _signals is IWriteAdmissionSignals mapped ? mapped.LocalReaders()
+                : _sharedReaders == null ? new int[0] : _sharedReaders();
 
         public int TryCheckpoint() => this.TryCheckpoint(rationed: false);
 

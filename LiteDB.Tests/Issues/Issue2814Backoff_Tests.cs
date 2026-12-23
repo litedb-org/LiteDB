@@ -201,6 +201,7 @@ namespace LiteDB.Tests.Issues
             public void BindState(EngineState state, long tenure) { }
             // Other processes are attached: the WAL is never emptied with every process excluded.
             public IDisposable TryEnterTruncate() => null;
+            public int[] LocalReaders() => new int[0];
             public bool TruncateWithPeers => true;
             public IDisposable TryEnterReset() => new Lease();
             public int[] FencedReaders()
