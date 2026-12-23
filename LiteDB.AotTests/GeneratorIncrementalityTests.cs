@@ -238,6 +238,62 @@ public sealed class GeneratorIncrementalityTests
         AssertRecomputed(result.TrackedOutputSteps, "SourceOutput");
     }
 
+    [TestMethod]
+    public void BsonSourceGenerator_NestedType_IsReadAgainOnlyWhenItsMappingChanges()
+    {
+        const string rootSource = """
+            using System.Collections.Generic;
+            using LiteDB;
+
+            [BsonSourceGenerated]
+            public sealed class Root
+            {
+                public int Id { get; set; }
+                public List<Leaf> Leaves { get; set; }
+            }
+            """;
+        const string leafSource = "public sealed class Leaf { public int Size { get; set; } public Leaf Next { get; set; } }";
+
+        var leafTree = CSharpSyntaxTree.ParseText(leafSource, path: "Leaf.cs");
+        var otherTree = CSharpSyntaxTree.ParseText("public sealed class Other { }", path: "Other.cs");
+        var compilation = CSharpCompilation.Create(
+            assemblyName: "IncrementalConsumer",
+            syntaxTrees: [CSharpSyntaxTree.ParseText(rootSource, path: "Root.cs"), leafTree, otherTree],
+            references: GetMetadataReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators: [new BsonSourceGenerator().AsSourceGenerator()],
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+
+        GeneratorRunResult Run(Compilation changed)
+        {
+            driver = driver.RunGenerators(changed);
+            return driver.GetRunResult().Results.Single();
+        }
+
+        var first = Run(compilation);
+        AssertNoRoslynObjects(first.TrackedSteps);
+
+        // Neither another type nor a method and a comment in the nested one change the mapping.
+        foreach (var unrelated in new[]
+        {
+            compilation.ReplaceSyntaxTree(otherTree, CSharpSyntaxTree.ParseText("public sealed class Other { public int Added { get; set; } }", path: "Other.cs")),
+            compilation.ReplaceSyntaxTree(leafTree, CSharpSyntaxTree.ParseText("// moved\n" + leafSource.Replace("Size {", "Size { ", StringComparison.Ordinal)
+                .Replace("public Leaf Next", "public void Method() { } public Leaf Next", StringComparison.Ordinal), path: "Leaf.cs"))
+        })
+        {
+            var same = Run(unrelated);
+            foreach (var stepName in ModelStepNames) AssertCacheable(same.TrackedSteps, stepName);
+            AssertCacheable(same.TrackedOutputSteps, "SourceOutput");
+        }
+
+        var changed = Run(compilation.ReplaceSyntaxTree(leafTree,
+            CSharpSyntaxTree.ParseText(leafSource.Replace("Size", "Length", StringComparison.Ordinal), path: "Leaf.cs")));
+        foreach (var stepName in ModelStepNames) AssertRecomputed(changed.TrackedSteps, stepName);
+        StringAssert.Contains(changed.GeneratedSources.Single().SourceText.ToString(), "\"Length\"");
+        AssertNoRoslynObjects(changed.TrackedSteps);
+    }
+
     private static MetadataReference[] GetMetadataReferences()
     {
         var trustedPlatformAssemblies = (string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!;

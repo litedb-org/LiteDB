@@ -3,8 +3,6 @@ using System.Text;
 
 using LiteDB.SourceGenerator.Models;
 
-using Microsoft.CodeAnalysis.CSharp;
-
 namespace LiteDB.SourceGenerator.Emission;
 
 /// <summary>
@@ -14,51 +12,57 @@ namespace LiteDB.SourceGenerator.Emission;
 /// </summary>
 internal static class GeneratedReadEmitter
 {
-    public static void AppendReadMethods(StringBuilder source, ModelDescriptor model, int index)
+    public static void AppendReadMethods(StringBuilder source, GeneratedShapes shapes, ModelDescriptor model, int index)
     {
-        AppendReadMethod(source, model, "DeserializeExecution" + index, "global::LiteDB.BsonDocument document", FromDocument);
-        AppendReadMethod(source, model, "ReadExecution" + index, "global::LiteDB.GeneratedDocumentReader reader", FromReader);
+        AppendStart(source, model, "DeserializeExecution" + index, "global::LiteDB.BsonDocument document, global::LiteDB.GeneratedExecutionOptions _");
+        AppendEntity(source, shapes, model, FieldSource.FromDocument);
+        AppendStart(source, model, "ReadExecution" + index, "global::LiteDB.GeneratedDocumentReader reader, global::LiteDB.GeneratedExecutionOptions _");
+        AppendEntity(source, shapes, model, static (_, field) => FieldSource.FromReader(field.ToString()));
     }
 
-    private static void AppendReadMethod(StringBuilder source, ModelDescriptor model, string name, string parameter, Func<PropertyDescriptor, int, FieldSource> getField)
+    public static void AppendStart(StringBuilder source, ModelDescriptor model, string name, string parameters)
     {
         source.AppendLine();
-        source.Append("        private static ").Append(model.TypeName).Append(' ').Append(name).Append('(').Append(parameter).AppendLine(", global::LiteDB.GeneratedExecutionOptions _)");
+        source.Append("        private static ").Append(model.TypeName).Append(' ').Append(name).Append('(').Append(parameters).AppendLine(")");
         source.AppendLine("        {");
+    }
+
+    /// <summary>Append the statements that create and return the entity, and the end of the method.</summary>
+    public static void AppendEntity(StringBuilder source, GeneratedShapes shapes, ModelDescriptor model, Func<PropertyDescriptor, int, FieldSource> getField)
+    {
         source.Append("            var entity = new ").Append(model.TypeName).AppendLine("();");
 
-        for (var propertyIndex = 0; propertyIndex < model.Properties.Count; propertyIndex++)
+        var field = 0;
+        foreach (var property in model.Properties)
         {
-            var property = model.Properties[propertyIndex];
-            AppendProperty(source, property, getField(property, propertyIndex), propertyIndex);
+            if (property.HasSetter)
+            {
+                AppendProperty(source, shapes, property, getField(property, field), field);
+                field++;
+            }
         }
 
         source.AppendLine("            return entity;");
         source.AppendLine("        }");
     }
 
-    private static void AppendProperty(StringBuilder source, PropertyDescriptor property, FieldSource field, int propertyIndex)
+    private static void AppendProperty(StringBuilder source, GeneratedShapes shapes, PropertyDescriptor property, FieldSource field, int index)
     {
         var assignment = "                entity." + property.Identifier + " = ";
         source.Append("            if (").Append(field.HasValue).AppendLine(")");
         source.AppendLine("            {");
 
-        if (property.Kind == PropertyKind.DynamicDictionary)
+        if (property.Kind is PropertyKind.StringList or PropertyKind.StringArray)
         {
-            source.Append(assignment).Append("DeserializeDynamicDictionary(").Append(field.Value).AppendLine(")!;");
-        }
-        else if (property.Kind is PropertyKind.StringList or PropertyKind.StringArray)
-        {
-            field.AppendStrings(source, property.Kind, assignment, propertyIndex);
+            AppendStrings(source, property.Kind, assignment, field, index);
         }
         else
         {
-            source.Append(assignment).Append(GetExpression(property, field)).AppendLine(";");
+            source.Append(assignment).Append(GetExpression(shapes, property.Value, field)).AppendLine(";");
         }
 
         source.AppendLine("            }");
-        if (property.IsNullableScalar || GeneratedExecutionEmitter.IsReferenceScalar(property.ScalarKind) ||
-            property.Kind is PropertyKind.StringList or PropertyKind.StringArray or PropertyKind.DynamicDictionary)
+        if (!property.Value.IsValueType)
         {
             source.Append("            else if (").Append(field.IsNull).AppendLine(")");
             source.AppendLine("            {");
@@ -67,9 +71,23 @@ internal static class GeneratedReadEmitter
         }
     }
 
-    private static string GetExpression(PropertyDescriptor property, FieldSource field)
+    /// <summary>The expression that creates the C# value of a stored value other than null.</summary>
+    public static string GetExpression(GeneratedShapes shapes, ValueDescriptor value, FieldSource field)
     {
-        return property.ScalarKind switch
+        return value.Kind switch
+        {
+            PropertyKind.DynamicDictionary => "DeserializeDynamicDictionary(" + field.Value + ")!",
+            PropertyKind.Dictionary => "Deserialize" + shapes.GetSuffix(value) + "(" + field.Value + ")!",
+            PropertyKind.Entity or PropertyKind.List or PropertyKind.Array or PropertyKind.Set => field.Position is null
+                ? "Deserialize" + shapes.GetSuffix(value) + "(" + field.Value + ")!"
+                : "Read" + shapes.GetSuffix(value) + "(reader, " + field.Position + ")!",
+            _ => GetScalarExpression(value, field)
+        };
+    }
+
+    private static string GetScalarExpression(ValueDescriptor value, FieldSource field)
+    {
+        return value.ScalarKind switch
         {
             ScalarConversionKind.Boolean => field.Read("Boolean"),
             ScalarConversionKind.Byte => "(byte)" + field.Read("Int32"),
@@ -90,53 +108,34 @@ internal static class GeneratedReadEmitter
             ScalarConversionKind.DateTimeOffset => "new global::System.DateTimeOffset(" + field.Read("DateTime") + ".ToUniversalTime())",
             ScalarConversionKind.Guid => field.Read("Guid"),
             ScalarConversionKind.ObjectId => field.Read("ObjectId"),
-            ScalarConversionKind.Enum => GetEnumExpression(property, field),
+            ScalarConversionKind.Enum => GetEnumExpression(value, field),
             _ => throw new InvalidOperationException("Unsupported generated execution scalar conversion.")
         };
     }
 
-    private static string GetEnumExpression(PropertyDescriptor property, FieldSource field)
+    private static string GetEnumExpression(ValueDescriptor value, FieldSource field)
     {
-        var integerExpression = property.EnumUnderlyingKind switch
+        var integerExpression = value.EnumUnderlyingKind switch
         {
             ScalarConversionKind.UInt32 or ScalarConversionKind.Int64 or ScalarConversionKind.UInt64 =>
-                "unchecked((" + property.ScalarTypeName + ")" + field.Read("Int64") + ")",
+                "unchecked((" + value.ScalarTypeName + ")" + field.Read("Int64") + ")",
             ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Int16 or
                 ScalarConversionKind.UInt16 or ScalarConversionKind.Int32 =>
-                "(" + property.ScalarTypeName + ")" + field.Read("Int32"),
+                "(" + value.ScalarTypeName + ")" + field.Read("Int32"),
             _ => throw new InvalidOperationException("Unsupported generated enum underlying type.")
         };
 
-        return field.IsString + " ? global::System.Enum.Parse<" + property.ScalarTypeName + ">(" + field.Read("String") + ") : " + integerExpression;
+        return field.IsString + " ? global::System.Enum.Parse<" + value.ScalarTypeName + ">(" + field.Read("String") + ") : " + integerExpression;
     }
 
-    private static FieldSource FromDocument(PropertyDescriptor property, int propertyIndex)
+    private static void AppendStrings(StringBuilder source, PropertyKind kind, string assignment, FieldSource field, int index)
     {
-        var value = "value" + propertyIndex;
-        var lookup = "document.TryGetValue(" + SymbolDisplay.FormatLiteral(property.FieldName, true) + ", out ";
-        return new FieldSource(
-            hasValue: lookup + "var " + value + ") && " + value + ".IsNull == false",
-            isNull: lookup + value + ") && " + value + ".IsNull",
-            isString: value + ".IsString",
-            value: value,
-            read: type => value + ".As" + type,
-            appendStrings: AppendDocumentStrings);
-    }
+        if (field.Position is not null)
+        {
+            source.Append(assignment).Append(field.Read(kind == PropertyKind.StringList ? "StringList" : "StringArray")).AppendLine("!;");
+            return;
+        }
 
-    private static FieldSource FromReader(PropertyDescriptor property, int propertyIndex)
-    {
-        return new FieldSource(
-            hasValue: "reader.HasValue(" + propertyIndex + ")",
-            isNull: "reader.IsNull(" + propertyIndex + ")",
-            isString: "reader.IsString(" + propertyIndex + ")",
-            value: "reader.ReadValue(" + propertyIndex + ")",
-            read: type => "reader.Read" + type + "(" + propertyIndex + ")",
-            appendStrings: static (source, kind, assignment, index) => source.Append(assignment)
-                .Append(kind == PropertyKind.StringList ? "reader.ReadStringList(" : "reader.ReadStringArray(").Append(index).AppendLine(");"));
-    }
-
-    private static void AppendDocumentStrings(StringBuilder source, PropertyKind kind, string assignment, int index)
-    {
         if (kind == PropertyKind.StringList)
         {
             source.Append("                var result").Append(index).Append(" = new global::System.Collections.Generic.List<string>(value").Append(index).AppendLine(".AsArray.Count);");
@@ -156,32 +155,6 @@ internal static class GeneratedReadEmitter
             source.AppendLine("                }");
         }
 
-        source.Append(assignment).Append("result").Append(index).AppendLine(";");
-    }
-
-    /// <summary>The C# expressions that address one field of the method's input.</summary>
-    private sealed class FieldSource(
-        string hasValue,
-        string isNull,
-        string isString,
-        string value,
-        Func<string, string> read,
-        Action<StringBuilder, PropertyKind, string, int> appendStrings)
-    {
-        public string HasValue { get; } = hasValue;
-
-        public string IsNull { get; } = isNull;
-
-        /// <summary>Whether a field that has a value is a string.</summary>
-        public string IsString { get; } = isString;
-
-        /// <summary>The field as a BSON value.</summary>
-        public string Value { get; } = value;
-
-        /// <summary>The field converted like the BsonValue property "As" + type.</summary>
-        public string Read(string type) => read(type);
-
-        /// <summary>Append the statements that assign an array of strings.</summary>
-        public void AppendStrings(StringBuilder source, PropertyKind kind, string assignment, int index) => appendStrings(source, kind, assignment, index);
+        source.Append(assignment).Append("result").Append(index).AppendLine("!;");
     }
 }

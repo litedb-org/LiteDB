@@ -102,7 +102,7 @@ var customers = database.GetGeneratedCollection<Customer>("customers");
 
 `GetGeneratedCollection<T>` is a member of `LiteDatabase`, not a new requirement on `ILiteDatabase`. Existing interface implementations and decorators can retain their original members. On a [transaction handle](transaction-handles.md) `GetGeneratedCollection<T>` is an extension method with the same rules, so existing implementations of `ILiteTransaction` keep their members too. Constructing `LiteStorage<TFileId>` over a custom interface implementation retains its typed-collection path and the constructor's trim/AOT warnings.
 
-The generator automatically registers a direct execution map for every supported model. Supported values include scalars, `List<string>`, rank-one `string[]`, and `Dictionary<string, object?>`; supported scalars include Boolean, the signed and unsigned integer widths, Single, Double, Decimal, Char, String, enum, `byte[]`, `DateTime`, `DateTimeOffset`, `Guid`, `ObjectId`, and nullable value-type forms of those values. `LiteDbGeneratedMappings.Register(mapper)` is the only registration call required; consumers do not call `RegisterGeneratedExecutionMap` manually. Direct maps perform generated document conversion and reproduce `SerializeNullValues`, `TrimWhitespace`, `EmptyStringToNull`, and `EnumAsInteger`; every other mapper-shaping setting is rejected before data access. Generated smoke fixtures guard the broad `ToDocument(Type, object)` and `ToObject(Type, BsonDocument)` methods so an accidental fallback is observable and build-breaking. Ordinary `GetCollection<T>` remains the reflection-capable LiteDB API. See [SourceGeneratorPackage.md](SourceGeneratorPackage.md) for package-version policy, contributor package checks, and release requirements.
+The generator automatically registers a direct execution map for every supported model. Supported values include scalars, [nested entities, arrays, lists, sets and dictionaries](#nested-entities-and-collections) of supported values, and `Dictionary<string, object?>`; supported scalars include Boolean, the signed and unsigned integer widths, Single, Double, Decimal, Char, String, enum, `byte[]`, `DateTime`, `DateTimeOffset`, `Guid`, `ObjectId`, and nullable value-type forms of those values. `LiteDbGeneratedMappings.Register(mapper)` is the only registration call required; consumers do not call `RegisterGeneratedExecutionMap` manually. Direct maps perform generated document conversion and reproduce `SerializeNullValues`, `TrimWhitespace`, `EmptyStringToNull`, and `EnumAsInteger`; every other mapper-shaping setting is rejected before data access. Generated smoke fixtures guard the broad `ToDocument(Type, object)` and `ToObject(Type, BsonDocument)` methods so an accidental fallback is observable and build-breaking. Ordinary `GetCollection<T>` remains the reflection-capable LiteDB API. See [SourceGeneratorPackage.md](SourceGeneratorPackage.md) for package-version policy, contributor package checks, and release requirements.
 
 ### Direct reads
 
@@ -114,16 +114,60 @@ LiteDB uses documents, without any difference in the results, when something nee
 
 ## Supported model subset
 
-The supported model subset is intentionally narrow. The generator accepts a directly annotated, top-level, sealed, non-generic `public` or `internal` class or mutable record class with an accessible parameterless constructor. Sealing the annotated type prevents a generated collection from receiving a derived runtime type whose additional members are absent from the generated map. The generator can flatten supported public read/write instance properties declared by the annotated class and its public or internal, top-level, non-generic base classes. Compiler-generated record members, such as `EqualityContract`, are not persisted. A base class may be abstract; only the sealed concrete derived class is marked and directly constructed.
+The generator accepts a directly annotated, top-level, sealed, non-generic `public` or `internal` class or mutable record class with an accessible parameterless constructor. Sealing the annotated type prevents a generated collection from receiving a derived runtime type whose additional members are absent from the generated map. The generator can flatten supported public read/write instance properties declared by the annotated class and its public or internal, top-level, non-generic base classes. Compiler-generated record members, such as `EqualityContract`, are not persisted. A base class may be abstract; only the sealed concrete derived class is marked and directly constructed.
 
 `[BsonId]`, `[BsonField]`, and `[BsonIgnore]` are supported on inherited and directly declared properties. For a virtual override chain, the generator maps only the most-derived property and resolves a mapping attribute from that declaration first, then from the nearest overridden declaration. ID selection follows the reflection mapper's precedence: `[BsonId]`, then `Id`, then `<DeclaringTypeName>Id`. An inherited `Person.PersonId` is therefore the ID of an annotated `Employee : Person` too. A `List<string>` is serialized and materialized through generated loops rather than reflection-based collection activation. An unannotated public getter-only property that is not an ID convention is treated as a computed projection and is excluded from persistence; mark it with `[BsonIgnore]` if explicit documentation is preferred. A getter-only `[BsonId]`, `[BsonField]`, or conventional ID remains unsupported because the generated path cannot hydrate it. Mapped `new`-hidden members, case-insensitive duplicate BSON field names, and multiple IDs at the same precedence produce `LDBSG003`. `[BsonRef]` properties produce `LDBSG002` even when the property type would otherwise be supported.
+
+A mapped property of a base class is refused if a derived class hides it with a `new` member, because in generated code its name means that member. `[BsonIgnore]` on the hiding member does not change this. Put it on the property of the base class, or rename one of the two. A hiding member that generated code cannot access, such as a private field, is allowed unless the ordinary mapper does not store the hidden property because of it. A property or type marked with `[Obsolete(..., error: true)]` is refused as well, and so is a property with an attribute derived from `[BsonId]` or `[BsonField]`, whose values are known only at run time.
+
+The ordinary mapper also uses non-public accessors of a class or base class in another assembly, and generated code does not. The generator looks for them in that assembly and refuses a property that has one. Mark such a property with `[BsonIgnore]`, or make both accessors public. A property without any setter follows the usual rules, so the computed properties of a base class from a package do no harm.
+
+A *reference assembly* does not contain these members. The build uses one by default for a project that targets .NET 5 or later, and packages can have a `ref` folder with them. There, every property without a visible getter or setter is refused, because nobody knows whether it is only a computed one. Besides the ways out above, `<ProduceReferenceAssembly>false</ProduceReferenceAssembly>` in the project that declares the class makes the complete assembly available. One case is not reported, because a reference assembly has no trace of it: a class hides a public property of its base class with an `internal` or `private protected` property of the same type, or a nested class itself does so with a private one. The ordinary mapper then does not store the property of the base class, and generated code does: the documents get the values that the class hides, an ID included. A `ref` folder made by hand, whose assembly has no `ReferenceAssemblyAttribute`, is taken for a complete one, and a property with a private setter for a computed one. `Microsoft.Data.SqlClient` is an example.
+
+An editor and `dotnet format` see a referenced project itself, with all its members. They accept a computed property that the build refuses because of a reference assembly, and they report a hiding property that the build does not. The build decides.
+
+**Members that other source generators add** are not visible to the generator, for example the property that CommunityToolkit.Mvvm adds for `[ObservableProperty] private string? title;`. The build reports each of them that belongs into the mapping, also in base classes and nested classes, with `LDBSG004`. Write the property in your own code (with C# 13 and a current toolkit as a partial property: `[ObservableProperty] public partial string? Title { get; set; }`), ignore it (`[property: BsonIgnore]` on the field), or move the model to a project of its own, whose finished classes the generator sees. If all annotated classes get their properties that way, no mapping is generated at all, and the build may only say that `Generated` does not exist in the namespace `LiteDB`.
+
+> **A build that skips analyzers does not make this check, and the program then stores documents without these properties.** Visual Studio skips them when it builds only to start the program or the tests. Build explicitly, or set `TreatWarningsAsErrors` or, with a current SDK, `<OptimizeImplicitlyTriggeredBuild>false</OptimizeImplicitlyTriggeredBuild>`, before you rely on the result. The properties `RunAnalyzers=false` and `RunAnalyzersDuringBuild=false` turn the check off in every build, like all diagnostics below. An editor may show the error only after a build. `.editorconfig`, `NoWarn` and `#pragma` do not hide it.
 
 | Supported | Not supported by the generated path |
 |---|---|
 | Scalar properties and nullable scalar value types, enums, `byte[]`, `DateTime`, `DateTimeOffset`, `DateTimeOffset?`, `Guid`, and `ObjectId` | Parameterized and `[BsonCtor]` constructors |
-| `List<string>`, rank-one `string[]`, and `Dictionary<string, object?>` containing BSON-native dynamic values | Other array element types, other list element types, sets, typed or custom dictionaries, nested entities, and `BsonRef` |
-| `[BsonId]`, `[BsonField]`, and `[BsonIgnore]` on direct and inherited properties; mutable record classes; unannotated computed getter-only projections; virtual override chains | Fields, persisted getter-only or init-only properties, mapped `new`-hidden members, duplicate BSON field names or IDs, generic or nested model/base classes |
+| `T[]`, `List<T>`, `HashSet<T>`, and the interfaces they are read into; `Dictionary<string, T>` and `IDictionary<string, T>`, where `T` is any supported type, collections included | Other collection types, arrays with several dimensions, dictionaries with other keys |
+| Concrete non-generic classes as members, items and dictionary values, also when they contain themselves | Members declared as an interface, an abstract class, `object` or a struct; `BsonRef`; `TimeSpan`, `Uri`, and types with a registered converter |
+| `Dictionary<string, object?>` containing BSON-native dynamic values | Arbitrary objects in such a dictionary |
+| `[BsonId]`, `[BsonField]`, and `[BsonIgnore]` on direct and inherited properties; mutable record classes; unannotated computed getter-only projections; virtual override chains | Fields, init-only and `required` properties, persisted getter-only properties of the annotated class, properties hidden with `new`, duplicate BSON field names or IDs, generic model or base classes, an annotated class declared inside another type |
 | Explicit collection names | Default collection-name resolution and runtime mapper callbacks |
+
+### Nested entities and collections
+
+A property can hold another class, or an array, list, set or dictionary of supported values, to any depth. Only the class that has a collection of its own is annotated; the generator finds the classes it holds, also in referenced assemblies and inside other classes, and generates their mapping too. The stored documents and the entities read from them are those of the ordinary mapper:
+
+```csharp
+[BsonSourceGenerated]
+public sealed class Order
+{
+    public int Id { get; set; }
+    public Address? Home { get; set; }
+    public List<OrderLine> Lines { get; set; } = [];
+    public Dictionary<string, int[]>? Totals { get; set; }
+}
+
+public class Address { public string? City { get; set; } }
+
+public class OrderLine { public string? Sku { get; set; } public int Quantity { get; set; } }
+```
+
+- **Members of a nested class** follow the ordinary mapper in every detail, which differs in two points from the annotated class: its own properties are stored before those of its base classes, and a public getter-only property is stored (it is not read back) unless it has `[BsonIgnore]`. A property named `Id` is stored as `_id` here too. A nested class needs a public parameterless constructor and at least one property with a public getter and setter.
+- **A more derived instance is refused.** The ordinary mapper stores its type name as `_type` and creates that type again. Generated code cannot, so storing one throws `NotSupportedException` instead of losing the additional members. The same exception reports a stored `_type` that does not name the declared class in the form `Namespace.Class, Assembly`, the one the ordinary mapper writes. Other spellings that the ordinary mapper accepts, for example with an assembly version, are refused too. This is also why members declared as an interface, an abstract class or `object` are not supported.
+- **Collections**: `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IEnumerable<T>`, `IReadOnlyList<T>`, and `IReadOnlyCollection<T>` are read as an array or a `List<T>`; `HashSet<T>` and `ISet<T>` as a `HashSet<T>` with the default comparer. A property of an interface type can hold any implementation when it is stored. Null items stay null. An empty collection stays empty; a null one is left out, or stored as null with `SerializeNullValues`. A null stored for an item of a value type is read as the default value into an array or a set and fails for a `List<T>` and a dictionary, as with the ordinary mapper.
+- **`float[]`** is stored as an array of numbers, as by the ordinary mapper. Reading accepts that and a stored vector.
+- **Dictionaries** need `string` keys and are stored as a document. BSON field names ignore case, so storing two keys that differ only in case throws. They are read as a `Dictionary<string, T>`.
+- **Bytes and characters**: `byte[]` is binary data. `sbyte[]`, and interfaces of `byte`, `sbyte` or `char`, are refused because the ordinary mapper chooses the stored type from the instance; use `List<T>`.
+- **Depth**: classes that contain themselves are supported up to the depth of the ordinary mapper, `BsonMapper.MaxDepth` with its default of 20. A deeper entity, or one that contains itself as an object, throws `LiteException` with `DOCUMENT_MAX_DEPTH`. Generated collections do not accept a mapper with another `MaxDepth`.
+- **Mapper settings**, such as a registered type or a `ResolveMember` callback, are refused before data access even if they only concern a nested class.
+
+Direct reads cover nested values as well: a query that returns whole entities builds no `BsonDocument` for them, except for dictionaries. Reading an entity needs a temporary list of its stored nested values, which a query reuses for its next row. It is small next to the entities, except when a long list holds classes with many properties of which few are stored. A query for a single such row allocates about as much as reading it through a document.
 
 ### DateTimeOffset representation
 
@@ -131,7 +175,7 @@ Ordinary and source-generated mapping write `DateTimeOffset` and nullable `DateT
 
 ### String array representation
 
-Rank-one `string[]` properties use a BSON Array and generated indexed copy loops. With `BsonMapper.SerializeNullValues` enabled, a null string array is persisted as BSON Null and deserializes as null; an empty array remains a non-null, empty `string[]`. Other array element types remain unsupported.
+Rank-one `string[]` properties use a BSON Array and generated indexed copy loops. With `BsonMapper.SerializeNullValues` enabled, a null string array is persisted as BSON Null and deserializes as null; an empty array remains a non-null, empty `string[]`.
 
 ### Nullable scalar values
 
@@ -139,9 +183,9 @@ A nullable scalar value type is supported when its underlying value type is supp
 
 ### Dynamic dictionary representation
 
-`Dictionary<string, object?>` is supported as a constrained BSON-native dynamic document. The generated path stores it as a BSON Document. It accepts null, `BsonValue`, BSON-native scalar values, and recursively nested dictionaries or arrays/enumerables. On materialization, nested BSON documents become `Dictionary<string, object?>` and nested BSON arrays become `object?[]`; other BSON values retain their raw CLR values.
+`Dictionary<string, object?>` is supported as a constrained BSON-native dynamic document. The generated path stores it as a BSON Document. It accepts null, `BsonValue`, BSON-native scalar values, and recursively nested dictionaries or arrays/enumerables. On materialization, nested BSON documents become `Dictionary<string, object?>` and nested BSON arrays become `object?[]`; other BSON values retain their raw CLR values. Keys follow the rules of [dictionaries](#nested-entities-and-collections): two that differ only in case are refused. The generated code for these members needs C# 9 or later; everything else needs C# 8.
 
-With the default mapper setting, a null dictionary member follows LiteDB's normal omission behavior. When `BsonMapper.SerializeNullValues` is enabled, a null dictionary is persisted as BSON Null and deserializes as `null`. Arbitrary CLR objects, including `DateTimeOffset` values inside the dictionary, are intentionally rejected with `InvalidOperationException`. Typed dictionaries, dictionary interfaces, custom dictionary types, and arbitrary nested entity graphs remain unsupported by the generated path.
+With the default mapper setting, a null dictionary member follows LiteDB's normal omission behavior. When `BsonMapper.SerializeNullValues` is enabled, a null dictionary is persisted as BSON Null and deserializes as `null`. Arbitrary CLR objects, including `DateTimeOffset` values inside the dictionary, are intentionally rejected with `InvalidOperationException`. A dictionary with another value type is described under [Nested entities and collections](#nested-entities-and-collections).
 
 Unsupported annotated shapes produce an **error** diagnostic; the generated path never falls back to runtime member discovery. Use the existing runtime-mapped LiteDB APIs for models outside the supported generated subset.
 
@@ -149,9 +193,9 @@ Unsupported annotated shapes produce an **error** diagnostic; the generated path
 
 Lambda overloads (`Find`, `Count`, `Query().Where`, `OrderBy`, `Select`, `EnsureIndex`, `UpdateMany`, ...) are translated without runtime model mapping:
 
-- A member is resolved only through a registered generated map. A member of any other type throws `InvalidOperationException` instead of being discovered through reflection.
-- A captured value must be BSON-native (including enums, `DateTimeOffset`, `TimeSpan`, and `Uri`), a collection of such values, or an instance of a `[BsonSourceGenerated]` type. Reading a scalar member of a captured object (`x => x.Age > options.Minimum`) is fine; capturing the object itself as a value throws `NotSupportedException`.
-- `Include` throws `NotSupportedException`, and a projection must produce a scalar or a `[BsonSourceGenerated]` type.
+- A member is resolved only through a registered generated map, which includes the maps of nested classes: `x => x.Home.City == "Vienna"` and `x => x.Lines.Any(line => line.Quantity > 2)` work. A member of any other type throws `InvalidOperationException` instead of being discovered through reflection.
+- A captured value must be BSON-native (including enums, `DateTimeOffset`, `TimeSpan`, and `Uri`), a collection of such values, or an instance of a `[BsonSourceGenerated]` type or of a class nested in one. Reading a scalar member of a captured object (`x => x.Age > options.Minimum`) is fine; capturing the object itself as a value throws `NotSupportedException`.
+- `Include` throws `NotSupportedException`, and a projection must produce a scalar, a `[BsonSourceGenerated]` type, or a sealed class nested in one.
 
 Two C# constructs make the *compiler* emit trim-unsafe `System.Linq.Expressions` calls into your own assembly, so the publish reports `IL2026` at your call site: object initializers (`x => new Customer { Name = x.Name }`, which is the only way to call the typed `UpdateMany`) and anonymous types (`x => new { x.Name }`). The object-initializer form works at runtime for a generated type because the generator keeps its accessors reachable; suppress the warning at that call site, or use the `BsonExpression` overloads. Anonymous-type projections are not supported on generated collections.
 
@@ -172,8 +216,9 @@ Safe Unix Native AOT cross-process locking is tracked in [#3024](https://github.
 | Diagnostic | Meaning | Typical remediation |
 | --- | --- | --- |
 | `LDBSG001` | Invalid source-generated model or inheritance hierarchy | Use a top-level, sealed, public/internal concrete class with an accessible parameterless constructor and supported base classes. |
-| `LDBSG002` | Invalid source-generated property | Change, ignore, or remove an unsupported, inaccessible, indexed/static, or persisted getter-only property. |
+| `LDBSG002` | Invalid source-generated property; for a nested class or a collection the message names the member or item type inside it and the reason | Change, ignore, or remove an unsupported, inaccessible, indexed/static, or persisted getter-only property. |
 | `LDBSG003` | Conflicting source-generated mapping | Remove duplicate mapped member names, IDs, conventional IDs, or effective BSON field names across the hierarchy. |
+| `LDBSG004` | The generated mapping lacks something that another source generator adds or changes: a property, or what the class needs to be supported | [Write it in your own code, ignore the property](#supported-model-subset), or use ordinary mapping. |
 
 ## Compatibility boundaries and known limits
 
@@ -289,7 +334,7 @@ In short: once warm, a query that evaluates an expression for every document is 
 
 ## Contributor validation
 
-`LiteDB.AotTests` exercises generated registration, generated scalar conversion with option-sensitive BSON golden documents and ordinary/direct cross-reads, mutable record classes, IDs, field and ignore attributes, `DateTimeOffset` values and cross-path reads, inherited and overridden properties, computed projections, `List<string>`, `string[]`, and dynamic-dictionary round trips. Every read is compared between the direct read method, the document path and runtime mapping, over BSON and compact storage. `LiteDB.AotSmokeTests` covers one published scenario per generated-mapping feature family, plus document, query, and stream scenarios.
+`LiteDB.AotTests` exercises generated registration, generated scalar conversion with option-sensitive BSON golden documents and ordinary/direct cross-reads, mutable record classes, IDs, field and ignore attributes, `DateTimeOffset` values and cross-path reads, inherited and overridden properties, computed projections, nested entities, collections, and dynamic-dictionary round trips. Every read is compared between the direct read method, the document path and runtime mapping, over BSON and compact storage. `LiteDB.AotSmokeTests` covers one published scenario per generated-mapping feature family, plus document, query, and stream scenarios.
 
 The smoke project is also the feature-parity contract between publish modes. The parity script publishes it four times and runs every result:
 

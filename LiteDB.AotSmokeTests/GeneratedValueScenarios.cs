@@ -210,6 +210,41 @@ namespace LiteDB.AotSmokeTests
                 "The source-generated Native AOT dynamic dictionary round trip failed.");
             Console.WriteLine("        Passed: BSON-native scalar, null, nested document, and nested array dictionary values.");
 
+            RunNested(database);
+        }
+
+        private static void RunNested(LiteDatabase database)
+        {
+            Console.WriteLine("  [3.10n] Round-trip nested entities, typed collections and a self-containing type.");
+            var records = database.GetGeneratedCollection<AotNestedRecord>("aot_nested");
+            records.Insert(new AotNestedRecord { Id = 71 });
+            records.Insert(new AotNestedRecord
+            {
+                Id = 72,
+                Place = new AotNestedPlace { City = "Vienna", Grid = [[1, 2], []] },
+                Places = [new AotNestedPlace { City = "Graz" }, null],
+                Named = new() { ["home"] = new AotNestedPlace { City = "Linz" } },
+                Counts = new() { ["a"] = 1, ["b"] = 2 },
+                Numbers = [3, 4],
+                Amounts = [1.5m, null],
+                States = [AotNativeScalarState.Captured],
+                Next = new AotNestedRecord { Id = 1, Next = new AotNestedRecord { Id = 2, Counts = [] } }
+            });
+
+            foreach (var document in database.GetCollection("aot_nested").FindAll()) Report("stored nested record", document);
+            var empty = records.FindById(71);
+            var read = records.FindById(72);
+            Require(empty.Place is null && empty.Places is null && empty.Next is null, "The source-generated Native AOT empty nested record round trip failed.");
+            Require(read.Place!.City == "Vienna" && read.Place.Grid![0].SequenceEqual([1, 2]) && read.Place.Grid[1].Length == 0 &&
+                    read.Places!.Count == 2 && read.Places[0]!.City == "Graz" && read.Places[1] is null &&
+                    read.Named!["home"].City == "Linz" && read.Counts!["b"] == 2 && read.Numbers!.SetEquals([3, 4]) &&
+                    read.Amounts!.SequenceEqual([1.5m, null]) && read.States!.Single() == AotNativeScalarState.Captured &&
+                    read.Next!.Next!.Id == 2 && read.Next.Next.Counts!.Count == 0,
+                "The source-generated Native AOT nested round trip failed.");
+            Require(records.Count(record => record.Place!.City == "Vienna" && record.Places!.Count == 2) == 1 &&
+                    records.Query().Where(record => record.Id == 72).Select(record => record.Place).Single()!.City == "Vienna",
+                "The source-generated Native AOT nested query or projection failed.");
+            Console.WriteLine("        Passed: nested entities, lists, arrays, sets, dictionaries, null items, queries, and projections.");
         }
     }
 }

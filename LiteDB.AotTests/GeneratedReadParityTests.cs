@@ -48,6 +48,13 @@ public sealed class GeneratedReadParityTests
         Compare(new HierarchyExecutionRecord());
         Compare(new SingleLevelExecutionRecord());
         Compare(new NullableGuidIdRecord());
+        Compare(new CollectionShapesRecord());
+        Compare(new NestedOrder
+        {
+            Home = new NestedAddress(), Lines = [new NestedOrder.Line()], Array = [new NestedOrder.Line()], Places = new() { ["a"] = new NestedAddress() },
+            Groups = [[new NestedOrder.Line()]]
+        });
+        Compare(new NodeRecord { Next = new NodeRecord { Next = new NodeRecord() }, Children = [new NodeRecord { Children = [] }] });
     }
 
     private static void Compare<T>(T sample)
@@ -67,7 +74,7 @@ public sealed class GeneratedReadParityTests
             var documents = new List<BsonDocument> { new() { ["_id"] = 1 } };
             foreach (var field in template.Keys.Where(name => name != "_id"))
             {
-                foreach (var value in StoredValues())
+                foreach (var value in StoredValues().Concat(Vary(template[field])))
                 {
                     var document = new BsonDocument { ["Unmapped"] = value, ["_id"] = documents.Count + 1 };
                     foreach (var name in template.Keys.Reverse().Where(name => name != "_id")) document[name] = name == field ? value : template[name];
@@ -79,6 +86,29 @@ public sealed class GeneratedReadParityTests
             var expected = Read<T>(storage, documents, throughDocuments: true);
             for (var i = 0; i < documents.Count; i++)
                 Assert.AreEqual(expected[i], direct[i], $"{typeof(T).Name}, {storage}: {documents[i]}");
+        }
+    }
+
+    /// <summary>The value with each field of each document in it replaced, repeated under another case or missing.</summary>
+    private static IEnumerable<BsonValue> Vary(BsonValue value)
+    {
+        if (value is BsonDocument document)
+        {
+            foreach (var name in document.Keys.Append("_type"))
+            {
+                foreach (var other in StoredValues().Concat(document.TryGetValue(name, out var current) ? Vary(current) : []))
+                    yield return new BsonDocument(document) { ["Unmapped"] = other, [name] = other };
+                var without = new BsonDocument(document);
+                without.Remove(name);
+                yield return without;
+            }
+
+            yield return new BsonDocument(document.Reverse().ToDictionary(pair => pair.Key.ToUpperInvariant(), pair => pair.Value));
+        }
+        else if (value is BsonArray array)
+        {
+            foreach (var other in StoredValues().Concat(array.SelectMany(Vary)))
+                yield return new BsonArray(array.Append(other).Append(array.FirstOrDefault() ?? BsonValue.Null));
         }
     }
 
@@ -95,7 +125,7 @@ public sealed class GeneratedReadParityTests
         var records = database.GetGeneratedCollection<T>("records");
         return documents.Select(document =>
         {
-            try { return Describe(records.FindById(document["_id"])); }
+            try { return NestedDescription.Of(records.FindById(document["_id"])); }
             catch (Exception ex) { return ex.GetType().FullName + ": " + ex.Message; }
         }).ToArray();
     }
@@ -104,7 +134,7 @@ public sealed class GeneratedReadParityTests
         .Where(property => property.CanRead && property.CanWrite && property.GetIndexParameters().Length == 0)
         .Select(property => property.Name + "=" + DescribeValue(property.GetValue(entity))));
 
-    private static string DescribeValue(object? value) => value switch
+    internal static string DescribeValue(object? value) => value switch
     {
         null => "null",
         string text => "'" + text + "'",

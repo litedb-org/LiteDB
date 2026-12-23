@@ -103,14 +103,8 @@ namespace LiteDB
 
         internal bool TryGetGeneratedExecutionMap<T>(out GeneratedEntityMap<T> map)
         {
-            if (_generatedExecutionMaps.TryGetValue(typeof(T), out var registeredMap) && registeredMap is GeneratedEntityMap<T> typedMap)
-            {
-                map = typedMap;
-                return true;
-            }
-
-            map = null;
-            return false;
+            map = _generatedExecutionMaps.TryGetValue(typeof(T), out var registeredMap) ? registeredMap as GeneratedEntityMap<T> : null;
+            return map != null;
         }
 
         internal bool TrySerializeRegistered<T>(T value, out BsonValue serialized)
@@ -159,16 +153,6 @@ namespace LiteDB
         internal void RecordCustomEntityConfiguration()
         {
             Interlocked.Increment(ref _customEntityConfigurations);
-        }
-
-        internal EntityMapper GetGeneratedEntityMapper(Type type)
-        {
-            if (_generatedEntities.TryGetValue(type, out var entityMapper))
-            {
-                return entityMapper;
-            }
-
-            throw new InvalidOperationException($"No source-generated entity mapper is registered for '{type.FullName}'.");
         }
 
         /// <summary>
@@ -225,11 +209,12 @@ namespace LiteDB
                 return custom(value);
             }
 
-            if (_generatedExecutionMaps.TryGetValue(type, out var map))
+            // An application object is captured to compare it with a member, so it is written like a nested one.
+            var map = _generatedNestedMaps.TryGetValue(type, out var nested) ? nested.Map :
+                _generatedExecutionMaps.TryGetValue(type, out var registered) ? (IGeneratedEntityMap)registered : null;
+            if (map != null)
             {
-                var options = new GeneratedExecutionOptions(SerializeNullValues, TrimWhitespace, EmptyStringToNull, EnumAsInteger);
-
-                return ((IGeneratedEntityMap)map).Serialize(value, options);
+                return map.Serialize(value, new GeneratedExecutionOptions(SerializeNullValues, TrimWhitespace, EmptyStringToNull, EnumAsInteger));
             }
 
             if (value is IDictionary dictionary)
@@ -246,6 +231,8 @@ namespace LiteDB
                             $"A LINQ expression captured a dictionary with keys of type '{entry.Key.GetType().FullName}'. " +
                             "Source-generated and BsonDocument collections convert dictionaries with string keys only.");
                     }
+
+                    if (document.ContainsKey(key)) throw new LiteException(0, $"Dictionary keys serialize to the same BSON field name '{key}'.");
 
                     document[key] = this.SerializeGeneratedConstant(entry.Value, depth);
                 }

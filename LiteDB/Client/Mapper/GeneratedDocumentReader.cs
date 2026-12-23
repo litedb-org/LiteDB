@@ -9,8 +9,9 @@ namespace LiteDB
     /// Only generated code should use this type.
     /// </summary>
     /// <remarks>
-    /// Fields are addressed by their position in the field names the map was created with. Every read converts
-    /// like the <see cref="BsonValue"/> property of the same name and fails with the same exceptions.
+    /// Fields are addressed by their position in the field names the map was created with. The fields of a nested
+    /// entity and the items of an array have positions of their own, which every method accepts as well. Every read
+    /// converts like the <see cref="BsonValue"/> property of the same name and fails with the same exceptions.
     /// The values belong to the current document: the reader refuses to be used outside the read method.
     /// </remarks>
     public sealed class GeneratedDocumentReader
@@ -151,9 +152,10 @@ namespace LiteDB
         public List<string> ReadStringList(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadStringList");
-            var items = _values.ItemsOf(this.At(field));
-            var list = new List<string>(items.Count);
-            for (var i = 0; i < items.Count; i++) list.Add(_values.ToText(items.Array[items.Offset + i]));
+            ref var value = ref this.At(field);
+            var count = _values.CountItems(value);
+            var list = new List<string>(count);
+            for (int i = 0, item = value.Bits.First; i < count; i++, item = _values[item].Next) list.Add(_values.ToText(_values[item]));
             return list;
         }
 
@@ -162,10 +164,70 @@ namespace LiteDB
         public string[] ReadStringArray(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadStringArray");
-            var items = _values.ItemsOf(this.At(field));
-            var array = new string[items.Count];
-            for (var i = 0; i < array.Length; i++) array[i] = _values.ToText(items.Array[items.Offset + i]);
+            ref var value = ref this.At(field);
+            var array = new string[_values.CountItems(value)];
+            for (int i = 0, item = value.Bits.First; i < array.Length; i++, item = _values[item].Next) array[i] = _values.ToText(_values[item]);
             return array;
+        }
+
+        /// <summary>
+        /// Reads a stored vector, or an array of numbers, as a new array. A null in an array becomes zero.
+        /// </summary>
+        /// <param name="field">The position of the field.</param>
+        /// <exception cref="InvalidCastException">The stored value is neither.</exception>
+        public float[] ReadSingleArray(int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadSingleArray");
+            if (this.At(field).Type == BsonType.Vector) return _values.ToBson(this.At(field)).AsVector;
+
+            var item = this.ReadItems(field, out var count);
+            var array = new float[count];
+            for (var i = 0; i < count; i++)
+            {
+                if (i > 0) item = this.NextItem(item);
+                if (this.HasValue(item)) array[i] = (float)this.ReadDouble(item);
+            }
+
+            return array;
+        }
+
+        /// <summary>
+        /// Finds the fields of a nested entity. They follow each other in the order of the field names the map has
+        /// for that entity.
+        /// </summary>
+        /// <param name="field">The position of the field that holds the entity.</param>
+        /// <returns>The position of the entity's first field.</returns>
+        /// <exception cref="InvalidCastException">The stored value is not a document.</exception>
+        public int ReadDocument(int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDocument");
+            ref var value = ref this.At(field);
+            if (value.Type != BsonType.Document) throw new InvalidCastException($"A stored {value.Type} cannot be read as a document.");
+            if (value.Reference != null) throw new InvalidOperationException("The generated entity map does not name the fields of this nested entity.");
+            return value.Bits.First;
+        }
+
+        /// <summary>Finds the items of an array. <see cref="NextItem"/> gives the position of each further one.</summary>
+        /// <param name="field">The position of the field that holds the array.</param>
+        /// <param name="count">The number of items.</param>
+        /// <returns>The position of the first item, if there is one.</returns>
+        /// <exception cref="InvalidCastException">The stored value is not an array.</exception>
+        public int ReadItems(int field, out int count)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadItems");
+            ref var value = ref this.At(field);
+            if (value.Type != BsonType.Array) throw new InvalidCastException($"A stored {value.Type} cannot be read as an array.");
+            count = value.Bits.Count;
+            return value.Bits.First;
+        }
+
+        /// <summary>Finds the item that follows another one in its array.</summary>
+        /// <param name="item">The position of an item that is not the last one.</param>
+        /// <returns>The position of the next item.</returns>
+        public int NextItem(int item)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedDocumentReader.NextItem");
+            return this.At(item).Next;
         }
 
         private ref MappedValue At(int field)

@@ -294,14 +294,13 @@ namespace LiteDB
             Func<BsonDocument, K> deserialize = null;
             if (_useGeneratedMappers)
             {
-                if (_mapper.TryGetGeneratedExecutionMap<K>(out var map))
-                {
-                    var options = _mapper.ValidateGeneratedExecutionConfiguration(map);
-                    deserialize = document => map.Deserialize(document, options);
-                }
-                else if (GeneratedScalarConverter.CanConvert(typeof(K)))
+                if (GeneratedScalarConverter.CanConvert(typeof(K)))
                 {
                     deserialize = document => GeneratedScalarConverter.Convert<K>(document[document.Keys.First()]);
+                }
+                else if (_mapper.TryGetGeneratedProjection<K>(out var projection))
+                {
+                    deserialize = projection;
                 }
                 else
                 {
@@ -369,18 +368,6 @@ namespace LiteDB
         /// </summary>
         public IEnumerable<BsonDocument> ToDocuments()
         {
-            // The projection marker is for typed materialization only. A document handed to the
-            // caller must map like any other document (BsonMapper.ToObject is public).
-            foreach (var doc in this.ReadDocuments())
-            {
-                doc.IsProjectionValue = false;
-
-                yield return doc;
-            }
-        }
-
-        private IEnumerable<BsonDocument> ReadDocuments()
-        {
             using (var reader = this.ExecuteReader())
             {
                 while (reader.Read())
@@ -397,10 +384,7 @@ namespace LiteDB
             {
                 while (reader.Read())
                 {
-                    var row = reader.Current as BsonDocument;
-                    row.IsProjectionValue = false;
-
-                    yield return row;
+                    yield return reader.Current as BsonDocument;
                 }
             }
         }
@@ -431,8 +415,8 @@ namespace LiteDB
             }
             else
             {
-                return this.ReadDocuments()
-                    .Select(x => _mapper.ToObject<T>(x));
+                return this.ToDocuments()
+                    .Select(x => _mapper.ToQueryObject<T>(x));
             }
         }
 

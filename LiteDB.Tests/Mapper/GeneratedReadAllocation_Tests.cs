@@ -159,6 +159,37 @@ namespace LiteDB.Tests.Mapper
             saved.Should().BeGreaterThan(100);
         }
 
+        // An order owns itself, an address with two texts, a list and an array, and for each line an entity and a text.
+        // On 64 bits compact storage gives 1348 B through documents and 445 directly without lines, 6581 and 1418 with 10.
+        [Theory]
+        [InlineData(CompactStorageMode.Legacy, 0, 900)]
+        [InlineData(CompactStorageMode.Compact, 0, 900)]
+        [InlineData(CompactStorageMode.Legacy, 10, 3500)]
+        [InlineData(CompactStorageMode.Compact, 10, 3500)]
+        public void Nested_entities_and_items_build_no_documents(CompactStorageMode mode, int lines, long limit)
+        {
+            using var engine = NestedOrder.Open(mode, Rows, lines);
+            long Measure(bool direct)
+            {
+                using var db = NestedOrder.Connect(engine, direct);
+                var orders = db.GetGeneratedCollection<NestedOrder>("orders");
+                void Run()
+                {
+                    var count = 0;
+                    foreach (var order in orders.FindAll()) count += order.Lines.Count;
+                    if (count != Rows * lines) throw new InvalidOperationException();
+                }
+                for (var i = 0; i < 4; i++) Run(); // caches, lazy state and tiering
+                return ThreadAllocation.Measure(() => { for (var i = 0; i < 4; i++) Run(); }) / 4 / Rows;
+            }
+
+            var bytes = Measure(direct: true);
+            var documents = Measure(direct: false);
+            _output.WriteLine($"{mode}, {lines} lines: {documents} B through documents, {bytes} B directly");
+            bytes.Should().BeLessThan(limit);
+            documents.Should().BeGreaterThan(limit);
+        }
+
         [Fact]
         public void Query_through_a_database_costs_one_wrapper_more_than_the_engine()
         {

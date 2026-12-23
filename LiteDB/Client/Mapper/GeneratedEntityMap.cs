@@ -54,6 +54,29 @@ namespace LiteDB
             _read = read ?? throw new ArgumentNullException(nameof(read));
         }
 
+        /// <summary>
+        /// Initializes an execution map for an entity that holds other entities, which it can also create without
+        /// documents in between. Only generated code should use it.
+        /// </summary>
+        /// <param name="serialize">Creates a BSON document directly from a known entity instance and the supported mapper options.</param>
+        /// <param name="deserialize">Creates a known entity instance directly from a BSON document and the supported mapper options.</param>
+        /// <param name="entities">The BSON field names of the entity, followed by those of every entity it can reach. Each list is distinct ignoring case.</param>
+        /// <param name="nested">For each field of each of these entities, the position in <paramref name="entities"/> of the entity the field holds, directly or as items of arrays. 0 for all other fields.</param>
+        /// <param name="read">Creates a known entity instance from the stored values of these fields. The reader is only valid during the call.</param>
+        public GeneratedEntityMap(
+            Func<T, GeneratedExecutionOptions, BsonDocument> serialize,
+            Func<BsonDocument, GeneratedExecutionOptions, T> deserialize,
+            string[][] entities,
+            int[][] nested,
+            Func<GeneratedDocumentReader, GeneratedExecutionOptions, T> read)
+            : this(serialize, deserialize)
+        {
+            MappedFields = MappedFields.Create(
+                entities ?? throw new ArgumentNullException(nameof(entities)),
+                nested ?? throw new ArgumentNullException(nameof(nested)));
+            _read = read ?? throw new ArgumentNullException(nameof(read));
+        }
+
         /// <summary>What to ask the engine for, or null when this map only reads documents.</summary>
         internal MappedFields MappedFields { get; }
 

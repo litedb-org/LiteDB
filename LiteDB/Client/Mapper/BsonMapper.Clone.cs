@@ -51,6 +51,12 @@ namespace LiteDB
                 clone._generatedEntities[item.Key] = entity;
             }
             foreach (var item in _generatedExecutionMaps) clone._generatedExecutionMaps[item.Key] = item.Value;
+            foreach (var item in _generatedNestedMaps)
+            {
+                var entity = new EntityMapper(item.Key);
+                CloneEntityMapper(item.Value.Entity, entity);
+                clone._generatedNestedMaps[item.Key] = (entity, item.Value.Map);
+            }
             clone.OnDeserialization = this.OnDeserialization;
 
             if (!clone._customSerializer.IsEmpty) clone._customSerializer.Clear();

@@ -56,8 +56,12 @@ namespace LiteDB
         /// </summary>
         internal PageAddress RawId { get; set; } = PageAddress.Empty;
 
-        // Query output metadata only; never persisted as a BSON field.
+        // Query output metadata only; never persisted as a BSON field. It has no effect on a document that reaches the
+        // caller, by any way: only a query that creates its objects from the rows looks at it.
         internal bool IsProjectionValue { get; set; }
+
+        /// <summary>Whether a query is creating an object from the value this document wraps, not from the document.</summary>
+        internal bool IsUnwrappedByQuery { get; set; }
 
         /// <summary>
         /// Get/Set a field for document. Fields are case sensitive

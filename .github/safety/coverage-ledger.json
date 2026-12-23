@@ -1973,6 +1973,19 @@
       "coveredBy": [
         "LiteDB.Tests/Expressions/ExpressionDeferral_Tests.cs"
       ]
+    },
+    {
+      "id": "perf-s8a-unsupported-property-example",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A direct or inherited property of an unsupported type is reported as LDBSG002 on the annotated class, by the analyzer and by the generator.",
+      "reason": "The two tests used int[] as their unsupported type. Generated mappings support it now, so they use int[,]. No assertion changes, and RefusedShape_ReportsLdbsg002WithTheMemberAndTheReason adds every other refused shape with the member and the reason its message must name.",
+      "coveredBy": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ]
     }
   ]
 }

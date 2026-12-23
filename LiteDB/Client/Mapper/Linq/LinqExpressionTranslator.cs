@@ -120,7 +120,7 @@ namespace LiteDB
             if (node.Expression is ParameterExpression parameter)
             {
                 if (_lambdaReferences.TryGetValue(parameter, out var referenceType)) _dbRefType = referenceType;
-                return Path(ResolveMember(node.Member, parameter.Type, out _), parameter == _root, _scope, _context, _parameters);
+                return Path(ResolveMember(node.Member, parameter.Type, IsHeld(parameter), out _), parameter == _root, _scope, _context, _parameters);
             }
             var parent = Translate(node.Expression);
             var owner = node.Expression;
@@ -130,7 +130,7 @@ namespace LiteDB
             {
                 owner = conversion.Operand;
             }
-            var name = ResolveMember(node.Member, owner.Type, out _);
+            var name = ResolveMember(node.Member, owner.Type, IsHeld(owner), out _);
             return Member(parent, name, _scope, _context);
         }
 

@@ -91,6 +91,30 @@ internal static class GeneratedMappingCheck
 
 public enum GeneratedFuzzState { Idle, Busy, Done }
 
+/// <summary>A nested entity that can hold others of its own type.</summary>
+public sealed class GeneratedFuzzPart
+{
+    public string Label { get; set; }
+    public int? Size { get; set; }
+    public GeneratedFuzzState State { get; set; }
+    public GeneratedFuzzPart Inner { get; set; }
+    public GeneratedFuzzPart[] Others { get; set; }
+
+    internal static GeneratedFuzzPart Create(Random random, int depth) => random.Next(5) == 0 ? null : new GeneratedFuzzPart
+    {
+        Label = random.Next(4) switch { 0 => null, 1 => " ", _ => "part " + random.Next(100) },
+        Size = random.Next(3) == 0 ? null : random.Next(),
+        State = (GeneratedFuzzState)random.Next(3),
+        Inner = depth == 0 ? null : Create(random, depth - 1),
+        Others = depth == 0 || random.Next(3) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => Create(random, depth - 1)).ToArray()
+    };
+
+    internal static string Describe(GeneratedFuzzPart part) => part == null ? "null" :
+        $"({part.Label ?? "null"},{part.Size},{part.State},{Describe(part.Inner)},{Describe(part.Others)})";
+
+    internal static string Describe(IEnumerable<GeneratedFuzzPart> parts) => parts == null ? "null" : "[" + string.Join(";", parts.Select(Describe)) + "]";
+}
+
 [BsonSourceGenerated]
 public sealed class GeneratedFuzzRecord
 {
@@ -109,6 +133,12 @@ public sealed class GeneratedFuzzRecord
     public List<string> Tags { get; set; }
     public string[] Lines { get; set; }
     public Dictionary<string, object> Extra { get; set; }
+    public GeneratedFuzzPart Part { get; set; }
+    public List<GeneratedFuzzPart> Parts { get; set; }
+    public Dictionary<string, GeneratedFuzzPart> Named { get; set; }
+    public List<int?> Numbers { get; set; }
+    public double[][] Groups { get; set; }
+    public float[] Weights { get; set; }
 
     internal void SetDetails(Random random)
     {
@@ -124,13 +154,27 @@ public sealed class GeneratedFuzzRecord
         Tags = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => "t" + n).ToList();
         Lines = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => "l" + n).ToArray();
         Extra = random.Next(4) == 0 ? null : new Dictionary<string, object> { ["n"] = random.Next(), ["s"] = "x" };
+        // Later additions come last: the values above belong to recorded inputs.
+        Part = GeneratedFuzzPart.Create(random, 3);
+        Parts = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(5)).Select(_ => GeneratedFuzzPart.Create(random, 1)).ToList();
+        Named = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).ToDictionary(n => "k" + n, _ => GeneratedFuzzPart.Create(random, 1));
+        Numbers = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(3) == 0 ? (int?)null : random.Next()).ToList();
+        Groups = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => random.Next(4) == 0 ? null : new double[n]).ToArray();
+        Weights = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(-1000, 1000) / 8f).ToArray();
     }
 
     internal bool HasSameDetails(GeneratedFuzzRecord other) =>
         Flag == other.Flag && Ratio.Equals(other.Ratio) && Price == other.Price && Created == other.Created &&
         Created.Kind == other.Created.Kind && Key == other.Key && Reference == other.Reference &&
         Same(Payload, other.Payload) && Same(Tags, other.Tags) && Same(Lines, other.Lines) &&
-        Same(Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal), other.Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal));
+        Same(Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal), other.Extra?.OrderBy(pair => pair.Key, StringComparer.Ordinal)) &&
+        DescribeNested() == other.DescribeNested();
+
+    private string DescribeNested() => string.Join("|", GeneratedFuzzPart.Describe(Part), GeneratedFuzzPart.Describe(Parts),
+        Named == null ? "null" : string.Join(";", Named.Select(pair => pair.Key + GeneratedFuzzPart.Describe(pair.Value))),
+        Numbers == null ? "null" : "[" + string.Join(";", Numbers.Select(number => number?.ToString() ?? "null")) + "]",
+        Groups == null ? "null" : "[" + string.Join(";", Groups.Select(group => group == null ? "null" : string.Join(",", group) + ".")) + "]",
+        Weights == null ? "null" : "[" + string.Join(";", Weights) + "]");
 
     private static bool Same<T>(IEnumerable<T> left, IEnumerable<T> right) =>
         left == null || right == null ? left == null && right == null : left.SequenceEqual(right);

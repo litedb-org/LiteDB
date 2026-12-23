@@ -3,14 +3,13 @@ namespace LiteDB.SourceGenerator.Models;
 internal sealed record PropertyDescriptor(
     string Name,
     string Identifier,
-    string TypeName,
     string FieldName,
-    PropertyKind Kind,
-    ScalarConversionKind ScalarKind,
-    ScalarConversionKind EnumUnderlyingKind,
-    string ScalarTypeName,
-    bool IsNullableScalar,
+    ValueDescriptor Value,
     bool HasBsonId,
     bool IsDeclaringTypeId,
     bool AutoId,
-    bool IsId);
+    bool IsId,
+    bool HasSetter = true)
+{
+    public PropertyKind Kind => Value.Kind;
+}

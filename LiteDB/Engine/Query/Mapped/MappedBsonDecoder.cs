@@ -9,16 +9,19 @@ namespace LiteDB.Engine
     internal static class MappedBsonDecoder
     {
         private const byte StringType = 0x02;
+        private const byte DocumentType = 0x03;
         private const byte ArrayType = 0x04;
 
-        internal static void Read(BufferReader reader, int length, bool utcDate, MappedValues values)
+        internal static void Read(BufferReader reader, int length, bool utcDate, MappedValues values) =>
+            ReadFields(reader, length, utcDate, values, values.Fields, 0, 1);
+
+        private static void ReadFields(BufferReader reader, int length, bool utcDate, MappedValues values, MappedFields fields, int first, int containerDepth)
         {
             ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                 "document length must include its header and terminator and stay within the document limit");
             var end = (long)reader.Position + length - 5;
             ENSURE(end <= int.MaxValue, "document length exceeds the supported buffer range");
 
-            var fields = values.Fields;
             var next = 0;
 
             while (reader.Position < end)
@@ -29,15 +32,13 @@ namespace LiteDB.Engine
 
                 if (field < 0)
                 {
-                    SkipUnmapped(reader, type, utcDate, end);
+                    SkipUnmapped(reader, type, utcDate, containerDepth, end);
                     continue;
                 }
 
                 // A repeated name replaces the earlier value, as in a document.
-                ref var value = ref values[field];
-                value = default;
-                if (type == ArrayType) ReadItems(reader, utcDate, values, ref value);
-                else ReadValue(reader, type, utcDate, 1, end, ref value);
+                values.BeginField(first + field);
+                ReadValue(reader, type, utcDate, values, first + field, fields.Nested(field), containerDepth, end);
                 next = field + 1;
             }
 
@@ -45,30 +46,49 @@ namespace LiteDB.Engine
             ENSURE(reader.ReadByte() == 0, "document must end with a null terminator");
         }
 
-        private static void ReadItems(BufferReader reader, bool utcDate, MappedValues values, ref MappedValue array)
+        private static void ReadItems(BufferReader reader, bool utcDate, MappedValues values, int array, MappedFields entity, int containerDepth)
         {
+            ENSURE(containerDepth <= BufferReader.MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
             var length = reader.ReadInt32();
             ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                 "array length must include its header and terminator and stay within the document limit");
             var end = (long)reader.Position + length - 5;
             ENSURE(end <= int.MaxValue, "array length exceeds the supported buffer range");
 
-            values.BeginItems(ref array);
+            values.BeginItems(array);
+            var item = 0;
             while (reader.Position < end)
             {
                 var type = reader.ReadByte();
                 reader.SkipStrictCString();
-                ReadValue(reader, type, utcDate, 2, end, ref values.AddItem());
+                item = values.AddItem(array, item);
+                ReadValue(reader, type, utcDate, values, item, entity, containerDepth, end);
             }
-            values.EndItems(ref array);
 
             ENSURE(reader.Position == end, "array element exceeds its declared container boundary");
             ENSURE(reader.ReadByte() == 0, "array must end with a null terminator");
         }
 
-        /// <summary>Read a value. An array inside an array becomes a complete object.</summary>
-        private static void ReadValue(BufferReader reader, byte type, bool utcDate, int containerDepth, long containerEnd, ref MappedValue value)
+        /// <summary>
+        /// Read the value at a position. <paramref name="entity"/> has the fields to read of a document; without it
+        /// a document becomes a complete object.
+        /// </summary>
+        private static void ReadValue(BufferReader reader, byte type, bool utcDate, MappedValues values, int position, MappedFields entity, int containerDepth, long containerEnd)
         {
+            if (type == ArrayType)
+            {
+                ReadItems(reader, utcDate, values, position, entity, containerDepth + 1);
+                return;
+            }
+
+            if (type == DocumentType && entity != null)
+            {
+                ENSURE(containerDepth < BufferReader.MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
+                ReadFields(reader, reader.ReadInt32(), utcDate, values, entity, values.AddEntity(position, entity), containerDepth + 1);
+                return;
+            }
+
+            ref var value = ref values[position];
             switch (type)
             {
                 case 0x01: value.Set(reader.ReadDouble()); return;
@@ -90,7 +110,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>Skip a field the entity does not have, refusing what decoding it would refuse.</summary>
-        private static void SkipUnmapped(BufferReader reader, byte type, bool utcDate, long containerEnd)
+        private static void SkipUnmapped(BufferReader reader, byte type, bool utcDate, int containerDepth, long containerEnd)
         {
             switch (type)
             {
@@ -101,15 +121,15 @@ namespace LiteDB.Engine
                     if (!reader.TrySkipStrictString(length - 1)) reader.ReadString(length - 1);
                     ENSURE(reader.ReadByte() == 0, "string must end with a null terminator");
                     return;
-                case 0x03:
+                case DocumentType:
                 case ArrayType:
                 case 0x64:
                     // Skipping a container does not decode its names and texts, and skipping a vector runs into the
                     // end of the stored blocks elsewhere than reading it. Read these and drop the result.
-                    BsonElementReader.ReadValue(reader, type, utcDate, 1, containerEnd);
+                    BsonElementReader.ReadValue(reader, type, utcDate, containerDepth, containerEnd);
                     return;
                 default:
-                    BsonElementReader.SkipValue(reader, type, 1, containerEnd);
+                    BsonElementReader.SkipValue(reader, type, containerDepth, containerEnd);
                     return;
             }
         }

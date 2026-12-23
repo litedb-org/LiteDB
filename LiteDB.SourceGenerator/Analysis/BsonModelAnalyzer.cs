@@ -12,14 +12,10 @@ namespace LiteDB.SourceGenerator.Analysis;
 
 internal static class BsonModelAnalyzer
 {
-    private const string BsonIdAttributeName = "LiteDB.BsonIdAttribute";
-    private const string BsonFieldAttributeName = "LiteDB.BsonFieldAttribute";
-    private const string BsonIgnoreAttributeName = "LiteDB.BsonIgnoreAttribute";
+    public static ModelDescriptor? TryDescribe(INamedTypeSymbol type, Compilation compilation, CancellationToken cancellationToken) =>
+        Analyze(type, compilation, cancellationToken).Model;
 
-    public static ModelDescriptor? TryDescribe(INamedTypeSymbol type, CancellationToken cancellationToken) =>
-        Analyze(type, cancellationToken).Model;
-
-    public static ModelAnalysisResult Analyze(INamedTypeSymbol type, CancellationToken cancellationToken)
+    public static ModelAnalysisResult Analyze(INamedTypeSymbol type, Compilation compilation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var typeName = SymbolNameFormatter.GetTypeName(type);
@@ -66,18 +62,25 @@ internal static class BsonModelAnalyzer
 
         hierarchy.Reverse();
 
+        var values = new ValueAnalyzer(compilation, cancellationToken);
+        if (values.Uses.GetUseError(type) is { } typeError)
+        {
+            return ModelAnalysisResult.InvalidModel(typeError);
+        }
+
+        var mappingError = default(string);
         var properties = new List<PropertyDescriptor>();
         var memberNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in GetSelectedProperties(hierarchy, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (HasAttribute(property, BsonIgnoreAttributeName))
+            if (MappingAttributes.Has(property, MappingAttributes.BsonIgnore) || values.Uses.IsPrivateElsewhere(property))
             {
                 continue;
             }
 
-            if (HasAttribute(property, "LiteDB.BsonRefAttribute"))
+            if (MappingAttributes.Has(property, MappingAttributes.BsonRef))
             {
                 return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' uses BsonRef, which generated mappings do not support");
             }
@@ -89,6 +92,11 @@ internal static class BsonModelAnalyzer
 
             if (IsComputedProperty(property))
             {
+                if (values.Uses.GetHiddenAccessorError(property) is { } accessorError)
+                {
+                    return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' {accessorError}");
+                }
+
                 continue;
             }
 
@@ -97,7 +105,7 @@ internal static class BsonModelAnalyzer
                 property.SetMethod is null || property.SetMethod.DeclaredAccessibility is not Accessibility.Public ||
                 property.SetMethod.IsInitOnly)
             {
-                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' must have public non-init getter and setter accessors");
+                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' must have public non-init getter and setter accessors{MemberUseAnalyzer.GetOrigin(property, type)}");
             }
 
             if (!memberNames.Add(property.Name))
@@ -105,28 +113,23 @@ internal static class BsonModelAnalyzer
                 return ModelAnalysisResult.MappingConflict($"multiple mapped properties are named '{property.Name}' across the inheritance hierarchy");
             }
 
-            var kind = PropertyTypeAnalyzer.GetPropertyKind(property.Type);
-            if (kind == PropertyKind.Unsupported)
+            if (values.Uses.GetUseError(property) is { } useError)
             {
-                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' has an unsupported type '{property.Type.ToDisplayString()}'");
+                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' cannot be used: {useError}");
             }
 
-            var scalarKind = PropertyTypeAnalyzer.GetScalarConversionKind(property.Type, out var isNullableScalar);
-            var idAttribute = GetAttribute(property, BsonIdAttributeName);
-            properties.Add(new PropertyDescriptor(
-                Name: property.Name,
-                Identifier: SymbolNameFormatter.EscapeIdentifier(property.Name),
-                TypeName: SymbolNameFormatter.GetTypeName(property.Type),
-                FieldName: GetFieldName(property),
-                Kind: kind,
-                ScalarKind: scalarKind,
-                EnumUnderlyingKind: PropertyTypeAnalyzer.GetEnumUnderlyingConversionKind(property.Type),
-                ScalarTypeName: GetScalarTypeName(property.Type),
-                IsNullableScalar: isNullableScalar,
-                HasBsonId: idAttribute is not null,
-                IsDeclaringTypeId: string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase),
-                AutoId: GetAutoId(idAttribute),
-                IsId: false));
+            mappingError ??= values.Uses.GetMappingError(property, type) is { } error ? $"property '{property.Name}' {error}" : null;
+            if (values.Describe(property.Type, isItem: false, out var reason) is not { } value)
+            {
+                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' has an unsupported type '{property.Type.ToDisplayString()}': {reason}");
+            }
+
+            properties.Add(CreateProperty(property, value));
+        }
+
+        if (mappingError is not null)
+        {
+            return ModelAnalysisResult.InvalidProperty(mappingError);
         }
 
         if (properties.Count == 0)
@@ -134,36 +137,14 @@ internal static class BsonModelAnalyzer
             return ModelAnalysisResult.InvalidModel("at least one supported property is required");
         }
 
-        var explicitIds = properties.Where(static property => property.HasBsonId).ToArray();
-        if (explicitIds.Length > 1)
+        if (!TrySelectId(properties, out var id, out var conflict))
         {
-            return ModelAnalysisResult.MappingConflict("multiple properties are marked with BsonId");
+            return ModelAnalysisResult.MappingConflict(conflict!);
         }
 
-        PropertyDescriptor? id = null;
-        if (explicitIds.Length == 1)
+        if (id is { Value: { IsCollection: true } or { Kind: PropertyKind.Entity } })
         {
-            id = explicitIds[0];
-        }
-        else
-        {
-            // Match BsonMapper.GetIdMember: Id wins over <DeclaringTypeName>Id, including inherited members.
-            var conventionalIds = properties.Where(static property =>
-                string.Equals(property.Name, "Id", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (conventionalIds.Length == 0)
-            {
-                conventionalIds = properties.Where(static property => property.IsDeclaringTypeId).ToArray();
-            }
-
-            if (conventionalIds.Length > 1)
-            {
-                return ModelAnalysisResult.MappingConflict("multiple properties match generated ID conventions across the inheritance hierarchy");
-            }
-
-            if (conventionalIds.Length == 1)
-            {
-                id = conventionalIds[0];
-            }
+            return ModelAnalysisResult.InvalidProperty($"property '{id.Name}' is the ID and must be a scalar");
         }
 
         if (id is not null)
@@ -189,7 +170,61 @@ internal static class BsonModelAnalyzer
 
         return ModelAnalysisResult.Supported(new ModelDescriptor(
             typeName,
-            new EquatableArray<PropertyDescriptor>(properties)));
+            new EquatableArray<PropertyDescriptor>(properties),
+            values.GetNestedModels(),
+            Warnings: new EquatableArray<string>(values.Uses.Warnings)));
+    }
+
+    public static PropertyDescriptor CreateProperty(IPropertySymbol property, ValueDescriptor value) => new(
+        Name: property.Name,
+        Identifier: SymbolNameFormatter.EscapeIdentifier(property.Name),
+        FieldName: MappingAttributes.GetFieldName(property),
+        Value: value,
+        HasBsonId: MappingAttributes.Has(property, MappingAttributes.BsonId),
+        IsDeclaringTypeId: string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase),
+        AutoId: MappingAttributes.GetAutoId(property),
+        IsId: false,
+        HasSetter: property.SetMethod is not null);
+
+    /// <summary>Select the ID of an annotated type, if it has one. False for a conflict.</summary>
+    public static bool TrySelectId(IReadOnlyList<PropertyDescriptor> properties, out PropertyDescriptor? id, out string? conflict)
+    {
+        id = null;
+        conflict = null;
+        var explicitIds = properties.Where(static property => property.HasBsonId).ToArray();
+        if (explicitIds.Length > 1)
+        {
+            conflict = "multiple properties are marked with BsonId";
+            return false;
+        }
+
+        if (explicitIds.Length == 1)
+        {
+            id = explicitIds[0];
+        }
+        else
+        {
+            // Match BsonMapper.GetIdMember: Id wins over <DeclaringTypeName>Id, including inherited members.
+            var conventionalIds = properties.Where(static property =>
+                string.Equals(property.Name, "Id", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (conventionalIds.Length == 0)
+            {
+                conventionalIds = properties.Where(static property => property.IsDeclaringTypeId).ToArray();
+            }
+
+            if (conventionalIds.Length > 1)
+            {
+                conflict = "multiple properties match generated ID conventions across the inheritance hierarchy";
+                return false;
+            }
+
+            if (conventionalIds.Length == 1)
+            {
+                id = conventionalIds[0];
+            }
+        }
+
+        return true;
     }
 
     private static IReadOnlyList<IPropertySymbol> GetSelectedProperties(
@@ -225,32 +260,6 @@ internal static class BsonModelAnalyzer
         return selected;
     }
 
-    private static string GetFieldName(IPropertySymbol property)
-    {
-        var fieldAttribute = GetAttribute(property, BsonFieldAttributeName);
-        if (fieldAttribute is not null)
-        {
-            if (fieldAttribute.ConstructorArguments.Length > 0 &&
-                fieldAttribute.ConstructorArguments[0].Value is string constructorName &&
-                !string.IsNullOrEmpty(constructorName))
-            {
-                return constructorName;
-            }
-
-            foreach (var namedArgument in fieldAttribute.NamedArguments)
-            {
-                if (namedArgument.Key == "Name" &&
-                    namedArgument.Value.Value is string namedName &&
-                    !string.IsNullOrEmpty(namedName))
-                {
-                    return namedName;
-                }
-            }
-        }
-
-        return property.Name;
-    }
-
     private static bool IsComputedProperty(IPropertySymbol property)
     {
         if (property.GetMethod?.DeclaredAccessibility != Accessibility.Public || property.SetMethod is not null)
@@ -258,48 +267,12 @@ internal static class BsonModelAnalyzer
             return false;
         }
 
-        if (HasAttribute(property, BsonIdAttributeName) || HasAttribute(property, BsonFieldAttributeName))
+        if (MappingAttributes.Has(property, MappingAttributes.BsonId) || MappingAttributes.Has(property, MappingAttributes.BsonField))
         {
             return false;
         }
 
         return !string.Equals(property.Name, "Id", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool GetAutoId(AttributeData? attribute)
-    {
-        return attribute?.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not bool autoId
-            || autoId;
-    }
-
-    private static AttributeData? GetAttribute(IPropertySymbol property, string metadataName)
-    {
-        for (var current = property; current is not null; current = current.OverriddenProperty)
-        {
-            var attribute = current.GetAttributes().FirstOrDefault(candidate =>
-                string.Equals(candidate.AttributeClass?.ToDisplayString(), metadataName, StringComparison.Ordinal));
-            if (attribute is not null)
-            {
-                return attribute;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool HasAttribute(IPropertySymbol property, string metadataName)
-    {
-        return GetAttribute(property, metadataName) is not null;
-    }
-
-    private static string GetScalarTypeName(ITypeSymbol type)
-    {
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments.Length: 1 } nullableType)
-        {
-            type = nullableType.TypeArguments[0];
-        }
-
-        return SymbolNameFormatter.GetTypeName(type);
     }
 }

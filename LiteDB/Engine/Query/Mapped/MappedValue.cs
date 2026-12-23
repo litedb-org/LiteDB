@@ -8,11 +8,15 @@ namespace LiteDB.Engine
     {
         /// <summary>
         /// The object of a string, binary or ObjectId; otherwise the complete <see cref="BsonValue"/> of a type
-        /// without a form of its own here. Null for scalars and for arrays kept as items.
+        /// without a form of its own here. Null for scalars, for arrays kept as items and for nested entities.
         /// </summary>
         internal object Reference;
 
         internal MappedBits Bits;
+
+        /// <summary>For an item of an array, the position of the next one.</summary>
+        internal int Next;
+
         internal BsonType Type;
 
         /// <summary>Whether the document has the field at all.</summary>
@@ -30,7 +34,10 @@ namespace LiteDB.Engine
         internal void SetBson(BsonValue value) => this.SetObject(value.Type, value);
     }
 
-    /// <summary>The bits of a scalar, or the position and number of the items of an array.</summary>
+    /// <summary>
+    /// The bits of a scalar, or the positions of other values: the first item of an array and the number of items, or
+    /// the first field of a nested entity.
+    /// </summary>
     [StructLayout(LayoutKind.Explicit)]
     internal struct MappedBits
     {

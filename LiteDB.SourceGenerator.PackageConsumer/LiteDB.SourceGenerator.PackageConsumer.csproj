@@ -18,4 +18,8 @@
                       Version="0.0.0-sourcegenerator-p13.1"
                       PrivateAssets="all" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(OtherGenerator)' != ''">
+    <Analyzer Include="$(OtherGenerator)" />
+  </ItemGroup>
 </Project>
