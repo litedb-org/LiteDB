@@ -17,8 +17,7 @@ namespace LiteDB.Engine
             // its preamble, which a refused legacy conversion would then leave behind when the name
             // is kept next to attached processes. Without a writer this engine wrote nothing, and
             // the factory reports the same logical length; an open writer may still buffer bytes.
-            TryAction(() => delete = !_readOnly && _checksums.JournalBytes == 0 && _logFactory.Exists() &&
-                (_logPool.Writer.IsValueCreated ? _logPool.Writer.Value.Length : _logFactory.GetLength()) == 0, errors);
+            TryAction(() => delete = !_readOnly && this.IsLogEmpty(), errors);
             // One-file Shared with truncation next to attached processes: another process may hold
             // the emptied log open (a cached snapshot, a cached handle) or be attaching. Remove the
             // name only when nobody else is attached, and keep it that way across the delete.
@@ -43,6 +42,29 @@ namespace LiteDB.Engine
             TryAction(() => _cache.Dispose(), errors);
 
             if (errors.Count > 0) throw new AggregateException(errors);
+        }
+
+        /// <summary>
+        /// Whether the log file has nothing to keep. A commit of another thread can have passed its last
+        /// check before this close was announced and not have written yet: wait for its batch, as the
+        /// close checkpoint does for a log that is not empty. Batches after it are refused. Otherwise the
+        /// commit could be acknowledged between this look and the deletion.
+        /// </summary>
+        private bool IsLogEmpty()
+        {
+            // A caller's stream is never deleted, and its callbacks may run inside a batch.
+            var writer = _logFactory.CloseOnDispose && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : null;
+            var locked = false;
+            try
+            {
+                if (writer != null) Monitor.Enter(writer, ref locked);
+                return _checksums.JournalBytes == 0 && _logFactory.Exists() &&
+                    (_logPool.Writer.IsValueCreated ? _logPool.Writer.Value.Length : _logFactory.GetLength()) == 0;
+            }
+            finally
+            {
+                if (locked) Monitor.Exit(writer);
+            }
         }
 
         private static void TryDispose(IDisposable disposable)
