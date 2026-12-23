@@ -12,7 +12,7 @@ namespace LiteDB.Engine
         {
             foreach (var transaction in _monitor.GetTransactionsSnapshot())
             {
-                foreach (var snapshot in transaction.Snapshots)
+                foreach (var snapshot in transaction.CopySnapshots())
                 {
                     yield return new BsonDocument
                     {

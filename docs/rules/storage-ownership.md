@@ -33,6 +33,10 @@ stop unsafe continuation, and make detected corruption visible.
   snapshot always reads the version it pinned. The one exception is the "$" page
   view behind `$dump` and `$page_list`: it is not a collection snapshot and shows the
   transaction's own pages.
+- `$transactions` and `$snapshots` read transactions of other threads while those run
+  and end. Such code must not use a member that checks owner state: its `ENSURE` stops
+  the engine and marks the file. Copy collections with `UnsynchronizedCopy`, read only
+  plain fields and never a page buffer, and add no lock to the transaction (#3202).
 
 Read [explicit transactions](../explicit-transactions.md),
 [reader ownership](../issue-2991-reader-ownership.md), and

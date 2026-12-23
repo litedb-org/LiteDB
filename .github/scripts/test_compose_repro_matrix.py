@@ -55,6 +55,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3124_ModernWalLegacyReplay", "Issue_3124_ModernJournalLegacyPrimary",
                           "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
                           "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
+                          "Issue_3202_SystemCollectionStopsEngine",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
                           "SharedSymlinkedTmpfsCoordination",
