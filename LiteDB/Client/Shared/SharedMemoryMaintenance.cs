@@ -96,7 +96,9 @@ namespace LiteDB.Client.Shared
                         Stage("rekeyed");
                     }
                     _table.Settings.Password = _settings.Password;
-                    _table.Settings.Collation = _settings.Collation;
+                    // Null: this connection never asked for one and no rebuild has set one. The table keeps
+                    // what it read from the file, which every later opener is compared with.
+                    if (_settings.Collation != null) _table.Settings.Collation = _settings.Collation;
                     _table.Settings.CompactStorage = _settings.CompactStorage;
                     if (_structural) _table.StructuralEnd(-1);
                     Stage("published");
