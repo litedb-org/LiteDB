@@ -1,5 +1,50 @@
 # Upgrading from LiteDB 5.x to v6
 
+## For most apps
+
+Most code written for 5.0.21 needs a recompile and nothing else: collections, LINQ,
+SQL, the mapper, repositories and file storage keep their names and meaning, and
+v6 opens a 5.0.21 file in place, also encrypted, read-only or from a stream.
+
+**When you deploy**
+
+1. Back up the database. The first writable open converts the file, and 5.x cannot
+   read it afterwards.
+2. Stop every process that still uses 5.x before the first v6 process opens the file.
+3. Recompile every project of yours that references LiteDB. A NuGet package built
+   against 5.x can still fail; see [compiled packages](#compiled-packages).
+4. On .NET Framework, target 4.6.2 or later.
+
+**If your code does one of these**, make the edit. The list starts with what a
+normal app is most likely to hit.
+
+| Your code | What v6 does | Edit |
+| --- | --- | --- |
+| Commits many single writes | Each commit is slower, because v6 syncs it to disk by default | Use `InsertBulk`, or put related writes in one transaction. `durable commits=false` restores the 5.x behaviour, which can lose the last commits in a power failure |
+| Calls `BeginTrans`, `Commit`, `Rollback` | Works. The compiler warns (CS0618), which fails a build with `TreatWarningsAsErrors` | `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>`, or use [`BeginTransaction()`](transaction-handles.md) |
+| Opens one file from two processes without `connection=shared` | The second open throws `IOException`; 5.0.21 could lose writes here. Two read-only processes may still share a file | Put `connection=shared` in every process |
+| Deletes, moves or replaces the file right after closing a Shared connection | On Windows the file stays in use for up to 1 second | Call `LiteDatabase.ReleaseIdle(filename)` first, or add `shared linger=0` |
+| Keeps the file on NFS, SMB, a mapped drive, a Docker Desktop share or WSL2 `/mnt/c` | The open is refused | Move it to a local disk, or add `Admission=unsafe-shared-storage` and keep a single writer |
+| LINQ: `x.Name.StartsWith("bob", StringComparison.Ordinal)`, also `Equals`, `EndsWith` | The argument now counts, so this is case-sensitive. 5.0.21 ignored it | `StringComparison.OrdinalIgnoreCase`, or drop the argument |
+| `EnsureIndex(x => x.Name, unique: true)` where a non-unique index exists | Throws code 135. 5.0.21 returned `false` and left the index non-unique | `col.DropIndex("Name")` first |
+| Opens a second `LiteDatabase` on the file while the same thread has an open `BeginTrans` | Its writes and reads throw at once. 5.0.21 let them through, unsafely | Pass the first `LiteDatabase` to that code |
+| LINQ: `x.N < 5` on a nullable member | Rows where `N` is null no longer match, as in C# | `x.N < 5 \|\| x.N == null` if you want them |
+| LINQ range on an enum stored by name: `x.Level >= Level.Mid` | Throws `InvalidOperationException`. 5.0.21 compared the names as text and returned wrong rows | `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)` |
+| Compares a `decimal` member with a fractional `double`: `Find("Price = 31.6")`, `Query.EQ("Price", 31.6)`, `x.Price == (decimal)d`, `(double)x.Price == d` | No longer matches, and `>= 31.6` misses the boundary | `Query.EQ("Price", 31.6m)`, a `decimal` variable in LINQ, or `DECIMAL(31.6)` in SQL and string expressions |
+| `var q = col.Query().Select(x => x.Name); q = q.Limit(10);` | Does not compile (CS0266) | `ILiteQueryableResult<string> q = …` |
+| `new Query { OrderBy = "$.Name", Order = Query.Descending }` | Does not compile | `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }` |
+| A class whose only id-like member is inherited and named after the class: `Invoice : InvoiceBase` with `InvoiceBase.InvoiceId` | v6 uses it as `_id`. Existing documents fail to read | `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping |
+| Implements `ILiteQueryable<T>` or `ILiteEngine`, or mocks `Select` | Does not compile | See [API changes](#api-mapper-and-package-changes-since-5021) |
+
+**These need no edit**: settings applied to `BsonMapper.Global` after a database was
+opened, `ReadOnly=true` on a file last written by 5.0.21, options left over from
+LiteDB 4 such as `cache size=5000`, and classes that implement `ILiteRepository`.
+
+The rest of this guide has the details, and what matters to Shared deployments,
+unusual storage and tools that handle the files.
+
+## Scope of this guide
+
 This guide covers the Phase 1–5 v6 stack and its migration contract. Keep an
 offline backup before the first writable v6 open: data/WAL conversion and index
 migration can make files unreadable by 5.x. Returning to 5.x requires restoring
@@ -390,17 +435,21 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Last Shared `Dispose` of a process waits (up to 10 s) for the final close; past the bound it returns and raises `DisposeCloseOverdue` (event 3). A call blocked on the writer when its connection is disposed throws `ObjectDisposedException`. With linger on (default) `Dispose` parks the participant and the final close runs at its release | Treat `ObjectDisposedException` from calls racing `Dispose` as expected; call `ReleaseIdle(filename)` (or set `shared linger=0`) before relying on closed files; watch event 3 | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note), [guarantees](shared-one-file-ownership.md#what-dispose-guarantees) |
 | Different v6 pre-release builds refuse to share a one-file Shared database (the message names the older or newer build); a map left by another build is reset by its first opener when no process uses it | Run one LiteDB version in every process | [Release notes](release-notes.md#shared-dispose-waits-for-the-final-close-v6-migration-note) |
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
-| Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). 32-bit ARM Linux (glibc 2.28 or later, musl) has native admission too. On platforms without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM) local files open without native admission and warn once per file (D-27) **Breaking on macOS FAT/exFAT drives:** one writer per folder (D-33), refused with "macOS FAT/exFAT: one writer per folder". | Nothing; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
+| Two processes cannot open one file in Direct mode, unless both are read-only, and Direct and Shared exclude each other. 5.0.21 allowed it and could lose writes. Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). 32-bit ARM Linux (glibc 2.28 or later, musl) has native admission too. On platforms without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM) local files open without native admission and warn once per file (D-27) **Breaking on macOS FAT/exFAT drives:** one writer per folder (D-33), refused with "macOS FAT/exFAT: one writer per folder". | Put `connection=shared` in every process that opens the file, also in viewers and in a new instance that starts before the old one stops; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
 | **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch the warning (`Trace.TraceWarning`, event 1 of `LiteDB.Admission`). Shared one-file and checkpoint modes 2 and 1 stay refused there | [Hosted setups](#network-and-virtual-storage), [storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
 | Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
 | Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |
 | A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader or enumerate it to its end before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |
-| With default one-file Shared, a read through another connection on the thread that owns a legacy explicit transaction throws `InvalidOperationException` when it must acquire the database (a cold query, `FindById`, `Count`); it still works on a snapshot that connection already holds | Complete the transaction first, or read through the owning connection | [Same-thread work](shared-mode-safety.md#connection-identity-and-lifetime) |
+| A read through another connection on the thread that owns a legacy explicit transaction throws `InvalidOperationException` at once, in Direct and in Shared mode and on every target framework. In Shared mode on .NET 8+ it still works on a snapshot that connection already holds. 5.0.21 let the read through | Complete the transaction first, or read through the owning connection | [Same-thread work](shared-mode-safety.md#connection-identity-and-lifetime) |
 | Pre-existing `ILiteEngine.EnsureVectorIndex` ABI break for 5.0.21-compiled implementers | Recompile implementers/decorators and implement/forward the vector member; unchanged client callers are a separate tested case | [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
-| Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback; read-only legacy access can use `legacy index scan=true` | [Formats](rules/compatibility.md) |
+| Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback | [Formats](rules/compatibility.md) |
+| A read-only open of a file last written by 5.x leaves it unchanged and answers queries with full scans instead of its indexes. Results and `ORDER BY` are correct; rows of a query without `ORDER BY` come in `_id` order, not in the order of the index 5.0.21 used | Nothing. Open the file writable once to get indexed lookups back, for example before you ship a prebuilt database. `legacy index scan=false` refuses such files instead | [Read-only opens](connection-string-parsing.md#read-only-files-from-5x) |
 | Exact numeric equality and corrected index ordering | Use one numeric type per field; compare decimal fields with decimal parameters, and resolve unique collisions before migration | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
+| LINQ: a cast between `decimal` and `double` compares exactly too: `(double)x.Price == d` and `x.Price == (decimal)d` no longer match a stored `31.6m` for `d = 31.6` | Use a `decimal` variable: `x.Price == 31.6m`. In SQL and string expressions: `Price = DECIMAL(31.6)` | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
+| LINQ range operators on an enum stored by name throw `InvalidOperationException`; 5.0.21 compared the names as text and returned wrong rows | List the values: `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)`. `BsonMapper.EnumAsInteger` makes ranges work for data stored that way from the start | [Release notes](release-notes.md#linq-changes) |
+| LINQ honours the `StringComparison` argument of `StartsWith`, `EndsWith`, `Contains` and `Equals`; 5.0.21 ignored it and used the database collation | `StringComparison.OrdinalIgnoreCase`, or drop the argument to use the collation | [Release notes](release-notes.md#linq-changes) |
 | LINQ lifted `<`, `<=`, `>`, `>=` are false when either operand is null; 5.0.21 returned null rows for `x.N < 5` because BSON null sorts below numbers | Add `\|\| x.N == null` where the old rows were wanted. Nullable `==`/`!=`, SQL, raw `BsonExpression` text and stored index expressions keep total-order null comparison | [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons), [tests](../LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs) |
-| Mapper clones (every database opened without its own mapper clones `BsonMapper.Global`) keep `RegisterIdAttribute`/`RegisterIgnoreAttribute`/`UseDataAnnotations` registrations; a registered ID also keeps `_id` for interface queries. Not in 5.0.21; v6 prereleases lost them for entities not yet mapped on Global | Nothing for 5.x code. Documents a prerelease wrote with a fallback `_id` or an ignored member stay as written: rewrite them | [Clone tests](../LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs), [interface tests](../LiteDB.Tests/Mapper/RegisteredIdInterface_Tests.cs) |
+| Only when you upgrade from a v6 prerelease: those copied `BsonMapper.Global` at each open, so settings applied later, and some attribute registrations (`RegisterIdAttribute`, `RegisterIgnoreAttribute`, `UseDataAnnotations`), did not reach an open database. v6 uses Global itself, as 5.0.21 did | Nothing for 5.x code. Documents a prerelease wrote without those settings stay as written: rewrite them | [Late configuration tests](../LiteDB.Tests/Database/LateGlobalMapper_Tests.cs), [attribute tests](../LiteDB.Tests/Mapper/AttributeMappingClone_Tests.cs), [interface tests](../LiteDB.Tests/Mapper/RegisteredIdInterface_Tests.cs) |
 | Damaged vector index metadata is refused (999) instead of silently changing the metric or skipping index maintenance | Run `Rebuild`, then recreate the reported vector index | [Troubleshooting](#troubleshooting) |
 | `BsonValue` copies CLR containers and hashes their contents | Mutate the BSON container itself; avoid mutating values used as hash keys | [BSON behavior](release-notes.md#bsonvalue-clr-collection-compatibility) |
 | Caller streams remain caller-owned | Dispose streams after database disposal; retain data and log together when using a writable caller log | [Stream ownership](release-notes.md#stream-ownership-change) |
@@ -413,7 +462,7 @@ Listed here until the tables above absorb them; details are in the release notes
 
 | Change | Application fix | Details |
 | --- | --- | --- |
-| A named or SQL unique `EnsureIndex` on an existing non-unique index of that name throws 135 (`INDEX_ALREADY_EXIST`) instead of returning false; so does a scalar ensure on a vector index of that name | Drop the index first to change it | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
+| Any unique `EnsureIndex` (`EnsureIndex(x => x.Name, true)`, a named one, or SQL) on an existing non-unique index of that name throws 135 (`INDEX_ALREADY_EXIST`) instead of returning false; so does a scalar ensure on a vector index of that name | Drop the index first to change it | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
 | A filename with a custom `TempStream` or `LogStream` goes through Direct host admission and must present the same stream instances as other openers of the file | Share the stream instances, or open with a custom `DataStream` for an independent engine | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
 | Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared native admission and is refused next to a live Direct connection | Do not mix Direct and Shared on one file | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
 | A Shared explicit transaction discarded by a storage failure (also one another thread's read caused) makes the owner's `Commit` throw that failure; `Rollback` returns false | Treat the exception as "writes lost"; dispose and reopen before retrying | [Release notes](release-notes.md#shared-explicit-transactions-after-a-storage-failure-v6-migration-note) |
@@ -430,17 +479,39 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 
 | Change | Application fix | Details |
 | --- | --- | --- |
-| `ILiteQueryable.Select` returns `ILiteQueryable<K>` | Recompile callers; custom `ILiteQueryable` implementations change the return type | [Release notes](release-notes.md#api-mapper-and-package-changes-since-5021-v6-migration-note) |
-| `Query.OrderBy` is a `List<QueryOrder>`; `Query.Order` removed | `query.OrderBy.Add(new QueryOrder(expression, order))` | same |
+| `ILiteQueryable.Select` returns `ILiteQueryable<K>`, so `Where` and `OrderBy` work after `Select`. Code that assigns the result again (`var q = ….Select(…); q = q.Limit(10);`, CS0266), wraps it (`Task.FromResult(….Select(…))`, CS0029) or mocks it (CS1503) needs an edit | Declare the variable as `ILiteQueryableResult<K>`; write `Task.FromResult<ILiteQueryableResult<K>>(…)`; return an `ILiteQueryable<K>` from the mock. Recompile callers | [Release notes](release-notes.md#api-mapper-and-package-changes-since-5021-v6-migration-note) |
+| `Query.OrderBy` is a `List<QueryOrder>` without a setter; `Query.Order` removed | `new Query { OrderBy = { new QueryOrder(expression, order) } }`, or `query.OrderBy.Add(…)`. `Query.All("Name", Query.Descending)` still works | same |
+| `ILiteQueryable<T>` has new members | An implementation adds `ThenBy` ×2, `ThenByDescending` ×2, `GroupBy<K>` and `SingleOrDefaultById`, and changes the return type of `Select` ×2 | same |
+| `ILiteRepository`: no new members to implement. `SingleOrDefaultById` is an extension method. On .NET 8+ the array and `List<T>` overloads of `Insert`, `Update` and `Upsert` are default interface members | Nothing | [Repository overloads](repository-bulk-overloads.md) |
+| New method `ILiteDatabase.BeginTransaction()` | Your own `BeginTransaction()` extension method is no longer called: rename it. With `var` this compiles and silently uses v6's transaction | [Transaction handles](transaction-handles.md) |
+| New public types in namespace `LiteDB`, such as `QueryOrder` and `MemoryProfile`, can clash with yours (CS0104) | `using QueryOrder = MyApp.QueryOrder;` | same |
+| `collation.Compare(left:, rigth:)`: the parameter name is now `right` (CS1739) | `right:` | same |
 | `EntityMapper(Type)` gained an optional `CancellationToken` | Recompile callers | same |
 | `BsonMapper.BuildAddEntityMapper` removed; an override compiled against 5.0.21 still loads but is silently never called | Move customisations to `GetIdMember`, `ResolveMember`, `Entity<T>()` or the new `SerializeObject`/`DeserializeObject` overrides | same |
-| Every database opened without its own mapper uses a copy of `BsonMapper.Global` taken at the open; in 5.0.21 `db.Mapper` was Global itself. Changes to Global after the open, or through `db.Mapper`, no longer reach other databases | Configure `BsonMapper.Global` before opening any database, or pass the same mapper to every `LiteDatabase` that must share it | same |
-| A `BsonMapper` subclass in `BsonMapper.Global` is cloned as a plain `BsonMapper`, silently dropping its overrides | Pass the mapper to `LiteDatabase`, or override `CreateCloneInstance()` | same |
+| `BsonMapper.ResolveCollectionName` is a property; it was a field | Recompile callers; no source change | same |
+| A failed mapping throws `LiteException` 221 (`MAPPING_ERROR`) with the member path; 5.0.21 threw `InvalidCastException`, `ArgumentException` or others | Catch `LiteException`; the old exception is its `InnerException` | same |
+| `mapper.ToDocument(value)` for an array or list throws 221; 5.0.21 returned null | `mapper.Serialize(value)` gives the `BsonArray` | same |
+| A `ulong` assigned to a `BsonValue` (`doc["n"] = 5UL`) becomes an Int64; 5.0.21 made it a Double. Members of mapped classes are not affected | Nothing, unless you test the type | same |
+| `Min`/`Max` on an empty collection return null or the default; 5.0.21 threw | Nothing | same |
+| `Commit()` on another thread than `BeginTrans()`, typically after an `await`, throws; 5.0.21 returned `false` and had lost the work | Do not `await` between them, or use [`BeginTransaction()`](transaction-handles.md) | same |
+| Use after `Dispose` throws `LiteException` 137 (5.0.21: `ObjectDisposedException`); a missing file opened read-only throws `LiteException` 101 (5.0.21: `FileNotFoundException`) | Change the `catch` | same |
+| New files beside the database: on Unix a `.litedb-admission` folder, in Shared mode also `<database>-lock` and `<database>-shm`. They stay after closing | `Directory.Delete(folder, recursive: true)` | same |
+| Trimmed and Native AOT apps get new warnings (IL2026, IL3050) from typed collections. 5.0.21 gave none, though it was no safer | [AOT guide](AOT.md) | same |
 | Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys are the exception: still written with the current culture, read as invariant (known open bug; under de-DE they read back wrong) | Rewrite those keys to the invariant spelling before upgrading | same |
-| Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id` | Mark the id with `[BsonId]` or `Entity<T>().Id(...)` | same |
+| Id inference also matches `<ReflectedType>Id`, which can turn an inherited ordinary field into `_id`; documents 5.0.21 wrote then fail to read (221) | Without another id member: `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping. With one: mark that one with `[BsonId]` or `Entity<T>().Id(...)` | same |
 | Constructor-bound members (`[BsonCtor]`, or the parameterized constructor picked for a type without a parameterless one, such as a record) are not set again when the constructor's value `Equals` the stored one | Make `Equals` compare the full state, or keep the constructor argument | same |
 | No strong-name signature | Recompile signed .NET Framework plugins and applications against v6 | same |
 | Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET | same |
+
+### Compiled packages
+
+A NuGet package built against 5.0.21 runs with v6 unless it uses one of the members
+that changed shape. Those calls fail with `MissingMethodException`,
+`MissingFieldException` or `TypeLoadException` until the author rebuilds the package:
+`ILiteQueryable.Select`, `BsonMapper.ResolveCollectionName`, `Query.OrderBy` and
+`Query.Order`, `new EntityMapper(Type)`, `new AesStream(…)`, and classes that
+implement `ILiteEngine` or `ILiteQueryable<T>`. On .NET Framework every such package
+fails to load, because v6 has no strong name.
 
 ### Diagnostic events
 
@@ -461,7 +532,7 @@ Use the exception message as well as its type/code; admission errors often have
 | --- | --- | --- |
 | 103 `INVALID_DATABASE` | Invalid legacy WAL/header relationship or unsupported input | Preserve data/WAL together, investigate; do not force conversion. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 | 103 `INVALID_DATABASE` ("log file holds WAL frames of a converted database or an unsupported page format while its data file still has the legacy (v5) header", or "A modern header journal ... cannot repair this primary header") | Data file restored from a pre-upgrade backup beside the newer WAL, a WAL copied from another database, a lost synced write of the cutover header, or a damaged data-file header the journal cannot verify. Refused before replay, repair or truncation; neither file changes | Keep both files. Restore data file and WAL as one pair from the same backup or filesystem snapshot; never delete the WAL to get past the refusal. [Format guards](../LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs), [residual](#known-limits-and-remaining-release-work) |
-| 0 (message-specific) | Read-only index migration required, or migration capacity exceeds LIMIT_SIZE | Open writable once, use read-only legacy scan, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
+| 0 (message-specific) | Read-only open of an unmigrated file with `legacy index scan=false`, or migration capacity exceeds LIMIT_SIZE | Open writable once, remove that setting, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
 | 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
 | 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
 | 138 `UNSUPPORTED_FILE_VERSION` | Unsupported data-file version | Preserve files and use an engine supporting that version; do not force a downgrade. [Formats](rules/compatibility.md) |

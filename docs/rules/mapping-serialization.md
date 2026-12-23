@@ -27,7 +27,7 @@ Use this for mapper inference, BSON encodings, constructors, projections, and AP
 - Use the database's owning mapper throughout its collections, queries, and
   FileStorage; do not silently switch to a global/unrelated mapper in a helper.
   `LiteDatabase` uses an explicitly supplied mapper as-is, and `BsonMapper.Global`
-  itself when none is supplied (D-34): applications configure Global after the open,
+  itself when none is supplied (D-35a): applications configure Global after the open,
   and a copy would store their data without that configuration. Never cache mapper
   configuration where a later change cannot reach it, and keep databases with their
   own mapper isolated when adding owned objects or transferring query objects.

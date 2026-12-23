@@ -81,8 +81,15 @@ another facade for the same file on that transaction's thread now fails
 immediately with `LiteException.SAME_THREAD_TRANSACTION`. Finish the transaction
 on its owning thread before using the peer facade. Use the [synchronous transaction handle API](transaction-handles.md) for
 coordinated cross-thread completion.
-Reads keep their existing behavior, and legacy transactions remain thread-bound
-across `await` continuations.
+A read through the peer facade on that thread fails immediately too, with
+`InvalidOperationException` ("owns the writable transaction on this thread"), in
+Direct and in Shared mode. In Shared mode on .NET 8+ it still succeeds on a snapshot
+the peer already holds. In the `netstandard2.0` build (.NET Framework, .NET 6 and 7)
+a Shared read used to wait 60 seconds first, for a transaction that only the waiting
+thread could complete. 5.0.21 let such reads and writes through. Pass the
+`LiteDatabase` that began the transaction to the code that needs it.
+Legacy transactions remain thread-bound across `await` continuations: `Commit()` on
+another thread throws, where 5.0.21 returned `false` and had lost the work.
 
 ## Shared explicit transactions after a storage failure (v6 migration note)
 
@@ -314,7 +321,7 @@ See [Shared one-file linger](shared-one-file-linger.md) for the full behaviour.
   name) and SQL `CREATE UNIQUE INDEX` now throw `LiteException` code 135
   (`INDEX_ALREADY_EXIST`, "already exist and is not unique") when an index of that
   name and expression exists but is not unique; they used to return `false` and
-  leave the weaker index in place. The auto-named overloads already threw. The check
+  leave the weaker index in place. This includes the auto-named overloads (`EnsureIndex(x => x.Name, unique: true)`). The check
   runs on the writer's view, so a pending or newer non-unique index is also refused.
   A unique index still satisfies a non-unique request, and a scalar ensure on a
   vector index of the same name throws code 135 too. Drop the index first to
@@ -434,9 +441,10 @@ See `compact-document-storage.md`.
 
 New files use v11. Writable opens automatically migrate v8/v9/v10 indexes for corrected
 nested collation, unsigned ObjectId, canonical document and exact numeric ordering.
-Read-only files needing migration must first be opened writable, or opened with
-`legacy index scan=true`, which leaves them unchanged and answers queries with
-full scans instead of their unmigrated indexes. Unique-key
+A read-only open leaves such a file unchanged and answers queries with full scans
+instead of its unmigrated indexes, so a 5.0.21 file opens read-only without a
+setting, as it did in 5.0.21. Open the file writable once to get indexed lookups.
+`legacy index scan=false` makes a read-only open refuse the file instead. Unique-key
 collisions abort before changing data or WAL. Computed/multikey keys regenerate
 from documents; scalar member-path indexes reuse their pages after keys that
 released updates left stale (for example `19.99` for a stored `19.99m`, including
@@ -494,6 +502,13 @@ col.Find(BsonExpression.Create("$.price = @0", 19.99m)); // decimal parameter
 col.Find(Query.EQ("price", 19.99m));
 col.Find("$.price = DECIMAL(19.99)");                    // rounds the literal to decimal
 ```
+
+The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), to
+`Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
+`(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
+stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
+does not return a stored `19.99m`. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
@@ -739,6 +754,29 @@ old-implementer limitation on dev, Phase 3 and Phase 4.
 The released-caller tests do not cover the query, mapper and packaging changes in
 the next section; some of them break 5.0.21-compiled callers as well.
 
+## LINQ changes
+
+- **Ranges on an enum stored by name throw** `InvalidOperationException`
+  ("Numeric operations are not supported for enums stored by name"). Names sort as
+  text, so 5.0.21 returned wrong rows for `x.Level >= Level.Mid`. The message names
+  the fix: list the values (`x.Level == Level.Mid || x.Level == Level.High`, or
+  `levels.Contains(x.Level)`), or store the enum as a number from the start with
+  `BsonMapper.EnumAsInteger`.
+- **The `StringComparison` argument counts.** `x.Name.StartsWith("bob",
+  StringComparison.Ordinal)`, `EndsWith`, `Contains` and `Equals` are now
+  case-sensitive when the argument says so (litedb-org/LiteDB#2847). 5.0.21 ignored
+  it and used the collation of the database. Use `OrdinalIgnoreCase`, or drop the
+  argument.
+- **`<`, `<=`, `>` and `>=` on a nullable member do not match null**, as in C#. Add
+  `|| x.N == null` where the rows are wanted. See
+  [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons).
+
+## Connection strings from LiteDB 4
+
+A plain number below 1 MB in `cache size`, such as the LiteDB 4 page count
+`cache size=5000`, is ignored, as in 5.0.21 and like the other LiteDB 4 options.
+Prereleases refused it. Write a unit for a small cache: `cache size=512KB`.
+
 ## API, mapper and package changes since 5.0.21 (v6 migration note)
 
 These changes come from the dev line, not from the v6 phases, and were not
@@ -746,12 +784,26 @@ listed before. Recompile every assembly that references LiteDB; binaries compile
 against 5.0.21 can fail with `MissingMethodException` at the first call below.
 
 - **`ILiteQueryable.Select` returns `ILiteQueryable<K>`** instead of
-  `ILiteQueryableResult<K>` (both overloads). Source compiles unchanged; a
-  compiled 5.0.21 caller of `Query().Select(...)` fails to bind. Custom
-  `ILiteQueryable` implementations must change the return type.
+  `ILiteQueryableResult<K>` (both overloads), so `Where` and `OrderBy` work after
+  it. Most source compiles unchanged. Three shapes do not: assigning the result
+  again (`var q = col.Query().Select(...); q = q.Limit(10);`, CS0266: declare `q` as
+  `ILiteQueryableResult<K>`), wrapping it (`Task.FromResult(....Select(...))` as a
+  `Task<ILiteQueryableResult<K>>`, CS0029: name the type argument), and mocks that
+  return an `ILiteQueryableResult<K>` (CS1503: return an `ILiteQueryable<K>`). A
+  compiled 5.0.21 caller of `Query().Select(...)` fails to bind.
+- **`ILiteQueryable<T>` has new members.** Custom implementations change the return
+  type of `Select` and add `ThenBy` (2), `ThenByDescending` (2), `GroupBy<K>` and
+  `SingleOrDefaultById`.
+- **`ILiteRepository` has no new members to implement.** `SingleOrDefaultById` is an
+  extension method; the array and list overloads are default interface members on
+  .NET 8+. See [repository overloads](repository-bulk-overloads.md).
+- **`BsonMapper.ResolveCollectionName` is a property** (a field in 5.0.21). Source
+  compiles unchanged; compiled callers fail with `MissingFieldException`.
+- **`AesStream` constructors changed**: compiled callers must be rebuilt.
 - **`Query.OrderBy` is a list of `QueryOrder`, and `Query.Order` is gone.** Replace
   `new Query { OrderBy = "$.Name", Order = Query.Descending }` with
-  `query.OrderBy.Add(new QueryOrder("$.Name", Query.Descending))`.
+  `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }`, or call
+  `query.OrderBy.Add(...)`. `Query.All("Name", Query.Descending)` still works.
 - **`new EntityMapper(Type)`** is now `EntityMapper(Type, CancellationToken = default)`:
   source compiles, compiled callers must be rebuilt.
 - **`BsonMapper.BuildAddEntityMapper(Type)` was removed.** Subclasses that override
@@ -760,20 +812,31 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   members with `GetIdMember`, `ResolveMember` or `Entity<T>()` (all in 5.0.21), or
   with the `SerializeObject` / `DeserializeObject` overrides (new overridable
   members in v6; private in 5.0.21), instead.
-- **Every database opened without its own mapper uses a copy of `BsonMapper.Global`**
-  taken when it opens (litedb-org/LiteDB#2949). In 5.0.21 `db.Mapper` was
-  `BsonMapper.Global` itself, so `Entity<T>()`, `RegisterType`, `IncludeFields` and
-  other settings applied to Global after `new LiteDatabase(...)`, or applied through
-  `db.Mapper`, reached every database. Now a change to Global after the open
-  reaches only databases opened later, and a change through `db.Mapper` reaches
-  only that database. Configure `BsonMapper.Global` before opening any database,
-  or pass the same mapper to `new LiteDatabase(connection, mapper)` wherever it
-  must be shared.
-- **A `BsonMapper` subclass assigned to `BsonMapper.Global` is cloned into a plain
-  `BsonMapper`** by every database opened without its own mapper, silently losing
-  the subclass's overrides (for example `GetIdMember`): ids and `FindById` then
-  differ from 5.0.21. Pass the mapper to `new LiteDatabase(connection, mapper)`, or
-  override `CreateCloneInstance()` to return a new instance of the subclass.
+- **Databases opened without their own mapper use `BsonMapper.Global` itself**, as
+  in 5.0.21, so `Entity<T>()`, `RegisterType`, `ResolveCollectionName` and other
+  settings apply whenever they are made, also after `new LiteDatabase(...)`. The v6
+  prereleases copied Global at each open (litedb-org/LiteDB#2949): later settings
+  were silently ignored, so a converter registered after the open did not run and
+  the plain value was stored. Pass a mapper of its own to `new LiteDatabase(connection,
+  mapper)` to keep the settings of one database apart. `BsonMapper.Clone()` and
+  `CreateCloneInstance()`, which only prereleases had, are gone.
+- **Mapping failures throw `LiteException` 221** (`MAPPING_ERROR`), which names the
+  member. 5.0.21 threw `InvalidCastException`, `ArgumentException` and others.
+  `mapper.ToDocument(...)` of an array or list throws it too; 5.0.21 returned null.
+- **A `ulong` assigned to a `BsonValue`** (`doc["n"] = 5UL`) becomes an Int64 (a
+  Double in 5.0.21). Members of mapped classes are not affected.
+- **`Min` and `Max` of an empty collection** return null or the default instead of
+  throwing.
+- **Other exception types**: use after `Dispose` throws `LiteException` 137 instead
+  of `ObjectDisposedException`, and a missing file opened read-only throws
+  `LiteException` 101 instead of `FileNotFoundException`.
+- **New names can clash with yours.** A type of your own named like a new public
+  type, such as `QueryOrder` or `MemoryProfile`, needs an alias (CS0104). Your own
+  `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
+  method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
+  `right`.
+- **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
+  typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
 - **Typed dictionary keys are read and written with the invariant culture**
   (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
   culture: a `Dictionary<double, T>` written under a culture with a decimal comma
@@ -788,8 +851,10 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
-  wrote no longer read back correctly. Mark the intended id with `[BsonId]` (or
-  `Entity<T>().Id(...)`) before upgrading such types.
+  wrote no longer read back (221), and lookups by id find nothing. If the class has no
+  other id member, `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")`
+  keeps the 5.0.21 mapping. If it has one, mark that one with `[BsonId]` or
+  `Entity<T>().Id(...)`. Do this before you open such a file.
 - **Constructor-bound members are not set again when equal.** After a mapped
   constructor runs (a `[BsonCtor]` constructor, or the parameterized constructor
   the mapper picks for a type without a parameterless one, such as a record), a
