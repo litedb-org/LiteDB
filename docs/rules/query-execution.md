@@ -31,10 +31,14 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   in the document, literal member names, and bounded depth. Root-only lookups
   still require canonical escaping. Never compare arbitrary expression text
   ignoring case: computed expressions can contain case-sensitive string literals.
-- Multikey and unproven scans need document-address deduplication. Secondary-index
-  queries opened for update need it even for scalar/unique keys: `UpdateMany`
-  can move a document into a later scan interval. Test key-moving updates, read
-  order, duplicate keys, page release, and rollback for new access paths.
+- Multikey and unproven scans need document-address deduplication. Every scan of a
+  write snapshot needs it, for scalar, unique and primary keys too: a write between
+  two rows can move a returned document into a later scan interval. Decide by
+  `Snapshot.Mode`, not `Query.ForUpdate`: a plain query gets the write snapshot when
+  its transaction already wrote to the collection or a write call consumes the query.
+  Read snapshots never change, so their one-key scans stream without an address set.
+  Test key-moving updates, read order, duplicate keys, page release, and rollback for
+  new access paths.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 
