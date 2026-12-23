@@ -589,13 +589,14 @@ jobs:
         timeout-minutes: 5
         env:
           DOTNET_EnableArm64Atomics: '0'
-        run: >-
-          ./scripts/run-ci-tests.ps1
-          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
-          -Framework "${{ matrix.item.framework }}"
-          -Architecture arm64
-          -Filter "FullyQualifiedName~Issue3206_Tests"
-          -ResultFile "TestResults-no-lse-atomics.trx"
+        run: |
+          ./scripts/run-ci-tests.ps1 -RuntimeMajor ${{ matrix.item.runtimeMajor }} -Framework "${{ matrix.item.framework }}" `
+            -Architecture arm64 -Filter "FullyQualifiedName~Issue3206_Tests" -ResultFile "TestResults-no-lse-atomics.trx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The runner's own guard tests pass even if the filter matches nothing else.
+          [xml]$report = Get-Content LiteDB.Tests/TestResults/TestResults-no-lse-atomics.trx
+          $passed = @($report.TestRun.Results.UnitTestResult | Where-Object { $_.testName -like '*.Issue3206_Tests.*' -and $_.outcome -eq 'Passed' })
+          if ($passed.Count -eq 0) { throw 'No test of Issue3206_Tests ran without LSE atomics.' }
 
       - name: Upload test partition results
         if: always()
