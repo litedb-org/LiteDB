@@ -49,8 +49,10 @@ through different facades using the existing collection locks. This deliberately
 rejects same-thread reentrant foreign work by default instead of allowing
 thread-recursive collection locks to admit two writers.
 
-Disposing a non-last facade rolls back its own idle transaction on the current thread;
-it does not dispose a peer's transaction. Last dispose uses the engine-close transaction cleanup.
+Disposing a non-last facade ends its own transactions, on whichever thread they are; it does not
+touch a peer's. An idle one is rolled back at once. One that a call is using at that moment is only
+cut off: that call fails at its next step, and rolls it back and returns its lease as it leaves
+(see [Dispose during a call](#dispose-during-a-call)). Last dispose uses the engine-close transaction cleanup.
 
 The final close is elected once, by whichever release completes last. A sole
 facade closes at once. Otherwise each release reserves itself, runs its owner
@@ -65,11 +67,27 @@ and then opens fresh, as after any last close. A sibling disposed from inside an
 rollback callback never runs the final close inside that callback: the outer
 release keeps its reservation until its cleanup returns.
 
-Disposing an idle write transaction
-from another thread stops the host and throws rather than leaving a
-thread-owned write lock on a still-running host. Operations concurrent with
-disposal of their own facade remain unsupported, by the connection lifetime contract.
 There are no operation or cursor host leases and no per-call context binding.
+
+### Dispose during a call
+
+Do not dispose a facade while its calls run: they fail. But only they do (#3208):
+
+- A call that a `Dispose` of its own facade overtakes throws `LiteException` 137
+  (`ENGINE_DISPOSED`), and what it had not committed is rolled back. Peers, the host and the file
+  are not affected. `Dispose` does not wait for the call, except for transaction-handle calls
+  ([handle lifetime](transaction-handles/lifetime.md)).
+- A commit that has begun completes and is reported as a success. Only when the *last* facade closes
+  can a commit find the engine gone before its device sync. It then throws the `IOException` of a failed
+  sync, or 137 with a message that says a commit was running: its outcome is unknown.
+- An open explicit transaction is rolled back. Its thread can use another facade as soon as `Dispose` has
+  returned; until then the other facade can still refuse that thread.
+- A rollback that fails still stops the host, as any failed rollback does.
+
+How it works: each transaction counts the calls that use it, in the same `int` as the mark that cuts
+it off. Whoever brings that count to zero on a transaction that was cut off (`Dispose`, or the last call)
+ends it, so its pages are never released under a running call. A lease goes back to the gate only through
+`TransactionLease.TryReturn`, which succeeds once.
 
 ## Settings and maintenance
 

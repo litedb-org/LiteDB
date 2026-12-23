@@ -33,6 +33,13 @@ stop unsafe continuation, and make detected corruption visible.
   that `Interlocked.CompareExchange` returns when it stores `null` or a constant. On
   ARM64 without LSE atomics (Native AOT for Linux and Windows) a collection can make a
   successful swap look failed, and nobody releases the resource (#3206).
+- Only the last user of a transaction may end it. A `Dispose` on another thread cuts it off
+  (`TransactionService.CutOff`) and leaves the end to a running call; releasing its pages under
+  that call fails an internal assertion, which stops the host for every facade and marks the
+  file as damaged. Every public path that uses a transaction enters and leaves it
+  (`TransactionMonitor.EnterTransaction`, `ExitCall`). Return a lease only through
+  `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
+  so a second return takes another reader's lease (#3208).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.
