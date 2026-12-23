@@ -1741,6 +1741,19 @@
       "reason": "SingleOrDefaultById works on every ILiteRepository without a member to implement."
     },
     {
+      "name": "api:RepositoryItems.T",
+      "kind": "api",
+      "paths": [
+        "LiteDB/Client/Database/RepositoryItems.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Database/RepositoryImplementation_Tests.cs#The_repository_class_takes_collection_expressions_on_every_target"
+      ],
+      "gate": "advisory",
+      "gateReason": "A list with a conversion to an array and no storage behavior; the listed xUnit tests use it and do not record markers.",
+      "reason": "The compiler's target for a collection expression passed to a repository. The parser takes the element type of the conversion operator for a member name."
+    },
+    {
       "name": "api:ILiteTransaction.CollectionExists",
       "kind": "api",
       "paths": [

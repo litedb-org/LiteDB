@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System.Collections.Generic;
+using System.ComponentModel;
 
 namespace LiteDB
 {
@@ -22,6 +23,14 @@ namespace LiteDB
             return this.Insert<T>((IEnumerable<T>)entities, collectionName);
         }
 
+        /// <summary>Insert the documents of a collection expression and return the inserted count.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        int Insert<T>(RepositoryItems<T> entities, string collectionName = null)
+        {
+            Utils.Reachability.Sometimes("api:ILiteRepository.Insert");
+            return this.Insert<T>((IEnumerable<T>)entities, collectionName);
+        }
+
         /// <summary>Update the documents in an array and return the updated count.</summary>
         int Update<T>(T[] entities, string collectionName = null)
         {
@@ -36,6 +45,14 @@ namespace LiteDB
             return this.Update<T>((IEnumerable<T>)entities, collectionName);
         }
 
+        /// <summary>Update the documents of a collection expression and return the updated count.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        int Update<T>(RepositoryItems<T> entities, string collectionName = null)
+        {
+            Utils.Reachability.Sometimes("api:ILiteRepository.Update");
+            return this.Update<T>((IEnumerable<T>)entities, collectionName);
+        }
+
         /// <summary>Upsert the documents in an array and return the inserted count.</summary>
         int Upsert<T>(T[] entities, string collectionName = null)
         {
@@ -45,6 +62,14 @@ namespace LiteDB
 
         /// <summary>Upsert the documents in a list and return the inserted count.</summary>
         int Upsert<T>(List<T> entities, string collectionName = null)
+        {
+            Utils.Reachability.Sometimes("api:ILiteRepository.Upsert");
+            return this.Upsert<T>((IEnumerable<T>)entities, collectionName);
+        }
+
+        /// <summary>Upsert the documents of a collection expression and return the inserted count.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        int Upsert<T>(RepositoryItems<T> entities, string collectionName = null)
         {
             Utils.Reachability.Sometimes("api:ILiteRepository.Upsert");
             return this.Upsert<T>((IEnumerable<T>)entities, collectionName);
