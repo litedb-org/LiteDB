@@ -29,6 +29,10 @@ stop unsafe continuation, and make detected corruption visible.
 - Keep publication, ownership handoff, and cleanup ordered. Cleanup after releasing
   a lock must not erase the next owner's state. Check abandoned-owner paths as
   well as ordinary completion.
+- Decide a one-time handoff with an `int` or `long`, never by comparing the reference
+  that `Interlocked.CompareExchange` returns when it stores `null` or a constant. On
+  ARM64 without LSE atomics (Native AOT for Linux and Windows) a collection can make a
+  successful swap look failed, and nobody releases the resource (#3206).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.
