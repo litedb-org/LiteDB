@@ -204,11 +204,14 @@ namespace LiteDB
             if (_localTransactions?.IsHeldByOther(this, Thread.CurrentThread) == true)
             {
                 if (writing) throw LiteException.SameThreadTransaction();
-                throw new InvalidOperationException(
-                    "Another connection (mapped Shared facade) owns the writable transaction on this thread. " +
-                    "Complete it before using this facade on the same thread.");
+                throw ForeignLocalTransaction();
             }
         }
+
+        private static InvalidOperationException ForeignLocalTransaction() =>
+            new InvalidOperationException(
+                "Another connection (Shared facade) owns the writable transaction on this thread. " +
+                "Complete it before using this facade on the same thread.");
 
         /// <summary>
         /// The terminal transaction transition. The caller owns native main (or

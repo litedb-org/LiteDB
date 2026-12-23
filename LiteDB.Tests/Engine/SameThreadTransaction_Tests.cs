@@ -47,6 +47,66 @@ namespace LiteDB.Tests.Engine
             owner.Rollback().Should().BeTrue();
         }
 
+        /// <summary>
+        /// The two-file protocol, the only one of the netstandard2.0 build: the read needs the named mutex
+        /// that this thread's transaction holds, so waiting (60 s before the fix) could never help.
+        /// </summary>
+        [Theory]
+        [InlineData("count")]
+        [InlineData("query")]
+        [InlineData("userversion")]
+        public void Legacy_shared_peer_read_fails_immediately_instead_of_waiting_for_its_own_thread(string read)
+        {
+            using var file = new TempFile();
+            var settings = new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedOneFile = false };
+            using var owner = new LiteDatabase(settings);
+            using var peer = new LiteDatabase(settings);
+            owner.BeginTrans().Should().BeTrue();
+            owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+
+            var clock = Stopwatch.StartNew();
+            var failure = Record.Exception(() =>
+            {
+                if (read == "count") peer.GetCollection("docs").Count();
+                else if (read == "query") peer.GetCollection("docs").Query().ToList();
+                else _ = peer.UserVersion;
+            });
+
+            clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+            failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Contain("transaction on this thread");
+
+            // The refusal took nothing from the owner, and another thread still waits its turn.
+            var other = Task.Run(() => peer.GetCollection("docs").Count());
+            owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            owner.Commit().Should().BeTrue();
+            other.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            peer.GetCollection("docs").Count().Should().Be(2);
+        }
+
+        /// <summary>A helper that opens, reads and disposes its own connection gets its error without any wait.</summary>
+        [Fact]
+        public void Legacy_shared_peer_disposed_behind_its_own_threads_transaction_does_not_wait()
+        {
+            using var file = new TempFile();
+            var settings = new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedOneFile = false };
+            using (var owner = new LiteDatabase(settings))
+            {
+                owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                owner.BeginTrans().Should().BeTrue();
+                owner.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+                var peer = new LiteDatabase(settings);
+                Record.Exception(() => peer.GetCollection("docs").Count()).Should().BeOfType<InvalidOperationException>();
+
+                var clock = Stopwatch.StartNew();
+                peer.Dispose();
+
+                clock.Elapsed.Should().BeLessThan(SharedEngine.DisposeCheckpointWait, "waiting for this thread cannot help");
+                owner.Commit().Should().BeTrue();
+            }
+            using var reopened = new LiteDatabase(settings);
+            reopened.GetCollection("docs").Count().Should().Be(2);
+        }
+
         [Fact]
         public void Direct_foreign_thread_writer_waits_for_commit()
         {

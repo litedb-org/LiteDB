@@ -1,4 +1,5 @@
 using System.Threading;
+using LiteDB.Client.Shared;
 
 namespace LiteDB
 {
@@ -23,6 +24,9 @@ namespace LiteDB
             // Refuse before waiting at the gate too: another thread of this connection can
             // hold it only while it waits for the same native mutex.
             this.ThrowIfCallerRetainsOwnership();
+            // So can another connection's BeginTrans on this thread, which only this thread can complete.
+            if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread))
+                throw ForeignLocalTransaction();
 #if NET8_0_OR_GREATER
             long request = 0;
             if (writing)

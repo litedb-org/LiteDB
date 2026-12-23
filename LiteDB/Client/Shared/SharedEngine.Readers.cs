@@ -394,6 +394,8 @@ namespace LiteDB
             while (true)
             {
                 if (this.TryEnterForCleanup(out abandoned)) return true;
+                // An open BeginTrans of this thread cannot end while it waits; that connection's close checkpoints.
+                if (SharedTransactionOwnership.IsHeldByOther(_mutexName, this, Thread.CurrentThread)) return false;
                 if (waited.Elapsed >= DisposeCheckpointWait || !LogHasContent(_settings.Filename)) return false;
                 Thread.Sleep(10);
             }
