@@ -9,7 +9,7 @@ v6 opens a 5.0.21 file in place, also encrypted, read-only or from a stream.
 **When you deploy**
 
 1. Back up the database. The first writable open converts the file, and 5.x cannot
-   read it afterwards.
+   read it afterwards. That includes a connection without `ReadOnly=true` that only reads.
 2. Stop every process that still uses 5.x before the first v6 process opens the file.
    With Shared connections in several processes, let a writable one open it first: a
    long-running read-only one would otherwise
