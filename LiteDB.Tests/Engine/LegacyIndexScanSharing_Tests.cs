@@ -51,7 +51,8 @@ namespace LiteDB.Tests.Engine
                     Count(second).Should().Be(8);
                     Count(first).Should().Be(8);
                 }
-                catch (Exception error)
+                // A platform without this mode refuses every open; the Native AOT gate must see that refusal itself.
+                catch (Exception error) when (error is not PlatformNotSupportedException)
                 {
                     failures.Add($"{Text(firstScan)} then {Text(secondScan)}: {error.GetType().Name} {error.Message}");
                 }
