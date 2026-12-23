@@ -62,6 +62,8 @@ namespace LiteDB.Tests.Engine
         [InlineData(Mode.TwoFileShared, null, false, false)]
         [InlineData(Mode.TwoFileShared, null, false, true)]
         [InlineData(Mode.TwoFileShared, "wal-secret", false, false)]
+        [InlineData(Mode.TwoFileShared, null, true, false)]
+        [InlineData(Mode.TwoFileShared, null, true, true)]
         public void A_reader_that_ends_during_the_wait_lets_the_writer_convert(Mode mode, string password, bool ofTheWriter, bool abandon)
         {
             using var file = Extract(password, withLog: true, out var data, out var log);
@@ -71,15 +73,27 @@ namespace LiteDB.Tests.Engine
             using var writing = waits.Open(file.Filename, password, mode);
             var rows = (ofTheWriter ? writing : reading).GetCollection("rows").FindAll().GetEnumerator();
             rows.MoveNext().Should().BeTrue();
-            Read(file.Filename).Should().Equal(data, "a read next to an open connection converts nothing");
+            // A writable open converts the file. In two-file Shared every call is an open, so this read on the
+            // writable connection has done it. In one-file Shared the other connection prevents it.
+            var converted = ofTheWriter && !IsOneFile(mode);
+            if (converted) Read(file.Filename).Should().NotEqual(data, "the read opened the file for writing");
+            else Read(file.Filename).Should().Equal(data, "a read next to an open connection converts nothing");
 
             Exception failure = null;
             var writer = new Thread(() => failure = Record.Exception(() =>
                 writing.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 }))) { IsBackground = true };
             writer.Start();
-            waits.Started();
-            Read(file.Filename).Should().Equal(data);
-            Read(FileHelper.GetLogFile(file.Filename)).Should().Equal(log);
+            if (converted)
+            {
+                writer.Join(TimeSpan.FromMinutes(1)).Should().BeTrue();
+                waits.Count.Should().Be(0, "a converted file has nothing to wait for");
+            }
+            else
+            {
+                waits.Started();
+                Read(file.Filename).Should().Equal(data);
+                Read(FileHelper.GetLogFile(file.Filename)).Should().Equal(log);
+            }
             if (!abandon) Finish(rows).Should().Equal(Enumerable.Range(1, Rows));
             rows.Dispose();
 
@@ -329,6 +343,9 @@ namespace LiteDB.Tests.Engine
 #else
         private const bool UsesCachedSnapshots = false;
 #endif
+
+        /// <summary>Default Shared is one-file only where the platform has it: .NET 8 or later, 64-bit.</summary>
+        private static bool IsOneFile(Mode mode) => Connection("any.db", null, mode, readOnly: false).SharedOneFile;
 
         /// <summary>Writable connections that report when their open waits for a reader.</summary>
         private sealed class Waits : IDisposable
