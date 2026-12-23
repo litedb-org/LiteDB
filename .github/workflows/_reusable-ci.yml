@@ -820,6 +820,21 @@ jobs:
           -Architecture arm64
           -PartitionSuite
 
+      # Hosted ARM64 cores have LSE atomics, where the JIT never emits the code that lost a lease (#3206).
+      # Without them it emits what a Raspberry Pi 4 and every Native AOT build for Linux and Windows run.
+      - name: Check transaction registration without LSE atomics
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          DOTNET_EnableArm64Atomics: '0'
+        run: >-
+          ./scripts/run-ci-tests.ps1
+          -RuntimeMajor ${{ matrix.item.runtimeMajor }}
+          -Framework "${{ matrix.item.framework }}"
+          -Architecture arm64
+          -Filter "FullyQualifiedName~Issue3206_Tests"
+          -ResultFile "TestResults-no-lse-atomics.trx"
+
       - name: Upload test partition results
         if: always()
         uses: actions/upload-artifact@v4
