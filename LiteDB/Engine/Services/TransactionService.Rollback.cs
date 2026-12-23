@@ -24,7 +24,7 @@ namespace LiteDB.Engine
             }
 
             // dispose all snapshots
-            foreach (var snapshot in this.Snapshots)
+            foreach (var snapshot in _snapshots)
             {
                 // but first, if writable, discard changes
                 if (snapshot.Mode == LockMode.Write)
@@ -63,7 +63,7 @@ namespace LiteDB.Engine
             lock (_header)
             {
                 // persist all empty pages into wal-file
-                var pagePositions = new Dictionary<uint, PagePosition>();
+                var pagePositions = new PageTable<PagePosition>();
 
                 IEnumerable<PageBuffer> source()
                 {
@@ -116,7 +116,7 @@ namespace LiteDB.Engine
                 }
 
                 // now confirm this transaction to wal
-                _walIndex.ConfirmTransaction(transactionPages.TransactionID, pagePositions.Values);
+                _walIndex.ConfirmTransaction(transactionPages.TransactionID, pagePositions);
                 if (transactionPages.CommitTicket != 0)
                 {
                     _disk.CompleteCommitTicket(transactionPages.CommitTicket);

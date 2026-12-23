@@ -3,6 +3,21 @@ namespace LiteDB
     public sealed partial class BsonExpression
     {
         /// <summary>
+        /// The expression of a stored index definition. Every transaction parses its collection pages again,
+        /// so a recurring definition gets one instance instead of a copy with its own empty parameters and
+        /// field set each time. The caller must only read and execute the result.
+        /// </summary>
+        internal static BsonExpression CreateShared(string expression)
+        {
+            var eligible = expression != null &&
+#if DEBUG || TESTING
+                UseCache &&
+#endif
+                expression.Length <= ParsedExpressionCache.MaximumExpressionLength;
+            return (eligible ? _parsedCache.GetShared(expression) : null) ?? Create(expression);
+        }
+
+        /// <summary>
         /// Get the index key of a document when this expression can only produce one, without the iterator
         /// and the duplicate check of <see cref="GetIndexKeys"/>. Returns false, evaluating nothing, for an
         /// expression that can return any other number of keys: the caller must then use GetIndexKeys.

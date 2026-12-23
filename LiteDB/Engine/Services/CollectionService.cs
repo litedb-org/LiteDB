@@ -6,7 +6,7 @@ using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
-    internal class CollectionService
+    internal readonly struct CollectionService
     {
         private readonly HeaderPage _header;
         private readonly DiskService _disk;

@@ -26,12 +26,18 @@ namespace LiteDB.Engine
         /// <summary>
         /// All indexes references for this collection
         /// </summary>
-        private readonly Dictionary<string, CollectionIndex> _indexes = new Dictionary<string, CollectionIndex>();
-        private readonly Dictionary<string, VectorIndexMetadata> _vectorIndexes = new Dictionary<string, VectorIndexMetadata>();
+        private readonly Dictionary<string, CollectionIndex> _indexes;
+        private Dictionary<string, VectorIndexMetadata> _vectorIndexes = NoVectorIndexes;
+
+        // Every transaction parses its collection pages, and few have vector indexes. Never changed:
+        // SetVectorIndexMetadata gives a page its own dictionary first.
+        private static readonly Dictionary<string, VectorIndexMetadata> NoVectorIndexes = new Dictionary<string, VectorIndexMetadata>();
 
         public CollectionPage(PageBuffer buffer, uint pageID)
             : base(buffer, pageID, PageType.Collection)
         {
+            _indexes = new Dictionary<string, CollectionIndex>();
+
             for(var i = 0; i < PAGE_FREE_LIST_SLOTS; i++)
             {
                 this.FreeDataPageList[i] = uint.MaxValue;
@@ -53,7 +59,7 @@ namespace LiteDB.Engine
             // create new buffer area to store BsonDocument indexes
             var area = _buffer.Slice(PAGE_HEADER_SIZE, PAGE_SIZE - PAGE_HEADER_SIZE);
 
-            using (var r = new BufferReader(new[] { area }, false))
+            using (var r = new BufferReader(area, false))
             {
                 // read position for FreeDataPage and FreeIndexPage
                 for(var i = 0; i < PAGE_FREE_LIST_SLOTS; i++)
@@ -65,6 +71,8 @@ namespace LiteDB.Engine
                 r.Skip(P_INDEXES - PAGE_HEADER_SIZE - r.Position);
 
                 var count = r.ReadByte(); // 1 byte
+
+                _indexes = new Dictionary<string, CollectionIndex>(count);
 
                 for(var i = 0; i < count; i++)
                 {
@@ -252,11 +260,17 @@ namespace LiteDB.Engine
             var metadata = new VectorIndexMetadata(slot, dimensions, metric);
 
             _indexes[name] = index;
-            _vectorIndexes[name] = metadata;
+            this.SetVectorIndexMetadata(name, metadata);
 
             this.IsDirty = true;
 
             return (index, metadata);
+        }
+
+        private void SetVectorIndexMetadata(string name, VectorIndexMetadata metadata)
+        {
+            if (ReferenceEquals(_vectorIndexes, NoVectorIndexes)) _vectorIndexes = new Dictionary<string, VectorIndexMetadata>();
+            _vectorIndexes[name] = metadata;
         }
 
         /// <summary>
@@ -275,7 +289,7 @@ namespace LiteDB.Engine
         public void DeleteCollectionIndex(string name)
         {
             _indexes.Remove(name);
-            _vectorIndexes.Remove(name);
+            if (_vectorIndexes.Count > 0) _vectorIndexes.Remove(name);
 
             this.IsDirty = true;
         }
