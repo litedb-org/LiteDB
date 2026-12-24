@@ -79,6 +79,28 @@ public sealed class GeneratedCollectionParityTests
     [DataTestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public void DictionaryKeysOfOneField_AreRefused(bool isGenerated)
+    {
+        var mapper = CreateGeneratedMapper();
+        using var database = new LiteDatabase(new MemoryStream(), mapper);
+        var collection = isGenerated ? database.GetGeneratedCollection<DynamicDictionaryRecord>("c") : database.GetCollection<DynamicDictionaryRecord>("c");
+        var values = new Dictionary<string, object?> { ["key"] = 1, ["KEY"] = 2 };
+        foreach (var fields in new[] { values, new Dictionary<string, object?> { ["list"] = new object[] { values } } })
+        {
+            var error = Assert.ThrowsException<LiteException>(() => collection.Insert(new DynamicDictionaryRecord { Id = 1, Fields = fields }));
+            StringAssert.Contains(error.Message, "Dictionary keys serialize to the same BSON field name 'KEY'.");
+        }
+
+        Assert.AreEqual(0, collection.Count());
+
+        // The same for a dictionary that an expression captures.
+        var captured = Assert.ThrowsException<NotSupportedException>(() => collection.Count(record => record.Fields == values));
+        StringAssert.Contains(captured.Message, "Dictionary keys serialize to the same BSON field name 'KEY'.");
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void ScalarResults_ConvertLikeTheMembers(bool isGenerated)
     {
         using var database = new LiteDatabase(new MemoryStream(), CreateGeneratedMapper());

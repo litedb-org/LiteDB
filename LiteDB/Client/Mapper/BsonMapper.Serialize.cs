@@ -259,8 +259,7 @@ namespace LiteDB
 
                 if (bsonDocument.ContainsKey(stringKey))
                 {
-                    throw new LiteException(0,
-                        $"Dictionary keys serialize to the same BSON field name '{stringKey}'.");
+                    throw DuplicateDictionaryKey(stringKey);
                 }
 
                 BsonValue bsonValue = Serialize(valueType, value, depth);
@@ -269,6 +268,9 @@ namespace LiteDB
 
             return bsonDocument;
         }
+
+        private static LiteException DuplicateDictionaryKey(string key) =>
+            new LiteException(0, $"Dictionary keys serialize to the same BSON field name '{key}'.");
 
         /// <summary>
         /// Serialize the mapped members of an object. The default returns null for runtime metadata and delegates.

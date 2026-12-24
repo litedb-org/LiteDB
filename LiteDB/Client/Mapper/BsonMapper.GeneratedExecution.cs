@@ -247,6 +247,7 @@ namespace LiteDB
                             "Source-generated and BsonDocument collections convert dictionaries with string keys only.");
                     }
 
+                    if (document.ContainsKey(key)) throw DuplicateDictionaryKey(key);
                     document[key] = this.SerializeGeneratedConstant(entry.Value, depth);
                 }
 
