@@ -2283,6 +2283,20 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-review-date-offset-dictionary-keys",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2255_Tests.Resaving_a_dictionary_should_keep_its_existing_field_name"
+      ],
+      "disposition": "replaced",
+      "invariant": "A Dictionary<DateTimeOffset, T> member comes back with the keys it was saved with, under every current culture, also when an earlier version wrote the keys.",
+      "reason": "The removed test asserted that a key written by an earlier version keeps its culture-dependent field name. Read with the invariant culture, that name is another date under cultures such as de-DE (review of #3174, finding M6). Keys are now written in the round-trip format, and the new tests check the values instead of the spelling.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_round_trip_under_every_culture",
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_of_earlier_versions_are_read_in_the_culture_that_wrote_them"
+      ]
     }
   ]
 }

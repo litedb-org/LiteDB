@@ -855,17 +855,17 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   `right`.
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
-- **Typed dictionary keys are read and written with the invariant culture**
-  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+- **Typed dictionary keys are read and written with the invariant culture.** 5.0.21 wrote them with the current
   culture: a `Dictionary<double, T>` written under a culture with a decimal comma
   stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
   the dictionary is a member of a mapped entity, and with the key converter's
   `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
   rewrite such documents (read them as `BsonDocument` and rename the keys to the
-  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
-  with the current culture but read with the invariant culture, so under a culture
-  such as de-DE they read back as a different date or fail (a known open bug of
-  the dev line).
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are written in the
+  round-trip format (`"2024-04-03T10:20:30.0000000+02:00"`). Earlier versions wrote
+  them with the current culture, and 5.0.21 could not read them back into an entity;
+  v6 reads such keys with the current culture, so read them once under the culture
+  that wrote them and save. Saving writes the new spelling.
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21

@@ -238,8 +238,7 @@ namespace LiteDB
                 }
                 else if (key is DateTimeOffset dateTimeOffsetKey)
                 {
-                    // Preserve the field spelling written by previous versions.
-                    stringKey = dateTimeOffsetKey.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
+                    stringKey = dateTimeOffsetKey.ToString("o", CultureInfo.InvariantCulture);
                 }
                 else
                 {
