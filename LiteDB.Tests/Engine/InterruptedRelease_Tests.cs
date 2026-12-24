@@ -38,7 +38,7 @@ namespace LiteDB.Tests.Engine
             {
                 var reader = engine.Query("rows", new Query());
                 reader.Read().Should().BeTrue();
-                using var interrupted = Arm(wait == "lease" ? TransactionGate(engine) : IndexLock(engine));
+                using var interrupted = Arm(wait == "lease" ? GateLock(engine) : IndexLock(engine));
                 reader.Dispose();
                 interrupted.ReturnedToCaller();
             });
@@ -62,7 +62,7 @@ namespace LiteDB.Tests.Engine
             {
                 engine.BeginTrans().Should().BeTrue();
                 Insert(engine, 2);
-                using var interrupted = Arm(wait == "lease" ? TransactionGate(engine) : wait == "pin" ? IndexLock(engine)
+                using var interrupted = Arm(wait == "lease" ? GateLock(engine) : wait == "pin" ? IndexLock(engine)
                     : Field(((IDictionary)Field(Field(engine, "_locker"), "_collections"))["rows"], "_lock"));
                 engine.Rollback().Should().BeTrue();
                 interrupted.ReturnedToCaller();
@@ -105,7 +105,7 @@ namespace LiteDB.Tests.Engine
                 InterruptedWait interrupted = null;
                 state.CheckpointStage = stage =>
                 {
-                    if (stage == "after-reclaim" && interrupted == null) interrupted = Arm(TransactionGate(engine));
+                    if (stage == "after-reclaim" && interrupted == null) interrupted = Arm(GateLock(engine));
                 };
                 engine.Checkpoint();
                 state.CheckpointStage = null;
@@ -115,6 +115,33 @@ namespace LiteDB.Tests.Engine
             OnThread(() => Insert(engine, 2));
             this.ColdRows(engine).Should().Equal(1, 2);
             outcome.Should().BeNull("the call finishes and gets its interrupt back");
+        }
+
+        /// <summary>The data is in the log by then, so the checkpoint after it may not turn the commit into a failure.</summary>
+        [Fact]
+        public void A_commit_succeeds_when_its_checkpoint_waits_for_a_reader()
+        {
+            using var engine = this.Open();
+            Insert(engine, 1);
+            engine.Pragma(Pragmas.CHECKPOINT, 1);
+            var gate = (TransactionGate)Field(Field(engine, "_locker"), "_transaction");
+            using var reader = engine.Query("rows", new Query());
+            reader.Read().Should().BeTrue();
+            var waited = false;
+
+            var outcome = Outcome(() =>
+            {
+                gate.ExclusiveWaitBegun = () => { waited = true; Thread.CurrentThread.Interrupt(); };
+                Insert(engine, 2);
+                Record.Exception(() => Thread.Sleep(1)).Should().BeOfType<ThreadInterruptedException>("the caller gets its interrupt back");
+            });
+            gate.ExclusiveWaitBegun = null;
+
+            waited.Should().BeTrue();
+            OnThread(() => Insert(engine, 3));
+            outcome.Should().BeNull("the commit is saved");
+            reader.Dispose();
+            this.ColdRows(engine).Should().Equal(1, 2, 3);
         }
 
         [Fact]
@@ -306,7 +333,7 @@ namespace LiteDB.Tests.Engine
 
         private static object Gate => Field(typeof(DirectProcessHost), "Gate");
 
-        private static object TransactionGate(LiteEngine engine) => Field(Field(Field(engine, "_locker"), "_transaction"), "_sync");
+        private static object GateLock(LiteEngine engine) => Field(Field(Field(engine, "_locker"), "_transaction"), "_sync");
 
         private static object IndexLock(LiteEngine engine) => Field(engine.GetWalIndex(), "_indexLock");
 

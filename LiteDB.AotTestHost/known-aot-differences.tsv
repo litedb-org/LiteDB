@@ -233,6 +233,7 @@ runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_rollback
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_rollback_finishes[1]
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_rollback_finishes[2]
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_commit_finishes
+runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_commit_succeeds_when_its_checkpoint_waits_for_a_reader
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_checkpoint_opens_the_transaction_gate_again
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_handle_call_ends_so_that_Dispose_returns
 runtime-thread-interrupt	LiteDB.Tests.Engine.InterruptedRelease_Tests.A_failed_open_lets_the_next_open_of_the_file_go_on
