@@ -447,7 +447,7 @@ namespace LiteDB.Engine
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
                     handles: this.SharedFileHandles, durableCommits: this.DurableCommits && !this.SharedMode, mappedShared: this.SharedOneFile && this.SharedMode,
-                    sharedSidecar: this.SharedMode);
+                    sharedSidecar: this.SharedMode, database: this.Filename);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif
@@ -482,7 +482,7 @@ namespace LiteDB.Engine
             {
                 var tempName = FileHelper.GetTempFile(this.Filename);
 
-                return new FileStreamFactory(tempName, this.Password, false, true);
+                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename);
             }
 
             return new StreamFactory(new TempStream(), this.Password, true);

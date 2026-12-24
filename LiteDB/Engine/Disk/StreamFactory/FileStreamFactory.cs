@@ -22,6 +22,7 @@ namespace LiteDB.Engine
         private readonly bool _durableCommits;
         private readonly bool _mappedShared;
         private readonly bool _sharedSidecar;
+        private readonly string _database;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -44,7 +45,8 @@ namespace LiteDB.Engine
             SharedFileHandles handles = null,
             bool durableCommits = true,
             bool mappedShared = false,
-            bool sharedSidecar = false)
+            bool sharedSidecar = false,
+            string database = null)
         {
             _filename = filename;
             _password = password;
@@ -55,6 +57,7 @@ namespace LiteDB.Engine
             _durableCommits = durableCommits;
             _mappedShared = mappedShared;
             _sharedSidecar = sharedSidecar;
+            _database = database;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
         }
@@ -98,14 +101,15 @@ namespace LiteDB.Engine
                 System.Runtime.InteropServices.OSPlatform.Windows)) fileOptions |= FileOptions.Asynchronous;
 #endif
 
-            // Only a hidden (temporary) file uses this answer: a data or WAL writer
-            // open does not pay a separate existence stat.
+            // Only a hidden (temporary) file uses this answer.
             var isNewFile = write && _hidden && this.Exists() == false;
 #if DEBUG || TESTING
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
             // A Shared WAL can be absent at authority open: check every open or create.
             if (_sharedSidecar) LiteDB.Client.Shared.SharedSidecarMounts.RequireLog(_filename);
+            // Unix: a log or sort file is created with the rights of its data file.
+            if (write && _database != null) LiteDB.Client.Shared.DatabaseFileRights.Create(_filename, _database);
 
             FileStream stream;
             try

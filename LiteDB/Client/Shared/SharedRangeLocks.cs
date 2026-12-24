@@ -23,16 +23,24 @@ namespace LiteDB.Client.Shared
 #endif
         internal string Identity => _owner.Identity;
 
-        internal SharedRangeLocks(string path)
+        /// <param name="path">The coordination file.</param>
+        /// <param name="database">The data file, whose rights a new coordination file gets.</param>
+        internal SharedRangeLocks(string path, string database = null)
         {
             try
             {
+                if (database != null) DatabaseFileRights.Create(path, database);
                 _owner = new DatabaseFileLock(path, false, true);
                 _probe = new DatabaseFileLock(path, false, false);
                 _writer = new DatabaseFileLock(path, false, false);
                 if (_owner.Identity != _probe.Identity || _owner.Identity != _writer.Identity ||
                     DatabaseFileIdentity.CanonicalPath(path) != Path.GetFullPath(path))
                     throw new IOException("Shared coordination pathname changed or is an alias.");
+            }
+            catch (UnauthorizedAccessException error) when (database != null)
+            {
+                this.Dispose();
+                throw new UnauthorizedAccessException(error.Message + ". " + DatabaseFileRights.Advice(database), error);
             }
             catch { this.Dispose(); throw; }
         }

@@ -75,7 +75,7 @@ namespace LiteDB.Engine
             {
                 try { held = bootstrap.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { held = true; }
                 if (!held) return false;
-                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename));
+                using var locks = new SharedRangeLocks(SharedMemoryAuthority.PathFor(settings.Filename), settings.Filename);
                 if (!locks.TryExclusiveDms()) return false;
                 // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
                 using var main = new SharedMainMutex(settings);

@@ -40,7 +40,11 @@ namespace LiteDB.Client.Shared
         {
             var filename = Filename(database, identity);
             var directory = Path.GetDirectoryName(filename);
-            if (create) AdmissionDirectory.Ensure(directory);
+            if (create)
+            {
+                AdmissionDirectory.Ensure(directory);
+                DatabaseFileRights.Create(filename, database);
+            }
             var attributes = File.GetAttributes(directory);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory must be a real directory.");
@@ -58,6 +62,7 @@ namespace LiteDB.Client.Shared
                 {
                     var code = Marshal.GetLastWin32Error();
                     var error = DatabaseFileLock.Error("Opening database admission lock file");
+                    if (code == 13) error = new IOException("Access to '" + filename + "' is denied. " + DatabaseFileRights.Advice(database), error) { Data = { [SharedLockFile.ErrnoKey] = code } };
                     if (code == 13 || code == 30 || code == 1) error.Data["AdmissionPermissionFailure"] = true;
                     throw error;
                 }

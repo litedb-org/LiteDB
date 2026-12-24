@@ -70,7 +70,7 @@ namespace LiteDB.Client.Shared
         internal static int BootstrapResetCount;
 #endif
 
-        private SharedMemoryAuthority(string path, SharedOpenWait wait) { _wait = wait; Locks = new SharedRangeLocks(path); }
+        private SharedMemoryAuthority(string path, string database, SharedOpenWait wait) { _wait = wait; Locks = new SharedRangeLocks(path, database); }
 
         /// <summary>
         /// Linger: an idle participant holds no reader, tenure or core, and never opens storage once
@@ -118,7 +118,7 @@ namespace LiteDB.Client.Shared
                             "database in that time. Look for a LiteDB process that hangs or is suspended.");
                 }
                 RebuildRecovery.EnsureAvailable(settings);
-                result = new SharedMemoryAuthority(path, wait);
+                result = new SharedMemoryAuthority(path, settings.Filename, wait);
                 Stage("created");
                 result._file = new FileStream(DatabaseFileIdentity.Open(path, false, false, writable: true), FileAccess.ReadWrite);
                 if (DatabaseFileIdentity.Read(result._file.SafeFileHandle) != result.Locks.Identity)

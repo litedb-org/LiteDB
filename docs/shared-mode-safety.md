@@ -163,11 +163,28 @@ holding the mutex.
 
 Deployment requirements on Unix:
 
+- **Several accounts.** Every file that LiteDB creates beside a database (`-shm`,
+  `-lock`, the log, the sort file, and on macOS the lock files in
+  `.litedb-admission`) gets the read and write bits, the group and, on Linux, the
+  access list of the data file, whatever the umask of the account that comes first.
+  Root also hands it to the owner of the data file. So:
+  - To **write**, an account needs read and write access to the data file and the
+    right to create files in its directory.
+  - To **read**, it needs the same: a Shared reader publishes its snapshot in `-shm`.
+    For an account that may only read the data file, see the next point but two.
+  - An account cannot give a file to a group that it is not a member of. The group of
+    the new file then gets no more than everybody gets. Let the accounts share the
+    group of the data file, or use a directory with the setgid bit.
+  - Only new files are touched. After you change the rights of a data file, change
+    those of the files beside it too, for example `chmod 660 test.db* test-log.db`,
+    on macOS also `.litedb-admission/*`. That also helps with files that an earlier v6
+    prerelease has left behind.
+  - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its
   directory. Every participating account needs **read** access to the file; flock
-  needs no write access, and an existing file is opened without `O_CREAT`, so the
-  default `0644` file of another account is enough, including in a sticky
+  needs no write access, and an existing file is opened without `O_CREAT`, so a
+  `0644` file of another account is enough, including in a sticky
   world-writable directory under `fs.protected_regular` (a concurrent creator that
   wins the race is accepted the same way). If the file is missing and cannot be
   created, or cannot be opened for reading, operations refuse with an
