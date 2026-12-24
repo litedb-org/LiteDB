@@ -1,0 +1,23 @@
+# Issue 3213: Shared connection hangs for good after a transaction owner thread ended
+
+Reproduces [LiteDB issue #3213](https://github.com/litedb-org/LiteDB/issues/3213).
+
+A thread ends inside `BeginTrans` on a Shared connection while other threads of that connection
+wait for it. A waiter that was late to clean up overwrote the release that the next owner had
+posted. The native mutex then stayed held without an owner, which also blocks other processes.
+If the waiter came slightly later, its own command was lost, and only that connection hangs.
+
+The race is not forced: four independent databases repeat it for up to 120 s. The permanent
+guard, `SharedMutexOwnerLostCommand_Tests`, forces both orders with hooks.
+
+## Expected outcome
+
+- Known-bad `6.0.0-prerelease.355`: exit `0` with `PROVEN_HANG`. Waiters are still stuck
+  after 40 s; the log tells whether a second connection to the file is blocked as well.
+- Fixed source: exit `2` with `FIXED_VERIFIED`. No waiter hung in 120 s, and a cold reopen finds
+  exactly the committed rows.
+- Anything else exits `1` and satisfies neither variant.
+
+```bash
+dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3213_SharedLostRelease
+```
