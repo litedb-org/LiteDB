@@ -27,6 +27,10 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
         internal Action BeforeValidationOpen;
+
+        // Test hook for the sharing rules of another platform: called before an open (it may throw as the
+        // system would) and again with the stream.
+        internal static Action<string, FileAccess, FileShare, FileStream> AroundOpen;
 #endif
 
         public FileStreamFactory(
@@ -106,6 +110,9 @@ namespace LiteDB.Engine
             FileStream stream;
             try
             {
+#if DEBUG || TESTING
+                AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, null);
+#endif
                 stream = cached
                     ? _handles.Open(_filename, fileMode, fileAccess, PAGE_SIZE, fileOptions)
                     : new FileStream(_filename,
@@ -114,6 +121,9 @@ namespace LiteDB.Engine
                         fileShare,
                         PAGE_SIZE,
                         fileOptions);
+#if DEBUG || TESTING
+                AroundOpen?.Invoke(_filename, fileAccess, cached ? SharedFileHandles.Share : fileShare, stream);
+#endif
             }
             catch (IOException ex) when (_readonly && !canWrite &&
                 (ex is FileNotFoundException || ex is DirectoryNotFoundException))

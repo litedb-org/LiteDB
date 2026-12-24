@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -74,6 +75,21 @@ namespace LiteDB.Engine
                 transaction.ReleaseCommitSnapshots();
             }
             return true;
+        }
+
+        /// <summary>
+        /// The engine is closing: wait for the device sync that is running, if any. It uses the handle of the
+        /// log, so closing the stream does not close the file before the sync ends; the next engine could not
+        /// open its log for writing on Windows until then. No later sync starts, since the engine is disposed.
+        /// The sync needs only the writer monitor besides this one, and a failed sync ends the engine after it
+        /// has left both. Like the syncs of the close checkpoint, this has no time limit.
+        /// </summary>
+        internal void WaitForSync()
+        {
+#if DEBUG || TESTING
+            OwnershipAssertions.RequireNotHeld(_disk.WalWriterLock, "The running sync needs the WAL writer to end.");
+#endif
+            using (UninterruptedLock.Enter(_sync)) { }
         }
 
         internal void EnsureDurable(long ticket)

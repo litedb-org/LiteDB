@@ -93,9 +93,15 @@ it off. Whoever brings that count to zero on a transaction that was cut off (`Di
 ends it, so its pages are never released under a running call. A query of `$dump`, `$page_list` or
 `$indexes` reads through the transaction that the query itself has entered. When the engine closes, its state
 (disposed, not stopped by a failure) decides that a call ends with 137, never the type of the exception.
-`Dispose` does not wait for calls, but it waits for one that is just opening the data file or the log, so that
-nobody opens them under the next engine. A lease goes back to the gate only through
-`TransactionLease.TryReturn`, which succeeds once.
+A lease goes back to the gate only through `TransactionLease.TryReturn`, which succeeds once.
+
+The last `Dispose` does not wait for calls, but it waits for three things that a call can be doing with the
+files, so that the next engine finds them free: opening the data file or the log, writing a batch or a
+checkpoint, and the device sync of a commit. These waits have no time limit, like the syncs of the checkpoint
+that a close makes itself. If the storage never answers a sync, `Dispose` does not return either, and opening
+the same file in this process waits for it. (If a transaction handle's commit is in that sync, `Dispose` returns
+after its limit for handle calls, and the engine stays open until the sync ends.) A call that is reading a page keeps its read-only handle until
+the page is read; on Windows that can only delay the deletion or replacement of the file.
 
 ## Settings and maintenance
 

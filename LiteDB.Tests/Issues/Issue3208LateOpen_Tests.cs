@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -62,6 +63,76 @@ namespace LiteDB.Tests.Issues
             while (saved.Read()) ids++;
             ids.Should().Be(2, "the call that was cut off saved nothing");
         }
+
+#if DEBUG || TESTING
+        [Theory]
+        [InlineData("closed")]
+        [InlineData("closed by an interrupted thread")]
+        [InlineData("closed while the sync fails")]
+        [InlineData("stopped by a failure")]
+        public void The_next_database_can_write_its_log_as_soon_as_Dispose_returned(string how)
+        {
+            // Neither close makes a checkpoint, whose own syncs would wait for this one.
+            var stopped = how == "stopped by a failure";
+            using (var seed = this.Open(null))
+            {
+                if (!stopped) seed.Pragma(Pragmas.CHECKPOINT, 0);
+                seed.Insert("other", new[] { Row(1) }, BsonAutoId.Int32);
+                seed.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            }
+            using var sharing = new WindowsSharing(_file.Filename);
+            using var syncing = new ManualResetEventSlim();
+            using var synced = new ManualResetEventSlim();
+            var engine = this.Open(null);
+            engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
+            var log = FileHelper.GetLogFile(_file.Filename);
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (path != log || syncing.IsSet) return 0;
+                sharing.InLogSync(() =>
+                {
+                    syncing.Set();
+                    synced.Wait(Bound);
+                });
+                return how == "closed while the sync fails" ? 5 : 0; // EIO: this commit then stops the engine
+            };
+            try
+            {
+                var commit = Start(() => Record.Exception(() => engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32)));
+                syncing.Wait(Bound).Should().BeTrue();
+                if (stopped)
+                {
+                    ((EngineState)Field(engine, "_state")).BeforePageRead = (_, __) => throw new IOException("injected");
+                    Start(() => Record.Exception(() => { using var reader = engine.Query("other", new Query()); while (reader.Read()) { } }));
+                    SpinWait.SpinUntil(() => ((EngineState)Field(engine, "_state")).Stopped, Bound).Should().BeTrue();
+                }
+                var closing = Start(() =>
+                {
+                    if (how == "closed by an interrupted thread") Thread.CurrentThread.Interrupt();
+                    engine.Dispose();
+                    return (Exception)null;
+                });
+                var closedFirst = closing.Wait(TimeSpan.FromMilliseconds(500));
+                var next = closedFirst ? Record.Exception(() => this.Open(null).Insert("rows", new[] { Row(4) }, BsonAutoId.Int32)) : null;
+                synced.Set();
+                closing.Wait(Bound).Should().BeTrue();
+                commit.Wait(Bound).Should().BeTrue();
+                if (how == "closed while the sync fails") commit.Result.Should().BeAssignableTo<IOException>();
+                closedFirst.Should().BeFalse("the old engine still syncs its log, and the next one got: {0}", next);
+            }
+            finally
+            {
+                synced.Set();
+                NativeFileSync.SimulateErrno = null;
+            }
+
+            using var cold = this.Open(null);
+            cold.Insert("rows", new[] { Row(5) }, BsonAutoId.Int32).Should().Be(1);
+        }
+
+        private static Task<T> Start<T>(Func<T> action) =>
+            Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+#endif
 
         [Fact]
         public void A_caller_stream_may_dispose_the_engine_while_it_is_opened()

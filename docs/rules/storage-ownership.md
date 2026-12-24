@@ -41,9 +41,12 @@ stop unsafe continuation, and make detected corruption visible.
   entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
-- Open the data file or the log only through its `StreamPool`. The close waits for an open in progress
-  and refuses later ones: a call that opens the path after `Dispose` returned takes the file of the engine
-  that opens it next, whose first commit then fails with a sharing violation on Windows and stops it (#3208).
+- When `Dispose` returns, no call may open the data file or the log, and the log is not held for writing.
+  Otherwise the first commit of the engine that opens the file next fails with a sharing violation on Windows
+  and stops it (#3208). So open these files only through their `StreamPool`: the close waits for an open in
+  progress and refuses later ones. It also waits for the batch or checkpoint that owns the WAL writer, and for
+  the running device sync of a grouped commit (`WalCommitGroup.WaitForSync`), without a time limit. It does not
+  wait for the calls themselves: one that is reading a page keeps that read-only handle until the page is read.
 - A lock in a `finally` or in a close must not throw when the thread is interrupted, if somebody waits for what
   it protects or nobody else does it. Take it with `UninterruptedLock` (#3208).
 - Cursors retain all snapshots they use, including referenced collections through
