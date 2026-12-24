@@ -147,8 +147,7 @@ namespace LiteDB.Client.Shared
             {
                 if (!this.ParkableLocked()) return Refused("participant-in-use");
                 if (!this.TryEnterIdle(stamp)) { facade.RefuseStamp(); return Refused("not-clean"); }
-                _facades--;
-                if (facade.Writable) _writableFacades--;
+                this.RemoveFacadeLocked(facade);
                 facade.SurrenderLocked(this);
                 _parked = connection;
                 _parkedFingerprint = fingerprint;

@@ -397,7 +397,9 @@ the connection is marked disposed, and only when all of these hold:
   any `SharedLinger`. A writable last connection sets the leaving word as its step begins
   (before this check), and a connection that attaches to the participant clears it: two
   writers that dispose together cannot both see the other in use, so at least one runs the
-  step;
+  step. Inside one process each writable connection marks itself as leaving, under the
+  participant's gate, before it asks whether it is the last: of several disposed at the same
+  time exactly one, the last to mark itself, runs the step;
 - the connection holds a writer tenure that is idle and can be entered without
   waiting (`SharedMutexPin.TryEnterIdle`: one monitor, no nesting), or it has none (it ended,
   or it never took one) and takes one again in one attempt bounded at 250 ms: the ordinary pin
