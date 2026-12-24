@@ -15,6 +15,7 @@ namespace LiteDB
                 throw new NotSupportedException("Multidimensional query arrays are not supported.");
             var target = Translate(node.Object);
             var index = Evaluate(node.Arguments[0], typeof(string), typeof(int));
+            ValidateIndexOwner(node.Object, index);
             if (index is string field)
             {
                 if (field.Length == 0) throw new NotSupportedException("Empty row dictionary keys are not supported by BSON paths.");

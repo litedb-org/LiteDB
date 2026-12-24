@@ -85,6 +85,8 @@ namespace LiteDB
                     return Call("IIF", new[] { Translate(conditional.Test), Translate(conditional.IfTrue), Translate(conditional.IfFalse) }, _context, _parameters);
                 case NewExpression creation: return TranslateNew(creation);
                 case MemberInitExpression initializer: return TranslateInitializer(initializer);
+                case NewArrayExpression array when array.NodeType == ExpressionType.NewArrayBounds:
+                    return EvaluateOrRefuse(array, "array with a length");
                 case NewArrayExpression array: return Array(array.Expressions.Select(Translate), _parameters);
                 case InvocationExpression invocation:
                     if (invocation.Expression is LambdaExpression target)
@@ -112,11 +114,13 @@ namespace LiteDB
             {
                 if (resolver is GroupingResolver && !ParameterExpressionVisitor.Test(node))
                     return Bind(Evaluate(node), node);
+                if (node.Member.Name == "Count" && node.Expression != null && IsDictionary(node.Expression.Type)) return Length(node.Expression);
                 var binding = resolver.ResolveMember(node.Member);
                 if (binding == null) throw Unsupported(node, node.Member.Name);
                 return binding(new LinqBindingContext(this, node.Expression, new Expression[0]));
             }
             if (!ParameterExpressionVisitor.Test(node)) return Bind(Evaluate(node), node);
+            ValidateMemberOwner(node);
             if (node.Expression is ParameterExpression parameter)
             {
                 if (_lambdaReferences.TryGetValue(parameter, out var referenceType)) _dbRefType = referenceType;
@@ -162,6 +166,7 @@ namespace LiteDB
                 ValidateIndexAccess(node.Object, node.Arguments);
                 var target = Translate(node.Object);
                 var index = Evaluate(node.Arguments[0], typeof(string), typeof(int));
+                ValidateIndexOwner(node.Object, index);
                 if (index is string field)
                 {
                     if (field.Length == 0) throw new NotSupportedException("Empty row dictionary keys are not supported by BSON paths.");
@@ -169,6 +174,8 @@ namespace LiteDB
                 }
                 return Index(target, (int)index, null, _context);
             }
+            if (TryTranslateScalarSequence(node, out var sequence)) return sequence;
+            if (IsUnsupportedConvert(node)) return EvaluateOrRefuse(node, Reflection.MethodName(node.Method));
             var hasResolver = TryGetResolver(node.Method.DeclaringType, out var resolver);
             if (node.Method.DeclaringType == typeof(Enumerable) && node.Arguments.Count > 0 &&
                 node.Arguments[0].Type.IsGenericType && node.Arguments[0].Type.GetGenericTypeDefinition() == typeof(IGrouping<,>))
@@ -236,11 +243,14 @@ namespace LiteDB
 
         private BsonExpression TranslateBinary(BinaryExpression node)
         {
+            if (node.NodeType == ExpressionType.Coalesce && IsUnsupportedCoalesce(node))
+                return EvaluateOrRefuse(node, $"{TypeName(node.Left.Type)} ?? {TypeName(node.Type)}");
             if (node.NodeType == ExpressionType.Coalesce)
                 return Call("COALESCE", new[] { Translate(node.Left), Translate(node.Right) }, _context, _parameters);
             if (node.NodeType == ExpressionType.ArrayIndex)
             {
                 ValidateIndexAccess(node.Left, new[] { node.Right });
+                if (node.Left.Type == typeof(byte[])) return EvaluateOrRefuse(node, "index of Byte[]");
                 return Index(Translate(node.Left), (int)Evaluate(node.Right, typeof(int)), null, _context);
             }
             var logical = node.NodeType == ExpressionType.AndAlso || node.NodeType == ExpressionType.OrElse;
@@ -271,9 +281,14 @@ namespace LiteDB
                     if (!rightDependsOnRow && leftEnum == null && rightEnum != null)
                         rightExpression = Expression.Constant(Evaluate(rightExpression));
                 }
+                if (leftDependsOnRow && leftEnum != null) leftExpression = WithoutConversions(leftExpression);
+                if (rightDependsOnRow && rightEnum != null) rightExpression = WithoutConversions(rightExpression);
             }
-            return LinqComparisonTranslator.Translate(node, Operator(node.NodeType), AsPredicate(leftExpression, logical),
-                AsPredicate(rightExpression, logical), _context, _parameters);
+            if (node.NodeType == ExpressionType.Equal || node.NodeType == ExpressionType.NotEqual) CompareChars(ref leftExpression, ref rightExpression);
+            if (TryRefuseOperator(node, out var refused)) return refused;
+            var left = AsPredicate(leftExpression, logical);
+            var right = AsPredicate(rightExpression, logical);
+            return LinqComparisonTranslator.Translate(node, Operator(node.NodeType), left, right, _context, _parameters);
         }
 
         private bool TryTranslateEnumEquals(MethodCallExpression node, out BsonExpression result)
@@ -378,78 +393,10 @@ namespace LiteDB
             if (node.NodeType == ExpressionType.OnesComplement) return TranslateComplement(node);
             if (node.NodeType == ExpressionType.ArrayLength)
                 return Call("LENGTH", new[] { Translate(node.Operand) }, _context, _parameters);
-            if (node.NodeType == ExpressionType.Convert &&
-                (node.Operand.Type == typeof(double) || node.Operand.Type == typeof(decimal)) &&
-                (node.Type == typeof(int) || node.Type == typeof(long)))
-            {
-                return Call(node.Type == typeof(int) ? "INT32" : "INT64", new[] { Translate(node.Operand) }, _context, _parameters);
-            }
+            if (TryGetWholeNumberFunction(node, out var function))
+                return Call(function, new[] { Translate(node.Operand) }, _context, _parameters);
+            if (TryRefuseConversion(node, out var converted)) return converted;
             return Translate(node.Operand);
-        }
-
-        private BsonExpression TranslateComplement(UnaryExpression node)
-        {
-            // the complement is rewritten as -1 - x, which only holds when the result is a
-            // signed type wide enough to keep it: an unsigned result wraps instead
-            if (!IsComplementSupported(node.Type))
-                throw Unsupported(node, $"~{TypeName(node.Type)} (supported for signed integers; cast the value or filter in memory)");
-
-            var operand = node.Operand;
-            var conversions = new List<Type>();
-
-            while (operand is UnaryExpression conversion &&
-                (conversion.NodeType == ExpressionType.Convert || conversion.NodeType == ExpressionType.ConvertChecked))
-            {
-                conversions.Add(conversion.Type);
-                operand = conversion.Operand;
-            }
-
-            if (operand.Type.GetTypeInfo().IsEnum || operand.Type == typeof(char))
-                throw Unsupported(node, $"~{TypeName(operand.Type)} (supported for signed integers; cast the value or filter in memory)");
-
-            // translating the operand drops its conversions, which only preserves the original
-            // semantics while every one of them can still represent the value being complemented
-            foreach (var target in conversions)
-            {
-                if (!LinqNumericConversions.IsWidening(operand.Type, target))
-                    throw Unsupported(node, $"~({target.Name}){operand.Type.Name} (the cast cannot be applied before the complement; filter in memory)");
-            }
-
-            return Subtract(node.Operand.Type == typeof(long) ? new BsonValue(-1L) : new BsonValue(-1), node.Operand);
-        }
-
-        private static bool IsComplementSupported(Type type) =>
-            !type.GetTypeInfo().IsEnum &&
-            (type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(sbyte));
-
-        private static bool IsNegateSupported(Type type)
-        {
-            type = Nullable.GetUnderlyingType(type) ?? type;
-
-            return !type.GetTypeInfo().IsEnum &&
-                (type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(sbyte) ||
-                 type == typeof(byte) || type == typeof(ushort) || type == typeof(uint) ||
-                 type == typeof(double) || type == typeof(float) || type == typeof(decimal));
-        }
-
-        private static string TypeName(Type type)
-        {
-            var underlying = Nullable.GetUnderlyingType(type);
-            return underlying == null ? type.Name : underlying.Name + "?";
-        }
-
-        // the left operand is bound as a parameter: an inline Int64 constant would render to the
-        // same source as an Int32 one, and expressions are compiled and cached by source
-        private BsonExpression Subtract(BsonValue left, Expression right) =>
-            Group(Binary("-", Bind(left), Translate(right), _context, _parameters));
-
-        private static BsonValue Zero(Type type)
-        {
-            type = Nullable.GetUnderlyingType(type) ?? type;
-
-            return type == typeof(double) || type == typeof(float) ? new BsonValue(0d) :
-                type == typeof(long) || type == typeof(ulong) ? new BsonValue(0L) :
-                new BsonValue(0);
         }
 
         private BsonExpression AsPredicate(Expression node, bool predicate)

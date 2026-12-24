@@ -781,6 +781,32 @@ the next section; some of them break 5.0.21-compiled callers as well.
 - **`<`, `<=`, `>` and `>=` on a nullable member do not match null**, as in C#. Add
   `|| x.N == null` where the rows are wanted. See
   [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons).
+- **A query that the engine cannot compute throws** `NotSupportedException`. For the
+  shapes below, 5.0.21 mostly read a field that does not exist or used an operator
+  that does not fit the value. The result was null, or a value of another type. Null
+  sorts below every value, so `<` matched every document, and `DeleteMany` deleted it.
+  - The length of a period: `x.End - x.Start`, `(DateTime.Now - x.Created).TotalDays`.
+    Compare the dates: `x.Created > DateTime.Now.AddDays(-30)`.
+  - Members of a `TimeSpan`, `DateTimeOffset` or `Uri`, which are stored as one value:
+    `x.Length.TotalHours`, `x.Offset.Year`, `x.Address.Host`. Compare the whole value.
+  - Elements of a string, a `byte[]` or a dictionary: `x.Name.First()`, `x.Bytes[0]`,
+    `x.Numbers.Any(pair => pair.Value == 2)`, and the indexer of a dictionary whose key
+    is not a string. `x.Numbers["a"]`, `ContainsKey`, `Count` and `Any()` work.
+  - Casts without a function: a fraction to anything but `int` or `long`
+    (`(short)x.Price`), a `char` to a number (`x.Code < 'c'`), an enum stored by name to
+    a number outside `==` and `!=` (`OrderBy(x => (int)x.Level)`), and
+    `Convert.ToInt32` and its siblings for `bool`, `char` or a number base.
+  - Operators that you defined for a class (`x.Price + x.Tax`), and `&` and `|` on
+    integers.
+
+  Only shapes that read the document are refused. Without a member of it, the client
+  computes the value: `x.Length > end - start` works. A converter registered with
+  `BsonMapper.RegisterType` keeps the members and operators of its type available,
+  because only the application knows what it stores.
+- **`x.Code == 'b'` works for a `char` member.** 5.0.21 compared the stored text with a
+  number and never matched. `Count` of a dictionary or a `BsonDocument` member is its
+  number of entries; it was always 1. `(int)` and `(long)` also convert `float` and
+  nullable fractions; 5.0.21 dropped those casts.
 
 ## Connection strings from LiteDB 4
 
