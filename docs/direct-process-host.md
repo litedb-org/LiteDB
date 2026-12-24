@@ -19,7 +19,8 @@ owner cleanup (its rollback) runs without the per-host lifecycle monitor, so a l
 callback of that rollback may dispose a sibling facade without a deadlock. Same-file
 openers wait for final close outside the registry gate; recursive opening from
 that closing thread refuses. The entry and native admission survive until
-engine disposal finishes. New-host construction still uses the registry gate.
+engine disposal finishes. A new host is reserved under the registry gate and built
+outside it; other openers of the same file wait for it.
 The native entry is stable while rebuild replaces its locked physical file.
 Attach therefore still finds the maintaining host after the replacement inode
 is published; there is no separate host identity rekey. Native admission keeps
@@ -247,6 +248,18 @@ replacement or deletion of the database and its sidecars, and `<database>-lock`
 exists only for Shared, whose own flock on it would conflict with the fence
 held by the same process during mapped recovery.
 
+A host runs only on an admission of its own strength: exclusive for a writable
+host, shared with other read-only processes for a read-only one (D-24). An open
+takes its admission before it enters the registry gate, because it may have to
+wait for a lingering Shared process, so the host whose entry it found can close or
+fail in between. The entry then does not carry over: an open of the other strength
+gets no reference to it, only its name for the host lookup, and under the gate a new
+host needs a referenced, unfailed admission of its own strength; otherwise the
+open takes a new one. The host's constructor checks this again before it opens the
+storage. A read-only open that upgrades or repairs the file keeps the locks of a
+reader on the installed file. If the file at the path is not the one a rebuild
+installed and locked, the rebuild fails and the database must be closed.
+
 Lock files contain no database state and are never truncated, renamed or
 automatically deleted, including after an unsuccessful open or last close.
 Deleting an unlocked file would race an opener retaining its old inode and
@@ -423,6 +436,9 @@ a file symlink; Windows and Framework use an equivalent dotted path spelling.
 `DirectHostAllocation_Tests` interleaves facade-owned allocations with a peer
 header commit, checking commit/rollback, full payloads and indexes through two
 reopens and further allocations.
+`DirectHostAdmissionStrength_Tests` forces an open between its admission and the
+registry while the last host of the file closes, or its rebuild fails: two real
+processes that switch from reading to writing never both write.
 `DirectColdReplacementProcess_Tests` verifies names and bytes stay unchanged
 when admission is refused at three replacement boundaries.
 

@@ -16,7 +16,7 @@ namespace LiteDB.Client.Shared
 
         private NativeAdmission(Entry entry) { _entry = entry; }
         internal string Identity => _entry.File.Identity;
-        internal Entry RegistryKey => _entry;
+        internal Entry RegistryKey => _entry ?? _named;
 
 #if DEBUG || TESTING
         internal static Action<string, string> ReplacementStage;
@@ -137,6 +137,7 @@ namespace LiteDB.Client.Shared
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                             throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
+                        if (!shared && entry.ReadOnly != settings.ReadOnly) return NamedOnly(entry);
                         if (NeedsWritableLock(entry, file))
                         {
                             MoveLocks(entry, file);
@@ -174,7 +175,7 @@ namespace LiteDB.Client.Shared
                         }
                         RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
                     }
-                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
+                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
                     Entries.Add(entry.Key, entry);
                     if (file.FolderKeyed) Enter(entry);
                     file = null;
@@ -309,7 +310,7 @@ namespace LiteDB.Client.Shared
 
         internal void EnsureValid()
         {
-            var entry = _entry;
+            var entry = RegistryKey;
             if (entry == null) throw new ObjectDisposedException(nameof(NativeAdmission));
             if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
         }
@@ -324,8 +325,10 @@ namespace LiteDB.Client.Shared
             lock (Gate)
             {
                 if (--entry.References != 0) return;
-                Entries.Remove(entry.Key);
-                Release(entry);
+                // A failed replacement can leave a key that another file's entry uses now.
+                if (Entries.TryGetValue(entry.Key, out var current) && current == entry) Entries.Remove(entry.Key);
+                try { Release(entry); }
+                finally { entry.Stranded?.Dispose(); }
             }
         }
 

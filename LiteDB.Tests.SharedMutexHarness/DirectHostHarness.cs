@@ -82,6 +82,28 @@ internal static class DirectHostHarness
             Console.WriteLine("done");
             return true;
         }
+#if TESTING
+        if (mode == "direct-host-handoff")
+        {
+            // Reads the database, then closes it while another thread opens it for writing (DirectHandoff).
+            var next = new ConnectionString { Filename = filename, Password = password };
+            var reader = new LiteDatabase(new ConnectionString { Filename = filename, Password = password, ReadOnly = true });
+            Console.WriteLine("reading " + reader.GetCollection("docs").Count());
+            Console.ReadLine();
+            try
+            {
+                using var writer = LiteDB.Tests.DirectHandoff.Open(next, reader.Dispose);
+                Console.WriteLine("writing");
+                Console.ReadLine();
+                for (var id = 1000; id < 1050; id++) writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = id });
+                Console.WriteLine("acknowledged 50");
+                Console.ReadLine();
+            }
+            catch (IOException error) when (RefusedByAnotherProcess(error)) { Console.WriteLine("refused"); }
+            Console.WriteLine("done");
+            return true;
+        }
+#endif
         if (mode == "direct-host-rebuild-refused")
         {
             foreach (var connection in new[] { ConnectionType.Direct, ConnectionType.Shared })

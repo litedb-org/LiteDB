@@ -61,7 +61,7 @@ namespace LiteDB.Client.Shared
                         return new Replacement(path, null, null);
                     // Read-only Direct processes share admission (D-24): replacing the file under one
                     // leaves it on the old inode (AS2-XPROC-1). Windows converts it like a Shared one.
-                    var readOnlyDirect = !entry.Shared && entry.File.ReadOnly;
+                    var readOnlyDirect = entry.ReadOnly;
                     if (entry.Shared || (readOnlyDirect && DatabaseFileIdentity.Windows))
                     {
                         if (!TryConvertExclusive(entry))
@@ -164,17 +164,30 @@ namespace LiteDB.Client.Shared
                                     }
                                     _replacement.Downgrade(DatabaseFileLock.Admission);
                                 }
+                                else if (_entry.ReadOnly)
+                                {
+                                    // A read-only open that upgraded or repaired the file: its locks stay those of a
+                                    // reader, so other read-only processes are admitted again (D-24).
+                                    _replacement.Lock(DatabaseFileLock.ReadOnlyDirect, false);
+                                    _replacement.Downgrade(DatabaseFileLock.Admission);
+                                }
                                 return;
                             }
                         }
                         _replacement.Dispose();
                         if (_converted) _entry.File.Downgrade(DatabaseFileLock.Admission);
                         if (_fenced) ReadOnlyReplacementFence.Exit(_entry.File);
+                        // The file now at the path is not the one this process locked: nothing may run on it.
+                        if (Published) throw new IOException("The rebuilt database file changed while it was installed. Close all local connections before reopening.");
                     }
                 }
                 catch (Exception error)
                 {
-                    if (_entry != null) _entry.Faulted = true;
+                    if (_entry != null)
+                    {
+                        _entry.Faulted = true;
+                        if (_entry.File != _replacement) _entry.Stranded = _replacement;
+                    }
                     if (PrimaryFailure != null)
                     {
                         var previous = PrimaryFailure.Data[RebuildService.RollbackErrorsDataKey] as AggregateException;
