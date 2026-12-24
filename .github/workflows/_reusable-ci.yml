@@ -389,7 +389,8 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'Procdump.zip'
           $directory = Join-Path $env:RUNNER_TEMP 'litedb-procdump'
-          Invoke-WebRequest 'https://download.sysinternals.com/files/Procdump.zip' -OutFile $archive
+          . ./scripts/download-retry.ps1
+          Save-Download 'https://download.sysinternals.com/files/Procdump.zip' $archive
           Expand-Archive $archive $directory
           $executable = Join-Path $directory 'procdump.exe'
           $signature = Get-AuthenticodeSignature $executable
