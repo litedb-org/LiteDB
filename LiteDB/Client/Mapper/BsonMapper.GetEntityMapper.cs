@@ -194,12 +194,12 @@ public partial class BsonMapper
     {
         var attributeMappings = this.GetAttributeMappings();
 
-        return Reflection.SelectMember(members,
+        return IdMemberRule.Select(members,
+            x => x.Name,
+            x => x.ReflectedType.Name,
+            x => x.DeclaringType.Name,
             x => CustomAttributeExtensions.IsDefined(x, _bsonIdAttribute, true),
-            x => HasRegisteredAttribute(x, attributeMappings.IdTypes, attributeMappings.IdNames),
-            x => x.Name.Equals("Id", StringComparison.OrdinalIgnoreCase),
-            x => x.Name.Equals(x.ReflectedType.Name + "Id", StringComparison.OrdinalIgnoreCase),
-            x => x.Name.Equals(x.DeclaringType.Name + "Id", StringComparison.OrdinalIgnoreCase));
+            x => HasRegisteredAttribute(x, attributeMappings.IdTypes, attributeMappings.IdNames));
     }
 
     /// <summary>
