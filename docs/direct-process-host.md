@@ -174,17 +174,25 @@ non-regular lock files, and symlink lock directories, are refused. The same phys
 always selects the same lock inode, including through symlink aliases.
 
 On Linux and macOS the path fence (creation of a missing database, Direct
-maintenance, rebuild replacement and mapped recovery) is the named mutex
-`LiteDB.Admission.Path.<sha1>` followed by an exclusive `flock` on
+maintenance, rebuild replacement and mapped recovery) is a lock inside the process,
+which orders its threads, followed by an exclusive `flock` on
 `.litedb-admission/path-<sha1 of the canonical path>.lock`, released in the
-reverse order, as Shared's database mutex pairs with `<database>-lock`. A Unix named
-mutex is shared only among processes that share one runtime backing store, and
-under Native AOT it is process-local; the flock excludes every process that opens
-the same inode. File systems without `flock` keep the mutex alone, like other
-storage without native admission (opted in under D-23). An ordinary Shared open of an existing
+reverse order. The flock excludes every process that opens the same inode,
+whatever its runtime, account or container. On Windows the fence is the
+machine-wide named mutex `LiteDB.Admission.Path.<sha1>`. Unix uses no named mutex
+here: current .NET versions keep those below `XDG_RUNTIME_DIR` or the user's home,
+and Direct mode also works for an account that has neither, such as a container
+with a numeric user or a read-only root file system, as in LiteDB 5.0.21. Two
+operations still need named mutexes there: Shared mode itself, and finishing a
+Shared rebuild that was interrupted; their error names `XDG_RUNTIME_DIR`.
+A Direct open that a lingering Shared process refuses cannot ask that process to
+leave without one; it gets the ordinary refusal.
+
+An ordinary Shared open of an existing
 database, which creates and replaces nothing, takes the flock only when the lock
-file already exists; otherwise it keeps the mutex alone and may not create the
-database, so a refused or read-only open leaves no new file. A database that
+file already exists; otherwise it orders only its own process and may not create the
+database, so a refused or read-only open leaves no new file; native admission
+refuses it while another process replaces the file. A database that
 disappears under such an open (a replacement in another process, which holds the
 lock file) is refused as busy instead of being created afresh.
 
@@ -212,27 +220,31 @@ inheritance flags; its mode bits are copied as above. A lock file is created
 with `O_NOFOLLOW | O_NONBLOCK`, readable by the accounts the directory grants
 read access to, and opened with `O_NOFOLLOW | O_NONBLOCK`: like the identity
 lock files, symlink, hard-link and non-regular path lock files (a FIFO is
-refused at once instead of waiting for a writer while the path mutex is held),
+refused at once instead of waiting for a writer while the path fence is held),
 and a symlink lock directory, are refused, and LiteDB never creates a
 symlink's target. `.litedb-admission` itself is checked by path before the
 lock file is opened by name, so an account that may write the database
 directory could swap it for a symlink in between and move the lock elsewhere;
 that account can already delete or replace the database itself, and the macOS
 identity lock files have the same window (opening the directory with
-`O_DIRECTORY | O_NOFOLLOW` and the lock with `openat` would close it). Where
-the cross-process half cannot serve, the fence keeps the mutex alone:
+`O_DIRECTORY | O_NOFOLLOW` and the lock with `openat` would close it). Where no
+lock file can be made, the fence orders only the threads of its own process.
+These are the cases, and what orders two processes in each:
 
-- the file system has no `flock`;
-- the database directory is not writable by this process, or is on a read-only
-  file system, so the process can create neither the database nor a
-  replacement there (an explicit checkpoint of an existing WAL still works, as
-  before the lock file existed; on macOS a writable open also needs the identity
-  lock file in `.litedb-admission`, so there it still needs that directory to
-  exist or be creatable, as before this lock file existed);
-- a read-only open cannot create a missing lock file;
-- any other failure on storage that cannot hold native admission (network,
-  virtual or unknown storage), where an open is refused by default and the
-  opt-in (D-23) opens without native admission.
+- The database directory is not writable by this process, or is on a read-only
+  file system. The process can neither create nor rename a file there, so it can
+  replace nothing; all it does under the fence is an explicit checkpoint of an
+  existing WAL, and for that it holds the database's exclusive native admission.
+  Another process with more rights needs the same admission to replace the file,
+  so it is refused. (On macOS a writable open also needs the identity
+  lock file in `.litedb-admission`, so there that directory must exist or be
+  creatable.)
+- A read-only open cannot create a missing lock file. It creates and replaces
+  nothing; its native admission refuses a writer or a replacement.
+- The file system has no `flock`, or any other failure on storage that cannot hold
+  native admission (network, virtual or unknown storage). An open there is refused
+  by default. With the opt-in (D-23) nothing orders two processes, as in 5.0.21:
+  the application must keep the database to one process.
 
 A holder in another process is never a fallback; it refuses as busy. A writer
 on qualified storage whose database directory is writable but whose

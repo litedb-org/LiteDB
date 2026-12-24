@@ -36,7 +36,7 @@ namespace LiteDB.Client.Shared
             previous.Dispose();
         }
 
-        // Called before the recovery marker permits any rename. The path mutex
+        // Called before the recovery marker permits any rename. The path fence
         // fences openers across the missing-name interval, and both inodes are locked.
         internal static Replacement LockReplacement(EngineSettings settings, string candidate)
         {

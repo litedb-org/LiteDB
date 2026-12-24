@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -17,6 +18,9 @@ namespace LiteDB
 #if DEBUG || TESTING
         /// <summary>Test switch for the current flow: behave as under Native AOT on Unix.</summary>
         internal static readonly AsyncLocal<bool> SimulateUnixNativeAot = new AsyncLocal<bool>();
+
+        /// <summary>Test switch for the current flow: on Unix the account has no directory for named mutexes.</summary>
+        internal static readonly AsyncLocal<bool> SimulateNoMutexStore = new AsyncLocal<bool>();
 #endif
 
         /// <summary>False under Native AOT on Unix, where a named mutex only excludes threads of this process.</summary>
@@ -44,21 +48,25 @@ namespace LiteDB
         public static Mutex Create(string name)
         {
             EnsureSupported();
-            return CreateFileFenced(name);
-        }
-
-        /// <summary>
-        /// A named mutex whose cross-process half on Unix is a file lock the caller takes after it
-        /// (<c>NativeAdmission.EnterPath</c>). Allowed under Unix Native AOT,
-        /// where the mutex itself only excludes threads of this process.
-        /// </summary>
-        internal static Mutex CreateFileFenced(string name)
-        {
             var fullName = MutexPrefix + name + MutexSuffix;
 
             if (!IsWindows())
             {
-                return new Mutex(false, fullName);
+                try
+                {
+#if DEBUG || TESTING
+                    if (SimulateNoMutexStore.Value) throw new IOException("The system cannot open the device or file specified. : '" + fullName + "'");
+#endif
+                    return new Mutex(false, fullName);
+                }
+                catch (IOException ex) when (!(ex is PathTooLongException))
+                {
+                    // .NET's own message names neither the directory nor the variable that chooses it.
+                    throw new IOException("Shared mode needs named mutexes, and .NET could not create one for this account. " +
+                        "Current .NET versions keep them below $XDG_RUNTIME_DIR ($TMPDIR on macOS) or the user's home directory: set " +
+                        "that variable to a writable directory that only this account can access. A container with a " +
+                        "numeric user or a read-only root file system usually needs that. Direct mode does not need named mutexes. " + ex.Message, ex);
+                }
             }
 
             try

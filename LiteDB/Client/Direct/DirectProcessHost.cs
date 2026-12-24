@@ -84,10 +84,10 @@ namespace LiteDB.Client.Direct
             {
                 NativeAdmission.Normalize(settings);
 #if NET8_0_OR_GREATER
-                // Wait for this process's idle Shared close before any gate or path mutex.
+                // Wait for this process's idle Shared close before any gate or path fence.
                 Shared.SharedParticipantRegistry.ReleaseIdleBeforeExclusive(settings);
 #endif
-                // Existing files are fenced by native admission. Only creation needs the path mutex,
+                // Existing files are fenced by native admission. Only creation needs the path fence,
                 // acquired BEFORE local gates (replacement uses that order). Refused storage creates nothing.
                 if (!File.Exists(settings.Filename))
                 {

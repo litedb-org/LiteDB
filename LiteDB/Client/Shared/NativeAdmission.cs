@@ -219,7 +219,7 @@ namespace LiteDB.Client.Shared
                 throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
         }
 
-        // The caller also owns the path mutex. Conversion proves absence of every
+        // The caller also owns the path fence. Conversion proves absence of every
         // remote Direct/Shared participant, including an idle legacy facade.
         internal IDisposable ExclusiveOffline()
         {
@@ -239,7 +239,7 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The caller owns the path mutex. Whether any other process still holds this database's native
+        /// The caller owns the path fence. Whether any other process still holds this database's native
         /// admission: this process's shared admission is converted to exclusive, without waiting
         /// (<see cref="TryConvertExclusive"/>), and back. A Shared participant that leaves drops its
         /// coordination lock (DMS) before its native admission, so a maintenance that just became the only
@@ -261,7 +261,7 @@ namespace LiteDB.Client.Shared
         // An OFD conversion (Linux, macOS) is atomic, and a refused one keeps the read lock. Windows
         // cannot convert a range in place: it drops and retakes Admission while it holds Pending
         // exclusively, which every admission passes (DatabaseFileLock.Admit). So no opener can start in
-        // that window, including a Direct or alias opener the path mutex does not fence, the only
+        // that window, including a Direct or alias opener the path fence does not cover, the only
         // conflicts are holders that were already shared, and restoring the shared lock cannot conflict.
         // If admission is lost anyway, the entry faults: no local reference may keep using storage.
         private static bool TryConvertExclusive(Entry entry)
