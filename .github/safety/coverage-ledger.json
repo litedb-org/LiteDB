@@ -2283,6 +2283,32 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-interrupt-release-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostReleaseReentry_Tests.Interrupted_release_before_admission_is_retryable_and_counts_once"
+      ],
+      "disposition": "replaced",
+      "invariant": "An interrupted release of a Direct facade gives back its reference exactly once: the last release closes the engine, and a repeated release changes nothing.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends a release. The release finishes and the thread gets its interrupt back, so there is nothing to retry. The replacement interrupts the release at the same lock and keeps the assertions on the reference count, the repeated release and the closed engine.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostReleaseReentry_Tests.cs#Interrupted_release_before_admission_finishes_and_counts_once"
+      ]
+    },
+    {
+      "id": "v6-interrupt-cap-eviction-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerTickerRaces_Tests.Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker"
+      ],
+      "disposition": "replaced",
+      "invariant": "A lingering connection that the cap evicts is closed even when the evicting thread is interrupted; it is never forgotten.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends the eviction, so the oldest connection does not go back to the ticker but is closed by the interrupted call. The replacement interrupts the eviction at the same lock.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Interrupted_cap_eviction_still_closes_the_oldest"
+      ]
     }
   ]
 }
