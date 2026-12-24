@@ -54,5 +54,39 @@ namespace LiteDB
             doc.Remove("_id");
             return true;
         }
+
+        /// <summary>
+        /// Keep collection includes and paging local to this execution, including lazy enumeration, without mutating
+        /// a caller's query.
+        /// </summary>
+        internal static Query WithPaging(Query query, IReadOnlyCollection<BsonExpression> includes, int skip, int limit)
+        {
+            if (includes.Count == 0 && skip == 0 && limit == int.MaxValue) return query;
+
+            var executionQuery = new Query
+            {
+                Select = query.Select,
+                GroupBy = query.GroupBy,
+                Having = query.Having,
+                Offset = skip != 0 ? skip : query.Offset,
+                Limit = limit != int.MaxValue ? limit : query.Limit,
+                ForUpdate = query.ForUpdate,
+                VectorField = query.VectorField,
+                VectorTarget = query.VectorTarget,
+                VectorMaxDistance = query.VectorMaxDistance,
+                VectorFilter = query.VectorFilter,
+                VectorScore = query.VectorScore,
+                Into = query.Into,
+                IntoAutoId = query.IntoAutoId,
+                ExplainPlan = query.ExplainPlan
+            };
+            // Match collection.Query().Include(...): collection-level parents
+            // are expanded before includes supplied by the query definition.
+            executionQuery.Includes.AddRange(includes);
+            executionQuery.Includes.AddRange(query.Includes);
+            executionQuery.Where.AddRange(query.Where);
+            executionQuery.OrderBy.AddRange(query.OrderBy);
+            return executionQuery;
+        }
     }
 }

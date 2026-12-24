@@ -57,4 +57,22 @@ public sealed class GeneratedCollectionParityTests
             else collection.Insert(entity);
         }
     }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Find_DoesNotChangeTheQueryOfTheCaller(bool isGenerated)
+    {
+        using var database = new LiteDatabase(new MemoryStream(), CreateGeneratedMapper());
+        var collection = isGenerated ? database.GetGeneratedCollection<GeneratedScalarRecord>("c") : database.GetCollection<GeneratedScalarRecord>("c");
+        collection.Insert(Enumerable.Range(1, 5).Select(static id => new GeneratedScalarRecord { Id = id, Name = "a" }));
+
+        var query = new Query { Offset = 1, Limit = 3 };
+        query.Where.Add("_id > 0");
+        query.OrderBy.Add(new QueryOrder("_id", Query.Descending));
+        Assert.AreEqual(4, collection.FindOne(query).Id);
+        CollectionAssert.AreEqual(new[] { 3, 2 }, collection.Find(query, 2, 2).Select(static record => record.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { 4, 3, 2 }, collection.Find(query).Select(static record => record.Id).ToArray());
+        Assert.AreEqual((1, 3, 1, 1), (query.Offset, query.Limit, query.Where.Count, query.OrderBy.Count));
+    }
 }

@@ -311,9 +311,7 @@ namespace LiteDB
         public IEnumerable<T> Find(Query query, int skip = 0, int limit = int.MaxValue)
         {
             if (query == null) throw new ArgumentNullException(nameof(query));
-            if (skip != 0) query.Offset = skip;
-            if (limit != int.MaxValue) query.Limit = limit;
-            return CreateQueryable(query).ToEnumerable();
+            return CreateQueryable(CollectionOperations.WithPaging(query, Array.Empty<BsonExpression>(), skip, limit)).ToEnumerable();
         }
 
         public IEnumerable<T> Find(Expression<Func<T, bool>> predicate, int skip = 0, int limit = int.MaxValue) =>
@@ -323,7 +321,7 @@ namespace LiteDB
         public T FindOne(string predicate, BsonDocument parameters) => this.FindOne(BsonExpression.Create(predicate, parameters));
         public T FindOne(BsonExpression predicate, params BsonValue[] args) => this.FindOne(BsonExpression.Create(predicate, args));
         public T FindOne(Expression<Func<T, bool>> predicate) => this.FindOne(_mapper.GetGeneratedExpression(predicate));
-        public T FindOne(Query query) => this.Find(query, 0, 1).FirstOrDefault();
+        public T FindOne(Query query) => this.Find(query).FirstOrDefault();
         public IEnumerable<T> FindAll() => this.Query().ToEnumerable();
 
         public int DeleteAll()
