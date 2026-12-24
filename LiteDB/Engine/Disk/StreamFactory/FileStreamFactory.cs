@@ -57,6 +57,8 @@ namespace LiteDB.Engine
             _sharedSidecar = sharedSidecar;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
+            if (mappedShared && !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+                System.Runtime.InteropServices.OSPlatform.Windows)) _reads = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
         }
 
         /// <summary>
@@ -145,6 +147,7 @@ namespace LiteDB.Engine
                 }
             }
 
+            if (!write) this.TrackRead(stream);
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
             return _isLog ? EncryptedLogPreamble.Open(_password, reader) :

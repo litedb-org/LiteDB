@@ -456,6 +456,7 @@ namespace LiteDB.Client.Shared
             {
                 if (!_idle) return SharedIdleMismatch.None;
                 stamp = _stamp;
+                this.HoldFiles(true);
             }
             return stamp?.Validate(this) ?? SharedIdleMismatch.Foreign;
         }
@@ -471,6 +472,7 @@ namespace LiteDB.Client.Shared
             _references = 1;
             Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
             _stamp = stamp;
+            this.HoldFiles(false);
             _idle = true;
             _committed = false;
             _optedOut = false;
