@@ -42,6 +42,14 @@ namespace LiteDB.Engine
         public TransactionPages Pages => _transPages;
         public DateTime StartTime => _startTime;
         public IEnumerable<Snapshot> Snapshots => _snapshots.Values.Concat(_cursorSnapshots);
+
+        /// <summary>
+        /// The snapshots for a diagnostic query on any thread: a copy, because the owner thread may add,
+        /// replace or dispose snapshots meanwhile. Use only <see cref="Snapshot"/> members that check no owner state.
+        /// </summary>
+        internal IEnumerable<Snapshot> CopySnapshots() =>
+            UnsynchronizedCopy.Of(_snapshots.Values).Concat(UnsynchronizedCopy.Of(_cursorSnapshots));
+
         public bool QueryOnly { get; }
         internal int MaxObservedTransactionSize { get; private set; }
 
@@ -94,6 +102,19 @@ namespace LiteDB.Engine
         public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
 
         public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
+
+        // 1 while the monitor's registry owns this transaction's admission lease
+        private int _registered;
+
+        /// <summary>
+        /// The registry is about to publish this transaction.
+        /// </summary>
+        internal void MarkRegistered() => Volatile.Write(ref _registered, 1);
+
+        /// <summary>
+        /// Take the registration. Exactly one caller gets true, whatever became of the registry's slot.
+        /// </summary>
+        internal bool ClaimRegistration() => Interlocked.Exchange(ref _registered, 0) == 1;
 
         /// <summary>
         /// Get/Set if this transaction was opened by BeginTrans() method (not by AutoTransaction/Cursor)

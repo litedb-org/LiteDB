@@ -1,0 +1,29 @@
+{
+  "id": "Issue_3202_SystemCollectionStopsEngine",
+  "title": "A $transactions query beside a running transaction stops the engine and marks the file as damaged",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3202"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof",
+    "concurrency"
+  ],
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED:"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED:"
+    }
+  }
+}
