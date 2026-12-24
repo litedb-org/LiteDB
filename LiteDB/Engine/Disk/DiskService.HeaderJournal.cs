@@ -11,6 +11,8 @@ namespace LiteDB.Engine
         private void BeginHeaderJournal(byte[] header, bool conversion = false, bool promotion = false,
             uint? verifiedBody = null, int barriers = 4)
         {
+            // No recovery ever reads a log that goes with the engine.
+            if (LogIsVolatile && !conversion) return;
             // Every caller overwrites existing data or its sole header. Commit
             // fallback may lose recent transactions, but a failed sync must never
             // let an in-place overwrite proceed without durable recovery information.

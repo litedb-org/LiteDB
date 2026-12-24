@@ -187,9 +187,9 @@
           "proves": "Three independently owned Direct facades share two covered barriers; readers and acknowledgements advance by the captured prefix, either failed barrier poisons every facade, and repeated recovery preserves acknowledged payloads and indexes."
         },
         {
-          "test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_fails_pending_writer_and_zero_frame_follower",
-          "model": "exception",
-          "proves": "After a peer acknowledges and detaches, final close with checkpoint enabled or disabled fails pending writer and zero-frame tickets without acknowledging them or retrying the group; repeated recovery preserves acknowledged rows and exact indexes."
+          "test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+          "model": "interleaving",
+          "proves": "After a peer acknowledges and detaches, the final close (checkpoint on or off) that begins during a group's device sync returns only after that sync, does not sync the group again, and the covered commit is acknowledged and recovered with exact indexes. A commit the close meets before its sync: Issue3208CommitSync_Tests."
         },
         {
           "test": "LiteDB.Tests/Internals/DirectHostGroupStop_Tests.cs#Uncertain_writer_poisoning_reaches_pending_tickets_on_every_facade",
@@ -448,9 +448,9 @@
           "proves": "New plain/encrypted Direct/Shared databases preserve committed complete payloads and secondary-index results, exclude the rolled-back row, preserve an unrelated row, and leave data bytes unchanged through read-only reopen."
         },
         {
-          "test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_fails_pending_writer_and_zero_frame_follower",
-          "model": "exception",
-          "proves": "Final host close leaves recoverable complete outcome-unknown follower rows while preserving the acknowledged prefix and secondary indexes over two reopen/checkpoint cycles."
+          "test": "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+          "model": "interleaving",
+          "proves": "A final host close during a device sync keeps every row that sync covered, acknowledged, with its secondary indexes over two reopen/checkpoint cycles."
         },
         {
           "test": "LiteDB.Tests/Internals/DirectColdReplacementProcess_Tests.cs#Cold_process_opens_cannot_create_or_modify_files_during_replacement",

@@ -25,6 +25,9 @@ namespace LiteDB.Engine
         /// <summary>The connection asked for read-only access; its files are open for reading only.</summary>
         internal bool IsReadOnly => _readOnly;
 
+        /// <summary>See <see cref="EngineSettings.LogIsVolatile"/>.</summary>
+        internal bool LogIsVolatile { get; }
+
         private IStreamFactory _dataFactory;
         private readonly IStreamFactory _logFactory;
 
@@ -59,6 +62,7 @@ namespace LiteDB.Engine
             _durableCommits = settings.DurableCommits;
             _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
+            LogIsVolatile = settings.LogIsVolatile;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
             _sharedMode = settings.SharedMode;

@@ -68,7 +68,8 @@ namespace LiteDB.Engine
                     page[WalGeneration.CopyFlagPosition] = _generationCopy ? WalGeneration.CopyFlag : (byte)0;
                 page.Write(WalChecksum.HeaderMarker, WalChecksum.MarkerPosition);
                 _dataChecksums.Write(page);
-                _checksums.Retirement.WriteHeader(page);
+                // The witnesses in a log that goes with the engine are for this engine only.
+                (LogIsVolatile ? new WalRetirement() : _checksums.Retirement).WriteHeader(page);
             }
             PageChecksum.Write(page);
         }

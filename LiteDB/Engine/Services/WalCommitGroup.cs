@@ -100,8 +100,10 @@ namespace LiteDB.Engine
             {
                 try
                 {
-                    _state.Validate();
+                    // A sync that a Dispose overtook still saved what it covered: say so to every commit in it.
+                    _state.ThrowIfStopped();
                     if (_durable >= ticket) return;
+                    _state.Validate();
                     long target;
                     int version;
                     Microsoft.Win32.SafeHandles.SafeFileHandle handle;
@@ -141,13 +143,21 @@ namespace LiteDB.Engine
 #endif
                     lock (_disk.WalWriterLock)
                     {
-                        _state.Validate();
+                        // From here only a failure counts: the frames are on the device, also when a Dispose
+                        // closed the engine during the sync. It waits for this commit (WaitForSync).
+                        _state.ThrowIfStopped();
                         _durable = target;
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
                         _pendingVersions.RemoveRange(0, remove);
                         Volatile.Write(ref _readVersionLimit, target == _appended ? int.MaxValue : version);
                     }
+                }
+                catch (LiteException error) when (error.ErrorCode == LiteException.ENGINE_DISPOSED && _state.ClosedByDispose)
+                {
+                    // Nothing failed: a Dispose closed the engine before the sync, and no sync starts after
+                    // that. The commit is in the log, so only the next open decides about it.
+                    throw;
                 }
                 catch (Exception error)
                 {

@@ -84,6 +84,15 @@ The physical protocol is:
 7. Reuse witnessed slots for nonconfirmation frames; confirmations always append.
    Their physical positions remain stable snapshot version IDs across processes.
 
+A stream database without a log stream (and `:memory:`/`:temp:`) keeps its log in memory, so the log is gone
+with the engine and the data must never depend on it. There the steps differ:
+
+- Nothing of a retirement reaches the data header. The witnesses serve this engine only, which reuses the slots
+  as above; there is no header recovery journal either, because nobody could recover from it.
+- The close checkpoint copies up to the last commit, also past the snapshots of calls that the close cut off.
+  Such a call can read nothing any more, and a page it was just reading is dropped.
+- After a process kill the stream holds the last checkpoint that no open result held back.
+
 ### Recovery and compatibility
 
 Recovery validates the chain rooted in header bytes 168–187 before trusting any
