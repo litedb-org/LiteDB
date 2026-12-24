@@ -2341,6 +2341,37 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-3210-close-waits-for-the-running-sync",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Internals.DirectHostGroupCommit_Tests.Final_facade_close_fails_pending_writer_and_zero_frame_follower"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "A final close during a device sync does not sync the group again, and every acknowledged commit is recovered with exact indexes, with the close checkpoint on or off.",
+      "reason": "The old test expected a commit to fail with an IOException when the last Dispose came during its sync, although the sync worked and the row was saved. Such a commit now succeeds, and the close waits for the sync. The renamed test holds the sync, checks that the close waits and that the commit succeeds, and recovers its row too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-3210-close-sync-contract-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation"
+      ],
+      "disposition": "intentional-change",
+      "decision": "D-38(c) (orchestrating agent, 2026-12-24), docs/v6-decisions.md",
+      "invariant": "Both contracts keep executable evidence for a final close that meets a running group commit.",
+      "reason": "The evidence follows the renamed test, in both contracts.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
+        "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
     }
   ]
 }
