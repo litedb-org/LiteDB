@@ -102,6 +102,52 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
+    public void A_finished_run_is_judged_although_another_run_waits_to_be_stopped()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        var pending = Run(root, "pending", budget);
+        var over = Run(root, "over", budget);
+        var small = Run(root, "small", budget);
+        Write(pending, 3000);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+        Write(over, 1251);
+        Write(small, 1250);
+
+        // Running runs wait until the pending stop has freed its bytes.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(over));
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(small));
+
+        // Finished ones get their decision now: one byte over the budget by itself, and exactly at it.
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(over));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(over));
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(small));
+    }
+
+    [Fact]
+    public void A_finished_run_that_passes_counts_as_retained_for_the_next_judgement()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        var pending = Run(root, "pending", budget);
+        var first = Run(root, "first", budget);
+        var second = Run(root, "second", budget);
+        var innocent = Run(root, "innocent", budget);
+        Write(pending, 3000);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+        Write(first, 900);
+        Write(second, 900);
+        Write(innocent, 250);
+
+        // Alone each of the two fits (650 beyond its allowance), but not both. The first one has passed and its
+        // bytes stay, although its runner has not unregistered it yet.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(first));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(second));
+        // A run within its allowance is never blamed for the others.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(innocent));
+    }
+
+    [Fact]
     public void Unregistered_directories_are_never_stopped()
     {
         using var root = new ScratchDirectory();
