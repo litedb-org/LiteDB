@@ -3,8 +3,9 @@
 ## Released-file corpus
 
 `scripts/test-release-compatibility.py` consumes the immutable artifacts revision
-in `tools/ReleaseCompatibility/artifacts-revision.txt`, verifying archive and
-database SHA-256 values before opening disposable copies. It also checks that
+in `tools/ReleaseCompatibility/artifacts-revision.txt`. It verifies the manifest
+against `artifacts-manifest.sha256` in the same directory, and the archives and
+databases against the manifest, before opening disposable copies. It also checks that
 `tools/ReleaseCompatibility/Corpus.cs` and the generator match the hashes recorded
 in the corpus manifest, so the expected documents are the ones the writers used.
 CI runs it for every PR on Linux/ICU and Windows/NLS; full runs add Windows/ICU and
@@ -39,7 +40,8 @@ verifies scans and every payload using the writer, and records package/assembly
 hashes. Early v5 writers do not produce healthy indexes on .NET 8, so the historical
 writer runtime is part of the fixture provenance. The current reader uses .NET 8.
 Commit the output to LiteDB-Artifacts, then pin the new revision in
-`artifacts-revision.txt`; the database files never enter this repository.
+`artifacts-revision.txt` and the SHA-256 of its `manifest.json` in
+`artifacts-manifest.sha256`; the database files never enter this repository.
 
 The exact generator of the pinned released corpus is preserved at
 `tools/ReleaseCompatibility/provenance/generate-release-corpus.py`. The verifier

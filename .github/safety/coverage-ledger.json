@@ -204,6 +204,18 @@
       "reason": "Preserves the byte-identical original generator in tools/ReleaseCompatibility/provenance/generate-release-corpus.py while the current operational tool gains bounded timeouts. The verifier still requires an exact producer hash match and rejects unknown producer hashes."
     },
     {
+      "id": "3219-bounded-download-retry",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-release-compatibility.py",
+        "scripts/test-5021-regression-compatibility.py",
+        "scripts/test-prerelease-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The same files and versions are checked. Every pinned file must match its SHA-256, and a file that cannot be downloaded fails the script.",
+      "reason": "A download is asked again at most three times, and only after HTTP 429, HTTP 5xx, a timeout or a broken connection (scripts/download_retry.py). The manifest of the released databases, which had no hash check, is now pinned by tools/ReleaseCompatibility/artifacts-manifest.sha256. .github/scripts/test_download_retry.py covers the retry, HTTP 404 and a wrong hash."
+    },
+    {
       "id": "3059-refuse-volatile-only-writes",
       "kind": "assertions-reduced",
       "subjects": [
