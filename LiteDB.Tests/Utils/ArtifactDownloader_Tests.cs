@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Xunit;
@@ -16,6 +17,7 @@ namespace LiteDB.Tests
         private const string Body = "litedb artifact fixture";
         private const string Ok = "200 OK";
         private const string Cut = "200 Cut";
+        private const string Stall = "200 Stall";
 
         private readonly string _root = Path.Combine(Path.GetTempPath(), "litedb-download-test-" + Guid.NewGuid().ToString("n"));
         private readonly List<int> _pauses = new List<int>();
@@ -24,7 +26,7 @@ namespace LiteDB.Tests
         public ArtifactDownloader_Tests()
         {
             Directory.CreateDirectory(_root);
-            _downloader = new ArtifactDownloader(pause => _pauses.Add((int)Math.Round(pause.TotalSeconds)));
+            _downloader = new ArtifactDownloader(pause => _pauses.Add((int)Math.Round(pause.TotalSeconds)), minRetrySeconds: 1);
         }
 
         [Fact]
@@ -137,6 +139,20 @@ namespace LiteDB.Tests
             }
         }
 
+        [Fact]
+        public void A_Stalled_Retry_Is_Limited_When_The_Budget_Is_Used_Up()
+        {
+            using (var server = new Listener("429 Busy\r\nRetry-After: 60", "429 Busy\r\nRetry-After: 60", Stall))
+            {
+                Action act = () => this.Download(server);
+
+                act.Should().Throw<IOException>()
+                    .Where(x => x.Message.Contains("Attempts: HTTP 429; HTTP 429; no answer within 1 s.") && x.Message.Contains("used up"));
+            }
+
+            _pauses.Should().Equal(30, 30);
+        }
+
         public void Dispose()
         {
             Directory.Delete(_root, true);
@@ -151,13 +167,14 @@ namespace LiteDB.Tests
 
         /// <summary>
         /// Answers each connection with the next status line and headers; the last one repeats.
-        /// Cut closes the connection before the announced end of the body.
+        /// Cut closes the connection before the announced end of the body; Stall keeps it open.
         /// </summary>
         private sealed class Listener : IDisposable
         {
             private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
             private readonly string[] _answers;
             private readonly Task _loop;
+            private readonly ManualResetEventSlim _stopped = new ManualResetEventSlim();
             private int _requests;
 
             public Listener(params string[] answers)
@@ -173,6 +190,7 @@ namespace LiteDB.Tests
 
             public void Dispose()
             {
+                _stopped.Set();
                 _listener.Stop();
                 _loop.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
             }
@@ -192,10 +210,11 @@ namespace LiteDB.Tests
                             }
 
                             var answer = _answers[Math.Min(_requests++, _answers.Length - 1)];
-                            var length = answer == Cut ? Body.Length + 1 : Body.Length;
+                            var length = answer == Cut || answer == Stall ? Body.Length + 1 : Body.Length;
                             var bytes = Encoding.ASCII.GetBytes(
                                 $"HTTP/1.1 {answer}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{Body}");
                             stream.Write(bytes, 0, bytes.Length);
+                            if (answer == Stall) _stopped.Wait();
                         }
                     }
                     catch (Exception ex) when (ex is SocketException || ex is ObjectDisposedException || ex is InvalidOperationException)

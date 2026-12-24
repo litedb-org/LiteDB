@@ -26,7 +26,7 @@ function Save-Download {
             $retry = $status -eq 429 -or $status -ge 500
             $header = [string]($response.Headers['Retry-After'] | Select-Object -First 1)
             $date = [DateTimeOffset]::MinValue
-            if ($header -match '^\d{1,9}$') { $asked = [int]$header }
+            if ($header -match '^\d+$') { $asked = [double]$header }
             elseif ([DateTimeOffset]::TryParse($header, [ref]$date)) {
                 $asked = [Math]::Ceiling(($date - [DateTimeOffset]::UtcNow).TotalSeconds)
             }

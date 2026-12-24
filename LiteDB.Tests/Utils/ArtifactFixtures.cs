@@ -218,12 +218,14 @@ namespace LiteDB.Tests
         // Four attempts in all.
         private static readonly int[] _pauseSeconds = { 3, 9, 27 };
 
+        private readonly TimeSpan _minRetryTimeout;
         private readonly Action<TimeSpan> _sleep;
         private long _budgetTicks = RetryBudget.Ticks;
 
-        public ArtifactDownloader(Action<TimeSpan> sleep = null)
+        public ArtifactDownloader(Action<TimeSpan> sleep = null, int minRetrySeconds = 10)
         {
             _sleep = sleep ?? Thread.Sleep;
+            _minRetryTimeout = TimeSpan.FromSeconds(minRetrySeconds);
         }
 
         public void Download(string url, string target)
@@ -232,13 +234,14 @@ namespace LiteDB.Tests
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 #endif
             var attempts = new List<string>();
+            var timeout = _attemptTimeout;
 
-            using (var client = new HttpClient { Timeout = _attemptTimeout })
+            using (var client = new HttpClient())
             {
                 while (true)
                 {
                     var watch = Stopwatch.StartNew();
-                    var retry = this.TryDownload(client, url, target, attempts, out var retryAfter);
+                    var retry = this.TryDownload(client, url, target, timeout, attempts, out var retryAfter);
 
                     // The first attempt is not a retry; every later one is paid from the budget.
                     if (attempts.Count > 1) Interlocked.Add(ref _budgetTicks, -watch.Elapsed.Ticks);
@@ -261,6 +264,10 @@ namespace LiteDB.Tests
 
                     Interlocked.Add(ref _budgetTicks, -pause.Ticks);
                     _sleep(pause);
+
+                    // A retry gets the time that is left, but enough to be of use after the last pause.
+                    timeout = budget - pause;
+                    if (timeout < _minRetryTimeout) timeout = _minRetryTimeout;
                 }
             }
         }
@@ -268,7 +275,7 @@ namespace LiteDB.Tests
         /// <summary>
         /// Return null after a success, otherwise whether another attempt can help.
         /// </summary>
-        private bool? TryDownload(HttpClient client, string url, string target, List<string> attempts, out TimeSpan retryAfter)
+        private bool? TryDownload(HttpClient client, string url, string target, TimeSpan timeout, List<string> attempts, out TimeSpan retryAfter)
         {
             retryAfter = TimeSpan.Zero;
 
@@ -277,7 +284,10 @@ namespace LiteDB.Tests
             try
             {
                 // Reads the whole body, so a connection lost halfway fails here as well.
-                response = client.GetAsync(url).GetAwaiter().GetResult();
+                using (var cancellation = new CancellationTokenSource(timeout))
+                {
+                    response = client.GetAsync(url, cancellation.Token).GetAwaiter().GetResult();
+                }
             }
             catch (HttpRequestException ex)
             {
@@ -286,7 +296,7 @@ namespace LiteDB.Tests
             }
             catch (OperationCanceledException)
             {
-                attempts.Add($"no answer within {_attemptTimeout.TotalSeconds} s");
+                attempts.Add($"no answer within {timeout.TotalSeconds:0} s");
                 return true;
             }
 

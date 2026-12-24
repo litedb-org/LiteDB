@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +24,7 @@ OK = (200, {}, BODY)
 DROP = None  # the listener closes the connection without an answer
 CUT = (200, {"Content-Length": "99"}, BODY)  # it closes before the announced end of the body
 STALL = (200, {"Content-Length": "99"}, b"abc")  # the listener sends this and then nothing
+TRICKLE = (200, {"Content-Length": "999"}, b"")  # it sends one byte every 0.1 s
 
 
 class Listener:
@@ -45,6 +47,13 @@ class Listener:
                 for name, value in {"Content-Length": str(len(body)), **headers}.items():
                     self.send_header(name, value)
                 self.end_headers()
+                if answer is TRICKLE:
+                    try:
+                        while not listener.stopped.wait(0.1):
+                            self.wfile.write(b"x")
+                    except OSError:
+                        self.close_connection = True  # the client gave up
+                    return
                 self.wfile.write(body)
                 if answer is STALL:
                     self.wfile.flush()
@@ -111,9 +120,18 @@ class PythonDownloadTests(unittest.TestCase):
                 self.pauses.clear()
                 self.assertEqual(BODY, self.fetch(failure, OK, requests=2, pauses=[3]))
 
-    def test_a_stalled_body_is_asked_again(self):
-        with patch.object(download_retry, "ATTEMPT_TIMEOUT_SECONDS", 0.5):
-            self.assertEqual(BODY, self.fetch(STALL, OK, requests=2, pauses=[3]))
+    def test_a_stalled_or_trickling_body_is_asked_again(self):
+        for failure in (STALL, TRICKLE):
+            with self.subTest(failure=failure), patch.object(download_retry, "ATTEMPT_TIMEOUT_SECONDS", 0.5):
+                self.pauses.clear()
+                self.assertEqual(BODY, self.fetch(failure, OK, requests=2, pauses=[3]))
+
+    def test_a_stalled_retry_is_limited_when_the_budget_is_used_up(self):
+        with patch.object(download_retry, "_budget", 3), patch.object(download_retry, "MIN_RETRY_TIMEOUT_SECONDS", 0.5):
+            started = time.monotonic()
+            with self.assertRaisesRegex(download_retry.DownloadError, "Attempts: HTTP 429; .*timed out.*used up"):
+                self.fetch((429, {}, b""), STALL, requests=2, pauses=[3])
+            self.assertLess(time.monotonic() - started, 30)
 
     def test_404_fails_at_once(self):
         with self.assertRaisesRegex(download_retry.DownloadError, "Attempts: HTTP 404"):
@@ -166,7 +184,7 @@ class PowerShellDownloadTests(unittest.TestCase):
             return run.returncode, run.stdout + run.stderr, target.read_bytes() if target.exists() else None
 
     def test_429_503_and_a_broken_connection_are_asked_again(self):
-        code, output, saved = self.save((429, {"Retry-After": "3600"}, b"busy"), (503, {}, b"down"), CUT, OK, requests=4)
+        code, output, saved = self.save((429, {"Retry-After": "99999999999"}, b"busy"), (503, {}, b"down"), CUT, OK, requests=4)
         self.assertEqual((0, BODY), (code, saved), output)
         self.assertIn("HTTP 429, next attempt in 1 s", output)
         self.assertIn("HTTP 503, next attempt in 0 s", output)
