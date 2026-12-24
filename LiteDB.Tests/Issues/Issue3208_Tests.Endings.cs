@@ -113,6 +113,26 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_write_that_waits_for_an_open_transaction_is_cut_off_before_that_one_ends()
+        {
+            _peer.BeginTrans();
+            _peer.Insert("rows", Enumerable.Range(1000, 5).Select(id => Row(id, 5000)), BsonAutoId.Int32);
+            var waiting = Task.Factory.StartNew(() => _peer.Insert("rows", new[] { Row(2000) }, BsonAutoId.Int32),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var monitor = _survivor.GetMonitor();
+            SpinWait.SpinUntil(() => monitor.Transactions.Count == 2, Bound).Should().BeTrue();
+            bool? cutOff = null;
+            // The rollback; it still holds the collection.
+            AtNextLogWrite(_peer, () => cutOff = monitor.Transactions.All(transaction => transaction.IsCutOff));
+
+            OnAnotherThread(_peer.Dispose);
+
+            cutOff.Should().BeTrue("the write goes on as soon as the collection is free");
+            CutOff(() => waiting.GetAwaiter().GetResult());
+            this.OnlyThePeerEnded();
+        }
+
+        [Fact]
         public void Closing_the_last_database_writes_nothing_for_an_open_transaction()
         {
             _survivor.Dispose();

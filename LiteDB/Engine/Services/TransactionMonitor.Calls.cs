@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using static LiteDB.Constants;
 
@@ -39,11 +41,31 @@ namespace LiteDB.Engine
         internal void EndOrdinaryTransactions()
         {
             Volatile.Write(ref _ordinaryEnded, true);
+            this.EndOwned(transaction => transaction.Lease.Kind == TransactionOwnerKind.Legacy);
+        }
+
+        /// <summary>
+        /// End this facade's transactions. One that a call is using right now, on any thread, is only cut
+        /// off: that call fails at its next step and ends it. Waiting for it here could deadlock, since a
+        /// Dispose can run in a callback that holds what the call waits for.
+        /// </summary>
+        private void EndOwned(Func<TransactionService, bool> filter)
+        {
+            // Cut off all of them before ending one: a write that waits for the collection of an idle
+            // transaction goes on as soon as that one ends, and must not commit any more.
+            var idle = new List<TransactionService>();
             foreach (var transaction in _transactions.Snapshot())
             {
-                if (transaction.Lease.Kind == TransactionOwnerKind.Legacy &&
-                    ReferenceEquals(transaction.FacadeOwner, _owner) && transaction.CutOff()) this.EndCutOff(transaction);
+                if (ReferenceEquals(transaction.FacadeOwner, _owner) && filter(transaction) && transaction.CutOff()) idle.Add(transaction);
             }
+            // Nobody else ends those that are left when one fails.
+            ExceptionDispatchInfo failure = null;
+            foreach (var transaction in idle)
+            {
+                try { this.EndCutOff(transaction); }
+                catch (Exception ex) { failure ??= ExceptionDispatchInfo.Capture(ex); }
+            }
+            failure?.Throw();
         }
 
         private bool _ordinaryEnded;

@@ -68,17 +68,13 @@ namespace LiteDB.Engine
         internal void DisposeOwner()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            foreach (var transaction in _transactions.Snapshot())
+            this.EndOwned(transaction =>
             {
-                if (!ReferenceEquals(transaction.FacadeOwner, _owner)) continue;
 #if TESTING
                 BeforeOwnerTransactionCleanup?.Invoke(transaction);
 #endif
-                // A transaction that a call is using right now, on any thread, is only cut off: that
-                // call fails at its next step and ends it. Waiting for it here could deadlock, since
-                // this Dispose can run in a callback that holds what the call waits for.
-                if (transaction.CutOff()) this.EndTransaction(transaction);
-            }
+                return true;
+            });
             _explicitAborted.Dispose();
         }
 
