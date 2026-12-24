@@ -158,13 +158,19 @@ namespace LiteDB
             if (this.UsesMappedTenure && !_owner.IsOwnedByCurrentThread && !_transactionRunning)
                 return this.StartPin();
 
+            // A write uses this connection's participant from here until it is admitted. Dispose, which
+            // detaches the participant, waits for it as for a starting pin.
+            using var acquiring = writing ? this.EnterAcquiring() : default;
             // Acquire mutex for every call to open DB.
             var recoveredAbandonedOwner = this.EnterOwner(scoped && this.CanScope, writing);
 
             try
             {
+                // A Dispose that did not see this write above may have detached the participant already.
+                if (writing && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
                 RejectAbandonedTransaction();
                 if (writing) this.EnterMappedWriter(recoveredAbandonedOwner);
+                this.AtOwnershipStage("before-admission");
             }
             catch { this.ExitMappedWriter(false); this.EndWriterPressure(); _owner.Exit(); throw; }
 

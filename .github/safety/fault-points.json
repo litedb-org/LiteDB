@@ -2030,6 +2030,11 @@
           "test": "LiteDB.Tests/Engine/SharedTransactionThreadClear_Tests.cs#Forgetting_an_ended_transaction_thread_never_clears_a_new_owner",
           "model": "exception",
           "proves": "The ended-transaction-thread stage pauses a close between its no-transaction check and its write while the owner publishes a new transaction: the new owner's thread is never cleared."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3208SharedWrite_Tests.cs#A_write_that_meets_a_dispose_before_its_admission_gives_everything_back",
+          "model": "exception",
+          "proves": "The before-admission stage holds a write that owns the mutex and the mapped write turn while Dispose closes its connection: the write is refused, and other connections, also of the same process, can write."
         }
       ]
     },

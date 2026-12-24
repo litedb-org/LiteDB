@@ -232,7 +232,8 @@ namespace LiteDB
             if (!_mappedWriterHeld) return;
             try
             {
-                if (_readers is SharedMemoryReaders mapped) mapped.Table.ExitWriter(publish);
+                // Null only after a Dispose that gave up waiting for this call (DisposeCallWait).
+                (_readers as SharedMemoryReaders)?.Table?.ExitWriter(publish);
             }
             finally { _mappedWriterHeld = false; }
 #endif
