@@ -17,7 +17,7 @@ namespace LiteDB.Tests.Issues
     /// pages released under a running call, whose failed assertion stopped the host and marked the file damaged.
     /// </summary>
     [Collection("DirectProcessHost")]
-    public class Issue3208_Tests : IDisposable
+    public partial class Issue3208_Tests : IDisposable
     {
         private const int Rows = 500;
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);

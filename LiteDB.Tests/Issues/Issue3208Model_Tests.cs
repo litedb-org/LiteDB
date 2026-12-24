@@ -33,6 +33,8 @@ namespace LiteDB.Tests.Issues
         private readonly ConcurrentDictionary<LiteDatabase, bool> _closed = new ConcurrentDictionary<LiteDatabase, bool>();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private int _nextBatch, _knownReaders, _exclusive, _disposals, _cutOff;
+        // The last database closes again and again, and only the documented errors are accepted.
+        private bool _lastCloses;
 
         private bool Running => _clock.Elapsed < Duration && _wrong.IsEmpty;
 
@@ -86,6 +88,39 @@ namespace LiteDB.Tests.Issues
             leaked.Should().Be(0, "every page was released by the last user of its transaction");
         }
 
+        /// <summary>
+        /// The same without a database that keeps the file open, and with automatic checkpoints after every few
+        /// commits: the files go under running calls, also under the checkpoint of a commit that is saved.
+        /// </summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Closing_the_last_database_ends_only_the_calls_and_says_so(int count)
+        {
+            using var file = _file;
+            _lastCloses = true;
+            using (var seed = this.Open(false))
+            {
+                seed.CheckpointSize = 20;
+                seed.GetCollection("rows").Insert(Rows(-1000, 1000));
+            }
+            var databases = Enumerable.Range(0, count).Select(_ => this.Open(false)).ToArray();
+            var tasks = new List<Task>();
+            for (var seed = 1; seed <= 6; seed++) tasks.Add(this.Start(seed, random => this.Work(databases, random)));
+            for (var index = 0; index < count; index++)
+            {
+                var own = index;
+                tasks.Add(this.Start(7 + index, random => this.Reopen(databases, own, random)));
+            }
+
+            Task.WaitAll(tasks.ToArray(), TimeSpan.FromMinutes(2)).Should().BeTrue("no call may wait forever");
+
+            foreach (var database in databases) database.Dispose();
+            _wrong.Should().BeEmpty();
+            _cutOff.Should().BePositive("some disposals must have met a running call");
+            using (var cold = this.Open(false)) this.OnlyAcknowledgedBatchesAreSaved(cold);
+        }
+
         private void Work(LiteDatabase[] databases, Random random)
         {
             var database = Volatile.Read(ref databases[random.Next(databases.Length)]);
@@ -134,7 +169,7 @@ namespace LiteDB.Tests.Issues
             }
             catch (Exception ex)
             {
-                if (IsDisposal(ex)) Interlocked.Increment(ref _cutOff);
+                if (_lastCloses ? IsDocumented(ex, batch, handle: kind == 4) : IsDisposal(ex)) Interlocked.Increment(ref _cutOff);
                 else _wrong.Enqueue("a call on a disposed database: " + ex);
                 // Its commit had begun when the last database closed; the message says that the outcome is unknown.
                 if (ex is System.IO.IOException || ex.Message.Contains("while a commit was running")) _uncertain[batch] = true;
@@ -149,12 +184,23 @@ namespace LiteDB.Tests.Issues
             Thread.SpinWait(random.Next(20000));
             var index = random.Next(databases.Length);
             var next = this.Open(shared);
-            var old = Interlocked.Exchange(ref databases[index], next);
+            this.Close(Interlocked.Exchange(ref databases[index], next));
+        }
+
+        private void Close(LiteDatabase old)
+        {
             var clock = Stopwatch.StartNew();
             old.Dispose();
             if (clock.Elapsed > Quick) _wrong.Enqueue($"Dispose took {clock.Elapsed}");
             _closed[old] = true;
             Interlocked.Increment(ref _disposals);
+        }
+
+        private void Reopen(LiteDatabase[] databases, int index, Random random)
+        {
+            Thread.SpinWait(random.Next(400000));
+            this.Close(databases[index]);
+            Volatile.Write(ref databases[index], this.Open(false));
         }
 
         private void ReadUndisturbed(LiteDatabase database)
@@ -222,12 +268,19 @@ namespace LiteDB.Tests.Issues
                 .Should().BeEmpty("a batch that was cut off is rolled back");
         }
 
-
         private int NextBatch() => Interlocked.Increment(ref _nextBatch);
 
         private static bool IsDisposal(Exception ex) => ex is ObjectDisposedException ||
             ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED } ||
             ex is System.IO.IOException && ex.InnerException != null && IsDisposal(ex.InnerException);
+
+        /// <summary>
+        /// 137, or the IOException of a commit that did not reach the disk before the close. A transaction
+        /// handle refuses a call after the close itself, as a disposed object.
+        /// </summary>
+        private static bool IsDocumented(Exception ex, int batch, bool handle) =>
+            ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED } || ex is System.IO.IOException && batch != 0 ||
+            handle && ex is ObjectDisposedException { ObjectName: nameof(LiteDatabase) or nameof(ILiteTransaction) };
 
         private Task Start(int seed, Action<Random> step) => Task.Factory.StartNew(() =>
         {

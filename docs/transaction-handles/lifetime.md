@@ -50,7 +50,8 @@ starts no new one: ordinary reads and writes of that database are refused.
 A begin published before close
 is owned and settled by close; a begin still pending when close wins, and a begin
 after it, throws LiteException 137 in Direct mode and ObjectDisposedException in
-Shared mode, after releasing its acquisition. Bound readers are
+Shared mode, after releasing its acquisition. The handle itself and its bound
+objects throw ObjectDisposedException once their database is closed, in both modes. Bound readers are
 invalidated and drained before rollback. With disposeOnClose:false, database
 handles still roll back while the supplied engine remains caller-owned.
 
