@@ -30,6 +30,12 @@ namespace LiteDB.Engine
         /// <summary>A failure stopped this engine (<see cref="BeginStop"/>).</summary>
         internal bool Stopped => Volatile.Read(ref _exception) != null;
 
+        /// <summary>
+        /// A Dispose closes or closed this engine; no failure stopped it. Disposed is read first, because a
+        /// stop records its failure before it marks the engine disposed.
+        /// </summary>
+        internal bool ClosedByDispose => this.Disposed && !this.Stopped;
+
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
 

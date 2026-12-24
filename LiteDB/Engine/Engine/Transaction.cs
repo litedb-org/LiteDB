@@ -247,6 +247,20 @@ namespace LiteDB.Engine
                 throw;
             }
 
+            try
+            {
+                this.CheckpointAfterCommit(state);
+            }
+            // The commit is saved. A close that began meanwhile takes the files from this checkpoint and
+            // does its own: only a failure of an engine that is still open reaches the caller.
+            catch (Exception ex) when (state.ClosedByDispose)
+            {
+                LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
+            }
+        }
+
+        private void CheckpointAfterCommit(EngineState state)
+        {
             // After another thread's failure stopped the engine, or recorded a failure whose stop is
             // still in progress, nothing more may be written or synced on its handles.
             // A close that began meanwhile does its own checkpoint.
