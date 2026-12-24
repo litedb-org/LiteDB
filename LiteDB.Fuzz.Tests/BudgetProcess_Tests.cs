@@ -84,22 +84,105 @@ public sealed class BudgetProcess_Tests
             "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
             "--duration", "20s", "--epoch-duration", "10s", "--workers", "2"
         });
+        // The offender is bound by steps, 25 MiB in all, not by time: on a stalled machine a 10-second epoch could
+        // end before it had written enough, or before a poll saw it, and pass. A count-bound run always writes
+        // everything, and is judged once more after it exits.
+        var unbounded = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2", "--count", "100"
+        });
         var target = new BudgetFillerSelfTestFuzzer();
 
         var shards = await Task.WhenAll(
-            FuzzProcessRunner.RunEpochsAsync(target, options, 0, TimeSpan.FromSeconds(10)),
+            FuzzProcessRunner.RunEpochsAsync(target, unbounded, 0),
             FuzzProcessRunner.RunEpochsAsync(target, options, 1, TimeSpan.FromSeconds(10)));
 
         var offender = Assert.Single(shards[0]);
         Assert.False(offender.Passed);
         Assert.False(offender.BudgetStopped);
-        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", offender.Finding.FailureId);
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzFindingRegistry.Classify(offender).Finding.FailureId);
         Assert.Contains("scratch allowance", File.ReadAllText(Path.Combine(offender.Directory, "stdout.txt")));
         Assert.NotEmpty(shards[1]);
         Assert.All(shards[1], result => Assert.True(result.Passed, $"{result.Directory} did not pass"));
         // Everything retained afterwards fits the budget.
         Assert.True(FuzzArtifacts.DirectorySize(root.Path) <= BudgetMb * 1024L * 1024,
             $"{FuzzArtifacts.DirectorySize(root.Path)} bytes retained");
+    }
+
+    [Fact]
+    public async Task An_epoch_starts_while_another_run_is_over_its_allowance()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "3s", "--epoch-duration", "3s", "--workers", "2"
+        });
+        // Worker 0 has overflowed the root, and its next poll has not stopped it yet. Worker 1, which waited for
+        // a process slot until now, reaches its first pre-epoch gate in exactly that moment.
+        var offender = Path.Combine(root.Path, "offender");
+        Directory.CreateDirectory(offender);
+        File.WriteAllBytes(Path.Combine(offender, "filler.db"), new byte[2 * BudgetMb * 1024 * 1024]);
+        var budget = FuzzArtifactBudget.For(options, FuzzProcessRunner.MaxParallelism);
+        budget.Register(offender);
+
+        var results = await FuzzProcessRunner.RunEpochsAsync(
+            new BudgetFillerSelfTestFuzzer(), options, 1, TimeSpan.FromSeconds(3));
+
+        Assert.NotEmpty(results);
+        Assert.All(results, result => Assert.True(result.Passed, $"{result} did not pass"));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(offender));
+    }
+
+    [Theory]
+    [InlineData(2, false)] // even seed: 30 x 256 KiB, over the budget by itself
+    [InlineData(3, true)]  // odd seed: stays within its allowance
+    public async Task A_run_that_ends_while_another_run_waits_to_be_stopped_is_still_judged(int seed, bool passes)
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", seed.ToString(), "--count", "30"
+        });
+        // Another run was judged to be the offender and has not collected its verdict yet. Until it does, no poll
+        // stops anybody else, so only the judgement after the exit can catch this run.
+        var pending = Path.Combine(root.Path, "pending");
+        Directory.CreateDirectory(pending);
+        File.WriteAllBytes(Path.Combine(pending, "filler.db"), new byte[2 * BudgetMb * 1024 * 1024]);
+        var budget = FuzzArtifactBudget.For(options, FuzzProcessRunner.MaxParallelism);
+        budget.Register(pending);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+
+        var result = Assert.Single(await FuzzProcessRunner.RunEpochsAsync(new BudgetFillerSelfTestFuzzer(), options, 0));
+
+        Assert.Equal(passes, result.Passed);
+        Assert.False(result.BudgetStopped);
+        Assert.Equal(passes ? null : "ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
+        Assert.Equal(passes, File.Exists(Path.Combine(result.Directory, "filler.db")));
+    }
+
+    [Fact]
+    public async Task A_run_over_the_budget_is_stopped_while_it_is_still_writing()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "60s", "--epoch-duration", "60s"
+        });
+
+        // The child stays alive over the budget until the runner stops it. If nobody does, it leaves a file behind
+        // before it exits, so a judgement after an ordinary exit cannot satisfy this test.
+        var results = await FuzzProcessRunner.RunEpochsAsync(
+            new BudgetLiveSelfTestFuzzer(), options, 0, TimeSpan.FromSeconds(60));
+
+        Assert.False(Directory.EnumerateFiles(root.Path, BudgetLiveSelfTestFuzzer.NotStoppedFile, SearchOption.AllDirectories)
+            .Any(), "the runner did not stop a live run over the budget");
+        var result = Assert.Single(results);
+        Assert.False(result.Passed);
+        Assert.False(result.BudgetStopped);
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-LIVE-SELFTEST", result.Finding.FailureId);
+        Assert.False(File.Exists(Path.Combine(result.Directory, "filler.db")), "the bulk file was kept");
     }
 
     [Fact]

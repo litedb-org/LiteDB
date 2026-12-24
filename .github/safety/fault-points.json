@@ -1791,6 +1791,7 @@
     "ObserveCacheEviction": "Measurement hook proving cache eviction happened; not a fault boundary.",
     "Observer": "Reachability observer: runs on the thread that hit a marker (for example a fault-point site) so a fuzz oracle can evaluate an invariant there; it never injects a fault.",
     "ObserveSortSpill": "Measurement hook proving a sort spilled to disk; not a fault boundary.",
+    "RegistrationStage": "Interleaving hook between the steps of publishing, removing and closing transaction registrations; Issue3206_Tests forces every order of them there and proves that exactly one side returns the lease. In-memory only.",
     "Releasing": "Ownership observer: runs just before a Shared connection releases its native writer mutex so an oracle can check every protected core finished teardown; it never injects a fault.",
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "WaitingForClose": "Interleaving observer: a close found another thread's engine teardown running and is about to wait for it; it never injects a fault or changes persistent state."
