@@ -900,3 +900,21 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
   later (through `netstandard2.0`).
+
+### JSON text is read strictly
+
+`JsonSerializer.Deserialize(string)` reads a text that holds exactly one value. These
+texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKEN`):
+
+- anything but whitespace and comments after the value: `{a:1};`, `{a:1} {b:2}`. 5.0.21
+  ignored it, with whatever data it held;
+- a backslash before a character that JSON does not escape, such as `"it\'s"` or `"\q"`.
+  5.0.21 dropped both characters. A backslash before the quote that encloses the string is
+  still read: `'it\'s'`;
+- `\u` without four hexadecimal digits, which 5.0.21 read as some other character;
+- a text that is one string without its closing quote: `'abc`.
+
+The expression function `JSON()` returns null for such a text, as for any text it cannot
+read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
+without looking at what follows.
