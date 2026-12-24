@@ -58,20 +58,12 @@ namespace LiteDB.Client.Shared
             }
             finally { if (restore && !acquired) _owner.Lock(SharedMemoryLayout.Dms, false); }
         }
-        // Opening precedes reading persisted pragmas: use the default TIMEOUT
-        // (60 seconds), or the explicit caller budget. Never admit without DMS.
-        internal void ShareDms(TimeSpan? timeout = null)
+        internal bool TryShareDms()
         {
-            var budget = timeout ?? TimeSpan.FromSeconds(60);
-            var elapsed = Stopwatch.StartNew();
-            while (!_owner.TryLock(SharedMemoryLayout.Dms, false))
-            {
-                if (elapsed.Elapsed >= budget)
-                    throw new TimeoutException("Shared DMS admission exceeded TIMEOUT while waiting for its OS lock.");
-                Thread.Sleep(1);
-            }
+            if (!_owner.TryLock(SharedMemoryLayout.Dms, false)) return false;
             ExclusiveDms = false;
             _sharedDms = true;
+            return true;
         }
         internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
         /// <summary>
@@ -79,7 +71,7 @@ namespace LiteDB.Client.Shared
         /// (one deadline across all slots, see <see cref="SharedMemoryAuthority"/>'s Claim). A probe
         /// holds one for microseconds; a dead owner's lock on Windows is released asynchronously,
         /// measured at most 43 ms over ~10,000 kills on hosted runners. 500 ms is ten times that
-        /// and a tenth of the 5 s other openers wait for the bootstrap mutex this claim holds.
+        /// and far below what other openers wait for the bootstrap mutex this claim holds.
         /// </summary>
 #if DEBUG || TESTING
         internal static TimeSpan ClaimWait = TimeSpan.FromMilliseconds(500);

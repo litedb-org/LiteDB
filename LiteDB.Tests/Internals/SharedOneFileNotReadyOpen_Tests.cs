@@ -136,13 +136,13 @@ namespace LiteDB.Internals
             using var holder = new SharedRangeLocks(SharedMemoryAuthority.PathFor(files.Filename));
             holder.ShareDms(TimeSpan.FromSeconds(5));
             var stages = new ConcurrentQueue<string>();
-            SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(200);
+            SharedOpenWait.TestLimit = TimeSpan.FromMilliseconds(200);
             try
             {
                 Action open = () => { using var engine = OpenWithStages(files, stages, stage => { if (stage == "dms-share-wait") Thread.Sleep(300); }); };
-                open.Should().Throw<IOException>().WithMessage("Live Shared authority is not Ready: another process*");
+                open.Should().Throw<LiteException>().WithMessage("*another process still holds the coordination lock (DMS) on*").Which.ErrorCode.Should().Be(LiteException.LOCK_TIMEOUT);
             }
-            finally { SharedMemoryAuthority.DmsWait = null; }
+            finally { SharedOpenWait.TestLimit = null; }
             stages.Should().Contain("not-ready-wait").And.NotContain("not-ready-retry");
             Control(files).Should().Be(0);
         }
@@ -158,12 +158,12 @@ namespace LiteDB.Internals
                 var stages = new ConcurrentQueue<string>();
                 var open = Task.Run(() =>
                 {
-                    SharedMemoryAuthority.DmsWait = TimeSpan.FromMilliseconds(300);
+                    SharedOpenWait.TestLimit = TimeSpan.FromMilliseconds(300);
                     try { using var engine = OpenWithStages(files, stages, _ => { }); }
-                    finally { SharedMemoryAuthority.DmsWait = null; }
+                    finally { SharedOpenWait.TestLimit = null; }
                 });
                 Func<Task> wait = () => open.WaitAsync(TimeSpan.FromSeconds(30));
-                wait.Should().ThrowAsync<IOException>().WithMessage("Live Shared authority is not Ready: another process still holds the coordination lock (DMS) on*").GetAwaiter().GetResult();
+                wait.Should().ThrowAsync<LiteException>().WithMessage("*another process still holds the coordination lock (DMS) on*").GetAwaiter().GetResult();
                 stages.Count(stage => stage == "not-ready-retry").Should().BeGreaterThan(1, "the opener retries until its budget ends");
                 Control(files).Should().Be(0);
             }

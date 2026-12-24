@@ -311,14 +311,14 @@ tenure whether or not its request record is live. A record is renewed by a
 thread-pool timer in the requesting process, so it lapses after 100 ms when
 that timer does not run (a starved thread pool, a stopped process); the
 waiter is then visible only at the turnstile. Every wait for main except the
-first opener's (which holds bootstrap and sole DMS, so no peer exists) and the
 sole participant's final close passes the turnstile and holds it until it owns
-main: operations, cold reads, writer tenures, and an attaching participant
-from the moment it has claimed its slot and released bootstrap. A stopped or
+main: operations, cold reads, writer tenures, the first opener, and an attaching
+participant from the moment it has claimed its slot and released bootstrap. A stopped or
 starved waiter still holds it, so no timer in the waiting process has to run;
 a dead one leaves it abandoned, which the probe does not count. The attach
-has one five-second limit, counted from its claim, for its request's turn, the
-turnstile and main together; refused, it retires its request. So it is
+has one limit, counted from its claim, for its request's turn, the
+turnstile and main together (see [How long an open waits](#how-long-an-open-waits));
+refused, it retires its request. So it is
 contention only while it attaches: once validated, an attached participant
 that asks for nothing is not. A record republished by renewal after it lapsed
 wakes the holder as its first publication did.
@@ -340,6 +340,32 @@ wait, hence the probe cadence and a record published without a wake, and the
 real wake arrives. A publication, a renewal after expiry, a boundary end and a
 refused operation all send a real wake.
 
+### How long an open waits
+
+`new LiteDatabase` waits for other processes at two places. Both use the operation
+timeout of the database, its `TIMEOUT` pragma (60 seconds unless it was changed),
+and end in `LiteException` 120 (`LOCK_TIMEOUT`) with a message that says what was
+waited for. An opener does not know the pragma yet: once a wait lasts longer than
+250 ms it reads the value from the header page of the data file. If it cannot (a
+file that is being created, a wrong password), 60 seconds count.
+
+1. **For a process that opens, closes or rebuilds the database.** It holds the
+   bootstrap mutex, or exclusive DMS where its named mutexes live in another store.
+   It may be converting a large file of an earlier version, recovering a large log or
+   writing its last checkpoint, which has no upper bound. So the limit counts from the
+   last visible change: once per second the opener compares length and write time of
+   the data file, the log, and the temporary files of sorting and rebuild. While they
+   change it goes on waiting; a process that hangs or is suspended ends the wait
+   after `TIMEOUT`. A 200 MB file of 5.0.21 converted in 37 to 44 seconds here, with
+   pauses of up to 3.6 seconds between two changes. Pauses grow with the file: raise
+   `TIMEOUT` before the upgrade of a file of several gigabytes, or open it once alone.
+2. **For the writer** (the request's turn, the turnstile and main), when another
+   connection holds a transaction or one long write. This is a plain limit.
+
+A process with an earlier v6 prerelease keeps its own limits: it gives up after five
+seconds at either place. A process that ends while another waits for it releases its
+mutexes and locks through the system, and the waiter goes on at its next look.
+
 ### Fairness and liveness properties
 
 These are the bounds a participant may rely on. "Operation in flight" is never
@@ -354,7 +380,7 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 | A tenure that ends at an operation boundary is released at once | No wait for the holder's timed wake | `SharedWriterTenureLiveness_Tests.Boundary_end_wakes_the_holder_instead_of_waiting_for_its_timer`; `Boundary_end_wakes_the_holder_for_a_remote_requester` |
 | A request whose wake was lost is still served | Seen within one un-pressured holder wait (20 ms), then the budget | `SharedWriterTenureLiveness_Tests.Request_published_without_a_wake_is_seen_within_one_idle_wait` |
 | A waiter whose request record lapsed (or that has none) is still served | Seen by the turnstile probe within two un-pressured holder waits (20 ms each), then the budget | `SharedWriterTenureLiveness_Tests.Waiter_without_a_request_record_is_seen_at_the_turnstile` |
-| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one five-second limit counted from its claim; past it the open fails with `IOException` and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
+| An attaching participant is served, and is contention only while it attaches | As any requester: its request is seen at once, or, once the record lapsed, at the turnstile within two un-pressured holder waits; then the budget, the operation in flight and the close. All of it, including the wait for its request's turn behind older requests, within one limit counted from its claim, the `TIMEOUT` pragma; past it the open fails with `LOCK_TIMEOUT` (120) and leaves no request behind. Once attached it is not contention | `SharedWriterTenureAttach_Tests.Attacher_whose_request_lapsed_is_served_by_a_tenure_that_began_after_its_claim` (a real process whose renewal stops); `SharedWriterTenureLiveness_Tests.Attaching_participant_without_a_live_request_is_pressure_only_while_it_waits`; `SharedWriterTenureAttachLimit_Tests` (the limit with only the request's turn, and shared with the turnstile and main; an abandoned turnstile is the attacher's own) |
 | A request record that nobody renews (dead, stopped or starved requester) stops counting | At its expiry, at most 100 ms after its last renewal; an expiry further ahead is not trusted; a dead turnstile waiter is not counted. A waiter the holder saw while it was alive costs at most one more handoff | `SharedWriterTenureAttach_Tests.Request_record_that_nobody_renews_stops_counting_at_its_expiry`; `Requester_killed_while_waiting_does_not_keep_the_holder_yielding` |
 | An idle owner hands off without spending its budget | An owner with no operation and no hold for the whole time budget (1 ms) ends the tenure at the holder's first look at the contention | `SharedWriterTenureLiveness_Tests.Owner_idle_for_the_whole_time_budget_hands_off_at_once` |
 | Several requesters are served in ticket order; the releasing owner queues behind them | FIFO by request sequence among the requests already visible: two requests published at the same moment are not ordered between themselves (a sequence number is taken before its record is stored), and both then meet at the turnstile. A request keeps its ticket when its record lapses and is renewed late; while lapsed it reserves no turn | `SharedWriterTenurePressure_Tests.Requesters_are_served_in_the_order_of_their_tickets`; `SharedWriterTenurePressure_Tests.Requester_whose_renewal_ran_late_keeps_its_ticket_and_is_served_first`; `SharedWriterTenureRequestSafety_Tests.Expired_live_request_keeps_its_ticket_ahead_of_an_already_published_successor`; `SharedWriterTenureProcess_Tests.Three_contending_processes_each_make_progress_and_preserve_every_commit` |

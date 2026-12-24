@@ -24,27 +24,30 @@ namespace LiteDB.Client.Shared
         private FileStream _file;
         private IDisposable _binding;
         private bool _disposed;
-        // One limit for storage validation at open. An attach spends it on its request's turn,
+        // One limit for the way to the writer at open. An attach spends it on its request's turn,
         // the turnstile and main together, each wait getting only what the earlier ones left.
-        internal static readonly TimeSpan ValidationLimit = TimeSpan.FromSeconds(5);
-        internal const string ValidationTimedOut = "Protected Shared storage validation timed out.";
-        private long _validationDeadline;
-        /// <summary>What is left of this open's validation limit (all of it before the attach starts).</summary>
-        internal TimeSpan ValidationRemaining
-        {
-            get
-            {
-                if (_validationDeadline == 0) return ValidationLimit;
-                var left = System.Diagnostics.Stopwatch.GetElapsedTime(System.Diagnostics.Stopwatch.GetTimestamp(), _validationDeadline);
-                return left > TimeSpan.Zero ? left : TimeSpan.Zero;
-            }
-        }
+        internal const string WriterBusy = "another connection holds the writer, with an open transaction or one long write. " +
+            "Complete it sooner, or raise the pragma.";
+        private readonly SharedOpenWait _wait;
+        private readonly System.Diagnostics.Stopwatch _validating = new System.Diagnostics.Stopwatch();
         // Passed to the request as its cancellation: it is asked at every turn of the request's
-        // waits, and refuses the attach as validation would, so the request retires its ticket.
+        // waits, and refuses the attach as the wait for main would, so the request retires its ticket.
         private bool RefuseExpiredValidation()
         {
-            if (ValidationRemaining <= TimeSpan.Zero) throw new IOException(ValidationTimedOut);
+            if (_validating.Elapsed >= SharedOpenWait.Short && _validating.Elapsed >= _wait.Limit) throw _wait.Refused(WriterBusy);
             return false;
+        }
+
+        /// <summary>
+        /// Own main for this open's storage validation, queued at the turnstile: a short try, which is
+        /// all that a free writer needs, then for what is left of the limit.
+        /// </summary>
+        internal void EnterMain(SharedMainMutex main, Mutex turn, out bool abandoned)
+        {
+            _validating.Start();
+            if (main.TryEnterQueued(turn, SharedOpenWait.Short, out abandoned)) return;
+            var left = _wait.Limit - _validating.Elapsed;
+            if (left <= TimeSpan.Zero || !main.TryEnterQueued(turn, left, out abandoned)) throw _wait.Refused(WriterBusy);
         }
         internal static string PathFor(string path)
         {
@@ -57,20 +60,7 @@ namespace LiteDB.Client.Shared
 #endif
             return path + "-shm";
         }
-        // Opening precedes reading persisted pragmas: one default TIMEOUT covers
-        // both DMS waits made under bootstrap.
-        private static TimeSpan DmsBudget
-        {
-            get
-            {
 #if DEBUG || TESTING
-                if (DmsWait.HasValue) return DmsWait.Value;
-#endif
-                return TimeSpan.FromSeconds(60);
-            }
-        }
-#if DEBUG || TESTING
-        [ThreadStatic] internal static TimeSpan? DmsWait;
         /// <summary>Process-wide: this process reaches a different coordination file, as a per-namespace bind mount of <c>-shm</c> would.</summary>
         internal static Func<string, string> CoordinationPath;
         [ThreadStatic] internal static Action<string> BootstrapStage;
@@ -80,7 +70,7 @@ namespace LiteDB.Client.Shared
         internal static int BootstrapResetCount;
 #endif
 
-        private SharedMemoryAuthority(string path) { Locks = new SharedRangeLocks(path); }
+        private SharedMemoryAuthority(string path, SharedOpenWait wait) { _wait = wait; Locks = new SharedRangeLocks(path); }
 
         /// <summary>
         /// Linger: an idle participant holds no reader, tenure or core, and never opens storage once
@@ -112,15 +102,23 @@ namespace LiteDB.Client.Shared
             SharedSidecarMounts.Require(settings.Filename, path);
             using var bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
             var held = false;
+            // One wait for whoever opens, closes or rebuilds the database: at the bootstrap mutex, or
+            // at DMS where that process has its named mutexes in another store.
+            var wait = new SharedOpenWait(settings);
             SharedMemoryAuthority result = null;
             try
             {
                 Stage("bootstrap-wait");
-                try { held = SharedNamedMutexWait.WaitOne(bootstrap, TimeSpan.FromSeconds(5)); }
-                catch (AbandonedMutexException) { held = true; }
-                if (!held) throw new IOException("Shared bootstrap is busy.");
+                while (!held)
+                {
+                    try { held = SharedNamedMutexWait.WaitOne(bootstrap, SharedOpenWait.Short); }
+                    catch (AbandonedMutexException) { held = true; }
+                    if (!held && wait.Expired())
+                        throw wait.Refused("another process is opening, closing or rebuilding it and has not changed a file of the " +
+                            "database in that time. Look for a LiteDB process that hangs or is suspended.");
+                }
                 RebuildRecovery.EnsureAvailable(settings);
-                result = new SharedMemoryAuthority(path);
+                result = new SharedMemoryAuthority(path, wait);
                 Stage("created");
                 result._file = new FileStream(DatabaseFileIdentity.Open(path, false, false, writable: true), FileAccess.ReadWrite);
                 if (DatabaseFileIdentity.Read(result._file.SafeFileHandle) != result.Locks.Identity)
@@ -133,11 +131,8 @@ namespace LiteDB.Client.Shared
                 var first = result.Locks.TryExclusiveDms();
                 if (!first)
                 {
-                    var budget = DmsBudget;
-                    var waited = System.Diagnostics.Stopwatch.StartNew();
                     Stage("dms-share-wait");
-                    var remaining = budget - waited.Elapsed;
-                    result.Locks.ShareDms(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                    while (!result.Locks.TryShareDms()) result.WaitForDms(path);
                     // Retiring needs exclusive DMS, so a retired or never-Ready map
                     // with another DMS holder is a holder on its way out: a killed
                     // closer whose descriptors are still closing, or a process it
@@ -146,10 +141,8 @@ namespace LiteDB.Client.Shared
                     if (!result.IsReady())
                     {
                         Stage("not-ready-wait");
-                        if (!result.WaitSole(waited, budget))
-                            throw new IOException("Live Shared authority is not Ready: another process still holds the " +
-                                "coordination lock (DMS) on '" + path + "'. Look for a LiteDB process that is hung or " +
-                                "stopped while closing this database, or a process it forked that has not exec'd.");
+                        // Bootstrap is ours, so nobody new attaches while the holder leaves.
+                        while (!result.Locks.TryExclusiveDms()) result.WaitForDms(path);
                         first = true;
                     }
                 }
@@ -243,8 +236,7 @@ namespace LiteDB.Client.Shared
                 held = false;
                 if (!first)
                 {
-                    result._validationDeadline = System.Diagnostics.Stopwatch.GetTimestamp() +
-                        (long)(ValidationLimit.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+                    result._validating.Start();
                     using (result.Requests.Enter(result.RefuseExpiredValidation))
                     { Stage("before-storage"); validateStorage(result); Stage("after-storage"); }
                 }
@@ -254,17 +246,14 @@ namespace LiteDB.Client.Shared
             finally { if (held) bootstrap.ReleaseMutex(); }
         }
 
-        // Bootstrap is ours, so nobody new attaches while the holder leaves.
-        // Returns false, keeping shared DMS, if it stays past the budget.
-        private bool WaitSole(System.Diagnostics.Stopwatch elapsed, TimeSpan budget)
+        private void WaitForDms(string path)
         {
-            while (!Locks.TryExclusiveDms())
-            {
-                if (elapsed.Elapsed >= budget) return false;
-                Stage("not-ready-retry");
-                Thread.Sleep(1);
-            }
-            return true;
+            if (_wait.Expired())
+                throw _wait.Refused("another process still holds the coordination lock (DMS) on '" + path + "' and has not changed a file " +
+                    "of the database in that time. Look for a LiteDB process that is hung or stopped while opening or closing " +
+                    "this database, or a process it forked that has not exec'd.");
+            Stage("not-ready-retry");
+            Thread.Sleep(1);
         }
 
         // Control is stored Ready only after both envelopes and storage validation.

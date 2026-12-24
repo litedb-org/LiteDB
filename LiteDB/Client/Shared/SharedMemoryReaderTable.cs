@@ -138,10 +138,8 @@ namespace LiteDB.Client.Shared
                     var abandoned = false;
                     try
                     {
-                        // An attach has already spent part of the limit waiting for its request's turn.
-                        var limit = current.ValidationRemaining;
-                        held = main.TryEnterQueued(turn, limit, out abandoned);
-                        if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
+                        current.EnterMain(main, turn, out abandoned);
+                        held = true;
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
                         table = new SharedMemoryReaderTable(current, admission, captured)

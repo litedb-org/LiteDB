@@ -155,9 +155,9 @@ namespace. Within one mutex domain the lock is always free when the mutex is
 acquired, so it adds two system calls and no waiting. Windows keeps its
 machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
 The mapped one-file path takes the database mutex outside an operation for its
-open-time validation (the first opener directly, an attaching opener queued at
-the turnstile), its final close and mapped rebuild recovery; those acquisitions
-take the same lock file in the same order within their existing timeouts, so a
+open-time validation (queued at the turnstile), its final close and mapped rebuild
+recovery; those acquisitions
+take the same lock file in the same order within their timeouts, so a
 peer in another mutex domain makes them wait or time out exactly like a peer
 holding the mutex.
 
