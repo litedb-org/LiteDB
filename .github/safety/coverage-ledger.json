@@ -2080,6 +2080,16 @@
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
     },
     {
+      "id": "review-m11-aot-jobs-in-evidence-gate",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The Safety evidence job is green only when every other job of _reusable-ci.yml finished as its tier requires.",
+      "reason": "Review finding M11 of #3184: aot-smoke-linux, aot-parity and aot-parity-alpine were neither declared here nor in the job's needs, so the evidence job could pass while they failed. All three are declared for both tiers and needed. check_test_evidence.py now also reads the workflow file and fails on a job that is not declared, and test_test_evidence.py compares the three lists of the real files."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [

@@ -259,7 +259,9 @@ run is complete, current and executed:
 
 - every job declared for the tier in
   [`ci-evidence.json`](../../.github/safety/ci-evidence.json) succeeded, and no
-  skipped, cancelled or undeclared job remains;
+  skipped, cancelled or undeclared job remains. The check reads the workflow
+  file itself, so a new job that is neither declared nor in the job's `needs`
+  fails too;
 - every expected test leg uploaded evidence and none is unexpected;
 - every leg tested the validated revision with binaries built from it;
 - every partition has a non-empty, cleanly finished result and passed the runtime

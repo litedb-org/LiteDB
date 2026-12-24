@@ -1118,7 +1118,7 @@ jobs:
   safety-evidence:
     name: Safety evidence
     if: ${{ !cancelled() }}
-    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, storage-linux-arm32, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
+    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, storage-linux-arm32, released-file-compatibility, aot-smoke-linux, aot-parity, aot-parity-alpine, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Artifacts of the current run download with the runner's own token; fork PRs

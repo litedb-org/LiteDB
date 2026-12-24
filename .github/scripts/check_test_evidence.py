@@ -6,11 +6,14 @@ no evidence or an unexpected one did, when a leg tested another revision, when a
 partition result is missing, empty, failed or aborted, when a discovered test
 produced no result, and when a test ran on no leg at all without a quarantine
 entry. It checks that results exist and executed; it does not judge prose.
+A job of the workflow that is in neither list fails as well, so a new job cannot
+stay outside the gate.
 """
 import argparse
 import itertools
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
@@ -19,6 +22,8 @@ import safety_common as common
 
 CONFIG = f"{common.SAFETY_DIR}/ci-evidence.json"
 LEDGER = f"{common.SAFETY_DIR}/coverage-ledger.json"
+WORKFLOW = f"{common.WORKFLOWS_DIR}_reusable-ci.yml"
+EVIDENCE_JOB = "safety-evidence"
 TRX = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
 EXECUTED = {"Passed", "Failed", "Pass", "Fail", "Error", "Timeout"}
 FAILED_COUNTERS = ("failed", "error", "timeout", "aborted")
@@ -37,6 +42,33 @@ def check_jobs(needs, config, tier, report):
             report.error(f"Job {name} finished as '{actual}', but the {tier} tier requires '{expected}'")
     for name in sorted(set(needs) - set(jobs)):
         report.error(f"Job {name} is not declared in {CONFIG}; declare the tiers it must succeed in")
+
+
+def workflow_jobs(text):
+    """{job id: its lines} of a workflow. Standard library only: runners are not guaranteed to have PyYAML."""
+    jobs, name, inside = {}, None, False
+    for line in (text or "").splitlines():
+        if re.match(r"\S", line) and not line.startswith("#"):
+            inside, name = line.split("#")[0].rstrip() == "jobs:", None
+        elif inside:
+            match = re.match(r"  (?! )[\"']?([\w-]+)[\"']?\s*:", line)
+            if match:
+                name = match.group(1)
+                jobs[name] = []
+            elif name:
+                jobs[name].append(line)
+    return jobs
+
+
+def check_workflow_jobs(text, config, report):
+    """Every job of the workflow other than the evidence job itself has to be declared, whatever `needs` says."""
+    actual = workflow_jobs(text)
+    if EVIDENCE_JOB not in actual:
+        report.error(f"{WORKFLOW} has no job {EVIDENCE_JOB}; its jobs cannot be compared with {CONFIG}")
+        return
+    for name in sorted(set(actual) - {EVIDENCE_JOB} - set(config.get("jobs", {}))):
+        report.error(f"Job {name} of {WORKFLOW} is not declared in {CONFIG}, so the evidence job would pass while "
+                     f"it fails; declare it there and add it to the needs of {EVIDENCE_JOB}")
 
 
 def check_leg_set(legs, config, tier, report):
@@ -206,6 +238,7 @@ def main(argv=None):
         config, ledger = {}, {}
     jobs = common.section(config or {}, "jobs", dict, report, CONFIG)
     config = {"jobs": {name: job for name, job in jobs.items() if isinstance(job, dict)}}
+    check_workflow_jobs(head.read(WORKFLOW), config, report)
     check_jobs(json.loads(os.environ.get(args.needs_env) or "{}"), config, args.tier, report)
     legs = load_legs(args.artifacts, report)
     check_leg_set([leg for leg, _ in legs], config, args.tier, report)
