@@ -391,6 +391,9 @@ namespace LiteDB
         public void Rollback()
         {
             Utils.Reachability.Sometimes("api:ILiteTransaction.Rollback");
+            // Already rolled back, by a failed statement or by an earlier call: a catch block keeps its own error.
+            lock (_gate)
+                if (_executing == null && (State == LiteTransactionState.Failed || State == LiteTransactionState.RolledBack)) return;
             Enter();
             try { RollbackCore(); }
             finally { Exit(); }
