@@ -52,7 +52,7 @@ internal sealed class GeneratedShapes
         {
             foreach (var property in result[index].Properties)
             {
-                if (property.HasSetter && property.Value.EntityTypeName is { } name && known.Add(name))
+                if (property.IsRead && property.Value.EntityTypeName is { } name && known.Add(name))
                 {
                     result.Add(Entities[_entities[name]]);
                 }

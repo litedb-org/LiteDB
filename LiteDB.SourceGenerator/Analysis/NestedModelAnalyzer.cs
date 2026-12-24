@@ -17,7 +17,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
 {
     public ModelDescriptor? Describe(INamedTypeSymbol type, string typeName, out string? reason)
     {
-        reason = GetTypeError(type) ?? GetConstructorError(type) ?? GetGetterError(type);
+        reason = GetTypeError(type) ?? GetGetterError(type);
         if (reason is not null)
         {
             return null;
@@ -26,6 +26,11 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
         var symbols = GetReadableProperties(type);
         var id = SelectId(symbols, type);
         symbols.RemoveAll(static property => MappingAttributes.Has(property, MappingAttributes.BsonIgnore));
+        if (new ConstructorAnalyzer(type, symbols, id, values.Uses).Select(out var bound, out reason) is not { } constructor)
+        {
+            return null;
+        }
+
         var properties = new List<PropertyDescriptor>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "_type" };
@@ -43,7 +48,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
                 return null;
             }
 
-            var property = BsonModelAnalyzer.CreateProperty(symbol, value);
+            var property = PropertyAnalyzer.Describe(symbol, value, bound, values.Uses);
             if (SymbolEqualityComparer.Default.Equals(symbol, id))
             {
                 property = property with { FieldName = "_id", IsId = true };
@@ -58,15 +63,17 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
             properties.Add(property);
         }
 
-        if (!properties.Any(static property => property.HasSetter))
+        if (!properties.Any(static property => property.IsRead))
         {
-            reason = "it has no public property with a getter and a setter, so nothing could be read back";
+            reason = "it has no public property with a setter or a constructor parameter, so nothing could be read back";
             return null;
         }
 
         foreach (var symbol in symbols)
         {
-            if (values.Uses.GetMappingError(symbol, type) is { } error)
+            var isBound = bound.Contains(symbol, SymbolEqualityComparer.Default);
+            var setterError = PropertyAnalyzer.GetSetterError(symbol, isBound, values.Uses);
+            if ((values.Uses.GetMappingError(symbol, type, isBound) ?? (setterError is null ? null : setterError + MemberUseAnalyzer.GetOrigin(symbol, type))) is { } error)
             {
                 reason = $"its property '{symbol.Name}' {error}";
                 return null;
@@ -82,7 +89,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
             return null;
         }
 
-        return new ModelDescriptor(typeName, new EquatableArray<PropertyDescriptor>(properties), IsSealed: type.IsSealed);
+        return new ModelDescriptor(typeName, new EquatableArray<PropertyDescriptor>(properties), constructor, IsSealed: type.IsSealed);
     }
 
     private string? GetTypeError(INamedTypeSymbol type)
@@ -128,23 +135,6 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
         return null;
     }
 
-    private string? GetConstructorError(INamedTypeSymbol type)
-    {
-        var constructors = type.InstanceConstructors;
-        if (constructors.Any(static constructor => MappingAttributes.Has(constructor, MappingAttributes.BsonCtor)))
-        {
-            return "it has a BsonCtor constructor";
-        }
-
-        // Without a public parameterless constructor, the runtime mapper prefers a public one whose parameters match.
-        var constructor = constructors.FirstOrDefault(static constructor => constructor.Parameters.Length == 0);
-        return constructor is { DeclaredAccessibility: Accessibility.Public } ||
-            constructor is not null && values.Uses.IsAccessible(constructor) &&
-            !constructors.Any(static other => other.DeclaredAccessibility == Accessibility.Public)
-            ? null
-            : "it has no public parameterless constructor";
-    }
-
     /// <summary>A property without a getter is not mapped, but in another assembly it can have one that is not visible.</summary>
     private string? GetGetterError(INamedTypeSymbol type)
     {
@@ -153,7 +143,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
             foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
             {
                 if (property.GetMethod is null && !property.IsStatic && !property.IsIndexer && property.DeclaredAccessibility == Accessibility.Public &&
-                    !MappingAttributes.Has(property, MappingAttributes.BsonIgnore) && values.Uses.GetHiddenAccessorError(property) is { } error)
+                    !MappingAttributes.Has(property, MappingAttributes.BsonIgnore) && values.Uses.GetHiddenAccessorError(property, isBound: false) is { } error)
                 {
                     return $"its property '{property.Name}' {error}";
                 }
@@ -164,7 +154,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
     }
 
     /// <summary>The properties of Type.GetProperties that can be read, in its order: from the class to its bases.</summary>
-    private static List<IPropertySymbol> GetReadableProperties(INamedTypeSymbol type)
+    public static List<IPropertySymbol> GetReadableProperties(INamedTypeSymbol type)
     {
         var result = new List<IPropertySymbol>();
         var overridden = new HashSet<IPropertySymbol>(SymbolEqualityComparer.Default);
@@ -189,7 +179,7 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
     }
 
     /// <summary>BsonMapper.GetIdMember, which also considers ignored properties.</summary>
-    private static IPropertySymbol? SelectId(List<IPropertySymbol> properties, INamedTypeSymbol type)
+    public static IPropertySymbol? SelectId(List<IPropertySymbol> properties, INamedTypeSymbol type)
     {
         return properties.Find(static property => MappingAttributes.Has(property, MappingAttributes.BsonId)) ??
             Find(static _ => "Id") ??
@@ -207,18 +197,9 @@ internal sealed class NestedModelAnalyzer(ValueAnalyzer values)
             return $"its property '{property.Name}' uses BsonRef, which generated mappings do not support";
         }
 
-        // A getter-only property is stored, like by the runtime mapper, but there is no way to read it back.
-        if (property.GetMethod!.DeclaredAccessibility != Accessibility.Public || property.ReturnsByRef || property.ReturnsByRefReadonly ||
-            property.SetMethod is { } setter && (setter.DeclaredAccessibility != Accessibility.Public || setter.IsInitOnly))
-        {
-            return $"its property '{property.Name}' must have public non-init getter and setter accessors{MemberUseAnalyzer.GetOrigin(property, type)}";
-        }
-
-        if (values.Uses.GetUseError(property) is { } error)
-        {
-            return $"its property '{property.Name}' cannot be used: {error}";
-        }
-
-        return property.IsRequired ? $"its property '{property.Name}' is required" : null;
+        // A getter-only property is stored, like by the runtime mapper, and read back only by the constructor.
+        return property.GetMethod!.DeclaredAccessibility != Accessibility.Public || property.ReturnsByRef || property.ReturnsByRefReadonly
+            ? $"its property '{property.Name}' must have a public getter that does not return a reference{MemberUseAnalyzer.GetOrigin(property, type)}"
+            : values.Uses.GetUseError(property) is { } error ? $"its property '{property.Name}' cannot be used: {error}" : null;
     }
 }

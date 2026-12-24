@@ -11,6 +11,7 @@ namespace LiteDB.SourceGenerator.Models;
 internal sealed record ModelDescriptor(
     string TypeName,
     EquatableArray<PropertyDescriptor> Properties,
+    ConstructorDescriptor Constructor,
     EquatableArray<ModelDescriptor> Nested = default,
     bool IsSealed = true,
     EquatableArray<string> Warnings = default);

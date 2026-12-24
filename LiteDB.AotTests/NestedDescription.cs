@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Reflection;
 
 namespace LiteDB.AotTests;
 
@@ -28,6 +29,12 @@ internal static class NestedDescription
 
         return value.GetType().Name + "(" + string.Join("; ", value.GetType().GetProperties()
             .Where(property => property.GetIndexParameters().Length == 0 && !property.GetMethod!.IsStatic)
-            .Select(property => property.Name + "=" + Describe(property.GetValue(value)))) + ")";
+            .Select(property => property.Name + "=" + Read(property, value))) + ")";
+    }
+
+    private static string Read(PropertyInfo property, object entity)
+    {
+        try { return Describe(property.GetValue(entity)); }
+        catch (TargetInvocationException error) { return error.InnerException!.Message; }
     }
 }

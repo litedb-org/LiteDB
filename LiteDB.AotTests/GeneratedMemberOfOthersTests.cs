@@ -24,6 +24,7 @@ public sealed class GeneratedMemberOfOthersTests
 
     [DataTestMethod]
     [DataRow(Mark + "Model { public int Id { get; set; } // adds " + Property + "\n}", "adds or changes property 'Title'.")]
+    [DataRow(Mark + "Model { public int Id { get; set; } // adds public string Title { get; private set; }\n}", "adds or changes property 'Title'.")]
     [DataRow("public partial class Base { public int Number { get; set; } // adds " + Property + "\n}" + Mark + "Model : Base { public int Id { get; set; } }", "adds or changes property 'Title'.")]
     [DataRow("public class Base { public virtual string Title { get; set; } }" + Mark + "Model : Base { public int Id { get; set; } // adds [LiteDB.BsonIgnore] public override string Title { get; set; }\n}", "adds or changes property 'Title'.")]
     [DataRow(Mark + "Model { public Part Part { get; set; } } public partial class Part { public int Number { get; set; } // adds " + Property + "\n}", "adds or changes property 'Title' of 'Part'.")]
@@ -31,6 +32,9 @@ public sealed class GeneratedMemberOfOthersTests
     [DataRow(Mark + "Model { public Part Part { get; set; } } public partial class Part { public int Number { get; set; } // adds public string Title => \"\";\n}", "adds or changes property 'Title' of 'Part'.")]
     [DataRow(Mark + "Model { public int Number { get; set; } // adds public Part Part { get; set; }\n} public class Part { " + Property + " }", "adds or changes property 'Part'.")]
     [DataRow("public class Base { public string BaseId { get; set; } }" + Mark + "Model : Base { public int Number { get; set; } // adds public int Id { get; set; }\n}", "adds or changes property 'Id'.\nadds or changes property 'BaseId'.")]
+    [DataRow(Mark + "Model { public Model() { } public int Id { get; set; } public int Number { get; } // adds [LiteDB.BsonCtor] public Model(int number) { }\n}", "adds or changes property 'Number'.\nchanges the constructor that is used.")]
+    [DataRow(Mark + "Model { public Model() { } public int Number { get; set; } // adds [LiteDB.BsonCtor] public Model(int number) { }\n}", "changes the constructor that is used.")]
+    [DataRow(Mark + "Model { public Part Part { get; set; } } public partial class Part { public Part() { } public int Number { get; set; } // adds [LiteDB.BsonCtor] public Part(int number) { }\n}", "changes the constructor of 'Part' that is used.")]
     public void MemberOfAnotherGenerator_IsReported(string source, string problems)
     {
         var expected = problems.Split('\n').Select(static problem => "is incomplete: another source generator " + problem).ToArray();

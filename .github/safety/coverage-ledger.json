@@ -1986,6 +1986,21 @@
       "coveredBy": [
         "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
       ]
+    },
+    {
+      "id": "perf-s8b-constructors-and-init-only-properties",
+      "kind": "harness-changed",
+      "subjects": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A property that generated code cannot fill, and a class it cannot create like the runtime mapper, are reported as LDBSG002 with the member and the reason.",
+      "reason": "Init-only, required and non-publicly settable properties and constructors with parameters are supported now. The rows and the record test that expected them to be refused use shapes that still are: a getter-only ID, a private getter, constructors that match no property. The message no longer says that a setter must not be init-only. That the former examples now map like the runtime mapper is asserted by ConstructedMappingTests and GeneratedConstructorSourceTests.",
+      "coveredBy": [
+        "LiteDB.AotTests/GeneratorDiagnosticTests.cs",
+        "LiteDB.AotTests/ConstructedMappingTests.cs",
+        "LiteDB.AotTests/GeneratedConstructorSourceTests.cs"
+      ]
     }
   ]
 }

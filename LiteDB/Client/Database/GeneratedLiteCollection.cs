@@ -136,6 +136,12 @@ namespace LiteDB
 
             if (isEmpty == false) return false;
 
+            if (_id.Setter == null)
+            {
+                throw new LiteException(LiteException.PROPERTY_READ_WRITE,
+                    "Cannot generate an auto ID for read-only member '{0}': it has no setter.", _id.MemberName);
+            }
+
             document.Remove("_id");
             return true;
         }

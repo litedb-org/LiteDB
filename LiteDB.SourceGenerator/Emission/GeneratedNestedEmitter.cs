@@ -37,13 +37,15 @@ internal static class GeneratedNestedEmitter
         GeneratedReadEmitter.AppendStart(source, model, "DeserializeNested" + index, "global::LiteDB.BsonValue value");
         source.AppendLine("            var document = AsDocument(value);");
         source.Append("            if (document.TryGetValue(\"_type\", out var type) && type.IsString) RequireType(type.AsString, ").Append(type).AppendLine(");");
-        GeneratedReadEmitter.AppendEntity(source, shapes, model, FieldSource.FromDocument);
+        var access = new EntityAccess(model, "Nested" + index);
+        GeneratedReadEmitter.AppendEntity(source, shapes, access, FieldSource.FromDocument);
 
         GeneratedReadEmitter.AppendStart(source, model, "ReadNested" + index, "global::LiteDB.GeneratedDocumentReader reader, int field");
         source.AppendLine("            var first = reader.ReadDocument(field);");
         var typeField = FieldSource.FromReader("first + " + CountFields(model));
         source.Append("            if (").Append(typeField.IsString).Append(") RequireType(").Append(typeField.Read("String")).Append(", ").Append(type).AppendLine(");");
-        GeneratedReadEmitter.AppendEntity(source, shapes, model, static (_, field) => FieldSource.FromReader("first + " + field));
+        GeneratedReadEmitter.AppendEntity(source, shapes, access, static (_, field) => FieldSource.FromReader("first + " + field));
+        access.AppendAccessors(source);
     }
 
     /// <summary>
@@ -88,7 +90,7 @@ internal static class GeneratedNestedEmitter
         var count = 0;
         foreach (var property in model.Properties)
         {
-            if (property.HasSetter)
+            if (property.IsRead)
             {
                 count++;
             }

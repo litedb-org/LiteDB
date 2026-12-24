@@ -26,7 +26,8 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
     /// </summary>
     /// <param name="property">The mapped property.</param>
     /// <param name="type">The mapped class.</param>
-    public string? GetMappingError(IPropertySymbol property, INamedTypeSymbol type)
+    /// <param name="isBound">Whether the constructor takes the value of the property.</param>
+    public string? GetMappingError(IPropertySymbol property, INamedTypeSymbol type, bool isBound)
     {
         if (FindHidingMember(property, type) is { } hiding)
         {
@@ -36,7 +37,7 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
 
         return MappingAttributes.FindDerived(property) is { } attribute
             ? $"is marked with '{attribute.Name}', a derived attribute whose values are not known when the code is compiled"
-            : GetHiddenAccessorError(property);
+            : GetHiddenAccessorError(property, isBound);
     }
 
     /// <summary>Names the class that declares a property, for a message that is given for another class.</summary>
@@ -46,9 +47,10 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
     /// <summary>
     /// Why a property has an accessor that generated code does not see, or can have one, or null. The runtime mapper uses
     /// non-public accessors too, but the compiler does not show the private ones of another assembly. A reference
-    /// assembly does not have them.
+    /// assembly does not have them. A property whose value the constructor takes needs no visible setter, because
+    /// generated code can then call one that may not exist.
     /// </summary>
-    public string? GetHiddenAccessorError(IPropertySymbol property)
+    public string? GetHiddenAccessorError(IPropertySymbol property, bool isBound)
     {
         if (SymbolEqualityComparer.Default.Equals(property.ContainingAssembly, _assembly))
         {
@@ -56,17 +58,16 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
         }
 
         var missing = property.GetMethod is null || IsPrivateElsewhere(property.GetMethod) ? "getter"
-            : property.SetMethod is null || IsPrivateElsewhere(property.SetMethod) ? "setter" : null;
+            : !isBound && (property.SetMethod is null || IsPrivateElsewhere(property.SetMethod)) ? "setter" : null;
         if (missing is null)
         {
             return null;
         }
 
         var problem = $"has no visible {missing}, and the reference to '{property.ContainingAssembly.Name}' does not tell whether it has a non-public one";
-        if (_references.Find(property.ContainingType) is { } type)
+        if (HasHiddenAccessor(property, isGetter: missing == "getter") is { } isHidden)
         {
-            var complete = type.GetMembers(property.Name).OfType<IPropertySymbol>().FirstOrDefault();
-            if ((missing == "getter" ? complete?.GetMethod : complete?.SetMethod) is null)
+            if (!isHidden)
             {
                 return null;
             }
@@ -74,7 +75,27 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
             problem = $"has a non-public {missing} in '{property.ContainingAssembly.Name}', which generated code does not use and the runtime mapper does";
         }
 
-        return $"of '{property.ContainingType.ToDisplayString()}' {problem}. If you can change that class, mark the property with BsonIgnore or give it a public {missing}. Otherwise use GetCollection<T> instead of generated mapping";
+        return $"of '{property.ContainingType.ToDisplayString()}' {problem}. If you can change that class, mark the property with BsonIgnore or give it a public {missing}" +
+            (missing == "setter" ? ", an init accessor, or a parameter of the same name and type in the constructor that is used" : "") +
+            ". Otherwise use GetCollection<T> instead of generated mapping";
+    }
+
+    /// <summary>Whether a property without a visible setter has one in another assembly, or null if nobody knows.</summary>
+    public bool? HasHiddenSetter(IPropertySymbol property) =>
+        !SymbolEqualityComparer.Default.Equals(property.ContainingAssembly, _assembly) &&
+        (property.SetMethod is null || IsPrivateElsewhere(property.SetMethod))
+            ? HasHiddenAccessor(property, isGetter: false)
+            : false;
+
+    private bool? HasHiddenAccessor(IPropertySymbol property, bool isGetter)
+    {
+        if (_references.Find(property.ContainingType) is not { } type)
+        {
+            return null;
+        }
+
+        var complete = type.GetMembers(property.Name).OfType<IPropertySymbol>().FirstOrDefault();
+        return (isGetter ? complete?.GetMethod : complete?.SetMethod) is not null;
     }
 
     /// <summary>
@@ -137,6 +158,9 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
         static bool IsObject(ITypeSymbol type) => type.TypeKind == TypeKind.Dynamic || type.SpecialType == SpecialType.System_Object;
     }
 
+    /// <summary>Whether generated code can call a constructor or accessor like any other method. Otherwise the runtime can still bind to it.</summary>
+    public bool CanCall(IMethodSymbol method) => IsAccessible(method) && GetUseError(method) is null;
+
     /// <summary>Why a symbol must not be used at all, or null. Remembers the warnings its use gives.</summary>
     public string? GetUseError(ISymbol symbol)
     {
@@ -167,7 +191,7 @@ internal sealed class MemberUseAnalyzer(Compilation compilation)
         return symbol switch
         {
             IPropertySymbol property => GetUseError(property.Type) ??
-                (property.GetMethod is { } getter ? GetUseError(getter) : null) ?? (property.SetMethod is { } setter ? GetUseError(setter) : null),
+                (property.GetMethod is { } getter ? GetUseError(getter) : null),
             IArrayTypeSymbol array => GetUseError(array.ElementType),
             INamedTypeSymbol type => type.TypeArguments.Select(GetUseError).FirstOrDefault(static error => error is not null),
             _ => null

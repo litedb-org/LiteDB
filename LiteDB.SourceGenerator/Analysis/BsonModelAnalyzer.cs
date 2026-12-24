@@ -35,13 +35,6 @@ internal static class BsonModelAnalyzer
             return ModelAnalysisResult.InvalidModel("it must be public or internal");
         }
 
-        if (!type.InstanceConstructors.Any(static constructor =>
-                constructor.Parameters.Length == 0 &&
-                constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal))
-        {
-            return ModelAnalysisResult.InvalidModel("an accessible parameterless constructor is required");
-        }
-
         var hierarchy = new List<INamedTypeSymbol>();
         for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
         {
@@ -68,6 +61,14 @@ internal static class BsonModelAnalyzer
             return ModelAnalysisResult.InvalidModel(typeError);
         }
 
+        var members = NestedModelAnalyzer.GetReadableProperties(type);
+        var memberId = NestedModelAnalyzer.SelectId(members, type);
+        members.RemoveAll(static property => MappingAttributes.Has(property, MappingAttributes.BsonIgnore));
+        if (new ConstructorAnalyzer(type, members, memberId, values.Uses).Select(out var bound, out var constructorError) is not { } constructor)
+        {
+            return ModelAnalysisResult.InvalidModel(constructorError!);
+        }
+
         var mappingError = default(string);
         var properties = new List<PropertyDescriptor>();
         var memberNames = new HashSet<string>(StringComparer.Ordinal);
@@ -90,9 +91,10 @@ internal static class BsonModelAnalyzer
                 return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' must be a non-static, non-indexed property");
             }
 
-            if (IsComputedProperty(property))
+            var isBound = bound.Contains(property, SymbolEqualityComparer.Default);
+            if (IsComputedProperty(property) && !isBound)
             {
-                if (values.Uses.GetHiddenAccessorError(property) is { } accessorError)
+                if (values.Uses.GetHiddenAccessorError(property, isBound: false) is { } accessorError)
                 {
                     return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' {accessorError}");
                 }
@@ -102,10 +104,14 @@ internal static class BsonModelAnalyzer
 
             if (property.DeclaredAccessibility is not Accessibility.Public ||
                 property.GetMethod is null || property.GetMethod.DeclaredAccessibility is not Accessibility.Public ||
-                property.SetMethod is null || property.SetMethod.DeclaredAccessibility is not Accessibility.Public ||
-                property.SetMethod.IsInitOnly)
+                property.SetMethod is null && !isBound)
             {
-                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' must have public non-init getter and setter accessors{MemberUseAnalyzer.GetOrigin(property, type)}");
+                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' must be public, with a public getter and with a setter or a constructor parameter of the same name and type{MemberUseAnalyzer.GetOrigin(property, type)}");
+            }
+
+            if (PropertyAnalyzer.GetSetterError(property, isBound, values.Uses) is { } setterError)
+            {
+                return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' {setterError}{MemberUseAnalyzer.GetOrigin(property, type)}");
             }
 
             if (!memberNames.Add(property.Name))
@@ -118,13 +124,13 @@ internal static class BsonModelAnalyzer
                 return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' cannot be used: {useError}");
             }
 
-            mappingError ??= values.Uses.GetMappingError(property, type) is { } error ? $"property '{property.Name}' {error}" : null;
+            mappingError ??= values.Uses.GetMappingError(property, type, isBound) is { } error ? $"property '{property.Name}' {error}" : null;
             if (values.Describe(property.Type, isItem: false, out var reason) is not { } value)
             {
                 return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' has an unsupported type '{property.Type.ToDisplayString()}': {reason}");
             }
 
-            properties.Add(CreateProperty(property, value));
+            properties.Add(PropertyAnalyzer.Describe(property, value, bound, values.Uses));
         }
 
         if (mappingError is not null)
@@ -171,20 +177,10 @@ internal static class BsonModelAnalyzer
         return ModelAnalysisResult.Supported(new ModelDescriptor(
             typeName,
             new EquatableArray<PropertyDescriptor>(properties),
+            constructor,
             values.GetNestedModels(),
             Warnings: new EquatableArray<string>(values.Uses.Warnings)));
     }
-
-    public static PropertyDescriptor CreateProperty(IPropertySymbol property, ValueDescriptor value) => new(
-        Name: property.Name,
-        Identifier: SymbolNameFormatter.EscapeIdentifier(property.Name),
-        FieldName: MappingAttributes.GetFieldName(property),
-        Value: value,
-        HasBsonId: MappingAttributes.Has(property, MappingAttributes.BsonId),
-        IsDeclaringTypeId: string.Equals(property.Name, property.ContainingType.Name + "Id", StringComparison.OrdinalIgnoreCase),
-        AutoId: MappingAttributes.GetAutoId(property),
-        IsId: false,
-        HasSetter: property.SetMethod is not null);
 
     /// <summary>Select the ID of an annotated type, if it has one. False for a conflict.</summary>
     public static bool TrySelectId(IReadOnlyList<PropertyDescriptor> properties, out PropertyDescriptor? id, out string? conflict)

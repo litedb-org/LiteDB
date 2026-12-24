@@ -111,7 +111,7 @@ public sealed class NestedMappingTests
         }
     }
 
-    private static void Compare<T>(Func<IEnumerable<T>> create)
+    internal static void Compare<T>(Func<IEnumerable<T>> create)
     {
         foreach (var storage in new[] { CompactStorageMode.Legacy, CompactStorageMode.Compact })
         {

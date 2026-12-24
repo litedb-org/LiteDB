@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
@@ -73,6 +74,16 @@ public sealed class GeneratedLanguageVersionTests
         #endif
         #nullable disable
         #endif
+                public Immutable Immutable { get; set; }
+                public PrivateSetters PrivateSetters { get; set; }
+        #if RECORDS
+                public Position Position { get; set; }
+                public InitOnly InitOnly { get; set; }
+        #endif
+        #if REQUIRED
+                public Demanding Demanding { get; set; }
+                public Satisfied Satisfied { get; set; }
+        #endif
         #if DYNAMIC
                 [BsonField("with \"quotes\" and é")]
                 public Dictionary<string, object> Dynamic { get; set; }
@@ -110,6 +121,91 @@ public sealed class GeneratedLanguageVersionTests
         #endif
             }
 
+            [BsonSourceGenerated]
+            public sealed class Immutable
+            {
+                public Immutable(int id, string @class, List<string> tags, Part[] parts, State? state, byte[] blob, Dictionary<string, Part> named)
+                {
+                    Id = id; this.@class = @class; Tags = tags; Parts = parts; State = state; Blob = blob; Named = named;
+                }
+
+                public int Id { get; }
+                public string @class { get; }
+                public List<string> Tags { get; }
+                public Part[] Parts { get; }
+                public State? State { get; }
+                public byte[] Blob { get; internal set; }
+                public Dictionary<string, Part> Named { get; private set; }
+            }
+
+            public class PrivateSetters
+            {
+                private PrivateSetters() { }
+                public string @object { get; private set; }
+                public List<string> Tags { get; protected set; }
+                public string[] Codes { get; private set; }
+                [Obsolete] public DateTime? Time { get; private set; }
+            }
+
+        #if RECORDS
+        #nullable enable
+            [BsonSourceGenerated]
+            public sealed record Position(int Id, string Name, string? Maybe, List<string?>? Tags, Dictionary<string, Part?> Parts, State State = State.Busy);
+
+            public record InitOnly
+            {
+                public string Text { get; init; } = "";
+                public string? @int { get; init; }
+                public IReadOnlyList<Position?> Positions { get; init; } = new Position?[0];
+                public string[] Codes { get; init; } = new string[0];
+            }
+        #nullable disable
+        #endif
+
+        #if REQUIRED
+        #nullable enable
+            [BsonSourceGenerated]
+            public sealed class Demanding
+            {
+                public required int Id { get; set; }
+                public required string Text { get; init; }
+                [BsonIgnore] public required object Ignored { get; set; }
+                public required int Field;
+            }
+
+            public class Satisfied
+            {
+                [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+                public Satisfied(string text) { Text = text; }
+                public required string Text { get; init; }
+            }
+        #nullable disable
+        #endif
+
+        #if NULLABLE
+        #nullable enable
+            [BsonSourceGenerated]
+            public sealed class Held
+            {
+                public Held(int id, string? text, byte[]? blob, ObjectId? oid, List<string>? tags, Held? next) { Text = text; Blob = blob; Oid = oid; Tags = tags; Next = next; }
+                public int Id { get; set; }
+                public string? Text { get; set; }
+                public byte[]? Blob { get; private set; }
+                public ObjectId? Oid { get; set; }
+                public List<string>? Tags { get; set; }
+                public Held? Next { get; set; }
+            }
+        #nullable disable
+        #endif
+
+            /// <summary>These classes have setters that the compiler does not show.</summary>
+            [BsonSourceGenerated]
+            public sealed class WithHiddenSetters : LiteDB.AotTests.HiddenIdSetterBase
+            {
+                public WithHiddenSetters(int id) : base(id) { }
+                public LiteDB.AotTests.HiddenSetterPart Part { get; set; }
+            }
+
             internal static class Outer
             {
                 internal sealed class @class
@@ -139,6 +235,15 @@ public sealed class GeneratedLanguageVersionTests
         }
         """;
 
+    /// <summary>This class of .NET Framework and netstandard2.0, whose parameters do not accept null.</summary>
+    private const string OldComparer = """
+        #nullable enable
+        namespace System.Collections.Generic
+        {
+            public abstract class EqualityComparer<T> { public static EqualityComparer<T> Default => throw null!; public abstract bool Equals(T x, T y); }
+        }
+        """;
+
     [TestMethod]
     [DataRow(LanguageVersion.CSharp8)]
     [DataRow(LanguageVersion.CSharp9)]
@@ -147,21 +252,24 @@ public sealed class GeneratedLanguageVersionTests
     [DataRow(LanguageVersion.CSharp12)]
     public void GeneratedCode_CompilesWithoutWarnings(LanguageVersion version)
     {
-        var parse = new CSharpParseOptions(version, preprocessorSymbols: version >= LanguageVersion.CSharp9 ? ["DYNAMIC", "NULLABLE"] : ["NULLABLE"]);
+        var symbols = new List<string> { "NULLABLE" };
+        if (version >= LanguageVersion.CSharp9) symbols.AddRange(["DYNAMIC", "RECORDS"]);
+        if (version >= LanguageVersion.CSharp11) symbols.Add("REQUIRED");
+        var parse = new CSharpParseOptions(version, preprocessorSymbols: symbols);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(path => Path.GetFileName(path) != "LiteDB.AotTests.dll")
             .Select(path => MetadataReference.CreateFromFile(path));
-        var compilation = CSharpCompilation.Create("Consumer", [CSharpSyntaxTree.ParseText(Source, parse)], references,
+        var compilation = CSharpCompilation.Create("Consumer", [CSharpSyntaxTree.ParseText(Source, parse), CSharpSyntaxTree.ParseText(OldComparer, parse)], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, checkOverflow: true));
 
         CSharpGeneratorDriver.Create([new BsonSourceGenerator().AsSourceGenerator()], parseOptions: parse)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
 
         Assert.AreEqual(0, diagnostics.Length, string.Join("\n", diagnostics));
-        Assert.AreEqual(2, output.SyntaxTrees.Count());
+        Assert.AreEqual(3, output.SyntaxTrees.Count());
         StringAssert.Contains(output.SyntaxTrees.Last().ToString(), "GeneratedDocumentReader reader");
         StringAssert.Contains(output.SyntaxTrees.Last().ToString(), "typeof(global::Consumer.Everything)");
-        var problems = output.GetDiagnostics().Where(problem => problem.Severity >= DiagnosticSeverity.Warning && !problem.Id.StartsWith("CS17", StringComparison.Ordinal)).ToArray();
+        var problems = output.GetDiagnostics().Where(problem => problem.Severity >= DiagnosticSeverity.Warning && !problem.Id.StartsWith("CS17", StringComparison.Ordinal) && problem.Id != "CS0436").ToArray();
         Assert.AreEqual(0, problems.Length, string.Join("\n", problems.AsEnumerable()));
     }
 }

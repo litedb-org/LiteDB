@@ -65,14 +65,14 @@ internal static class GeneratedMappingsEmitter
         for (var index = 0; index < models.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            AppendFactory(source, models[index], "Create" + index, isNested: false);
+            AppendFactory(source, new EntityAccess(models[index], "Execution" + index), "Create" + index, isNested: false);
             GeneratedExecutionEmitter.AppendExecutionMapFactory(source, shapes, models[index], index);
         }
 
         for (var index = 0; index < shapes.Entities.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            AppendFactory(source, shapes.Entities[index], "CreateNested" + index, isNested: true);
+            AppendFactory(source, new EntityAccess(shapes.Entities[index], "Nested" + index), "CreateNested" + index, isNested: true);
             GeneratedNestedEmitter.AppendMethods(source, shapes, shapes.Entities[index], index);
         }
 
@@ -223,8 +223,9 @@ internal static class GeneratedMappingsEmitter
             shapes.Collections.Any(collection => collection.Item!.Kind == kind);
     }
 
-    private static void AppendFactory(StringBuilder source, ModelDescriptor model, string name, bool isNested)
+    private static void AppendFactory(StringBuilder source, EntityAccess access, string name, bool isNested)
     {
+        var model = access.Model;
         source.AppendLine();
         source.Append("        private static global::LiteDB.EntityMapper ").Append(name).AppendLine("()");
         source.AppendLine("        {");
@@ -241,10 +242,14 @@ internal static class GeneratedMappingsEmitter
             source.Append("                DataType = typeof(").Append(property.Value.TypeName).AppendLine("),");
             source.Append("                UnderlyingType = typeof(").Append(GetItemTypeName(property.Value)).AppendLine("),");
             source.Append("                IsEnumerable = ").Append(property.Value.IsCollection || property.Kind is PropertyKind.StringList or PropertyKind.StringArray ? "true" : "false");
-            if (property.IsId && !isNested)
+            if (property.IsId && !isNested && property.Setter != SetterKind.None)
             {
+                var (start, end) = access.GetAssignment(property, "((" + model.TypeName + ")entity)");
                 source.AppendLine(",");
-                source.Append("                Setter = (entity, value) => ((").Append(model.TypeName).Append(")entity).").Append(property.Identifier).Append(" = (").Append(property.Value.TypeName).AppendLine(")value");
+                var setter = "(entity, value) => " + start + "(" + property.Value.TypeName + ")value" + end.TrimEnd(';');
+                source.Append("                Setter = ").AppendLine(property.Setter == SetterKind.Hidden
+                    ? access.GetHasSetter(property) + " ? new global::LiteDB.GenericSetter(" + setter + ") : null"
+                    : setter);
             }
             else
             {

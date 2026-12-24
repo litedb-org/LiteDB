@@ -9,7 +9,12 @@ internal sealed record PropertyDescriptor(
     bool IsDeclaringTypeId,
     bool AutoId,
     bool IsId,
-    bool HasSetter = true)
+    SetterKind Setter,
+    string DeclaringTypeName,
+    bool IsBound = false)
 {
     public PropertyKind Kind => Value.Kind;
+
+    /// <summary>Whether a stored value reaches the entity: through a constructor parameter, the setter, or both.</summary>
+    public bool IsRead => IsBound || Setter != SetterKind.None;
 }

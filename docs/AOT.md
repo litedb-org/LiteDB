@@ -114,13 +114,13 @@ LiteDB uses documents, without any difference in the results, when something nee
 
 ## Supported model subset
 
-The generator accepts a directly annotated, top-level, sealed, non-generic `public` or `internal` class or mutable record class with an accessible parameterless constructor. Sealing the annotated type prevents a generated collection from receiving a derived runtime type whose additional members are absent from the generated map. The generator can flatten supported public read/write instance properties declared by the annotated class and its public or internal, top-level, non-generic base classes. Compiler-generated record members, such as `EqualityContract`, are not persisted. A base class may be abstract; only the sealed concrete derived class is marked and directly constructed.
+The generator accepts a directly annotated, top-level, sealed, non-generic `public` or `internal` class or record class. Sealing the annotated type prevents a generated collection from receiving a derived runtime type whose additional members are absent from the generated map. The generator can flatten supported public instance properties declared by the annotated class and its public or internal, top-level, non-generic base classes. Compiler-generated record members, such as `EqualityContract`, are not persisted. A base class may be abstract; only the sealed concrete derived class is marked and directly constructed.
 
-`[BsonId]`, `[BsonField]`, and `[BsonIgnore]` are supported on inherited and directly declared properties. For a virtual override chain, the generator maps only the most-derived property and resolves a mapping attribute from that declaration first, then from the nearest overridden declaration. ID selection follows the reflection mapper's precedence: `[BsonId]`, then `Id`, then `<DeclaringTypeName>Id`. An inherited `Person.PersonId` is therefore the ID of an annotated `Employee : Person` too. A `List<string>` is serialized and materialized through generated loops rather than reflection-based collection activation. An unannotated public getter-only property that is not an ID convention is treated as a computed projection and is excluded from persistence; mark it with `[BsonIgnore]` if explicit documentation is preferred. A getter-only `[BsonId]`, `[BsonField]`, or conventional ID remains unsupported because the generated path cannot hydrate it. Mapped `new`-hidden members, case-insensitive duplicate BSON field names, and multiple IDs at the same precedence produce `LDBSG003`. `[BsonRef]` properties produce `LDBSG002` even when the property type would otherwise be supported.
+`[BsonId]`, `[BsonField]`, and `[BsonIgnore]` are supported on inherited and directly declared properties. For a virtual override chain, the generator maps only the most-derived property and resolves a mapping attribute from that declaration first, then from the nearest overridden declaration. ID selection follows the reflection mapper's precedence: `[BsonId]`, then `Id`, then `<DeclaringTypeName>Id`. An inherited `Person.PersonId` is therefore the ID of an annotated `Employee : Person` too. A `List<string>` is serialized and materialized through generated loops rather than reflection-based collection activation. An unannotated public getter-only property that is not an ID convention is treated as a computed projection and is excluded from persistence, unless [the constructor takes it](#constructors-and-init-only-properties); mark it with `[BsonIgnore]` if explicit documentation is preferred. A getter-only `[BsonId]`, `[BsonField]`, or conventional ID needs a constructor parameter that takes its value, because nothing else can. Mapped `new`-hidden members, case-insensitive duplicate BSON field names, and multiple IDs at the same precedence produce `LDBSG003`. `[BsonRef]` properties produce `LDBSG002` even when the property type would otherwise be supported.
 
-A mapped property of a base class is refused if a derived class hides it with a `new` member, because in generated code its name means that member. `[BsonIgnore]` on the hiding member does not change this. Put it on the property of the base class, or rename one of the two. A hiding member that generated code cannot access, such as a private field, is allowed unless the ordinary mapper does not store the hidden property because of it. A property or type marked with `[Obsolete(..., error: true)]` is refused as well, and so is a property with an attribute derived from `[BsonId]` or `[BsonField]`, whose values are known only at run time.
+A mapped property of a base class is refused if a derived class hides it with a `new` member, because in generated code its name means that member. `[BsonIgnore]` on the hiding member does not change this. Put it on the property of the base class, or rename one of the two. A hiding member that generated code cannot access, such as a private field, is allowed unless the ordinary mapper does not store the hidden property because of it. A property, getter or type marked with `[Obsolete(..., error: true)]` is refused as well, and so is a property with an attribute derived from `[BsonId]` or `[BsonField]`, whose values are known only at run time.
 
-The ordinary mapper also uses non-public accessors of a class or base class in another assembly, and generated code does not. The generator looks for them in that assembly and refuses a property that has one. Mark such a property with `[BsonIgnore]`, or make both accessors public. A property without any setter follows the usual rules, so the computed properties of a base class from a package do no harm.
+The ordinary mapper also uses non-public accessors of a class or base class in another assembly. Generated code uses such a setter only for a property [that the constructor takes](#constructors-and-init-only-properties). The generator looks for these accessors in that assembly and refuses any other property that has one. Mark such a property with `[BsonIgnore]`, or make both accessors public. An init-only or protected setter works too. A property without any setter follows the usual rules, so the computed properties of a base class from a package do no harm.
 
 A *reference assembly* does not contain these members. The build uses one by default for a project that targets .NET 5 or later, and packages can have a `ref` folder with them. There, every property without a visible getter or setter is refused, because nobody knows whether it is only a computed one. Besides the ways out above, `<ProduceReferenceAssembly>false</ProduceReferenceAssembly>` in the project that declares the class makes the complete assembly available. One case is not reported, because a reference assembly has no trace of it: a class hides a public property of its base class with an `internal` or `private protected` property of the same type, or a nested class itself does so with a private one. The ordinary mapper then does not store the property of the base class, and generated code does: the documents get the values that the class hides, an ID included. A `ref` folder made by hand, whose assembly has no `ReferenceAssemblyAttribute`, is taken for a complete one, and a property with a private setter for a computed one. `Microsoft.Data.SqlClient` is an example.
 
@@ -128,15 +128,15 @@ An editor and `dotnet format` see a referenced project itself, with all its memb
 
 **Members that other source generators add** are not visible to the generator, for example the property that CommunityToolkit.Mvvm adds for `[ObservableProperty] private string? title;`. The build reports each of them that belongs into the mapping, also in base classes and nested classes, with `LDBSG004`. Write the property in your own code (with C# 13 and a current toolkit as a partial property: `[ObservableProperty] public partial string? Title { get; set; }`), ignore it (`[property: BsonIgnore]` on the field), or move the model to a project of its own, whose finished classes the generator sees. If all annotated classes get their properties that way, no mapping is generated at all, and the build may only say that `Generated` does not exist in the namespace `LiteDB`.
 
-> **A build that skips analyzers does not make this check, and the program then stores documents without these properties.** Visual Studio skips them when it builds only to start the program or the tests. Build explicitly, or set `TreatWarningsAsErrors` or, with a current SDK, `<OptimizeImplicitlyTriggeredBuild>false</OptimizeImplicitlyTriggeredBuild>`, before you rely on the result. The properties `RunAnalyzers=false` and `RunAnalyzersDuringBuild=false` turn the check off in every build, like all diagnostics below. An editor may show the error only after a build. `.editorconfig`, `NoWarn` and `#pragma` do not hide it.
+> **A build that skips analyzers does not make this check, and the program then stores documents without these properties.** Visual Studio skips them when it builds only to start the program or the tests. Build explicitly, or set `TreatWarningsAsErrors` or, with a current SDK, `<OptimizeImplicitlyTriggeredBuild>false</OptimizeImplicitlyTriggeredBuild>`, before you rely on the result. The properties `RunAnalyzers=false` and `RunAnalyzersDuringBuild=false` turn the check off in every build, like all diagnostics below. An editor may show the error only after a build. `.editorconfig`, `NoWarn` and `#pragma` do not hide it, but a `[SuppressMessage]` that names `LDBSG004` does.
 
 | Supported | Not supported by the generated path |
 |---|---|
-| Scalar properties and nullable scalar value types, enums, `byte[]`, `DateTime`, `DateTimeOffset`, `DateTimeOffset?`, `Guid`, and `ObjectId` | Parameterized and `[BsonCtor]` constructors |
+| Scalar properties and nullable scalar value types, enums, `byte[]`, `DateTime`, `DateTimeOffset`, `DateTimeOffset?`, `Guid`, and `ObjectId` | Properties without a public getter |
 | `T[]`, `List<T>`, `HashSet<T>`, and the interfaces they are read into; `Dictionary<string, T>` and `IDictionary<string, T>`, where `T` is any supported type, collections included | Other collection types, arrays with several dimensions, dictionaries with other keys |
 | Concrete non-generic classes as members, items and dictionary values, also when they contain themselves | Members declared as an interface, an abstract class, `object` or a struct; `BsonRef`; `TimeSpan`, `Uri`, and types with a registered converter |
 | `Dictionary<string, object?>` containing BSON-native dynamic values | Arbitrary objects in such a dictionary |
-| `[BsonId]`, `[BsonField]`, and `[BsonIgnore]` on direct and inherited properties; mutable record classes; unannotated computed getter-only projections; virtual override chains | Fields, init-only and `required` properties, persisted getter-only properties of the annotated class, properties hidden with `new`, duplicate BSON field names or IDs, generic model or base classes, an annotated class declared inside another type |
+| `[BsonId]`, `[BsonField]`, and `[BsonIgnore]` on direct and inherited properties; record classes; [constructors with parameters, init-only and `required` properties, non-public setters](#constructors-and-init-only-properties); unannotated computed getter-only projections; virtual override chains | Fields, persisted getter-only properties that no constructor parameter fills, properties hidden with `new`, duplicate BSON field names or IDs, generic model or base classes, an annotated class declared inside another type |
 | Explicit collection names | Default collection-name resolution and runtime mapper callbacks |
 
 ### Nested entities and collections
@@ -158,7 +158,7 @@ public class Address { public string? City { get; set; } }
 public class OrderLine { public string? Sku { get; set; } public int Quantity { get; set; } }
 ```
 
-- **Members of a nested class** follow the ordinary mapper in every detail, which differs in two points from the annotated class: its own properties are stored before those of its base classes, and a public getter-only property is stored (it is not read back) unless it has `[BsonIgnore]`. A property named `Id` is stored as `_id` here too. A nested class needs a public parameterless constructor and at least one property with a public getter and setter.
+- **Members of a nested class** follow the ordinary mapper in every detail, which differs in two points from the annotated class: its own properties are stored before those of its base classes, and a public getter-only property is stored unless it has `[BsonIgnore]`; it is read back only if a constructor parameter takes it. A property named `Id` is stored as `_id` here too. A nested class needs at least one property that can be read back.
 - **A more derived instance is refused.** The ordinary mapper stores its type name as `_type` and creates that type again. Generated code cannot, so storing one throws `NotSupportedException` instead of losing the additional members. The same exception reports a stored `_type` that does not name the declared class in the form `Namespace.Class, Assembly`, the one the ordinary mapper writes. Other spellings that the ordinary mapper accepts, for example with an assembly version, are refused too. This is also why members declared as an interface, an abstract class or `object` are not supported.
 - **Collections**: `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IEnumerable<T>`, `IReadOnlyList<T>`, and `IReadOnlyCollection<T>` are read as an array or a `List<T>`; `HashSet<T>` and `ISet<T>` as a `HashSet<T>` with the default comparer. A property of an interface type can hold any implementation when it is stored. Null items stay null. An empty collection stays empty; a null one is left out, or stored as null with `SerializeNullValues`. A null stored for an item of a value type is read as the default value into an array or a set and fails for a `List<T>` and a dictionary, as with the ordinary mapper.
 - **`float[]`** is stored as an array of numbers, as by the ordinary mapper. Reading accepts that and a stored vector.
@@ -168,6 +168,53 @@ public class OrderLine { public string? Sku { get; set; } public int Quantity { 
 - **Mapper settings**, such as a registered type or a `ResolveMember` callback, are refused before data access even if they only concern a nested class.
 
 Direct reads cover nested values as well: a query that returns whole entities builds no `BsonDocument` for them, except for dictionaries. Reading an entity needs a temporary list of its stored nested values, which a query reuses for its next row. It is small next to the entities, except when a long list holds classes with many properties of which few are stored. A query for a single such row allocates about as much as reading it through a document.
+
+### Constructors and init-only properties
+
+Records, immutable classes and classes with init-only, `required` or non-publicly settable properties are supported, as annotated and as nested classes:
+
+```csharp
+[BsonSourceGenerated]
+public sealed record Customer(int Id, string Name, Address? Home)
+{
+    public required string Region { get; init; }
+    public DateTime? LastOrder { get; private set; }
+}
+```
+
+The generated code uses the constructor the ordinary mapper uses:
+
+1. the first public constructor with parameters that is marked with `[BsonCtor]` and matches,
+2. the public parameterless constructor,
+3. the first public constructor that matches, in the order of the declarations. The primary constructor of a record or class comes first,
+4. the parameterless constructor that is not public.
+
+A constructor matches if every parameter has a mapped property of exactly the same type with the same name or, failing that, the same BSON field name; case is ignored. `int?` and `int` are different types, and a property with `[BsonIgnore]` is not mapped. A marked constructor that does not match is passed over, like by the ordinary mapper. The compiler-generated copy constructor of a record is never used. If no constructor is left, or if two parameters take the same property, the class is refused with a diagnostic.
+
+- **A missing field** gives its constructor parameter the default of the type, `null` or zero. The default value written at the parameter is not used. A property that no parameter takes keeps its initial value, also when it is init-only or `required`. A `required` property is therefore not checked when an entity is read.
+- **A stored null** is passed on to a reference type or a nullable type. For any other type the ordinary mapper fails with a `NullReferenceException` if the property has a setter; generated code treats the field as missing.
+- **Setters run after the constructor**, in the order of the properties. A property whose value the constructor received is set again only if it does not already return that value, so a constructor that changes a value has no effect on a property with a setter, and has one on a getter-only property.
+- **Exceptions** of a constructor reach the caller unchanged; the ordinary mapper wraps them.
+- **A generated ID** is written into an init-only or privately settable property. Without any setter, inserting an entity with an empty ID throws `LiteException`, as with the ordinary mapper.
+- **A constructor that rejects a value**, for example with an `ArgumentNullException`, makes reading fail for a document without that field, as with the ordinary mapper.
+- **Computed properties** of an annotated class are left out, unless the constructor takes them.
+- **.NET 8 or later is needed** for init-only properties, setters and constructors that are not accessible or marked with `[Obsolete(..., error: true)]`, and `required` members, unless the constructor has `[SetsRequiredMembers]`. Generated code calls these members through `UnsafeAccessor` methods, which are safe for trimming and Native AOT. For an older target framework they are refused with a diagnostic.
+- **Classes of another assembly** need a visible constructor. A property that the constructor takes needs no visible setter. Generated code calls a [non-public one](#supported-model-subset) like the ordinary mapper, also if the compiler cannot tell whether there is one: if not, the runtime says so and the property keeps the value of the constructor. An older target framework than .NET 8 has no such call. There, a setter that the generator finds is refused with a diagnostic, but a *reference assembly* does not show it. If the constructor then changes a value, for example by hashing a password, generated code does not set the stored value again as the ordinary mapper does, and the next update stores the changed one.
+
+> **If you used a generator built from source before this version:** it always called the parameterless constructor and ignored `[BsonCtor]`. Now the constructor of the ordinary mapper is used, and a computed property it takes is stored as well:
+>
+> ```csharp
+> [BsonSourceGenerated]
+> public sealed class Contact
+> {
+>     public Contact() { }
+>     [BsonCtor] public Contact(int id, string name) { Id = id; Name = name; }
+>     public int Id { get; set; }
+>     public string? Name { get; }
+> }
+> ```
+>
+> Such a class was stored as `{"_id":1}` and is now stored as `{"_id":1,"Name":"n"}`, like by the ordinary mapper. Existing documents have no `Name`, so the constructor gets `null` for it until they are stored again.
 
 ### DateTimeOffset representation
 
@@ -215,10 +262,10 @@ Safe Unix Native AOT cross-process locking is tracked in [#3024](https://github.
 
 | Diagnostic | Meaning | Typical remediation |
 | --- | --- | --- |
-| `LDBSG001` | Invalid source-generated model or inheritance hierarchy | Use a top-level, sealed, public/internal concrete class with an accessible parameterless constructor and supported base classes. |
-| `LDBSG002` | Invalid source-generated property; for a nested class or a collection the message names the member or item type inside it and the reason | Change, ignore, or remove an unsupported, inaccessible, indexed/static, or persisted getter-only property. |
+| `LDBSG001` | Invalid source-generated model or inheritance hierarchy | Use a top-level, sealed, public/internal concrete class with supported base classes and a [constructor whose parameters match its properties](#constructors-and-init-only-properties), or one without parameters. |
+| `LDBSG002` | Invalid source-generated property; for a nested class or a collection the message names the member or item type inside it and the reason | Change, ignore, or remove an unsupported, inaccessible, indexed/static, or persisted getter-only property. An init-only or non-public setter needs .NET 8 or later. |
 | `LDBSG003` | Conflicting source-generated mapping | Remove duplicate mapped member names, IDs, conventional IDs, or effective BSON field names across the hierarchy. |
-| `LDBSG004` | The generated mapping lacks something that another source generator adds or changes: a property, or what the class needs to be supported | [Write it in your own code, ignore the property](#supported-model-subset), or use ordinary mapping. |
+| `LDBSG004` | The generated mapping lacks something that another source generator adds or changes: a property, the constructor, or what the class needs to be supported | [Write it in your own code, ignore the property](#supported-model-subset), or use ordinary mapping. |
 
 ## Compatibility boundaries and known limits
 
@@ -334,7 +381,7 @@ In short: once warm, a query that evaluates an expression for every document is 
 
 ## Contributor validation
 
-`LiteDB.AotTests` exercises generated registration, generated scalar conversion with option-sensitive BSON golden documents and ordinary/direct cross-reads, mutable record classes, IDs, field and ignore attributes, `DateTimeOffset` values and cross-path reads, inherited and overridden properties, computed projections, nested entities, collections, and dynamic-dictionary round trips. Every read is compared between the direct read method, the document path and runtime mapping, over BSON and compact storage. `LiteDB.AotSmokeTests` covers one published scenario per generated-mapping feature family, plus document, query, and stream scenarios.
+`LiteDB.AotTests` exercises generated registration, generated scalar conversion with option-sensitive BSON golden documents and ordinary/direct cross-reads, records and other classes created by a constructor, IDs, field and ignore attributes, `DateTimeOffset` values and cross-path reads, inherited and overridden properties, computed projections, nested entities, collections, and dynamic-dictionary round trips. Every read is compared between the direct read method, the document path and runtime mapping, over BSON and compact storage. `LiteDB.AotSmokeTests` covers one published scenario per generated-mapping feature family, plus document, query, and stream scenarios.
 
 The smoke project is also the feature-parity contract between publish modes. The parity script publishes it four times and runs every result:
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
+using LiteDB.AotTests;
 using LiteDB.Generated;
 using static LiteDB.AotSmokeTests.SmokeAssert;
 
@@ -211,6 +212,61 @@ namespace LiteDB.AotSmokeTests
             Console.WriteLine("        Passed: BSON-native scalar, null, nested document, and nested array dictionary values.");
 
             RunNested(database);
+            RunConstructed(database);
+            RunHiddenSetters(database);
+        }
+
+        private static void RunConstructed(LiteDatabase database)
+        {
+            Console.WriteLine("  [3.10c] Round-trip records, init-only and required members, and types created by a constructor.");
+            var records = database.GetGeneratedCollection<AotConstructedRecord>("aot_constructed");
+            var first = new AotConstructedRecord(0, "first", new AotConstructedPart("part", [1, 2])) { Required = "set", Optional = null };
+            records.Insert(first);
+            database.GetCollection("aot_constructed").Insert(new BsonDocument { ["_id"] = 80, ["Name"] = "second", ["Part"] = new BsonDocument { ["Values"] = new BsonArray { 3 } } });
+
+            foreach (var document in database.GetCollection("aot_constructed").FindAll()) Report("stored constructed record", document);
+            var read = records.FindById(first.Id);
+            var other = records.FindById(80);
+            Require(first.Id == 1 && read.Name == "first" && read.Required == "set" && read.Part!.Name == "part" && read.Part.Values!.SequenceEqual([1, 2]) &&
+                    read.Part.Created == "by its constructor",
+                "The source-generated Native AOT constructed round trip failed.");
+            Require(other.Name == "second" && other.Required == "initial" && other.Optional == 5 && other.Part!.Name is null && other.Part.Created == "by its constructor",
+                "The source-generated Native AOT constructed read of missing fields failed.");
+            Require(records.Count(record => record.Part!.Name == "part" && record.Required == "set") == 1, "The source-generated Native AOT constructed query failed.");
+            Console.WriteLine("        Passed: positional record, init-only, required and private setters, private constructor, generated ID, and initial values.");
+        }
+
+        private static void RunHiddenSetters(LiteDatabase database)
+        {
+            Console.WriteLine("  [3.10h] Call the setters that the compiler does not show, and do without those that do not exist.");
+            var records = database.GetGeneratedCollection<AotHiddenSetterRecord>("aot_hidden");
+            var record = new AotHiddenSetterRecord(0) { Part = new HiddenSetterPart("first", "secret", 1, 2, "log", [3]) };
+            records.Insert(record);
+            Require(record.Id == 1, "The source-generated Native AOT ID did not reach its hidden setter.");
+            for (var round = 0; round < 3; round++)
+            {
+                var read = records.FindById(1);
+                read.Part!.Rename("name" + round);
+                records.Update(read);
+            }
+
+            // Only Increased has no setter. The constructor ran four times and added one each time.
+            var stored = database.GetCollection("aot_hidden").FindById(1);
+            Report("stored hidden setter record", stored);
+            Require(stored["Part"].ToString() == """{"Name":"name2","Password":"hash of secret","Ignored":0,"Increased":6,"Logged":"log!","Numbers":[3]}""",
+                "The source-generated Native AOT update changed values with a hidden setter.");
+
+            database.GetCollection("aot_hidden").Insert(new BsonDocument { ["_id"] = 2, ["Throwing"] = new BsonDocument { ["Number"] = 3 } });
+            RequireError<MissingMethodException>(() => records.FindById(2), "from the setter for 3");
+            RequireError<LiteException>(() => database.GetGeneratedCollection<AotNoSetterRecord>("aot_no_setter").Insert(new AotNoSetterRecord(0)), "it has no setter");
+            Console.WriteLine("        Passed: changed, replaced and ignored arguments, generated ID, an exception of a setter, and missing setters.");
+
+            static void RequireError<T>(Action action, string message) where T : Exception
+            {
+                try { action(); }
+                catch (T error) when (error.Message.Contains(message, StringComparison.Ordinal)) { return; }
+                throw new InvalidOperationException("The source-generated Native AOT hidden setter gave no " + typeof(T).Name + ".");
+            }
         }
 
         private static void RunNested(LiteDatabase database)

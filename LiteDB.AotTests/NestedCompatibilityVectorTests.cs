@@ -87,7 +87,7 @@ public sealed class NestedCompatibilityVectorTests
             Assert.AreEqual(4, node.Children![0].Children![0].Id);
         });
 
-    private static void Execute<T>(Func<T> create, BsonDocument golden, Action<T> verifyStored)
+    internal static void Execute<T>(Func<T> create, BsonDocument golden, Action<T> verifyStored)
     {
         // The first check sees the entity that was inserted, which still has what is not stored.
         var expected = NestedDescription.Of(new BsonMapper().ToObject<T>(golden));

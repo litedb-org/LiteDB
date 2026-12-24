@@ -32,6 +32,7 @@ public sealed class GeneratedMemberUseTests
     [DataRow("[BsonIgnore] public new string Secret { get; set; }", true, true)]
     [DataRow("[BsonIgnore] public new int Secret { get; set; }", true, true)]
     [DataRow("[BsonIgnore] public new string Secret => null;", true, true)]
+    [DataRow("[BsonIgnore] public new DayOfWeek Secret => DayOfWeek.Monday;", true, true)]
     [DataRow("internal new string Secret { get; set; }", true, true)]
     [DataRow("[BsonIgnore] internal new string Secret { get; set; }", true, true)]
     [DataRow("public new string Secret;", true, true)]
@@ -57,20 +58,25 @@ public sealed class GeneratedMemberUseTests
             ("public class Between : Hidden { " + hiding + " }" + mark + "class Value : Between { }", isRefusedInItsBase)
         })
         {
-            var problems = Analyze(Compile("Consumer", Models + source));
-            if (!isRefused)
+            // With an accessor for the setter, generated code would write another member than it reads.
+            foreach (var setter in new[] { "set;", "private set;", "init;" })
             {
-                Assert.AreEqual("", problems, source);
-                StringAssert.Contains(Generate(Compile("Consumer", Models + source)), "entity.Secret");
-            }
-            else if (source.Contains(owner, StringComparison.Ordinal) || hiding.Contains("BsonIgnore", StringComparison.Ordinal))
-            {
-                StringAssert.Contains(problems, "property 'Secret' of 'Hidden' is hidden by a member of", source);
-            }
-            else
-            {
-                // Annotated classes have other rules too that refuse some of the hiding members themselves.
-                StringAssert.Contains(problems, "LDBSG002: ", source);
+                var compilation = Compile("Consumer", Models.Replace("string Secret { get; set;", "string Secret { get; " + setter) + source);
+                var problems = Analyze(compilation);
+                if (!isRefused)
+                {
+                    Assert.AreEqual("", problems, source);
+                    StringAssert.Contains(Generate(compilation), "entity.Secret");
+                }
+                else if (source.Contains(owner, StringComparison.Ordinal) || hiding.Contains("BsonIgnore", StringComparison.Ordinal))
+                {
+                    StringAssert.Contains(problems, "property 'Secret' of 'Hidden' is hidden by a member of", source);
+                }
+                else
+                {
+                    // Annotated classes have other rules too that refuse some of the hiding members themselves.
+                    StringAssert.Contains(problems, "LDBSG002: ", source);
+                }
             }
         }
     }
@@ -117,7 +123,7 @@ public sealed class GeneratedMemberUseTests
 
     [DataTestMethod]
     [DataRow("[Obsolete(\"text\", true)] public string Text { get; set; }", "property 'Text' cannot be used: 'Text' is marked as obsolete with an error")]
-    [DataRow("public string Text { get; [Obsolete(\"text\", true)] set; }", "property 'Text' cannot be used: 'set_Text' is marked as obsolete with an error")]
+    [DataRow("public string Text { [Obsolete(\"text\", true)] get; set; }", "property 'Text' cannot be used: 'get_Text' is marked as obsolete with an error")]
     [DataRow("public Gone Text { get; set; }", "'Gone' is marked as obsolete with an error")]
     [DataRow("public System.Collections.Generic.List<GoneKind[]> Text { get; set; }", "'GoneKind' is marked as obsolete with an error")]
     public void MemberThatIsObsoleteWithAnError_IsRefused(string member, string reason)
@@ -144,10 +150,11 @@ public sealed class GeneratedMemberUseTests
                 public int Id { get; set; }
                 [Obsolete("text", DiagnosticId = "OLD2")] public string Text { get; set; }
                 public Value Value { get; set; }
-                [Obsolete] public string Other { get; set; }
+                [Obsolete] public string Other { get; [Obsolete("text", DiagnosticId = "OLD3")] set; }
             }
             public class Value
             {
+                [System.Diagnostics.CodeAnalysis.Experimental("TRY2")] public Value(int number) { }
                 [Obsolete("text", DiagnosticId = "OLD1")] public int Number { get; set; }
                 public Trial Trial { get; set; }
             }
@@ -155,7 +162,7 @@ public sealed class GeneratedMemberUseTests
             """;
         var compilation = Compile("Consumer", Models + source);
         Assert.AreEqual("", Analyze(compilation));
-        StringAssert.Contains(Generate(compilation), "#pragma warning disable CS0612, CS0618, OLD1, OLD2, TRY1 // Models");
+        StringAssert.Contains(Generate(compilation), "#pragma warning disable CS0612, CS0618, OLD1, OLD2, OLD3, TRY1, TRY2 // Models");
         StringAssert.Contains(Generate(Compile("Consumer", Models + "[BsonSourceGenerated] public sealed class Model { public int Id { get; set; } }")), "#pragma warning disable CS0612, CS0618 // Models");
     }
 
@@ -182,6 +189,7 @@ public sealed class GeneratedMemberUseTests
     [DataTestMethod]
     [DataRow("public int Number { get; private set; }", "setter", true)]
     [DataRow("public int Number { get; internal set; }", "setter", true)]
+    [DataRow("public int Number { get; private protected set; }", "setter", true)]
     [DataRow("public int Number => 1;", "setter", false)]
     [DataRow("public int Number { get; }", "setter", false)]
     [DataRow("public int Number { private get; set; }", "getter", true)]
@@ -190,6 +198,8 @@ public sealed class GeneratedMemberUseTests
     [DataRow("[LiteDB.BsonIgnore] public int Number { get; private set; }", "", false)]
     [DataRow("[LiteDB.BsonIgnore] public int Number { private get; set; }", "", false)]
     [DataRow("public int Number { get; set; }", "", false)]
+    [DataRow("public int Number { get; init; }", "", false)]
+    [DataRow("public int Number { get; protected set; }", "", false)]
     [DataRow("private int Number { get; set; }", "", false)]
     public void PropertyOfAnotherAssembly_IsRefusedIfAnAccessorIsHidden(string member, string missing, bool isHidden)
     {
@@ -209,14 +219,15 @@ public sealed class GeneratedMemberUseTests
             else if (missing == "getter" && isBase)
             {
                 // An annotated class needs a public getter in any case.
-                foreach (var problem in new[] { found, unknown, editor }) StringAssert.Contains(problem, "property 'Number' must have public non-init getter and setter accessors (declared in 'Library.@event.Part')");
+                foreach (var problem in new[] { found, unknown, editor }) StringAssert.Contains(problem, "property 'Number' must be public, with a public getter and with a setter or a constructor parameter of the same name and type (declared in 'Library.@event.Part')");
             }
             else
             {
                 if (isHidden) StringAssert.Contains(found, "Part' has a non-public " + missing + " in 'Library', which generated code does not use");
                 else Assert.AreEqual("", found);
                 StringAssert.Contains(unknown, "Part' has no visible " + missing + ", and the reference to 'Library' does not tell whether it has a non-public one. If you can change that class, mark the property with BsonIgnore or give it a public " + missing);
-                Assert.AreEqual(isHidden, editor != "", editor);
+                if (missing == "setter") Assert.AreEqual(found, editor);
+                else Assert.AreEqual(isHidden, editor != "");
             }
         }
     }

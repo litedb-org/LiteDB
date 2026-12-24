@@ -115,6 +115,21 @@ public sealed class GeneratedFuzzPart
     internal static string Describe(IEnumerable<GeneratedFuzzPart> parts) => parts == null ? "null" : "[" + string.Join(";", parts.Select(Describe)) + "]";
 }
 
+/// <summary>A nested entity that only its constructor and init-only members can fill.</summary>
+public record GeneratedFuzzPoint(int X, string Label, GeneratedFuzzState? State, GeneratedFuzzPoint Next)
+{
+    public double? Weight { get; init; } = 1;
+    public required long Offset { get; init; }
+
+    internal static GeneratedFuzzPoint Create(Random random, int depth) => random.Next(5) == 0 ? null : new GeneratedFuzzPoint(
+        random.Next(), random.Next(4) switch { 0 => null, 1 => "", _ => "point " + random.Next(100) },
+        random.Next(3) == 0 ? null : (GeneratedFuzzState)random.Next(3), depth == 0 ? null : Create(random, depth - 1))
+    {
+        Weight = random.Next(3) == 0 ? null : random.NextDouble(),
+        Offset = random.NextInt64()
+    };
+}
+
 [BsonSourceGenerated]
 public sealed class GeneratedFuzzRecord
 {
@@ -139,6 +154,8 @@ public sealed class GeneratedFuzzRecord
     public List<int?> Numbers { get; set; }
     public double[][] Groups { get; set; }
     public float[] Weights { get; set; }
+    public GeneratedFuzzPoint Point { get; private set; }
+    public List<GeneratedFuzzPoint> Points { get; private set; }
 
     internal void SetDetails(Random random)
     {
@@ -161,6 +178,8 @@ public sealed class GeneratedFuzzRecord
         Numbers = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(3) == 0 ? (int?)null : random.Next()).ToList();
         Groups = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(n => random.Next(4) == 0 ? null : new double[n]).ToArray();
         Weights = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(-1000, 1000) / 8f).ToArray();
+        Point = GeneratedFuzzPoint.Create(random, 3);
+        Points = random.Next(4) == 0 ? null : Enumerable.Range(0, random.Next(4)).Select(_ => GeneratedFuzzPoint.Create(random, 1)).ToList();
     }
 
     internal bool HasSameDetails(GeneratedFuzzRecord other) =>
@@ -174,7 +193,8 @@ public sealed class GeneratedFuzzRecord
         Named == null ? "null" : string.Join(";", Named.Select(pair => pair.Key + GeneratedFuzzPart.Describe(pair.Value))),
         Numbers == null ? "null" : "[" + string.Join(";", Numbers.Select(number => number?.ToString() ?? "null")) + "]",
         Groups == null ? "null" : "[" + string.Join(";", Groups.Select(group => group == null ? "null" : string.Join(",", group) + ".")) + "]",
-        Weights == null ? "null" : "[" + string.Join(";", Weights) + "]");
+        Weights == null ? "null" : "[" + string.Join(";", Weights) + "]",
+        Point, Points == null ? "null" : "[" + string.Join(";", Points) + "]");
 
     private static bool Same<T>(IEnumerable<T> left, IEnumerable<T> right) =>
         left == null || right == null ? left == null && right == null : left.SequenceEqual(right);

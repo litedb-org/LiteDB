@@ -61,7 +61,7 @@ internal static class GeneratedExecutionEmitter
         source.AppendLine("                {");
         for (var entity = 0; entity < entities.Count; entity++)
         {
-            var nested = entities[entity].Properties.Where(static property => property.HasSetter)
+            var nested = entities[entity].Properties.Where(static property => property.IsRead)
                 .Select(property => property.Value.EntityTypeName is { } name ? entities.FindIndex(1, model => model.TypeName == name) : 0);
             source.Append("                    new int[] { ").Append(string.Join(", ", entity > 0 ? nested.Append(0) : nested)).AppendLine(" },");
         }
@@ -71,7 +71,7 @@ internal static class GeneratedExecutionEmitter
 
     private static string GetFieldNames(ModelDescriptor model, bool isNested)
     {
-        var names = model.Properties.Where(static property => property.HasSetter).Select(static property => property.FieldName);
+        var names = model.Properties.Where(static property => property.IsRead).Select(static property => property.FieldName);
         return string.Join(", ", (isNested ? names.Append("_type") : names).Select(static name => SymbolDisplay.FormatLiteral(name, true)));
     }
 
