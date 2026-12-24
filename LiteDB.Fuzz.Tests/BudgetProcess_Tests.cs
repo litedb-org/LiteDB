@@ -131,7 +131,34 @@ public sealed class BudgetProcess_Tests
 
         Assert.NotEmpty(results);
         Assert.All(results, result => Assert.True(result.Passed, $"{result} did not pass"));
-        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(offender, force: true));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(offender));
+    }
+
+    [Theory]
+    [InlineData(2, false)] // even seed: 30 x 256 KiB, over the budget by itself
+    [InlineData(3, true)]  // odd seed: stays within its allowance
+    public async Task A_run_that_ends_while_another_run_waits_to_be_stopped_is_still_judged(int seed, bool passes)
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", seed.ToString(), "--count", "30"
+        });
+        // Another run was judged to be the offender and has not collected its verdict yet. Until it does, no poll
+        // stops anybody else, so only the judgement after the exit can catch this run.
+        var pending = Path.Combine(root.Path, "pending");
+        Directory.CreateDirectory(pending);
+        File.WriteAllBytes(Path.Combine(pending, "filler.db"), new byte[2 * BudgetMb * 1024 * 1024]);
+        var budget = FuzzArtifactBudget.For(options, FuzzProcessRunner.MaxParallelism);
+        budget.Register(pending);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+
+        var result = Assert.Single(await FuzzProcessRunner.RunEpochsAsync(new BudgetFillerSelfTestFuzzer(), options, 0));
+
+        Assert.Equal(passes, result.Passed);
+        Assert.False(result.BudgetStopped);
+        Assert.Equal(passes ? null : "ARTIFACT_BUDGET_BUDGET-FILLER-SELFTEST", FuzzArtifacts.RecordedFailureId(result.Directory));
+        Assert.Equal(passes, File.Exists(Path.Combine(result.Directory, "filler.db")));
     }
 
     [Fact]

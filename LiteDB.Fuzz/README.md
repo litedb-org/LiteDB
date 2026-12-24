@@ -41,16 +41,18 @@ step starts, so a failing step keeps its own files while a long run holds one st
 including every run that is still writing (#3032). Each active run has a scratch
 allowance of the budget divided by the process slots for the databases its steps work
 on; everything retained plus every active run's bytes beyond that allowance must fit the
-budget, so the root holds at most about the budget plus one allowance per slot. Before
-each epoch the runner stops scheduling further epochs for that target/worker once the
+budget, so between two polls (every two seconds) the root holds about the budget, one
+allowance per slot and whatever the runs wrote since the last poll. Before each epoch the
+runner stops scheduling further epochs for that target/worker once the
 bytes that stay reach the budget (`ARTIFACT BUDGET ... reached`); bytes of runs that are
 still writing do not count there, as their own polls stop them. While runs execute,
 an overflow stops the largest active run first, one at a time. If its own excess caused
 the overflow, its databases are dropped and it fails as `ARTIFACT_BUDGET_<TARGET>` with
 its replay input, so an artifact regression is fixed rather than silently filling the
 disk; otherwise retained evidence filled the root, and the run is discarded and reported
-as budget-stopped. Replays and corpus cases are not budgeted, but their bytes count
-toward the root.
+as budget-stopped. A count-bound run that passes keeps its files, so it is judged once more
+after it ends, also while another run is being stopped. Replays and corpus cases are not
+budgeted, but their bytes count toward the root.
 Novel state signatures and their replayable seeds are retained in
 `interesting.jsonl`; the parent runner deduplicates them across isolated target
 processes into `interesting-corpus.jsonl`. Existing entries are preserved and

@@ -19,7 +19,7 @@ internal enum FuzzBudgetVerdict
 /// is still writing, so concurrent runs cannot each grow to the full limit. Each active run has a scratch
 /// allowance of <see cref="RunShare"/> (the limit divided by the process slots that can run at once) for the
 /// databases a step works on; everything retained plus every active run's bytes beyond its allowance must fit
-/// the limit. The root therefore never holds much more than the limit plus one allowance per slot. When the
+/// the limit. Between two polls the root can hold more, by what the runs write in that time. When the
 /// accounted bytes exceed the limit, the largest active run is stopped first, one run at a time. It is reported
 /// as the offender only if its own excess is what overflows the limit.
 /// </summary>
@@ -137,30 +137,56 @@ internal sealed class FuzzArtifactBudget
         }
     }
 
-    /// <param name="force">Measure now instead of reusing a measurement younger than the refresh interval.</param>
-    internal FuzzBudgetVerdict Poll(string directory, bool force = false)
+    internal FuzzBudgetVerdict Poll(string directory)
+    {
+        directory = Normalize(directory);
+        lock (_sync) return PollActive(directory);
+    }
+
+    /// <summary>
+    /// The last judgement of a run that ended and keeps everything it wrote. <see cref="Poll"/> may put a run off
+    /// while a larger one is stopped, because it is polled again; here nothing follows. So the run is also judged
+    /// as if every other active run had freed its excess: only its own excess can count against it. A run that
+    /// passes stops being active in the same step, so the next judgement counts its bytes as retained.
+    /// </summary>
+    internal FuzzBudgetVerdict JudgeFinished(string directory)
     {
         directory = Normalize(directory);
         lock (_sync)
         {
-            if (!_active.TryGetValue(directory, out var verdict)) return FuzzBudgetVerdict.Continue;
+            if (!_active.ContainsKey(directory)) return FuzzBudgetVerdict.Continue;
+            Measure(force: true);
+            var verdict = PollActive(directory);
             if (verdict != FuzzBudgetVerdict.Continue) return verdict;
-            // A run that is already being stopped frees its bytes first; judge the root again after that.
-            if (_active.Values.Any(value => value != FuzzBudgetVerdict.Continue)) return FuzzBudgetVerdict.Continue;
-            Measure(force);
-            // Overflow that only exempt corpus runs' excess causes stops nobody: those runs are bounded
-            // replays, and no budgeted run caused it.
-            if (_accounted - _exemptExcess <= MaxBytes) return FuzzBudgetVerdict.Continue;
-
-            var largest = _activeSizes
-                .OrderByDescending(item => item.Value)
-                .ThenBy(item => item.Key, StringComparer.Ordinal)
-                .First();
-            var excess = Math.Max(0, largest.Value - RunShare);
-            _active[largest.Key] = excess > 0 && _accounted - _exemptExcess - excess <= MaxBytes
-                ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
-            return _active[directory];
+            var excess = Math.Max(0, _activeSizes[directory] - RunShare);
+            var retained = _accounted - _exemptExcess - _activeExcess;
+            if (excess > 0 && retained + excess > MaxBytes)
+                return _active[directory] = retained <= MaxBytes ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
+            _active.Remove(directory);
+            _measuredAt = DateTimeOffset.MinValue;
+            return FuzzBudgetVerdict.Continue;
         }
+    }
+
+    private FuzzBudgetVerdict PollActive(string directory)
+    {
+        if (!_active.TryGetValue(directory, out var verdict)) return FuzzBudgetVerdict.Continue;
+        if (verdict != FuzzBudgetVerdict.Continue) return verdict;
+        // A run that is already being stopped frees its bytes first; judge the root again after that.
+        if (_active.Values.Any(value => value != FuzzBudgetVerdict.Continue)) return FuzzBudgetVerdict.Continue;
+        Measure(force: false);
+        // Overflow that only exempt corpus runs' excess causes stops nobody: those runs are bounded
+        // replays, and no budgeted run caused it.
+        if (_accounted - _exemptExcess <= MaxBytes) return FuzzBudgetVerdict.Continue;
+
+        var largest = _activeSizes
+            .OrderByDescending(item => item.Value)
+            .ThenBy(item => item.Key, StringComparer.Ordinal)
+            .First();
+        var excess = Math.Max(0, largest.Value - RunShare);
+        _active[largest.Key] = excess > 0 && _accounted - _exemptExcess - excess <= MaxBytes
+            ? FuzzBudgetVerdict.Offender : FuzzBudgetVerdict.Exhausted;
+        return _active[directory];
     }
 
     private void Measure(bool force)
