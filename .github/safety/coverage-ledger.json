@@ -2090,6 +2090,16 @@
       "reason": "Review finding M11 of #3184: aot-smoke-linux, aot-parity and aot-parity-alpine were neither declared here nor in the job's needs, so the evidence job could pass while they failed. All three are declared for both tiers and needed. check_test_evidence.py now also reads the workflow file and fails on a job that is not declared, and test_test_evidence.py compares the three lists of the real files."
     },
     {
+      "id": "review-l11-release-workflow-partitioned-suite",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A stable release is packed only after every LiteDB.Tests, LiteDB.Fuzz.Tests, LiteDB.ReproRunner.Tests and LiteDB.AotTests test passed on the release commit.",
+      "reason": "Review finding L11 of #3184: the Test step (timeout-minutes: 8) ran the whole solution in one session, which tests.runsettings ends after 300 seconds while the suite needs about 30 minutes, so the step always failed and nothing behind it ever ran. The suite now runs in the partitions of the ordinary CI (run-ci-tests.ps1 -PartitionSuite, timeout-minutes: 40) on .NET 8 and .NET 10, the two smaller projects run beside it (timeout-minutes: 10), and packing needs both. test_run_ci_tests.py fails on any workflow that runs the suite in one session."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [
