@@ -1776,6 +1776,19 @@
       "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
     },
     {
+      "id": "index-compatibility-interrupted-drain",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-index-compatibility.py",
+        "tools/IndexCompatibility/Current/Current.csproj",
+        "tools/IndexCompatibility/Legacy/Legacy.csproj",
+        "tools/IndexCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The four existing steps (create, migrate, refuse, verify) run with the same arguments, fixtures and checks, and a failing step still fails the script.",
+      "reason": "Adds six databases after those steps: LiteDB 5.0.21 is killed with commits in its log, the current engine is killed while it drains that log, 5.0.21 commits and is killed, and the current engine must return every commit. The projects compile one more file and the program dispatches its modes. Each child process now has a limit of 600 seconds; it had none."
+    },
+    {
       "id": "3208-vector-compatibility-open-transaction",
       "kind": "harness-changed",
       "subjects": [
