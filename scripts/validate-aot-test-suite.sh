@@ -2,11 +2,13 @@
 #
 # Runs the LiteDB.Tests suite through LiteDB.AotTestHost as a Native AOT binary, and every test that fails there
 # once more as a regular JIT application. A test that passes under the JIT and fails as Native AOT must be listed,
-# with its category, in LiteDB.AotTestHost/known-aot-differences.tsv; any other such test fails the gate. Tests
-# that fail in both modes are environment problems, not AOT differences, and are only reported. Only the failing
-# tests need a JIT outcome to be classified, so the JIT build runs just those (the whole suite runs under the JIT
-# in the ordinary test jobs); it lists every test it discovers, which the Native AOT run must match. On Unix the
-# exact Shared/coordinated rejection is accepted whatever the JIT outcome, so those tests are not run again.
+# with its category, in LiteDB.AotTestHost/known-aot-differences.tsv; any other such test fails the gate. A test
+# that fails in both modes must be listed for this runtime identifier, with the reason, in
+# LiteDB.AotTestHost/known-host-failures.tsv: no other job runs the suite on Alpine/musl, so a defect there would
+# otherwise only be printed. Only the failing tests need a JIT outcome to be classified, so the JIT build runs just
+# those (the whole suite runs under the JIT in the ordinary test jobs); it lists every test it discovers, which the
+# Native AOT run must match. On Unix the exact Shared/coordinated rejection is accepted whatever the JIT outcome, so
+# those tests are not run again.
 #
 # The runner records an exception that escapes a thread a test started as that test's failure and continues
 # with the next test (LiteDB.AotTestHost/Supervisor.cs), so one such test cannot end the run.
@@ -20,6 +22,7 @@ export LC_ALL=C
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="$repo_root/LiteDB.AotTestHost/LiteDB.AotTestHost.csproj"
 known_file="$repo_root/LiteDB.AotTestHost/known-aot-differences.tsv"
+host_file="$repo_root/LiteDB.AotTestHost/known-host-failures.tsv"
 target_framework="${TARGET_FRAMEWORK:-net8.0}"
 executable="LiteDB.Tests"
 
@@ -117,6 +120,10 @@ esac
 grep -v '^#' "$known_file" | tr -d '\r' |
     awk -F '\t' -v unix_guard="$unix_guard" 'NF >= 2 && (unix_guard || $1 != "unix-aot-guard-masked") { print $2 }' |
     sort -u > "$output_root/known.names"
+# The first column is a runtime identifier or its prefix up to a dash: win, linux-musl, linux-musl-x64.
+tr -d '\r' < "$host_file" |
+    awk -F '\t' -v runtime="$runtime_identifier" '!/^#/ && $3 != "" && index(runtime "-", $1 "-") == 1 { print $2 }' |
+    sort -u > "$output_root/known-host.names"
 
 # Unix Native AOT deliberately rejects Shared/coordinator opens before file access.
 # Only that exact guard diagnostic is a supported platform rejection; arbitrary
@@ -138,6 +145,9 @@ else
 fi
 names Pass "$output_root/regular.tsv" > "$output_root/regular.pass"
 names Fail "$output_root/regular.tsv" > "$output_root/regular.fail"
+# Neither a failure nor a skip under the JIT explains a Native AOT failure.
+comm -23 "$output_root/jit-candidates.names" "$output_root/regular.pass" |
+    comm -23 - "$output_root/known-host.names" > "$output_root/both-modes.names"
 
 # Every test the JIT build discovers has to be discovered by the Native AOT build as well.
 comm -23 "$output_root/regular.names" "$output_root/native-aot.names" > "$output_root/undiscovered.names"
@@ -172,7 +182,7 @@ printf '[AOT-TESTS] native-aot: %s tests, %s passed, %s failed, of which %s are 
     "$(wc -l < "$output_root/regular.pass" | tr -d ' ')"
 
 if [ -s "$output_root/regular.fail" ]; then
-    printf '[AOT-TESTS] Native AOT failures that also fail under the JIT (not AOT regressions; review alongside ordinary test results):\n'
+    printf '[AOT-TESTS] Native AOT failures that also fail under the JIT (not AOT differences):\n'
     awk -F '\t' '$1 == "Fail" { printf "    %s\n        %s\n", $2, $3 }' "$output_root/regular.tsv"
 fi
 
@@ -204,6 +214,14 @@ if [ -s "$output_root/confirmed.names" ]; then
     failed=1
 fi
 
+if [ -s "$output_root/both-modes.names" ]; then
+    printf '[AOT-TESTS] FAILED: tests that fail as Native AOT and do not pass under the JIT, not listed for %s in %s:\n' "$runtime_identifier" "${host_file#"$repo_root"/}" >&2
+    while IFS= read -r name; do
+        awk -F '\t' -v name="$name" '$2 == name { printf "    %s\n        %s\n", $2, $3 }' "$output_root/native-aot.tsv" >&2
+    done < "$output_root/both-modes.names"
+    failed=1
+fi
+
 [ "$failed" -eq 0 ] || exit 1
 
-printf '[AOT-TESTS] Passed (%s, %s%s): every Native AOT difference is documented or an explicit unsupported-platform rejection.\n' "$target_framework" "$runtime_identifier" "$shard_label"
+printf '[AOT-TESTS] Passed (%s, %s%s): every failure is a documented one or an explicit unsupported-platform rejection.\n' "$target_framework" "$runtime_identifier" "$shard_label"

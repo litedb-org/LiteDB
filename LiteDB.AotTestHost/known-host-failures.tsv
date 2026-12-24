@@ -1,0 +1,8 @@
+# Tests that fail on a CI host in both modes, under the JIT and as Native AOT, for a known reason.
+# scripts/validate-aot-test-suite.sh fails on any such test that is not listed here for its runtime identifier.
+# Format: runtime identifier or its prefix up to a dash<TAB>test name<TAB>reason. Theory rows are numbered in declaration order.
+linux-musl	LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_file_and_directory_preserve_payloads_indexes_and_bytes[0]	The container runs as root, which may write to a read-only file, so the fixture cannot deny write access.
+linux-musl	LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_file_and_directory_preserve_payloads_indexes_and_bytes[1]	The container runs as root, which may write to a read-only file, so the fixture cannot deny write access.
+linux-musl	LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_file_and_directory_preserve_payloads_indexes_and_bytes[2]	The container runs as root, which may write to a read-only file, so the fixture cannot deny write access.
+linux-musl	LiteDB.Internals.DirectHostReadOnlyAdmission_Tests.Read_only_file_and_directory_preserve_payloads_indexes_and_bytes[3]	The container runs as root, which may write to a read-only file, so the fixture cannot deny write access.
+win	LiteDB.Tests.Engine.SharedOneFileDefaultFallback_Tests.Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights	A legacy -readers file appears next to the copy in this test host only; litedb-org/LiteDB#3185.

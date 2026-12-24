@@ -24,10 +24,7 @@
 #                               The AOT test host accepts only failures that observe the refusal, so these are listed
 #                               one by one with the reason after the category.
 #
-# Failures that also fail under the JIT are not AOT differences and are not listed as entries; the script reports them
-# without gating. Known host-specific ones (comments only, so they never excuse a failure):
-# host: LiteDB.Tests.Engine.SharedOneFileDefaultFallback_Tests.Default_read_only_reads_a_data_only_copy_in_a_directory_without_create_rights
-#       fails in both modes in the Windows test host only (a legacy -readers file appears); litedb-org/LiteDB#3185.
+# Tests that also fail under the JIT are not AOT differences; they belong in known-host-failures.tsv.
 assertion-library	LiteDB.Tests.BsonValue_Types.BsonVector_Tests.VectorSim_TopK_ReturnsCorrectOrder
 assertion-library	LiteDB.Tests.Issues.Issue2376_Tests.Byte_enum_array_round_trips_through_database
 assertion-library	LiteDB.Tests.Issues.Issue2376_Tests.Byte_enum_array_serializes_with_enum_as_integer

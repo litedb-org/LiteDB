@@ -2115,6 +2115,16 @@
       "reason": "Groups of up to 22 tests shared one text that listed what the group as a whole covers, so single tests were cited for a process kill, an indexed query or a bound reader they do not contain, and the texts were copied into several contracts. Every shared text is replaced by one per test, read from the test body. Removed are entries whose test does not observe the contract (for example a rolled-back handle without any reader under reader-snapshot, or the public member list under durable-ack), legacy Shared and Direct tests under the one-file contract, and exact duplicates. The one-file contract now names the Mapped_ variants of the split transaction-handle tests; their legacy twins moved to durable-ack. No longer in the index because they prove no indexed contract: Close_cancels_Direct_begin_behind_exclusive_admission_without_waiting_on_its_owner, Begin_publication_after_close_rolls_back_without_returning_a_handle, Turnstile_deadline_releases_partial_request_and_next_handle_progresses (legacy), Handles_work_on_memory_and_temporary_storage, Collection_waiter_advances_only_after_final_owner_release, Large_graph_mutations_dirty_only_neighbourhood_pages, Articulation_mutation_never_rewrites_surviving_index_pages, Network_storage_refuses_create_and_open_by_default, Refused_create_leaves_no_file_and_names_no_other_process. They still run in the suite. check_contracts.py now fails when two tests share a text or an item is listed twice."
     },
     {
+      "id": "review-m12-both-mode-failures-gated",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-aot-test-suite-gate.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A test that fails as Native AOT and does not pass under the JIT fails scripts/validate-aot-test-suite.sh, unless LiteDB.AotTestHost/known-host-failures.tsv lists it for that runtime identifier with a reason.",
+      "reason": "Such failures were printed and passed. The Alpine legs are the only ones that run the suite on musl, so 28 failures there went unseen: 24 because the container's overlayfs /tmp is refused by the mapped Shared layout, and 4 because the container runs as root. With a volume for /tmp 22 of the 24 pass and 2 end at the documented refusal of Shared under Unix Native AOT, as on the other Linux legs; the 4 are listed. The gate test now expects a both-mode failure to fail on linux-x64, win-x64 and, with an entry without a reason, linux-arm64, and to pass only where it is listed; a JIT skip explains nothing either."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [
