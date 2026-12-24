@@ -37,7 +37,7 @@ internal static class GeneratedExecutionEmitter
         for (var propertyIndex = 0; propertyIndex < model.Properties.Count; propertyIndex++)
         {
             var property = model.Properties[propertyIndex];
-            AppendDeserializeExecutionProperty(source, property, SymbolDisplay.FormatLiteral(property.FieldName, true), propertyIndex);
+            AppendDeserializeExecutionProperty(source, model, property, SymbolDisplay.FormatLiteral(property.FieldName, true), propertyIndex);
         }
 
         source.AppendLine("            return entity;");
@@ -131,7 +131,7 @@ internal static class GeneratedExecutionEmitter
         source.Append("            document[").Append(fieldLiteral).Append("] = ").Append(GetSerializeExpression(property, access)).AppendLine(";");
     }
 
-    private static void AppendDeserializeExecutionProperty(StringBuilder source, PropertyDescriptor property, string fieldLiteral, int propertyIndex)
+    private static void AppendDeserializeExecutionProperty(StringBuilder source, ModelDescriptor model, PropertyDescriptor property, string fieldLiteral, int propertyIndex)
     {
         var value = "value" + propertyIndex;
         source.Append("            if (document.TryGetValue(").Append(fieldLiteral).Append(", out var ").Append(value).AppendLine(") && " + value + ".IsNull == false)");
@@ -162,7 +162,10 @@ internal static class GeneratedExecutionEmitter
         }
         else
         {
-            source.Append("                entity.").Append(property.Identifier).Append(" = ").Append(GetDeserializeExpression(property, value)).AppendLine(";");
+            var className = model.TypeName.Substring(model.TypeName.LastIndexOfAny(['.', ':']) + 1).TrimStart('@');
+            var memberLiteral = SymbolDisplay.FormatLiteral(className + "." + property.Name, true);
+            source.Append("                entity.").Append(property.Identifier).Append(" = global::LiteDB.GeneratedConversion.Read(").Append(value).Append(", ").Append(memberLiteral)
+                .Append(", static value => ").Append(GetDeserializeExpression(property)).AppendLine(");");
         }
         source.AppendLine("            }");
         if (property.IsNullableScalar || IsReferenceScalar(property.ScalarKind) ||
@@ -207,30 +210,28 @@ internal static class GeneratedExecutionEmitter
         };
     }
 
-    private static string GetDeserializeExpression(PropertyDescriptor property, string value)
+    /// <summary>
+    /// Converts "value" like the runtime mapper. The types that it only reads from a value of the same BSON type also
+    /// accept other numbers here, as long as they do not change.
+    /// </summary>
+    private static string GetDeserializeExpression(PropertyDescriptor property)
     {
         return property.ScalarKind switch
         {
-            ScalarConversionKind.Boolean => value + ".AsBoolean",
-            ScalarConversionKind.Byte => "(byte)" + value + ".AsInt32",
-            ScalarConversionKind.SByte => "(sbyte)" + value + ".AsInt32",
-            ScalarConversionKind.Char => value + ".AsString[0]",
-            ScalarConversionKind.Int16 => "(short)" + value + ".AsInt32",
-            ScalarConversionKind.UInt16 => "(ushort)" + value + ".AsInt32",
-            ScalarConversionKind.Int32 => value + ".AsInt32",
-            ScalarConversionKind.UInt32 => "(uint)" + value + ".AsInt64",
-            ScalarConversionKind.Int64 => value + ".AsInt64",
-            ScalarConversionKind.UInt64 => "unchecked((global::System.UInt64)" + value + ".AsInt64)",
-            ScalarConversionKind.Single => "(float)" + value + ".AsDouble",
-            ScalarConversionKind.Double => value + ".AsDouble",
-            ScalarConversionKind.Decimal => value + ".AsDecimal",
-            ScalarConversionKind.String => value + ".AsString",
-            ScalarConversionKind.ByteArray => value + ".AsBinary",
-            ScalarConversionKind.DateTime => value + ".AsDateTime",
-            ScalarConversionKind.DateTimeOffset => "(global::System.DateTimeOffset)DeserializeDateTimeOffset(" + value + ")",
-            ScalarConversionKind.Guid => value + ".AsGuid",
-            ScalarConversionKind.ObjectId => value + ".AsObjectId",
-            ScalarConversionKind.Enum => GetDeserializeEnumExpression(property, value),
+            ScalarConversionKind.Boolean => "value.AsBoolean",
+            ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Char or ScalarConversionKind.Int16 or
+                ScalarConversionKind.UInt16 or ScalarConversionKind.UInt32 or ScalarConversionKind.Single =>
+                "global::System.Convert.To" + property.ScalarKind + "(value.RawValue)",
+            ScalarConversionKind.Int32 or ScalarConversionKind.Int64 or ScalarConversionKind.Double or ScalarConversionKind.Decimal =>
+                "global::LiteDB.GeneratedConversion.To" + property.ScalarKind + "(value)",
+            ScalarConversionKind.UInt64 => "unchecked((global::System.UInt64)value.AsInt64)",
+            ScalarConversionKind.String => "value.AsString",
+            ScalarConversionKind.ByteArray => "(global::System.Byte[])value.RawValue",
+            ScalarConversionKind.DateTime => "value.AsDateTime",
+            ScalarConversionKind.DateTimeOffset => "(global::System.DateTimeOffset)DeserializeDateTimeOffset(value)",
+            ScalarConversionKind.Guid => "value.AsGuid",
+            ScalarConversionKind.ObjectId => "value.AsObjectId",
+            ScalarConversionKind.Enum => GetDeserializeEnumExpression(property),
             _ => throw new InvalidOperationException("Unsupported generated execution scalar conversion.")
         };
     }
@@ -253,20 +254,13 @@ internal static class GeneratedExecutionEmitter
             " : new global::LiteDB.BsonValue(" + value + ".ToString())";
     }
 
-    private static string GetDeserializeEnumExpression(PropertyDescriptor property, string value)
+    private static string GetDeserializeEnumExpression(PropertyDescriptor property)
     {
-        var integerExpression = property.EnumUnderlyingKind switch
-        {
-            ScalarConversionKind.UInt32 or ScalarConversionKind.Int64 or ScalarConversionKind.UInt64 =>
-                "unchecked((" + property.ScalarTypeName + ")" + value + ".AsInt64)",
-            ScalarConversionKind.Byte or ScalarConversionKind.SByte or ScalarConversionKind.Int16 or
-                ScalarConversionKind.UInt16 or ScalarConversionKind.Int32 =>
-                "(" + property.ScalarTypeName + ")" + value + ".AsInt32",
-            _ => throw new InvalidOperationException("Unsupported generated enum underlying type.")
-        };
-
-        return value + ".IsString ? global::System.Enum.Parse<" + property.ScalarTypeName + ">(" + value +
-            ".AsString) : " + integerExpression;
+        // An enum value of UInt64 is stored as the Int64 with the same bits.
+        var number = property.EnumUnderlyingKind == ScalarConversionKind.UInt64
+            ? "unchecked((" + property.ScalarTypeName + ")value.AsInt64)"
+            : "(" + property.ScalarTypeName + ")checked((global::System." + property.EnumUnderlyingKind + ")value.AsInt64)";
+        return "value.IsString ? global::System.Enum.Parse<" + property.ScalarTypeName + ">(value.AsString) : value.IsNumber ? " + number +
+            " : (" + property.ScalarTypeName + ")value.RawValue";
     }
-
 }

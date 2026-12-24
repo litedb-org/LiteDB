@@ -250,7 +250,7 @@ namespace LiteDB
             return value.RawValue;
         }
 
-        private static object DeserializeEnumNumber(Type type, long number)
+        internal static object DeserializeEnumNumber(Type type, long number)
         {
             var underlyingType = Enum.GetUnderlyingType(type);
 

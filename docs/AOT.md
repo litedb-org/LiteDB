@@ -131,6 +131,10 @@ Rank-one `string[]` properties use a BSON Array and generated indexed copy loops
 
 A nullable scalar value type is supported when its underlying value type is supported. With the default mapper setting, null members retain LiteDB's normal omission behavior. When `BsonMapper.SerializeNullValues` is enabled, a nullable scalar `null` is persisted as BSON Null and deserializes as `null` through the generated mapping path.
 
+### Stored values of another type
+
+A scalar property reads a stored value of another type like the reflection mapper: a number outside the range of a `byte`, `short`, `uint`, or enum property, a fraction for an `int`, or a text for a number throws a `LiteException` that names the property, and nothing is cut. Where the reflection mapper only accepts the exact BSON type (`int`, `long`, `double`, `decimal`), generated mapping also accepts another number that fits without a change, for example an `Int32` for a `long` property.
+
 ### Dynamic dictionary representation
 
 `Dictionary<string, object?>` is supported as a constrained BSON-native dynamic document. The generated path stores it as a BSON Document. It accepts null, `BsonValue`, BSON-native scalar values, and recursively nested dictionaries or arrays/enumerables. On materialization, nested BSON documents become `Dictionary<string, object?>` and nested BSON arrays become `object?[]`; other BSON values retain their raw CLR values.
