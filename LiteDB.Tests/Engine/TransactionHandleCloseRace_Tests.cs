@@ -49,7 +49,8 @@ namespace LiteDB.Tests.Engine
                     {
                         ILiteTransaction tx;
                         try { tx = db.BeginTransaction(); }
-                        catch (ObjectDisposedException) { return; }
+                        catch (ObjectDisposedException) when (shared) { return; }
+                        catch (LiteException ex) when (!shared && ex.ErrorCode == LiteException.ENGINE_DISPOSED) { return; }
                         handles.Enqueue(tx);
                         var ids = new List<long>();
                         try

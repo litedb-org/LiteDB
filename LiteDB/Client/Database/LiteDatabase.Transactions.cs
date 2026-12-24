@@ -19,6 +19,16 @@ namespace LiteDB
         public ILiteTransaction BeginTransaction()
         {
             Utils.Reachability.Sometimes("api:ILiteTransactionProvider.BeginTransaction");
+            try { return this.BeginHandle(); }
+            catch (ObjectDisposedException) when (_engine is LiteEngine && _transactionHandles.IsClosed)
+            {
+                // As every other operation of a disposed Direct database.
+                throw LiteException.EngineDisposed();
+            }
+        }
+
+        private ILiteTransaction BeginHandle()
+        {
             using var begin = _transactionHandles.EnterPending();
             try
             {

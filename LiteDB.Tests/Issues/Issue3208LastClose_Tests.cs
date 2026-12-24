@@ -135,6 +135,19 @@ namespace LiteDB.Tests.Issues
             this.Saved(password).Should().Be(200);
         }
 
+        [Fact]
+        public void Every_use_of_a_disposed_database_gets_the_same_answer()
+        {
+            using var other = this.Open();
+            var database = new LiteDatabase(_file.Filename);
+            database.Dispose();
+
+            CutOff(() => database.BeginTransaction());
+            CutOff(() => database.BeginTrans());
+            CutOff(() => database.GetCollection("rows").Count());
+            CutOff(() => database.Checkpoint());
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

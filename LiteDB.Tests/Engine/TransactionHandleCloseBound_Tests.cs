@@ -75,7 +75,7 @@ namespace LiteDB.Tests.Engine
                 call.IsCompleted.Should().BeFalse("the call was not abandoned");
                 tx.State.Should().Be(LiteTransactionState.Active, "the handle is rolled back only after its call returns");
                 ((Action)(() => db.GetCollection("rows").Count())).Should().Throw<LiteException>("the database is closed");
-                ((Action)(() => db.BeginTransaction())).Should().Throw<ObjectDisposedException>();
+                TransactionHandleCloseMaintenance_Tests.Refused(Record.Exception(() => db.BeginTransaction()), shared ? 1 : 0);
 
                 // A second Dispose waits for the background close within the same bound, and returns.
                 var second = Stopwatch.StartNew();
