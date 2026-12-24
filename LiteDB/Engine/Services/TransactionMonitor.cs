@@ -356,15 +356,19 @@ namespace LiteDB.Engine
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             var cleanup = new LiteDB.Utils.TryCatch();
+            // Cut off all of them before ending one: a write that waits for the collection of an idle
+            // transaction goes on as soon as that one ends, and must not commit any more.
+            var idle = new List<TransactionService>();
             foreach (var transaction in _transactions.Close())
             {
                 Reachability.Sometimes("maintenance:close-during-active-transaction");
 #if DEBUG || TESTING
                 if (!ReferenceEquals(transaction.OwnerThread, Thread.CurrentThread)) Reachability.Sometimes("maintenance:close-during-foreign-transaction");
 #endif
-                if (transaction.CutOff()) cleanup.Catch(() => this.EndTransaction(transaction));
+                if (transaction.CutOff()) idle.Add(transaction);
                 else cleanup.Catch(transaction.AbandonReader);
             }
+            foreach (var transaction in idle) cleanup.Catch(() => this.EndTransaction(transaction));
 
             cleanup.Catch(_slot.Dispose);
             cleanup.Catch(_explicitAborted.Dispose);

@@ -70,7 +70,35 @@ namespace LiteDB.Tests.Issues
             this.Saved(password).Should().Be(2 * Rows);
         }
 
-        private int Saved(string password)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_write_that_waits_for_a_collection_ends_with_the_close(bool last)
+        {
+            // Nobody can complete the idle transaction any more, and the lock timeout is a minute.
+            var engine = this.Open();
+            using var other = last ? null : this.Open();
+            engine.BeginTrans().Should().BeTrue();
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            var waiting = Task.Factory.StartNew(() => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            waiting.Wait(TimeSpan.FromMilliseconds(300)).Should().BeFalse("the collection is locked");
+
+            OnAnotherThread(engine.Dispose);
+
+            CutOff(() =>
+            {
+                try { waiting.Wait(Bound).Should().BeTrue("the collection was free as soon as the database closed"); }
+                catch (AggregateException ex) { throw ex.InnerException; }
+            });
+            other?.Dispose();
+            this.Saved().Should().Be(0);
+        }
+
+        private static void CutOff(Action call) =>
+            call.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+
+        private int Saved(string password = null)
         {
             using var cold = this.Open(password);
             using var reader = cold.Query("rows", new Query());
