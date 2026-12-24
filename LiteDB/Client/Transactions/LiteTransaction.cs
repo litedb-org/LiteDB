@@ -18,9 +18,7 @@ namespace LiteDB
         private volatile LiteTransactionState _outcome;
         private LiteDatabaseContext _client;
         private TransactionHandles _handles;
-        private readonly HashSet<TransactionReader> _readers = new HashSet<TransactionReader>();
-        // Bound objects disposed while another call executes, released when that call returns.
-        private List<Action> _deferred;
+        private readonly HandleReaders _readers;
         private Thread _executing;
         private HandleCallLifetime _storageCall;
         private TransactionMonitor _storageMonitor;
@@ -28,6 +26,7 @@ namespace LiteDB
         private readonly HandleCallScope _calls = new HandleCallScope();
         internal LiteTransaction(LiteEngine engine, BsonMapper mapper, TransactionHandles handles)
         {
+            _readers = new HandleReaders(_gate);
             _handles = handles;
             _transaction = engine.BeginHandleTransaction();
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
@@ -35,12 +34,14 @@ namespace LiteDB
 
         internal LiteTransaction(SharedEngine.SharedHandleLease shared, BsonMapper mapper, TransactionHandles handles)
         {
+            _readers = new HandleReaders(_gate);
             _handles = handles;
             _shared = shared;
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
 
+        internal HandleCallScope Calls => _calls;
         public LiteTransactionState State => _transaction?.Outcome ?? _outcome;
         internal LiteEngine Storage => _transaction?.Engine ?? throw new InvalidOperationException("The transaction has completed.");
 
@@ -68,19 +69,22 @@ namespace LiteDB
             lock (_gate) _closing = true;
         }
 
-        private void Enter(bool terminalAllowed = false)
+        /// <summary>False for a step of the handle's own query inside its executing call: it runs as a part of it.</summary>
+        private bool Enter(bool step = false)
         {
             if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
             // Before any side effect: the handle stays usable from a non-impersonating thread.
             lock (_gate)
             {
+                if (step && ReferenceEquals(_executing, Thread.CurrentThread) && _calls.InClientCode) return false;
                 _handles?.ThrowIfClosed();
                 // A sequential call that lands during close sees the close, not an overlap;
                 // reentry from the executing call's own callbacks is still reported as such.
                 if ((_closing || _disposed) && !ReferenceEquals(_executing, Thread.CurrentThread))
                     throw new ObjectDisposedException(nameof(ILiteTransaction));
-                if (_executing != null) throw new InvalidOperationException("Overlapping or reentrant transaction handle use is not supported.");
-                if (!terminalAllowed && State != LiteTransactionState.Active)
+                if (_executing != null) throw new InvalidOperationException("Overlapping or reentrant transaction handle use is not supported. " +
+                    "Inside a call of the handle only its own query results may be read; run other calls first, and use ToList() to keep their results.");
+                if (State != LiteTransactionState.Active)
                     throw new InvalidOperationException("The transaction has completed and its bound objects cannot be reused.");
                 _executing = Thread.CurrentThread;
             }
@@ -88,6 +92,7 @@ namespace LiteDB
             {
                 EnterStorageCall();
                 EnterShared();
+                return true;
             }
             catch (Exception error)
             {
@@ -157,9 +162,13 @@ namespace LiteDB
         }
 
         internal T Run<T>(Func<T> action, Action validate = null) => Run(action, HandleCallScope.Invoke, validate);
-        internal T Run<TState, T>(TState state, Func<TState, T> action, Action validate = null)
+        internal T Run<TState, T>(TState state, Func<TState, T> action, Action validate = null, bool step = false)
         {
-            Enter();
+            if (!Enter(step))
+            {
+                validate?.Invoke();
+                return _calls.Nested(state, action);
+            }
             // Child lifetime misuse is an admission refusal, not a statement failure.
             try { validate?.Invoke(); }
             catch { Exit(); throw; }
@@ -168,33 +177,26 @@ namespace LiteDB
 
         /// <summary>
         /// Detach a bound reader or enumerator and release it, or have the handle's close or
-        /// completion release it. Disposal from a callback of the executing call is refused.
+        /// completion release it. Disposal from a callback of the engine is refused.
         /// </summary>
         internal void DisposeBoundObject(Action detach, Action release)
         {
+            bool nested;
             lock (_gate)
             {
                 if (_closing || _disposed || State != LiteTransactionState.Active) { detach(); return; }
-                if (ReferenceEquals(_executing, Thread.CurrentThread))
+                nested = ReferenceEquals(_executing, Thread.CurrentThread);
+                if (nested && !_calls.InClientCode)
                     throw new InvalidOperationException("Overlapping transaction disposal is not supported.");
                 detach();
                 // A foreach ending while another thread's call of this handle executes must not
                 // leave its reader registered (which refuses commit): release it after that call.
-                if (_executing != null) { (_deferred ?? (_deferred = new List<Action>())).Add(release); return; }
+                if (!nested && _executing != null) { _readers.Defer(release); return; }
                 _executing = Thread.CurrentThread;
             }
+            if (nested) { release(); return; }
             try { EnterStorageCall(); EnterShared(); } catch { Exit(); throw; }
             RunCore(release, HandleCallScope.Invoke);
-        }
-
-        private void DisposeDeferred()
-        {
-            while (_deferred != null)
-            {
-                List<Action> pending;
-                lock (_gate) { pending = _deferred; _deferred = null; }
-                foreach (var dispose in pending) dispose();
-            }
         }
 
         private T RunCore<TState, T>(TState state, Func<TState, T> action)
@@ -207,15 +209,18 @@ namespace LiteDB
                 {
                     _transaction.Engine.ThrowIfHandleUnavailable();
                     if (!TransactionIntact) throw new InvalidOperationException("The handle transaction has been lost.");
-                    var result = action(state);
-                    DisposeDeferred();
+                    _calls.Begin();
+                    T result;
+                    try { result = action(state); _calls.ThrowIfNestedFailed(); }
+                    finally { _calls.InClientCode = false; }
+                    _readers.DisposeDeferred();
                     return result;
                 }
                 catch (Exception error)
                 {
                     // Refusals before mutation leave the transaction usable. Any other statement
                     // failure, or one whose engine transaction was rolled back, ends the handle.
-                    if (!TransactionIntact || (!(error is TransactionCapabilityException) && !(error is TransactionWaitRefusedException) &&
+                    if (!TransactionIntact || _calls.NestedFailed || (!(error is TransactionCapabilityException) && !(error is TransactionWaitRefusedException) &&
                         !(_transaction.Engine.IsHandleReadOnly && error is System.IO.IOException))) Abort(error);
                     throw;
                 }
@@ -236,9 +241,15 @@ namespace LiteDB
                     throw new InvalidOperationException("A bound engine call requires its transaction operation.");
             // Inside this handle's own call the thread is already bound to the context: no second frame.
             using var binding = TransactionContext.IsBound(_transaction) ? null : TransactionContext.Enter(_transaction);
-            if (!authorizeEngine) return action(state);
-            using var dispatch = TransactionContext.Dispatch(_transaction.Engine);
-            return action(state);
+            var client = _calls.InClientCode;
+            _calls.InClientCode = false;
+            try
+            {
+                if (!authorizeEngine) return action(state);
+                using var dispatch = TransactionContext.Dispatch(_transaction.Engine);
+                return action(state);
+            }
+            finally { _calls.InClientCode = client; }
         }
 
         private void ReleaseResources(Exception cause = null)
@@ -266,7 +277,7 @@ namespace LiteDB
                 _calls.Release();
                 _handles = null;
                 _client = null;
-                lock (_gate) _deferred = null;
+                _readers.ForgetDeferred();
                 handles.Completed(this);
             }
             if (cause == null && failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
@@ -289,30 +300,17 @@ namespace LiteDB
             if ((collection.StartsWith("$") && collection != "$indexes" && collection != "$cols") ||
                 query.Into?.StartsWith("$") == true)
                 throw new TransactionCapabilityException("External/system collection I/O is not supported inside transaction handles.");
-            var reader = new TransactionReader(this, _transaction.Engine.Query(collection, query));
-            _readers.Add(reader);
-            return (IBsonDataReader)reader;
+            _calls.BeforeQuery(query);
+            return (IBsonDataReader)_readers.Add(new TransactionReader(this, _transaction.Engine.Query(collection, query)));
         });
 
-        internal void ReleaseReader(TransactionReader reader)
-        {
-            reader.Close();
-            _readers.Remove(reader);
-        }
-
-        private void CloseReaders()
-        {
-            var errors = new List<Exception>();
-            foreach (var reader in _readers.ToArray())
-                try { reader.Close(); } catch (Exception error) { errors.Add(error); }
-            _readers.Clear();
-            if (errors.Count != 0) throw new AggregateException(errors);
-        }
+        internal void ReleaseReader(TransactionReader reader) =>
+            Dispatch((_readers, reader), state => state._readers.Release(state.reader), authorizeEngine: false);
 
         private void CloseReadersAndRollback(bool onlyIfActive = false)
         {
             Exception failure = null;
-            try { CloseReaders(); }
+            try { _readers.Close(); }
             catch (Exception error) { failure = error; }
             try
             {
@@ -335,7 +333,7 @@ namespace LiteDB
             try
             {
                 using var binding = TransactionContext.Enter(_transaction);
-                try { DisposeDeferred(); }
+                try { _readers.DisposeDeferred(); }
                 catch (Exception error) { Abort(error); throw; }
                 if (_readers.Count != 0) throw new InvalidOperationException("Close transaction-bound readers before committing.");
                 Exception failure = null;
