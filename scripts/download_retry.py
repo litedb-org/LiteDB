@@ -34,7 +34,7 @@ def retry_after(value):
     try:
         when = email.utils.parsedate_to_datetime(value)
         return (when - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 

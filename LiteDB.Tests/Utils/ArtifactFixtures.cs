@@ -207,8 +207,9 @@ namespace LiteDB.Tests
         internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Time all downloads of this process may spend on waiting and asking again. Together with one
-        /// attempt it stays far below the 300 s test session, also when many tests need a fixture.
+        /// Time all downloads of this process may spend on waiting and asking again, so that a host that
+        /// refuses many requests cannot use up the 300 s test session. A first attempt is always made and
+        /// not counted: if the host never answers, each test waits for its own first attempt.
         /// </summary>
         internal static readonly TimeSpan RetryBudget = TimeSpan.FromSeconds(60);
 

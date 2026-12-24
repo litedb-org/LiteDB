@@ -22,6 +22,7 @@ SHA256 = hashlib.sha256(BODY).hexdigest()
 OK = (200, {}, BODY)
 DROP = None  # the listener closes the connection without an answer
 CUT = (200, {"Content-Length": "99"}, BODY)  # it closes before the announced end of the body
+STALL = (200, {"Content-Length": "99"}, b"abc")  # the listener sends this and then nothing
 
 
 class Listener:
@@ -29,6 +30,7 @@ class Listener:
 
     def __init__(self, *answers):
         self.requests = 0
+        self.stopped = threading.Event()
         listener = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -44,6 +46,9 @@ class Listener:
                     self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(body)
+                if answer is STALL:
+                    self.wfile.flush()
+                    listener.stopped.wait(60)
 
             def log_message(self, *args):
                 pass
@@ -56,6 +61,7 @@ class Listener:
         return self
 
     def __exit__(self, *_):
+        self.stopped.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -87,7 +93,8 @@ class PythonDownloadTests(unittest.TestCase):
         self.assertEqual(BODY, self.fetch((429, {"Retry-After": "12"}, b""), OK, requests=2, pauses=[12]))
 
     def test_retry_after_is_limited_and_never_shortens_the_pause(self):
-        for value, pause in (("3600", 30), ("0", 3), ("-5", 3), ("soon", 3)):
+        for value, pause in (("3600", 30), ("0", 3), ("-5", 3), ("soon", 3),
+                             ("Fri, 01 Jan 2100 00:00:00 +99999999999999", 3)):
             with self.subTest(value=value):
                 self.pauses.clear()
                 self.fetch((429, {"Retry-After": value}, b""), OK, requests=2, pauses=[pause])
@@ -103,6 +110,10 @@ class PythonDownloadTests(unittest.TestCase):
             with self.subTest(failure=failure):
                 self.pauses.clear()
                 self.assertEqual(BODY, self.fetch(failure, OK, requests=2, pauses=[3]))
+
+    def test_a_stalled_body_is_asked_again(self):
+        with patch.object(download_retry, "ATTEMPT_TIMEOUT_SECONDS", 0.5):
+            self.assertEqual(BODY, self.fetch(STALL, OK, requests=2, pauses=[3]))
 
     def test_404_fails_at_once(self):
         with self.assertRaisesRegex(download_retry.DownloadError, "Attempts: HTTP 404"):
@@ -142,12 +153,13 @@ class PythonDownloadTests(unittest.TestCase):
 
 
 class PowerShellDownloadTests(unittest.TestCase):
-    def save(self, *answers, requests):
+    def save(self, *answers, requests, timeout=60):
         """(exit code, output, saved bytes or None), with no growing pause and Retry-After limited to 1 s."""
         with tempfile.TemporaryDirectory() as temporary, Listener(*answers) as listener:
             target = Path(temporary) / "file"
             command = (f". '{SCRIPTS / 'download-retry.ps1'}'; try {{ Save-Download '{listener.url}' '{target}' "
-                       "-PauseSeconds 0,0,0 -MaxRetryAfterSeconds 1 } catch { $_.Exception.Message; exit 1 }")
+                       "-PauseSeconds 0,0,0 -MaxRetryAfterSeconds 1 "
+                       f"-TimeoutSeconds {timeout} }} catch {{ $_.Exception.Message; exit 1 }}")
             run = subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True,
                                  timeout=45)
             self.assertEqual(requests, listener.requests, run.stdout + run.stderr)
@@ -159,6 +171,10 @@ class PowerShellDownloadTests(unittest.TestCase):
         self.assertIn("HTTP 429, next attempt in 1 s", output)
         self.assertIn("HTTP 503, next attempt in 0 s", output)
         self.assertEqual(3, output.count("next attempt"), output)
+
+    def test_a_stalled_body_is_asked_again(self):
+        code, output, saved = self.save(STALL, OK, requests=2, timeout=2)
+        self.assertEqual((0, BODY), (code, saved), output)
 
     def test_404_fails_at_once_and_leaves_no_file(self):
         code, output, saved = self.save((404, {}, b"not found"), OK, requests=1)

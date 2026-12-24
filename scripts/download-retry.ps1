@@ -10,13 +10,16 @@ function Save-Download {
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][string]$OutFile,
         [int[]]$PauseSeconds = @(3, 9, 27),
-        [int]$MaxRetryAfterSeconds = 30
+        [int]$MaxRetryAfterSeconds = 30,
+        [int]$TimeoutSeconds = 60
     )
     $attempts = @()
     while ($true) {
         $asked = 0
         try {
-            $response = Invoke-WebRequest $Uri -OutFile $OutFile -PassThru -SkipHttpErrorCheck -TimeoutSec 60 -ErrorAction Stop
+            # -TimeoutSec ends with the headers; the other limit covers a body that stalls.
+            $response = Invoke-WebRequest $Uri -OutFile $OutFile -PassThru -SkipHttpErrorCheck -ErrorAction Stop `
+                -TimeoutSec $TimeoutSeconds -OperationTimeoutSeconds $TimeoutSeconds
             $status = [int]$response.StatusCode
             if ($status -ge 200 -and $status -lt 300) { return }
             $attempts += "HTTP $status"
