@@ -43,14 +43,14 @@ namespace LiteDB.Engine
             var reusePublished = false;
             Exception removedAppendFailure = null;
             (_signals as IWriteAdmissionSignals)?.ValidateWrite();
-            var stream = _writer.Value;
+            var stream = this.WalWriter;
             var group = CommitGroup;
             long commitTicket = 0;
             Exception flushFailure = null;
             var ownsFailure = false;
 
             // do a global write lock - only 1 thread can write on disk at time
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 _state.Validate();
                 // Track plain-file extents for internal cache-only transactions.

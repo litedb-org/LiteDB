@@ -345,7 +345,7 @@ namespace LiteDB.Engine
         public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 if (publishGeneration) this.CopyGeneration(stream, pages);
                 else this.WriteDataPages(stream, pages);

@@ -1,11 +1,11 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -18,7 +18,7 @@ namespace LiteDB.Engine
     {
         private readonly IStreamFactory _factory;
         private readonly StreamPool _pool;
-        private readonly ConcurrentBag<long> _freePositions = new ConcurrentBag<long>();
+        private readonly Stack<long> _freePositions = new Stack<long>();
         private long _lastContainerPosition = 0;
         private readonly int _containerSize;
         private readonly EnginePragmas _pragmas;
@@ -62,7 +62,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Return(long position)
         {
-            _freePositions.Add(position);
+            using (UninterruptedLock.Enter(_freePositions)) _freePositions.Push(position);
         }
 
         /// <summary>
@@ -71,14 +71,12 @@ namespace LiteDB.Engine
         /// </summary>
         public long GetContainerPosition()
         {
-            if (_freePositions.TryTake(out var position))
+            using (UninterruptedLock.Enter(_freePositions))
             {
-                return position;
+                if (_freePositions.Count != 0) return _freePositions.Pop();
             }
 
-            position = Interlocked.Add(ref _lastContainerPosition, _containerSize);
-
-            return position;
+            return Interlocked.Add(ref _lastContainerPosition, _containerSize);
         }
 
         /// <summary>

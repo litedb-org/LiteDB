@@ -229,7 +229,7 @@ namespace LiteDB.Engine
         internal void ForgetWalTransaction(uint transactionID)
         {
             if (!_writer.IsValueCreated) return;
-            lock (_writer.Value) _checksums.Forget(transactionID);
+            using (UninterruptedLock.Enter(_writer.Value)) _checksums.Forget(transactionID);
         }
 
         /// <summary>

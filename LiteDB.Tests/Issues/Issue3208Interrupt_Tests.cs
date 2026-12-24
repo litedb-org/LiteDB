@@ -1,6 +1,6 @@
 using System;
 using System.Collections;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -31,8 +31,8 @@ namespace LiteDB.Tests.Issues
             using (var seed = this.Open()) Insert(seed, 1);
             var engine = this.Open();
             var pool = Pool(engine, "_dataPool");
-            var idle = (ConcurrentBag<Stream>)Field(pool, "_pool");
-            while (idle.TryTake(out var stream)) stream.Dispose();
+            var idle = (Stack<Stream>)Field(pool, "_pool");
+            while (idle.Count > 0) idle.Pop().Dispose();
             pool.BeforeOpen = () =>
             {
                 pool.BeforeOpen = null;

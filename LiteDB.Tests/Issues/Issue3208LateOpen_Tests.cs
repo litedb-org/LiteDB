@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -160,8 +160,8 @@ namespace LiteDB.Tests.Issues
 
         private static void Empty(StreamPool pool)
         {
-            var idle = (ConcurrentBag<Stream>)Field(pool, "_pool");
-            while (idle.TryTake(out var stream)) stream.Dispose();
+            var idle = (Stack<Stream>)Field(pool, "_pool");
+            while (idle.Count > 0) idle.Pop().Dispose();
         }
 
         private sealed class CallbackStream : MemoryStream
