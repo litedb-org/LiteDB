@@ -155,8 +155,10 @@ namespace LiteDB.Engine
                 return true;
             }
 
-            // if there is any open transaction, exit with false
-            if (_transaction.IsReadLockHeld || (!waitForReaders && _transaction.CurrentReadCount > 0))
+            // if there is any open transaction, exit with false; also when one of this thread's callers is a
+            // call of a transaction handle, which would have to return first
+            if (_transaction.IsReadLockHeld || (!waitForReaders && _transaction.CurrentReadCount > 0) ||
+                _transaction.IsHeldByExecutingHandle)
             {
                 mustExit = false;
                 return false;
