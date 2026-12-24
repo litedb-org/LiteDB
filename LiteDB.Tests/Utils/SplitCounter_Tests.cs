@@ -66,6 +66,7 @@ namespace LiteDB.Tests
             var owner = At(start);
             var done = 0;
             var backward = 0L;
+            using var reading = new ManualResetEventSlim();
             var reader = Task.Run(() =>
             {
                 var last = start;
@@ -74,9 +75,11 @@ namespace LiteDB.Tests
                     var now = owner.Counter.Value;
                     if (now < last) backward = last - now;
                     last = now;
+                    reading.Set();
                 }
             });
 
+            reading.Wait();
             Parallel.For(0, threads, _ => { for (var i = 0; i < each; i++) owner.Counter.Increment(); });
             Volatile.Write(ref done, 1);
             reader.Wait();
