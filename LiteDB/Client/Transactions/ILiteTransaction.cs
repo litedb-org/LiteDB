@@ -24,7 +24,7 @@ namespace LiteDB
 
     /// <summary>
     /// A synchronous transaction that supports sequential thread handoff. Concurrent or reentrant
-    /// use of one handle is rejected. Collections, queries and readers obtained from this handle
+    /// use of one handle is rejected, except reading one of its queries as the input of its own write. Collections, queries and readers obtained from this handle
     /// always use this transaction and never fall back to automatic transactions; ordinary
     /// database collections never enlist in it.
     /// </summary>
@@ -50,7 +50,10 @@ namespace LiteDB
         /// <summary>Commit the transaction. Close its bound readers first.</summary>
         void Commit();
 
-        /// <summary>Roll back the transaction.</summary>
+        /// <summary>
+        /// Roll back the transaction. Does nothing when it is already rolled back, also by a failed operation
+        /// (<see cref="LiteTransactionState.Failed"/>); throws after a commit.
+        /// </summary>
         void Rollback();
     }
 

@@ -38,7 +38,7 @@ namespace LiteDB
             if (!NativeAdmission.IsFile(_settings))
                 throw new NotSupportedException("Shared transaction handles require filename-backed storage without caller streams.");
             TransactionHolderContext.Validate();
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             return this.Call(() =>
             {
                 this.ThrowIfForeignLocalTransaction(writing: true);

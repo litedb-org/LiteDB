@@ -226,6 +226,7 @@ runtime-thread-interrupt	LiteDB.Tests.Issues.Issue3208Interrupt_Tests.An_interru
 runtime-thread-interrupt	LiteDB.Tests.Issues.Issue3208Interrupt_Tests.An_interrupted_write_leaves_no_collection_locked[1]
 runtime-thread-interrupt	LiteDB.Tests.Issues.Issue3208Interrupt_Tests.An_interrupted_shared_write_does_not_keep_Dispose_waiting
 runtime-thread-interrupt	LiteDB.Tests.Issues.Issue3208LateOpen_Tests.The_next_database_can_write_its_log_as_soon_as_Dispose_returned[1]
+runtime-thread-interrupt	LiteDB.Tests.Engine.TransactionHandleNestedCalls_Tests.Checkpoint_whose_wait_for_transactions_is_interrupted_does_not_stop_the_engine
 # The facade is built inside Task.Run; the refusal faults that task and the test fails waiting for the attach.
 unix-aot-guard-masked	LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Remote_live_stream_or_writer_is_never_resized_while_a_real_facade_attaches[0]
 unix-aot-guard-masked	LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Remote_live_stream_or_writer_is_never_resized_while_a_real_facade_attaches[1]

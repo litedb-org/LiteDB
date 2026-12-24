@@ -86,6 +86,9 @@ namespace LiteDB.Engine
         // Captured by each EngineState so delayed stop cleanup cannot fence a successor.
         internal long SharedWriterTenure { get; set; }
         internal object TransactionOwner { get; set; }
+        // The database that a Shared connection opens wait budgets for: the name of its mutex, which every
+        // connection to the file shares. Its engine's waits join them (TransactionWaitBudget).
+        internal string WaitBudgetKey { get; set; }
         internal bool BypassDirectHost { get; set; }
         internal bool SharedMode { get; set; }
         /// <summary>Called by LiteEngine.Open once credentials, collation and settings are validated,

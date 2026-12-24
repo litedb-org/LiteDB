@@ -17,6 +17,7 @@ namespace LiteDB.Engine
     internal class LockService : IDisposable
     {
         private readonly Func<TimeSpan> _getTimeout;
+        private readonly object _budgetKey;
 
         private readonly TransactionGate _transaction = new TransactionGate();
         private readonly ConcurrentDictionary<string, CollectionLock> _collections = new ConcurrentDictionary<string, CollectionLock>(StringComparer.OrdinalIgnoreCase);
@@ -32,10 +33,17 @@ namespace LiteDB.Engine
         {
         }
 
-        internal LockService(Func<TimeSpan> getTimeout)
+        /// <param name="getTimeout">The TIMEOUT of the database.</param>
+        /// <param name="budgetKey">Names the database for <see cref="TransactionWaitBudget"/> when another
+        /// layer opens budgets for it too; otherwise its facades share this service, which then names it.</param>
+        internal LockService(Func<TimeSpan> getTimeout, object budgetKey = null)
         {
             _getTimeout = getTimeout;
+            _budgetKey = budgetKey ?? this;
         }
+
+        /// <summary>The database whose waits share one budget: see <see cref="TransactionWaitBudget"/>.</summary>
+        internal object BudgetKey => _budgetKey;
 
         /// <summary>
         /// Return if current thread have open transaction
@@ -64,6 +72,7 @@ namespace LiteDB.Engine
             // if current thread already in exclusive mode, just exit
             if (_transaction.IsWriteLockHeld) return false;
 
+            using var own = TransactionWaitBudget.Of(_budgetKey);
             try
             {
                 var timeout = TransactionWaitBudget.Timeout(_getTimeout());
@@ -101,6 +110,7 @@ namespace LiteDB.Engine
             // get collection lock from dictionary (or create new if it does not exist)
             var collection = _collections.GetOrAdd(collectionName, (s) => new CollectionLock());
 
+            using var own = TransactionWaitBudget.Of(_budgetKey);
             var timeout = TransactionWaitBudget.Timeout(_getTimeout());
             if (collection.TryEnter(owner, timeout) == false) throw LiteException.LockTimeout("write", collectionName, timeout);
         }
@@ -133,6 +143,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             if (_transaction.CurrentReadCount > 0) Reachability.Sometimes("maintenance:rebuild-waits-for-active-transactions");
 #endif
+            using var own = TransactionWaitBudget.Of(_budgetKey);
             var timeout = TransactionWaitBudget.Timeout(_getTimeout());
             if (_transaction.TryEnterWriteLock(timeout) == false) throw LiteException.LockTimeout("exclusive", timeout);
 
@@ -155,13 +166,16 @@ namespace LiteDB.Engine
                 return true;
             }
 
-            // if there is any open transaction, exit with false
-            if (_transaction.IsReadLockHeld || (!waitForReaders && _transaction.CurrentReadCount > 0))
+            // if there is any open transaction, exit with false; also when one of this thread's callers is a
+            // call of a transaction handle, which would have to return first
+            if (_transaction.IsReadLockHeld || (!waitForReaders && _transaction.CurrentReadCount > 0) ||
+                _transaction.IsHeldByExecutingHandle)
             {
                 mustExit = false;
                 return false;
             }
 
+            using var own = TransactionWaitBudget.Of(_budgetKey);
             // try enter in exclusive mode - but if not possible, just exit with false
             if (_transaction.TryEnterWriteLock(milliseconds) == false)
             {

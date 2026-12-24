@@ -69,6 +69,7 @@ namespace LiteDB.Engine
             // A connection does not know the TIMEOUT of a database before it has opened it once.
             var timeout = (_getCommitLock() as HeaderPage)?.Pragmas.Timeout ?? TimeSpan.MaxValue;
             var waited = Stopwatch.StartNew();
+            using var own = TransactionWaitBudget.Of(_locker.BudgetKey);
             while (true)
             {
                 // Unknown can be a lease that is just being released: look again as well.

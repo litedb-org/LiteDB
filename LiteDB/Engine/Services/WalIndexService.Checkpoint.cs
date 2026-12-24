@@ -118,15 +118,30 @@ namespace LiteDB.Engine
         {
             var stopBegun = false;
             var stopOwned = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, ref stopBegun, ref stopOwned); }
+            var refused = false;
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, ref refused, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
-                _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
+                if (!refused) _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
                 throw;
             }
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, ref bool stopBegun, ref bool stopOwned)
+        /// <summary>
+        /// The wait for this process's transactions. It can also end with an exception: a wait that only its
+        /// own caller could end, an interrupt, a close. Nothing is locked or written by then, so the engine
+        /// goes on (<paramref name="refused"/>).
+        /// </summary>
+        private bool TryEnterExclusive(int wait, out bool mustExit, ref bool refused)
+        {
+            refused = true;
+            var entered = _locker.TryEnterExclusive(out mustExit, waitForReaders: wait != 0,
+                milliseconds: wait != 0 ? wait : NO_WAIT_MILLISECONDS);
+            refused = false;
+            return entered;
+        }
+
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, ref bool refused, ref bool stopBegun, ref bool stopOwned)
         {
             // A commit that passed its last check may be writing its first frame just now. A log file would
             // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
@@ -173,7 +188,7 @@ namespace LiteDB.Engine
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
-            var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: wait ? readerWait : NO_WAIT_MILLISECONDS);
+            var exclusive = this.TryEnterExclusive(readerWait, out var mustExit, ref refused);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
             if (!exclusive && !wait)

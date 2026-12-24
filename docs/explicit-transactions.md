@@ -19,8 +19,8 @@ returns false even while other threads have explicit transactions open. A later
 This guard cannot distinguish two logical tasks that reuse a thread which already
 owns a transaction. It does not make explicit transactions async-safe. Keep the
 whole block synchronous, use a dedicated thread when necessary, or rely on the
-per-operation automatic transactions. An explicit transaction-handle API and
-non-thread-affine write locks remain separate future work.
+per-operation automatic transactions. A [transaction handle](transaction-handles.md)
+(`BeginTransaction()`) is not bound to a thread.
 
 In shared mode, if the owner thread exits and abandons its named mutex, the next
 operation on that instance rejects the abandoned transaction and discards its uncommitted state.

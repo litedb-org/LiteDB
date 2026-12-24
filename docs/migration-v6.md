@@ -357,8 +357,8 @@ Console.WriteLine("PASS documentation examples");
 ```
 
 Dispose active handles to roll back; dispose bound readers before commit.
-Overlapping/reentrant calls are rejected and completed bound objects cannot be
-reused. Dropping a reference or ending the creator thread does not release an
+Overlapping/reentrant calls are rejected, except reading the handle's own query as the
+input of its write, and completed bound objects cannot be reused. Dropping a reference or ending the creator thread does not release an
 active handle retained by a live database. There is no inactivity auto-rollback,
 async API or ambient flow. SQL, file storage, drop/rename, maintenance and pragma
 mutation are outside the handle API. See
@@ -373,8 +373,10 @@ waits and can time out (120); do not wait for yourself without another thread
 able to complete the holder. See [rules and executable Q1 example](transaction-handles.md).
 
 **Q2: reserve the writer.** A Shared handle reserves writer ownership throughout
-its active lifetime, even if it only reads. Other writers wait according to
-`Timeout`/`TIMEOUT`. Keep handles short. The following program checks timeout
+its active lifetime, even if it only reads. Every ordinary call on the file waits
+meanwhile, reads included, up to `Timeout`/`TIMEOUT` and then fails with 120. Look for
+`db` calls left behind in a migrated block: in Shared mode `db.GetCollection(...)` on the
+handle's own thread waits for that handle, 60 seconds by default. Keep handles short. The following program checks timeout
 and peer progress after rollback; its temporary directory is application-owned.
 See [Shared tenure tests](../LiteDB.Tests/Internals/TransactionHandleSharedTenure_Tests.cs).
 
@@ -443,9 +445,10 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | Direct facades share storage and enforce settings | Align host settings; finish owner transactions before peer use; close peer facades for maintenance | [Direct host](direct-process-host.md) |
 | Two processes cannot open one file in Direct mode, unless both are read-only, and Direct and Shared exclude each other. 5.0.21 allowed it and could lose writes. Direct and Shared exclude each other across processes through native admission on every local file system, including exFAT, FAT, ZFS and f2fs; read-only Direct processes coexist (D-24). 32-bit ARM Linux (glibc 2.28 or later, musl) has native admission too. On platforms without native lock support (x86 Linux, FreeBSD and other Unixes, glibc before 2.28 on 32-bit ARM) local files open without native admission and warn once per file (D-27) **Breaking on macOS FAT/exFAT drives:** one writer per folder (D-33), refused with "macOS FAT/exFAT: one writer per folder". | Put `connection=shared` in every process that opens the file, also in viewers and in a new instance that starts before the old one stops; check `$database.nativeAdmission` | [Direct section](#direct-connections-share-a-process-host), [Direct host](direct-process-host.md), [storage support](storage-support.md) |
 | **Breaking:** network and virtual storage (NFS, SMB/CIFS, UNC paths and mapped network drives, macOS network volumes, FUSE including sshfs and Docker Desktop shares, 9p such as WSL2 `/mnt/c`, virtiofs) and storage of unknown locality refuse Direct, Shared and coordinated opens by default (D-23, D-25, D-26). 5.0.21 opened them | Move the database to a local disk; or add `Admission=unsafe-shared-storage` (`EngineSettings.Admission = AdmissionMode.UnsafeSharedStorage`) to open as 5.0.21 did, without cross-process locking: keep one writer, and watch the warning (`Trace.TraceWarning`, event 1 of `LiteDB.Admission`). Shared one-file and checkpoint modes 2 and 1 stay refused there | [Hosted setups](#network-and-virtual-storage), [storage support](storage-support.md), [release notes](release-notes.md#network-and-virtual-storage-is-refused-by-default-v6-migration-note) |
+| A Shared call waits at most `Timeout` (`TIMEOUT` pragma, 60 seconds by default) for the other connections, then throws 120 (`LOCK_TIMEOUT`) and has done nothing. 5.0.21 waited for the holder without a limit, so a write behind a long transaction or import succeeded late instead of failing | Raise `db.Timeout` above your longest transaction, or catch 120 and repeat the call | [Release notes](release-notes.md#shared-calls-wait-at-most-timeout-v6-migration-note) |
 | Conflicting same-thread legacy work throws 141; removed `WaitForSameThreadTransaction` option | Remove the option and finish legacy work first, or migrate to handles | [Parser/ownership contract](connection-string-parsing.md#same-thread-transaction-writes) |
 | Legacy API CS0618 warnings | Use handles; temporary bridge: `<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>` | [Handle migration](transaction-handles.md) |
-| A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader or enumerate it to its end before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |
+| A query result created through a transaction handle belongs to the handle: collection and finalizers never release it. While it is open (also when the code dropped its last reference) the handle's `Commit` throws `InvalidOperationException` ("Close transaction-bound readers before committing.") before any change, and the handle stays active | Dispose every handle-bound reader before `Commit`; `Rollback` or `Dispose` of the handle releases abandoned ones | [Handle lifetime](transaction-handles/lifetime.md), [tests](../LiteDB.Tests/Internals/TransactionHandleAbandonedResult_Tests.cs) |
 | A read through another connection on the thread that owns a legacy explicit transaction throws `InvalidOperationException` at once, in Direct and in Shared mode and on every target framework. In Shared mode on .NET 8+ it still works on a snapshot that connection already holds. 5.0.21 let the read through | Complete the transaction first, or read through the owning connection | [Same-thread work](shared-mode-safety.md#connection-identity-and-lifetime) |
 | Pre-existing `ILiteEngine.EnsureVectorIndex` ABI break for 5.0.21-compiled implementers | Recompile implementers/decorators and implement/forward the vector member; unchanged client callers are a separate tested case | [ABI limitation](release-notes.md#known-pre-existing-custom-engine-abi-break) |
 | Automatic checksums/index-order migration makes upgraded files unreadable by older engines | Back up before writable open; restore backup for old-version rollback | [Formats](rules/compatibility.md) |

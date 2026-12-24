@@ -18,11 +18,11 @@ namespace LiteDB
         public virtual bool Rollback() => Invoke(Inner.Rollback);
         public virtual int Checkpoint() => Invoke(Inner.Checkpoint);
         public virtual long Rebuild(RebuildOptions options) => Invoke(() => Inner.Rebuild(options));
-        public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => Invoke(() => Inner.Insert(collection, docs, autoId));
-        public int Update(string collection, IEnumerable<BsonDocument> docs) => Invoke(() => Inner.Update(collection, docs));
+        public virtual int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => Invoke(() => Inner.Insert(collection, docs, autoId));
+        public virtual int Update(string collection, IEnumerable<BsonDocument> docs) => Invoke(() => Inner.Update(collection, docs));
         public int UpdateMany(string collection, BsonExpression transform, BsonExpression predicate) => Invoke(() => Inner.UpdateMany(collection, transform, predicate));
-        public int Upsert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => Invoke(() => Inner.Upsert(collection, docs, autoId));
-        public int Delete(string collection, IEnumerable<BsonValue> ids) => Invoke(() => Inner.Delete(collection, ids));
+        public virtual int Upsert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => Invoke(() => Inner.Upsert(collection, docs, autoId));
+        public virtual int Delete(string collection, IEnumerable<BsonValue> ids) => Invoke(() => Inner.Delete(collection, ids));
         public int DeleteMany(string collection, BsonExpression predicate) => Invoke(() => Inner.DeleteMany(collection, predicate));
         public bool DropCollection(string name) => Invoke(() => Inner.DropCollection(name));
         public bool RenameCollection(string name, string newName) => Invoke(() => Inner.RenameCollection(name, newName));

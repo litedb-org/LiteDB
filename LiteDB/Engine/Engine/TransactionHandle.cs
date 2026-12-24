@@ -24,7 +24,7 @@ namespace LiteDB.Engine
             this.ValidatePublicDispatch();
             _state.Validate();
             var context = new TransactionContext(this, (object)_host ?? _disk, _monitor.Owner);
-            using var budget = new TransactionWaitBudget(HandleTimeout);
+            using var budget = new TransactionWaitBudget(HandleTimeout, WaitBudgetKey);
             try { context.Transaction = _monitor.CreateTransaction(context.Lease); }
             catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
             context.Transaction.ExplicitTransaction = true;
@@ -46,6 +46,8 @@ namespace LiteDB.Engine
         internal void EndOrdinaryTransactions() => _monitor.EndOrdinaryTransactions();
 
         internal TimeSpan HandleTimeout => _header.Pragmas.Timeout;
+
+        internal object WaitBudgetKey => _locker.BudgetKey;
 
         internal bool IsHandleReadOnly => _settings.ReadOnly || _settings.ReadOnlyStorage;
         internal Exception HandleUnavailableFailure()

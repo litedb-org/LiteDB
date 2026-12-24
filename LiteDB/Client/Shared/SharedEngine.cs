@@ -68,7 +68,7 @@ namespace LiteDB
                 SharedFileHandles.IsSupportedFor(_settings.Filename))
                 _settings.SharedFileHandles = _handles = new SharedFileHandles();
 
-            var name = _mutexName = SharedMutexNameFactory.Create(_settings.Filename, _settings.SharedMutexNameStrategy);
+            var name = _mutexName = _settings.WaitBudgetKey = SharedMutexNameFactory.Create(_settings.Filename, _settings.SharedMutexNameStrategy);
 
             try
             {
@@ -417,6 +417,8 @@ namespace LiteDB
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
+            // Dispose inside a call of another database waits by this one's rules.
+            using var own = TransactionWaitBudget.Of(_mutexName);
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
