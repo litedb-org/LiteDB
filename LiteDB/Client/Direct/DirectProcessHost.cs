@@ -194,7 +194,7 @@ namespace LiteDB.Client.Direct
         internal void Release(TransactionMonitor owner)
         {
             var admitted = false;
-            this.Release(owner, ref admitted);
+            this.Release(owner, null, ref admitted);
         }
 
         /// <summary>
@@ -202,7 +202,9 @@ namespace LiteDB.Client.Direct
         /// the release: before that point a failure (an interrupted monitor entry) changes
         /// nothing and the caller may retry; after it, the reference is released exactly once.
         /// </summary>
-        internal void Release(TransactionMonitor owner, ref bool admitted)
+        internal void Release(DirectFacadeLifetime facade, ref bool admitted) => this.Release(null, facade, ref admitted);
+
+        private void Release(TransactionMonitor owner, DirectFacadeLifetime facade, ref bool admitted)
         {
             // A sole facade closes immediately. Otherwise reserve the release under the gate,
             // run the owner's rollback WITHOUT the lifecycle monitor (a log callback may hold
@@ -212,8 +214,11 @@ namespace LiteDB.Client.Direct
             lock (_lifecycle)
             {
                 bool final;
+                // Only here: a rebuild replaces the owner of its facade while it holds this monitor.
+                if (facade != null) owner = facade.Owner;
                 lock (Gate)
                 {
+                    if (facade != null) facade.Released = true;
                     if (_closed)
                     {
                         admitted = true;
@@ -356,9 +361,15 @@ namespace LiteDB.Client.Direct
             }
         }
 
-        internal T Maintain<T>(Func<T> action)
+        /// <summary>
+        /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
+        /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
+        /// the call; the reference that is left is then another database's, whose engine this would close.
+        /// </summary>
+        internal T Maintain<T>(Func<T> action, DirectFacadeLifetime facade = null)
         {
 #if DEBUG || TESTING
+            BeforeMaintenance?.Invoke(Settings.Filename);
             OwnershipAssertions.RequireNotHeld(Gate, "Maintenance path admission must precede the host registry.");
             OwnershipAssertions.RequireNotHeld(_lifecycle, "Maintenance path admission must precede lifecycle admission.");
 #endif
@@ -367,7 +378,7 @@ namespace LiteDB.Client.Direct
             {
                 lock (Gate)
                 {
-                    if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
+                    if (_closed || facade?.Released == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
                     if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
                     _maintaining = true;
@@ -394,6 +405,7 @@ namespace LiteDB.Client.Direct
         internal static Action<string> BeforeHostConstruction;
         internal static Action<string> BeforeHostWait;
         internal static Action<string> BeforeFinalClose;
+        internal static Action<string> BeforeMaintenance;
         internal static Action<string> BeforeMaintenanceRelease;
         internal static Action<string> BeforeReleaseCompletion;
         internal static Action MonitorEntryInterrupted;

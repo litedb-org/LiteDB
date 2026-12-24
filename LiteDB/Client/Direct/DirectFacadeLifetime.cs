@@ -15,6 +15,8 @@ namespace LiteDB.Client.Direct
         private DirectFacadeLifetime _next;
         private DirectProcessHost _host;
         internal TransactionMonitor Owner;
+        // The host gave this facade's reference back, or is about to. Set and read under its gate.
+        internal bool Released;
         internal DirectFacadeLifetime(DirectProcessHost host, TransactionMonitor owner)
         { _host = host; Owner = owner; }
 
@@ -68,7 +70,7 @@ namespace LiteDB.Client.Direct
             var admitted = false;
             try
             {
-                host.Release(Owner, ref admitted);
+                host.Release(this, ref admitted);
             }
             finally
             {

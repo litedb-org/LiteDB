@@ -438,7 +438,7 @@ namespace LiteDB.Engine
             if (_host != null)
             {
                 _monitor.EnsureWriteAllowed();
-                return _host.Maintain(() => _host.Engine.Checkpoint());
+                return _host.Maintain(() => _host.Engine.Checkpoint(), _lifetime);
             }
             // Fail before a checkpoint journals the header into a caller's log it cannot finish.
             if (_settings.ReadOnlyStorage && !_settings.ReadOnly && _disk.GetFileLength(FileOrigin.Log) > 0)
