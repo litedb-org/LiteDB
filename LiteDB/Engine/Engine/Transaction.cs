@@ -23,7 +23,7 @@ namespace LiteDB.Engine
 
             // A read-only engine accepts explicit transactions, as 5.0.21 did, so that code which
             // reads in one works on it. Every write is still rejected, when it is made.
-            var transacion = _monitor.EnterTransaction(true, false, out var isNew);
+            var transacion = this.EnterTransaction(out var isNew);
 
             try
             {
@@ -131,8 +131,7 @@ namespace LiteDB.Engine
             if (write && _settings.ReadOnlyStorage && _settings.LogStream == null)
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
-            if (write) _monitor.EnsureWriteAllowed();
-            var transaction = _monitor.EnterTransaction(true, false, out var isNew);
+            var transaction = this.EnterTransaction(out var isNew, write);
 
             try
             {
@@ -144,15 +143,33 @@ namespace LiteDB.Engine
             }
         }
 
+        private TransactionService EnterTransaction(out bool isNew, bool write = false)
+        {
+            try
+            {
+                if (write) _monitor.EnsureWriteAllowed();
+                return _monitor.EnterTransaction(true, false, out isNew);
+            }
+            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            {
+                throw LiteException.CallCutOff(ex);
+            }
+        }
+
         private T ExecuteInTransaction<T>(TransactionService transaction, bool isNew, Func<TransactionService, T> fn)
         {
+            // A commit says itself what became of it.
+            var committing = false;
             try
             {
                 var result = fn(transaction);
 
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
+                {
+                    committing = true;
                     this.CommitAndReleaseTransaction(transaction);
+                }
 
                 return result;
             }
@@ -198,16 +215,10 @@ namespace LiteDB.Engine
                     if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
                 }
 
-                if (this.WasCutOff(transaction, ex)) throw LiteException.CallCutOff(ex);
+                if (!committing && _state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }
-
-        /// <summary>
-        /// The engine closed its files under this running call, which then failed on one of them.
-        /// </summary>
-        private bool WasCutOff(TransactionService transaction, Exception ex) =>
-            ex is ObjectDisposedException && transaction.IsCutOff && !_state.Stopped;
 
         /// <summary>
         /// A failure of the storage a completion wrote to: it is recorded before the engine stops.
@@ -243,7 +254,7 @@ namespace LiteDB.Engine
                 state.Stop(ex);
                 // The engine did not fail: it was closed under this commit, whose confirmation may
                 // already be in the log. A failed write or sync already says so as an IOException.
-                if (state.Disposed && !state.Stopped && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
+                if (state.ClosedUnderCall(ex) && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
                 throw;
             }
 
@@ -293,6 +304,7 @@ namespace LiteDB.Engine
             {
                 if (IsStorageFailure(ex)) _state.Disk?.RecordWriteFailure("A rollback", ex);
                 _state.Stop(ex);
+                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }

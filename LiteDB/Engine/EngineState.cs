@@ -36,6 +36,14 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool ClosedByDispose => this.Disposed && !this.Stopped;
 
+        /// <summary>
+        /// A Dispose closed the engine under the call that failed with <paramref name="ex"/>. The exception
+        /// says only which file or service was gone first, so the caller gets the error of a closed engine
+        /// (137), with this one inside. A failure on an open engine is never one of these.
+        /// </summary>
+        internal bool ClosedUnderCall(Exception ex) =>
+            this.ClosedByDispose && !(ex is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED });
+
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
 

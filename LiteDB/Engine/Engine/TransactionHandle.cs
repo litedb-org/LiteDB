@@ -25,7 +25,8 @@ namespace LiteDB.Engine
             _state.Validate();
             var context = new TransactionContext(this, (object)_host ?? _disk, _monitor.Owner);
             using var budget = new TransactionWaitBudget(HandleTimeout);
-            context.Transaction = _monitor.CreateTransaction(context.Lease);
+            try { context.Transaction = _monitor.CreateTransaction(context.Lease); }
+            catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
             context.Transaction.ExplicitTransaction = true;
             return context;
         }

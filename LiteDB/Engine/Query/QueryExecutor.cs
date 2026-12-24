@@ -67,23 +67,23 @@ namespace LiteDB.Engine
         internal BsonDataReader ExecuteQuery(bool executionPlan)
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
-            var transaction = _monitor.EnterTransaction(true, true, out var isNew);
+            TransactionService transaction = null;
 
             try
             {
+                transaction = _monitor.EnterTransaction(true, true, out var isNew);
                 transaction.AddCursor(_cursor);
 
                 // return new BsonDataReader with IEnumerable source; this reads the first document
                 return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
             }
-            catch (ObjectDisposedException ex) when (transaction.IsCutOff && !_state.Stopped)
+            catch (Exception ex) when (_state.ClosedUnderCall(ex))
             {
-                // the engine closed its files under this call
                 throw LiteException.CallCutOff(ex);
             }
             finally
             {
-                transaction.ExitCall();
+                transaction?.ExitCall();
             }
         }
 
@@ -148,7 +148,7 @@ namespace LiteDB.Engine
 
                 try
                 {
-                    var read = this.MoveNext(enumerator, transaction);
+                    var read = this.MoveNext(enumerator);
 
                     while (read)
                     {
@@ -166,7 +166,7 @@ namespace LiteDB.Engine
 
                         _cursor.Elapsed.Start();
 
-                        read = this.MoveNext(enumerator, transaction);
+                        read = this.MoveNext(enumerator);
                     }
                 }
                 finally
@@ -175,8 +175,7 @@ namespace LiteDB.Engine
                     {
                         // Also when the caller disposes the reader between two documents: releasing the
                         // pipeline can still read pages.
-                        if (call.Resume(transaction)) enumerator.Dispose();
-                        else DisposeCutOff(enumerator);
+                        this.ReleasePipeline(enumerator, call.Resume(transaction));
                     }
                     finally
                     {
@@ -206,7 +205,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private bool MoveNext(IEnumerator<BsonDocument> enumerator, TransactionService transaction)
+        private bool MoveNext(IEnumerator<BsonDocument> enumerator)
         {
             try
             {
@@ -215,21 +214,21 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
-                // the engine closed its files under this call
-                if (ex is ObjectDisposedException && transaction.IsCutOff && !_state.Stopped) throw LiteException.CallCutOff(ex);
+                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }
 
-        private static void DisposeCutOff(IDisposable pipeline)
+        private void ReleasePipeline(IDisposable pipeline, bool entered)
         {
             try
             {
                 pipeline.Dispose();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!entered || _state.ClosedByDispose)
             {
-                // It looked for more documents in a transaction that is gone. The caller only closes its reader.
+                // It looked for more documents, but its transaction or the files are gone. The caller only
+                // closes its reader.
                 LOG($"releasing a cut off query: {ex.Message}", "QUERY");
             }
         }

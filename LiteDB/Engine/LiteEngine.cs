@@ -448,6 +448,7 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
+                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
             }
         }

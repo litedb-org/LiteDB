@@ -95,6 +95,66 @@ namespace LiteDB.Tests.Issues
             this.Saved().Should().Be(0);
         }
 
+        public static IEnumerable<object[]> Calls() =>
+            from password in new[] { null, "secret" }
+            from call in new[] { "query", "insert", "begin", "handle" }
+            from moment in new[] { "created", "publishing", "published", "reading" }
+            where moment != "reading" || call == "query" || call == "insert"
+            select new object[] { password, call, moment };
+
+        [Theory]
+        [MemberData(nameof(Calls))]
+        public void A_call_under_which_the_last_database_closes_says_so(string password, string call, string moment)
+        {
+            using (var seed = this.Open(password)) seed.Insert("rows", Enumerable.Range(1, 200).Select(id => Row(id)), BsonAutoId.Int32);
+            var engine = this.Open(password);
+            var monitor = engine.GetMonitor();
+            var registry = (TransactionRegistry)Field(monitor, "_transactions");
+            var state = (EngineState)Field(engine, "_state");
+            var closed = false;
+            void Close()
+            {
+                closed = true;
+                OnAnotherThread(engine.Dispose);
+            }
+            if (moment == "created") monitor.BeforeTransactionRegistration = Close;
+            else if (moment == "reading") state.BeforePageRead = (_, __) => { state.BeforePageRead = null; Close(); };
+            else registry.RegistrationStage = stage => { if (stage == moment) { registry.RegistrationStage = null; Close(); } };
+            // A handle's transaction is created without the hook of the others.
+            if (moment == "created" && call == "handle") ((LockService)Field(engine, "_locker")).BeforeTransactionAdmission = Close;
+
+            CutOff(() =>
+            {
+                if (call == "query") using (var reader = engine.Query("rows", new Query())) while (reader.Read()) { }
+                if (call == "insert") engine.Insert("rows", new[] { Row(1000) }, BsonAutoId.Int32);
+                if (call == "begin") { engine.BeginTrans(); engine.Commit(); }
+                if (call == "handle") using (var database = new LiteDatabase(engine, disposeOnClose: false)) database.BeginTransaction();
+            });
+
+            closed.Should().BeTrue();
+            this.Saved(password).Should().Be(200);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_failure_of_an_open_engine_keeps_its_name(bool checksum)
+        {
+            using (var seed = this.Open()) seed.Insert("rows", Enumerable.Range(1, 200).Select(id => Row(id)), BsonAutoId.Int32);
+            using var engine = this.Open();
+            var state = (EngineState)Field(engine, "_state");
+            var failure = checksum ? new PageChecksumException(FileOrigin.Data, 0) : (Exception)new System.IO.IOException("injected");
+            state.BeforePageRead = (_, __) => throw failure;
+
+            foreach (var attempt in new[] { "first", "after the engine stopped" })
+            {
+                var error = Record.Exception(() => { using var reader = engine.Query("rows", new Query()); while (reader.Read()) { } });
+                if (checksum) error.Should().BeOfType<PageChecksumException>(attempt);
+                else error.Should().BeOfType<System.IO.IOException>(attempt).Which.Message.Should().EndWith("injected");
+            }
+            state.Stopped.Should().BeTrue();
+        }
+
         private static void CutOff(Action call) =>
             call.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
 
