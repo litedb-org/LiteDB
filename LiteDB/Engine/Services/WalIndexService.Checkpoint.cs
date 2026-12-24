@@ -104,19 +104,21 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Checkpoint on engine close. A close that can reclaim always runs; shared
-        /// engines ration partial work under live leases like commits do.
+        /// engines ration partial work under live leases like commits do. A log that goes with the
+        /// engine is copied up to its last commit, whatever the calls still pin that this close cut
+        /// off: they can read nothing any more (<see cref="DiskReader.Abandon"/>).
         /// </summary>
-        public int TryCloseCheckpoint() => this.TryCheckpoint(rationed: _rationClose);
+        public int TryCloseCheckpoint() => this.TryCheckpoint(rationed: _rationClose, closing: true);
 
         /// <summary>
         /// Backfill only committed versions visible to every snapshot. Frames that
         /// no live or future snapshot can resolve are cleared and become reusable.
         /// </summary>
-        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false)
+        private int TryCheckpoint(bool rationed, bool drain = false, bool soleParticipant = false, bool closing = false)
         {
             var stopBegun = false;
             var stopOwned = false;
-            try { return TryCheckpointCore(rationed, drain, soleParticipant, ref stopBegun, ref stopOwned); }
+            try { return TryCheckpointCore(rationed, drain, soleParticipant, closing && _disk.LogIsVolatile, ref stopBegun, ref stopOwned); }
             catch (Exception error)
             {
                 _disk.StopAfterCheckpointFailure(error, stopBegun, stopOwned);
@@ -124,9 +126,11 @@ namespace LiteDB.Engine
             }
         }
 
-        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, ref bool stopBegun, ref bool stopOwned)
+        private int TryCheckpointCore(bool rationed, bool drain, bool soleParticipant, bool last, ref bool stopBegun, ref bool stopOwned)
         {
-            if (_disk.GetFileLength(FileOrigin.Log) == 0) return 0;
+            // A commit that passed its last check may be writing its first frame just now. A log file would
+            // keep it, but this is the last look at a log that goes with the engine: wait for the commit.
+            if (!last && _disk.GetFileLength(FileOrigin.Log) == 0) return 0;
             // No checkpoint writes or syncs through handles a recorded failure stopped.
             _disk.RequireNoWriteFailure();
             // One-file Shared may empty the WAL next to attached processes: reader leases and
@@ -220,7 +224,8 @@ namespace LiteDB.Engine
                 System.Threading.Monitor.Enter(_disk.WalWriterLock, ref writerEntered);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
-                var live = this.LiveVersions(shared);
+                if (last && _disk.GetFileLength(FileOrigin.Log) == 0) { outcome = "nothing:empty"; return 0; }
+                var live = last ? Array.Empty<int>() : this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
                 var why = !exclusive ? "local-transaction" : shared.Length != 0 ? "lease" : live.Length != 0 ? "local-snapshot" : "gate";
@@ -258,7 +263,7 @@ namespace LiteDB.Engine
                     }
                 }
 
-                var obsolete = reclaim ? new List<long>() : this.FindObsoleteFrames(live);
+                var obsolete = reclaim || last ? new List<long>() : this.FindObsoleteFrames(live);
                 if (pages.Count == 0 && obsolete.Count == 0 && !reclaim) { outcome = "nothing:" + why; return 0; }
 
                 // WAL must be durable before its pages can reach the data file.

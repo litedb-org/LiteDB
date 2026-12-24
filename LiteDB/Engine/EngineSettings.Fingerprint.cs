@@ -140,6 +140,8 @@ namespace LiteDB.Engine
         {
             // What LegacyIndexScan was set to; the compared property is the effective value.
             nameof(LegacyIndexScanOverride),
+            // LogStream and Filename.
+            nameof(LogIsVolatile),
             // The same field as SharedLinger.
             nameof(SharedLingerMilliseconds),
             // The requested admission mode acts only through NativeAdmissionOff: on native storage the opt-in

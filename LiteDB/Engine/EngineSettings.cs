@@ -427,6 +427,14 @@ namespace LiteDB.Engine
             catch (DirectoryNotFoundException) { return true; }
         }
 
+        /// <summary>
+        /// The log is in memory (or in a temporary file) and goes with the engine: a stream database without
+        /// a log stream, and a memory or temporary one. The data must never depend on it. Matches
+        /// <see cref="CreateLogFactory"/>.
+        /// </summary>
+        internal bool LogIsVolatile => this.LogStream == null &&
+            (string.IsNullOrEmpty(this.Filename) || this.Filename == ":memory:" || this.Filename == ":temp:");
+
         internal IStreamFactory CreateLogFactory()
         {
             if (this.LogStream != null)

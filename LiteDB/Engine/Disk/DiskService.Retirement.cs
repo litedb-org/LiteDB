@@ -95,13 +95,18 @@ namespace LiteDB.Engine
                     Buffer.BlockCopy(_checksums.Salt, 0, header.Array, WalChecksum.SaltPosition, 16);
                     header.Write(0u, WalGeneration.RedoSequencePosition);
                 }
-                PageChecksum.Write(header);
-                data.Position = 0;
-                CheckpointStage("retirement-before-header-write");
-                data.Write(header.Array, 0, PAGE_SIZE);
-                CheckpointStage("retirement-after-header-write");
-                data.FlushToDisk();
-                CheckpointStage("retirement-header-flushed");
+                // The data must not name a log that goes with the engine: without it, the database could
+                // not be opened. This engine keeps the witnesses in memory and reuses the slots as usual.
+                if (!LogIsVolatile)
+                {
+                    PageChecksum.Write(header);
+                    data.Position = 0;
+                    CheckpointStage("retirement-before-header-write");
+                    data.Write(header.Array, 0, PAGE_SIZE);
+                    CheckpointStage("retirement-after-header-write");
+                    data.FlushToDisk();
+                    CheckpointStage("retirement-header-flushed");
+                }
                 FileVersion = header[HeaderPage.P_FILE_VERSION];
                 if (anchor) _checksums.Publish(_checksums.Salt, 0);
                 _checksums.Retirement = WalRetirement.Load(header, raw, _checksums);

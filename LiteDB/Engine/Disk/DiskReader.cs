@@ -60,6 +60,15 @@ namespace LiteDB.Engine
                 _cache.GetWritablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf)) :
                 _cache.GetReadablePage(position, origin, (pos, buf) => this.ReadStream(stream, pos, buf));
 
+            // The closing checkpoint may have overwritten this page of the data file with a newer version
+            // before it was read. It starts after Abandon, so a page read before that is always the right one.
+            if (_abandoned && origin == FileOrigin.Data)
+            {
+                if (writable) _cache.DiscardPage(page);
+                else page.Release();
+                throw new ObjectDisposedException(nameof(DiskReader));
+            }
+
 #if DEBUG || TESTING
             try
             {
