@@ -49,6 +49,50 @@ namespace LiteDB.Tests.Database
         [Fact]
         public void Closed_expressions_answer_as_5_0_21() => Compare("closed expressions", 1);
 
+        /// <summary>
+        /// 5.0.21 used the converters of the mapper for the fields of a file record. Files stored that way must stay readable.
+        /// </summary>
+        [Fact]
+        public void Files_stored_by_5_0_21_with_a_converter_are_read_back()
+        {
+            using var file = new TempFile();
+            using (var resource = typeof(Compatibility5021_Tests).Assembly.GetManifestResourceStream("LiteDB.Tests.Resources.FileStorage_5_0_21.zip"))
+            using (var archive = new ZipArchive(resource))
+            using (var source = archive.GetEntry("files.db").Open())
+            using (var target = File.Create(file.Filename))
+                source.CopyTo(target);
+
+            foreach (var name in FileScenarios5021.Mappers)
+            {
+                BsonDocument record;
+                using (var plain = new LiteDatabase(file.Filename, new BsonMapper())) record = plain.GetCollection(name).FindAll().Single();
+
+                record["uploadDate"].Type.Should().Be(name == "date_as_text" ? BsonType.String : name == "date_as_ticks" ? BsonType.Int64 : BsonType.DateTime);
+                record["filename"].AsString.Should().Be(name == "text_encoded" ? "ENC(private.txt)" : "private.txt");
+
+                using var db = new LiteDatabase(file.Filename, FileScenarios5021.CreateMapper(name));
+                var storage = FileScenarios5021.Open(db, name);
+                var content = FileScenarios5021.Content(name);
+                var stored = storage.FindById("docs/private");
+
+                stored.Filename.Should().Be("private.txt");
+                stored.MimeType.Should().Be("text/plain");
+                stored.Length.Should().Be(content.Length);
+                stored.UploadDate.ToUniversalTime().Year.Should().Be(2026);
+                stored.Metadata["owner"].AsString.Should().Be("ada");
+                storage.FindAll().Should().ContainSingle();
+
+                using var downloaded = new MemoryStream();
+                storage.Download("docs/private", downloaded);
+                downloaded.ToArray().Should().Equal(content);
+
+                // written again by this version and read back
+                storage.Upload("docs/private", "changed.txt", new MemoryStream(content, 0, 10));
+                storage.OpenRead("docs/private").Length.Should().Be(10);
+                storage.FindById("docs/private").Filename.Should().Be("changed.txt");
+            }
+        }
+
         private static void Compare(string prefix, int count)
         {
             var sections = MapperScenarios5021.All().Where(x => x.Key.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
