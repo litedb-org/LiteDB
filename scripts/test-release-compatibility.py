@@ -7,9 +7,9 @@ import json
 import pathlib
 import subprocess
 import tempfile
-import urllib.request
 import zipfile
 
+from download_retry import fetch
 from release_compatibility import source_sha256
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -18,17 +18,20 @@ parser.add_argument("--artifacts", type=pathlib.Path, help="Local compatibility/
 args = parser.parse_args()
 tools = root / "tools/ReleaseCompatibility"
 revision = (tools / "artifacts-revision.txt").read_text().strip()
+manifest_sha256 = (tools / "artifacts-manifest.sha256").read_text().strip()
 base = "https://raw.githubusercontent.com/litedb-org/LiteDB-Artifacts/" + revision + "/compatibility/released/"
 
 
-def read(name):
-    if args.artifacts:
-        return (args.artifacts / name).read_bytes()
-    with urllib.request.urlopen(base + name, timeout=60) as response:
-        return response.read()
+def read(name, sha256):
+    if not args.artifacts:
+        return fetch(base + name, sha256)
+    data = (args.artifacts / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise RuntimeError("Hash mismatch: " + str(args.artifacts / name))
+    return data
 
 
-manifest = json.loads(read("manifest.json"))
+manifest = json.loads(read("manifest.json", manifest_sha256))
 expected = {"4.0.0", *["4.1." + str(i) for i in range(5)], *["5.0." + str(i) for i in range(22)]}
 actual = {(item["version"], item["variant"]) for item in manifest["fixtures"]}
 if actual != {(v, variant) for v in expected for variant in ("plain", "encrypted")} or len(manifest["fixtures"]) != 56:
@@ -57,9 +60,7 @@ except subprocess.TimeoutExpired:
 runner = project.parent / "bin/Release/net8.0/Current.dll"
 passed = []
 for fixture in manifest["fixtures"]:
-    archive = read(fixture["archive"])
-    if hashlib.sha256(archive).hexdigest() != fixture["sha256"]:
-        raise RuntimeError("Archive hash mismatch: " + fixture["archive"])
+    archive = read(fixture["archive"], fixture["sha256"])
     with tempfile.TemporaryDirectory(prefix="litedb-release-") as directory:
         with zipfile.ZipFile(io.BytesIO(archive)) as compressed:
             name = fixture["archive"].replace(".zip", ".db")

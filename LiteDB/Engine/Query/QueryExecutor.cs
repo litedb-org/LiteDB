@@ -123,7 +123,9 @@ namespace LiteDB.Engine
                 }
 
                 // get node list from query - distinct by dataBlock (avoid duplicate)
-                queryPlan.Index.ForUpdate = _query.ForUpdate;
+                // a query that did not ask for update still reads the write snapshot when this
+                // transaction already has one; the snapshot chosen here is kept until the query ends
+                queryPlan.Index.OnWriteSnapshot = snapshot.Mode == LockMode.Write;
                 var nodes = queryPlan.Index.Run(snapshot.CollectionPage, new IndexService(snapshot, _pragmas.Collation, _disk.MAX_ITEMS_COUNT));
 
                 // get current query pipe: normal or groupby pipe

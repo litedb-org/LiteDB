@@ -14,8 +14,9 @@ import pathlib
 import re
 import subprocess
 import tempfile
-import urllib.request
 from xml.sax.saxutils import escape
+
+from download_retry import fetch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROBE = ROOT / "tools" / "PrereleaseCompatibility" / "Program.cs"
@@ -33,8 +34,7 @@ def run(*command, capture=False):
 
 
 def versions_to_check(count):
-    with urllib.request.urlopen(NUGET_INDEX, timeout=30) as response:
-        versions = json.load(response)["versions"]
+    versions = json.loads(fetch(NUGET_INDEX, None))["versions"]
     prereleases = [version for version in versions if "-" in version][-count:]
     stable = [version for version in versions if "-" not in version][-1:]
     return stable + prereleases
