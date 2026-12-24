@@ -84,7 +84,9 @@ namespace LiteDB
 #if NET8_0_OR_GREATER
         private void EndWriterTurn(long request)
         {
-            if (MappedReads != null) MappedReads.EndWriterTurn(request);
+            // Read once: a call that Dispose refused ends up here while Dispose detaches the participant.
+            var reads = MappedReads;
+            if (reads != null) reads.EndWriterTurn(request);
             else _coordination?.EndWriterTurn(request);
         }
 #endif
