@@ -31,10 +31,25 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   in the document, literal member names, and bounded depth. Root-only lookups
   still require canonical escaping. Never compare arbitrary expression text
   ignoring case: computed expressions can contain case-sensitive string literals.
-- Multikey and unproven scans need document-address deduplication. Secondary-index
-  queries opened for update need it even for scalar/unique keys: `UpdateMany`
-  can move a document into a later scan interval. Test key-moving updates, read
-  order, duplicate keys, page release, and rollback for new access paths.
+- Multikey and unproven scans need document-address deduplication. Every scan of a
+  write snapshot needs it, for scalar, unique and primary keys too: a write between
+  two rows can move a returned document into a later scan interval. Decide by
+  `Snapshot.Mode`, not `Query.ForUpdate`: a plain query gets the write snapshot when
+  its transaction already wrote to the collection or a write call consumes the query.
+  Read snapshots never change, so their one-key scans stream without an address set.
+  Vector queries and index creation need no filter: the first collect or sort all hits
+  before returning a row, and no caller code runs while the second scans.
+  Test key-moving updates, read order, duplicate keys, page release, and rollback for
+  new access paths.
+- `UpdateMany`, `DeleteMany` and `ForUpdate` loops change the document that a scan just
+  returned, which frees all its entries in a multikey index. On a write snapshot take
+  the next address from `IndexService.GetFollowing`, which skips that document, before
+  returning a row, and never go back to a node chosen before an earlier row. Skip only
+  for returned rows: after a key that does not match, the next entry of the same
+  document still counts.
+  Look no further than the end of the scan, or a query that seeks many values gets
+  quadratic. A loop guard on such a scan must use the current page count and allow
+  for both the old and the new entries of the changed documents.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 
@@ -60,6 +75,12 @@ or combining characters. Consume the whole value, distinguish literal NUL from
 pattern exhaustion, and make input progress on wildcard retries. Terminal `%`
 accepts the remainder immediately. Compare changes against the independent test
 reference, including `_` after `%` and repeated trailing characters.
+
+Only ordinal collations keep all keys with a LIKE prefix next to each other. Walk them
+in index order from the end where the scan starts: a descending scan starts at the last
+key with the prefix, which can exist when no key equals the prefix. .NET sorts half a
+surrogate pair at the end of a text before every whole pair when it ignores case, so
+never seek with one.
 
 Temporary sort keys use the extended string/binary headers from index pages.
 Decode with `ExtendedLengthHelper`: lengths count UTF-8 bytes, can exceed 255,

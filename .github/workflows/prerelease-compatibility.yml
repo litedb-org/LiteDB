@@ -10,6 +10,7 @@ on:
     paths:
       - 'tools/PrereleaseCompatibility/**'
       - 'scripts/test-prerelease-compatibility.py'
+      - 'scripts/download_retry.py'
       - '.github/workflows/prerelease-compatibility.yml'
   workflow_dispatch:
     inputs:
