@@ -12,7 +12,7 @@ namespace Issue_3202_SystemCollectionStopsEngine;
 /// <summary>
 /// One thread runs ordinary transactions, another queries $transactions. The known-bad engine takes a
 /// transaction that just ended for a damaged file: it stops and marks the file (exit 0). The fix answers
-/// every query and leaves the file unmarked (exit 1). Any other outcome exits 2.
+/// every query and leaves the file unmarked (exit 10, required by repro.json). Any other outcome exits 2.
 /// </summary>
 internal static class Program
 {
@@ -39,7 +39,7 @@ internal static class Program
             Console.WriteLine(outcome);
             var reproduced = outcome.StartsWith("REPRODUCED", StringComparison.Ordinal);
             host.SendResult(reproduced, outcome);
-            return reproduced ? 0 : outcome.StartsWith("FIXED", StringComparison.Ordinal) ? 1 : 2;
+            return reproduced ? 0 : outcome.StartsWith("FIXED", StringComparison.Ordinal) ? 10 : 2;
         }
         catch (Exception error)
         {
@@ -56,7 +56,9 @@ internal static class Program
     private static string Reproduce(string path)
     {
         Exception? stopped = null;
+        Exception? writerError = null;
         var queries = 0;
+        var overlapping = 0;
         var failedAlone = 0;
         var transactions = 0;
         var watch = new Stopwatch();
@@ -81,9 +83,11 @@ internal static class Program
                         Interlocked.Increment(ref transactions);
                     }
                 }
-                catch (Exception) when (Volatile.Read(ref stop) == 0)
+                catch (Exception error)
                 {
-                    // The engine stopped under this thread. The query below or the file shows it.
+                    // Never let it end the process: an engine that a query stopped also fails this thread, even
+                    // after "stop" is set. The main thread judges it after Join.
+                    writerError = error;
                 }
             });
             user.Start();
@@ -92,7 +96,11 @@ internal static class Program
             while (stopped == null && user.IsAlive && watch.Elapsed < Duration)
             {
                 queries++;
-                try { db.Execute("SELECT $ FROM $transactions").ToList(); }
+                try
+                {
+                    var rows = db.Execute("SELECT $ FROM $transactions").ToList();
+                    if (rows.Any(x => x["threadID"].AsInt32 == user.ManagedThreadId)) overlapping++;
+                }
                 catch (LiteException error) { stopped = error; }
                 catch (Exception error) when (error is InvalidOperationException || error is NullReferenceException) { failedAlone++; }
             }
@@ -101,21 +109,23 @@ internal static class Program
             user.Join();
             watch.Stop();
 
-            // The engine that stopped reports why; a healthy one still takes a write.
+            // The engine that stopped reports why; a healthy one still takes a write. The writer only reads this
+            // collection, so a transaction it left open does not block the write.
             if (stopped == null)
             {
-                try { db.GetCollection("c0").Upsert(new BsonDocument { ["_id"] = 2 }); }
+                try { db.GetCollection("c1").Upsert(new BsonDocument { ["_id"] = 2 }); }
                 catch (LiteException error) { stopped = error; }
             }
         }
 
         var marked = ReadByte(path, InvalidDatafileState) != 0;
-        var seen = $"{queries} queries beside {transactions} transactions in {watch.ElapsedMilliseconds} ms";
+        var seen = $"{queries} queries ({overlapping} saw a transaction of the other thread) beside {transactions} transactions in {watch.ElapsedMilliseconds} ms";
 
         if (stopped != null && marked) return $"REPRODUCED: engine stopped and file marked as damaged after {seen}: {stopped.Message}";
         if (stopped != null || marked) return $"UNEXPECTED: stopped: {stopped?.Message ?? "no"}, marked: {marked}, after {seen}";
+        if (writerError != null) return $"UNEXPECTED: the writer failed on a running engine after {seen}: {writerError}";
         if (failedAlone > 0) return $"UNEXPECTED: {failedAlone} queries failed on their own in {seen}";
-        if (transactions < 100 || queries < 100) return $"INCONCLUSIVE: too little overlap, only {seen}";
+        if (transactions < 100 || overlapping < 100) return $"INCONCLUSIVE: too little overlap, only {seen}";
         return $"FIXED: {seen}, engine running and file unmarked";
     }
 

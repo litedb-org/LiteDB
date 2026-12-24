@@ -22,7 +22,7 @@
     },
     "latest": {
       "kind": "noRepro",
-      "exitCode": 1,
+      "exitCode": 10,
       "logContains": "FIXED:"
     }
   }

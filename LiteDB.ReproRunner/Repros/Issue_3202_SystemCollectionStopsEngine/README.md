@@ -11,8 +11,8 @@ check that refuses a disposed snapshot counts as proof of a damaged file.
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
 | `REPRODUCED:` | 0 | The engine stopped, and header byte 191 requests a rebuild on the next open with `Auto-Rebuild=true`. |
-| `FIXED:` | 1 | Every query was answered for 15 seconds, the engine takes writes, and the byte is 0. |
-| other | 2 | For example single failed queries, or too few transactions beside the queries. |
+| `FIXED:` | 10 | Every query was answered for 15 seconds, at least 100 of them saw a transaction of the other thread, that thread did not fail, the engine takes writes, and the byte is 0. |
+| other | 2 | For example single failed queries, a failed writer on a running engine, or too few queries that saw a transaction of the other thread. |
 
 The deterministic cases (a transaction held in the state between its end and its removal, and
 a snapshot opened while `$snapshots` is being read) need internal access and are in the
