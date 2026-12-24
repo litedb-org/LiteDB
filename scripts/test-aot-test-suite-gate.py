@@ -48,7 +48,7 @@ case "$1" in
         detail=""
         case "$RETRY_OUTCOME" in
             platform | platform_windows)
-                detail="PlatformNotSupportedException: Shared and coordinated connections are not supported under Native AOT on Unix because named mutexes do not synchronize across processes. Use a direct connection with exclusive process ownership." ;;
+                detail="PlatformNotSupportedException: Shared and coordinated connections are not supported on Unix in an application without dynamic code (Native AOT, or Mono full AOT as on iOS) because named mutexes do not synchronize across processes there. Use a direct connection with exclusive process ownership." ;;
             unrelated_platform) detail="PlatformNotSupportedException: Something else is unsupported." ;;
         esac
         printf 'Fail\t%s\t%s\n' "$name" "$detail" > "$1" ;;

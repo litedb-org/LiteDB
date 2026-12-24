@@ -12,14 +12,17 @@ namespace LiteDB
         private const string MutexSuffix = ".Mutex";
 
         internal const string UnsupportedNativeAotMessage =
-            "Shared and coordinated connections are not supported under Native AOT on Unix because named mutexes do not synchronize across processes. Use a direct connection with exclusive process ownership.";
+            "Shared and coordinated connections are not supported on Unix in an application without dynamic code (Native AOT, or Mono full AOT as on iOS) because named mutexes do not synchronize across processes there. Use a direct connection with exclusive process ownership.";
 
 #if DEBUG || TESTING
         /// <summary>Test switch for the current flow: behave as under Native AOT on Unix.</summary>
         internal static readonly AsyncLocal<bool> SimulateUnixNativeAot = new AsyncLocal<bool>();
 #endif
 
-        /// <summary>False under Native AOT on Unix, where a named mutex only excludes threads of this process.</summary>
+        /// <summary>
+        /// False on Unix without dynamic code: under Native AOT and under Mono full AOT (iOS) a named mutex only
+        /// excludes threads of this process.
+        /// </summary>
         internal static bool IsSupported
         {
             get

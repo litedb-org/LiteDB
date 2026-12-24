@@ -124,7 +124,7 @@ grep -v '^#' "$known_file" | tr -d '\r' |
 : > "$output_root/platform-rejected.names"
 case "$runtime_identifier" in
     linux-* | osx-*)
-        awk -F '\t' '$1 == "Fail" && index($3, "PlatformNotSupportedException: Shared and coordinated connections are not supported under Native AOT on Unix because named mutexes do not synchronize across processes. Use a direct connection with exclusive process ownership.") { print $2 }' \
+        awk -F '\t' '$1 == "Fail" && index($3, "PlatformNotSupportedException: Shared and coordinated connections are not supported on Unix in an application without dynamic code (Native AOT, or Mono full AOT as on iOS) because named mutexes do not synchronize across processes there. Use a direct connection with exclusive process ownership.") { print $2 }' \
             "$output_root/native-aot.tsv" | tr -d '\r' | sort -u > "$output_root/platform-rejected.names"
         ;;
 esac

@@ -7,6 +7,9 @@ AOT environments:
 1. .NET for iOS using Mono full AOT and NativeAOT.
 2. Unity using IL2CPP.
 
+**This is a record of that commit, not of the current code.** No iOS run was made
+since. See [what changed since that commit](#what-changed-since-that-commit).
+
 Both applications were compiled as ARM64 binaries, installed into an Apple
 CoreSimulator device, launched as applications, and verified from their runtime
 output. The Unity IL2CPP application and both .NET AOT variants were subsequently
@@ -22,6 +25,27 @@ built for iPhoneOS, signed, installed, and run on a physical iPhone as well.
 | Unity iOS, default behavior | Unity 6 IL2CPP, ARM64 iOS Simulator | Passed | Unity's class library did not expose `RuntimeFeature.IsDynamicCodeSupported`; LiteDB therefore retained its ordinary five-argument delegate path. IL2CPP precompiled that path successfully. |
 | Unity iOS, forced PR path | Unity 6 IL2CPP, ARM64 iOS Simulator | Passed | The test explicitly enabled `UseSingleArgumentDelegates` before running the workload. This directly exercised the expression path added for runtimes without dynamic code. |
 | Unity iOS, physical device | Unity 6 IL2CPP, ARM64 iPhoneOS Release build on an iPhone 13 Pro Max | Passed | The signed player ran on iOS 26.7 with the PR path forced; its console and copied result file both reported PASS. |
+
+## What changed since that commit
+
+The commit is older than most of the v6 storage work. None of the following has run on
+iOS, in a simulator or on a device:
+
+- **Shared connections are refused now.** The validated commit opened them, and the
+  "shared connections" item below means two connections in one process. Without dynamic
+  code a named mutex does not reach other processes, so LiteDB now throws
+  `PlatformNotSupportedException` before it touches a file, under Mono full AOT and
+  NativeAOT alike. The smoke application checks for that refusal instead. Unity uses the
+  `netstandard2.0` build, which cannot detect this; use a direct connection there too.
+- Direct connections go through the process host and native admission. iOS is not one of
+  the platforms with a native lock binding, so LiteDB opens a database there without
+  native admission and reports that once (read in the code, not run).
+- Commits are durable by default, checkpoints and the log format changed, and the
+  storage engine reads through MVCC snapshots.
+- The source generator, the smoke scenarios and the expression and SQL sweeps grew, so a
+  repeated run would execute more than the counts below.
+
+Repeat the runs before you rely on this report for a v6 release.
 
 ## Shared environment
 
@@ -121,7 +145,8 @@ The application verified:
 - source-generated typed mappings, scalar boundaries, nullable values, inheritance,
   computed properties, arrays, lists, dynamic dictionaries, and LINQ translation;
 - commit, rollback, encryption, checkpoint, pragmas, rebuild, culture-specific
-  collation, shared connections, concurrent writers, and durable reopen;
+  collation, shared connections (two in one process; the current code refuses them),
+  concurrent writers, and durable reopen;
 - vector index creation and nearest-neighbour search;
 - file storage upload, queries, download, deletion, integer IDs, and class IDs;
 - all 111 registered expression methods, all five registered expression functions,
@@ -291,8 +316,10 @@ The following gaps remain after the simulator and physical-device runs:
 
 - The original #2804 reproducer on a physical device, including confirmation that it
   fails before this change and passes after it without `MtouchInterpreter` fallback.
+- The code after the validated commit; see
+  [what changed since that commit](#what-changed-since-that-commit).
 - A controlled before/after run against the PR base commit. These tests establish that
-  the current commit passes; they do not by themselves measure the regression delta.
+  the validated commit passes; they do not by themselves measure the regression delta.
 - The .NET physical-device runs with the workload's expected Xcode 26.6. Xcode 27
   passed with version validation disabled, so the exact supported toolchain pairing
   remains unqualified.
@@ -306,7 +333,7 @@ The following gaps remain after the simulator and physical-device runs:
 - Source-generated typed collections inside Unity. The Unity workload used the
   document API; source-generated mapping was covered only by the .NET iOS test.
 - Unity coverage for encryption, file storage, vector search, concurrent writers,
-  rebuild, shared mode, and the complete expression and SQL sweeps.
+  rebuild, and the complete expression and SQL sweeps.
 - Long-running, memory-pressure, low-disk, crash-recovery, background/foreground,
   forced-termination, and upgrade-from-an-older-package scenarios.
 - Performance, startup time, memory use, and application-size comparisons between the
@@ -314,16 +341,17 @@ The following gaps remain after the simulator and physical-device runs:
 
 ## Recommended next steps
 
-1. Repeat the Mono full-AOT physical-device run with Xcode 26.6, the version expected
+1. Repeat all runs with the current code.
+2. Repeat the Mono full-AOT physical-device run with Xcode 26.6, the version expected
    by the installed workload, and run the original #2804 reproducer before and after
    this change.
-2. Add the checked-in simulator fixtures to a suitably provisioned macOS CI runner so
+3. Add the checked-in simulator fixtures to a suitably provisioned macOS CI runner so
    the no-dynamic-code and IL2CPP paths run automatically. Physical-device signing and
    deployment remain an intentionally manual gate.
-3. Decide the Unity contract: retain and document IL2CPP's default delegate path, or
+4. Decide the Unity contract: retain and document IL2CPP's default delegate path, or
    expose and test a supported opt-in for the single-argument path. Do not rely on
    private reflection in application code.
-4. Extend the checked-in Unity fixture with a minimal linker-preservation mode in
+5. Extend the checked-in Unity fixture with a minimal linker-preservation mode in
    addition to the current documented preserve-all production configuration.
-5. Repeat the most relevant runs against the PR base to demonstrate the exact behavior
+6. Repeat the most relevant runs against the PR base to demonstrate the exact behavior
    changed by the PR, then add the physical-device result to #2804.
