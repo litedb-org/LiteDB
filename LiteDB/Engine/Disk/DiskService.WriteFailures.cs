@@ -39,9 +39,12 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A transaction that a Dispose cut off could not be rolled back: as for any other failed
-        /// rollback, nothing may be written after it.
+        /// rollback, nothing may be written after it. On a closing engine this only records a failed write.
         /// </summary>
         internal void StopAfterRollbackFailure(Exception error) => _state.StopAfter("A rollback", error);
+
+        /// <summary>See <see cref="EngineState.Closing"/>.</summary>
+        internal bool EngineClosing => _state.Closing;
 
         /// <summary>See <see cref="EngineState.RequireNoWriteFailure"/>.</summary>
         internal void RequireNoWriteFailure()

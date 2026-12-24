@@ -71,6 +71,55 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData("insert", false)]
+        [InlineData("insert", true)]
+        [InlineData("transaction", false)]
+        [InlineData("transaction", true)]
+        public void A_commit_that_the_beginning_close_overtakes_never_says_it_was_undone(string call, bool newPages)
+        {
+            var engine = this.Open();
+            engine.Insert("rows", Enumerable.Range(1, Rows).Select(id => Row(id)), BsonAutoId.Int32);
+            var last = this.Open();
+            var state = (EngineState)Field(engine, "_state");
+            using var begun = new ManualResetEventSlim();
+            using var answered = new ManualResetEventSlim();
+            Task closing = null;
+            state.CloseBegun = () =>
+            {
+                begun.Set();
+                answered.Wait(Bound);
+            };
+            state.SimulateDiskWriteFail = _ =>
+            {
+                state.SimulateDiskWriteFail = null;
+                OnAnotherThread(engine.Dispose);
+                closing = Task.Factory.StartNew(last.Dispose, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                // No transaction is closed yet, but every write is refused, also a rollback's.
+                begun.Wait(Bound).Should().BeTrue();
+            };
+
+            Exception error;
+            try
+            {
+                error = Record.Exception(() =>
+                {
+                    if (call == "transaction") engine.BeginTrans();
+                    engine.Insert("rows", Enumerable.Range(1000, Rows).Select(id => Row(id, newPages ? 6000 : 5)), BsonAutoId.Int32);
+                    if (call == "transaction") engine.Commit();
+                });
+            }
+            finally
+            {
+                answered.Set();
+            }
+
+            closing.Wait(Bound).Should().BeTrue();
+            this.Saved().Should().Be(2 * Rows, "the commit was in the log");
+            if (error is LiteException refused) refused.Message.Should().Contain("while a commit was running");
+            else if (error != null) error.Should().BeOfType<System.IO.IOException>("it says that the outcome is unknown");
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void A_write_that_waits_for_a_collection_ends_with_the_close(bool last)

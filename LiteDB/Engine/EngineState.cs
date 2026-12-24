@@ -37,6 +37,12 @@ namespace LiteDB.Engine
         internal bool ClosedByDispose => this.Disposed && !this.Stopped;
 
         /// <summary>
+        /// The engine is closed, or a Dispose or a failure has just begun to close it: it refuses every write
+        /// from the first moment, while its transactions and files go one after the other.
+        /// </summary>
+        internal bool Closing => this.Disposed || this.Stopped;
+
+        /// <summary>
         /// A Dispose closed the engine under the call that failed with <paramref name="ex"/>. The exception
         /// says only which file or service was gone first, so the caller gets the error of a closed engine
         /// (137), with this one inside. A failure on an open engine is never one of these.
@@ -86,6 +92,9 @@ namespace LiteDB.Engine
 
         // Test hook: a close found another thread's close in progress and is about to wait for it.
         public Action WaitingForClose;
+
+        // Test hook: runs when a close has refused all further writes, before it ends anything.
+        public Action CloseBegun;
         internal Action<PageBuffer> SimulateDataWriteFail;
         internal static Action<string> SimulateProcessCrash;
         internal static Action<long> ObserveSortSpill;
@@ -134,6 +143,9 @@ namespace LiteDB.Engine
             this.Disposed = true;
             try
             {
+#if DEBUG || TESTING
+                CloseBegun?.Invoke();
+#endif
                 return teardown();
             }
             finally

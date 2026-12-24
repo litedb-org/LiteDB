@@ -81,15 +81,15 @@ namespace LiteDB.Engine
             {
                 this.EndTransaction(transaction);
             }
-            // A closed engine only drops what the transaction still held.
-            catch (Exception ex) when (_transactions.Closed)
-            {
-                LOG($"ending a transaction of a closed engine failed: {ex.Message}", "ERROR");
-            }
             catch (Exception ex)
             {
+                // An engine that closes only drops what the transaction still held. It refuses the rollback
+                // from its first moment on, before its transactions are closed. The call says itself how it
+                // ended: this refusal must not replace the answer of a commit whose outcome is unknown.
+                var closing = _transactions.Closed || _disk.EngineClosing;
                 _disk.StopAfterRollbackFailure(ex);
-                throw;
+                if (!closing) throw;
+                LOG($"ending a transaction of a closing engine failed: {ex.Message}", "ERROR");
             }
             if (_transactions.Closed) _disk.DisposeIdleCache();
         }
