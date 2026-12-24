@@ -19,7 +19,7 @@ namespace LiteDB.Engine
             _engine = engine; 
         }
 
-        public override IEnumerable<BsonDocument> Input(BsonValue options)
+        public override IEnumerable<BsonDocument> Input(BsonValue options, TransactionService transaction)
         {
             var query = options?.AsString ?? throw new LiteException(0, $"Collection $query(sql) requires `sql` string parameter");
 

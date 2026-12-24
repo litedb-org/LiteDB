@@ -19,7 +19,7 @@ namespace LiteDB.Engine
         private readonly CursorInfo _cursor;
         private readonly string _collection;
         private readonly Query _query;
-        private readonly IEnumerable<BsonDocument> _source;
+        private readonly Func<TransactionService, IEnumerable<BsonDocument>> _source;
 
         public QueryExecutor(
             LiteEngine engine,
@@ -30,7 +30,7 @@ namespace LiteDB.Engine
             EnginePragmas pragmas,
             string collection,
             Query query,
-            IEnumerable<BsonDocument> source)
+            Func<TransactionService, IEnumerable<BsonDocument>> source)
         {
             _engine = engine;
             _state = state;
@@ -121,7 +121,7 @@ namespace LiteDB.Engine
                 }
 
                 // execute optimization before run query (will fill missing _query properties instance)
-                var optimizer = new QueryOptimization(snapshot, _query, _source, _pragmas.Collation, _pragmas.IndexesOrdered);
+                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered);
 
                 var queryPlan = optimizer.ProcessQuery();
 

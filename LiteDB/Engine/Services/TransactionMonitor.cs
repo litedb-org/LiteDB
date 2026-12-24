@@ -341,16 +341,6 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get transaction from current thread (from thread slot or from queryOnly) - do not created new transaction
-        /// Used only in SystemCollections to get running query transaction
-        /// </summary>
-        public TransactionService GetThreadTransaction()
-        {
-            this.ThrowIfDisposed();
-            return TransactionContext.For(this)?.Transaction ?? _slot.Value ?? _transactions.FindForThread(Thread.CurrentThread);
-        }
-
-        /// <summary>
         /// Check whether a transaction reached its fixed page-retention limit.
         /// </summary>
         public bool CheckSafepoint(TransactionService trans)

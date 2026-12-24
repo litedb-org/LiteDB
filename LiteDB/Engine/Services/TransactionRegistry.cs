@@ -122,18 +122,6 @@ namespace LiteDB.Engine
             return true;
         }
 
-        public TransactionService FindForThread(Thread thread)
-        {
-            for (var i = 0; i < _slots.Length; i++)
-            {
-                var transaction = Volatile.Read(ref _slots[i]);
-                if (transaction != null && transaction.Lease.Kind == TransactionOwnerKind.Legacy &&
-                    ReferenceEquals(transaction.OwnerThread, thread)) return transaction;
-            }
-
-            return null;
-        }
-
         public ICollection<TransactionService> Snapshot()
         {
             var transactions = new List<TransactionService>();
