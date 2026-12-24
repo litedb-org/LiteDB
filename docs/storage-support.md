@@ -88,11 +88,15 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
   database of that folder is also refused.
 - **Spellings and renames.** Inside one process, one database is keyed by the path the
   volume stores, so every spelling of the name finds the same host. Every open also
-  compares the volume's current name of its file (`F_GETPATH`) with that of every host
-  of the process on these volumes: one file has one host. So, in the same process:
+  compares its file with that of every host of the process on these volumes, by the
+  volume's current name (`F_GETPATH`) and the file ID, both read at that moment: one
+  file has one host. So, in the same process:
   - an open database that was renamed or moved (also into another directory, also to
     the other Unicode normalization) is refused as an alias under its new name;
-  - opening its old name is refused as an alias too, and creates no file.
+  - opening its old name is refused as an alias too, and creates no file;
+  - an open database that was deleted or replaced by another file (a restored backup) is
+    never taken for the new file: opening the path is refused as an alias until the
+    old connection is closed.
 - **A database created under a spelling the volume does not store** (for example NFD on
   a volume that stores NFC): a creator's path keeps the spelling it typed. A later open
   in the same process under the stored spelling joins the same host or is refused
@@ -101,6 +105,10 @@ directory's one lock file, `.litedb-admission/dir.lock` (owner decision D-33):
 - **Renaming an open database inside its folder** keeps other processes out. **Moving an
   open database into another directory is unsupported**: the new directory has its own
   lock file, which nobody holds, so other processes are not kept out of it.
+- **Renaming, moving or replacing the folder of an open database** (or deleting its
+  `.litedb-admission`) takes the held lock file away from that path. Until the database
+  is closed, this process opens no other database of a folder that is now at the old
+  path: `Database admission refused: macOS FAT/exFAT: one writer per folder: this directory, or its lock file, was renamed, moved or replaced while this process had a database of it open; close that database first.`
 - **The refusal names the rule.** Every refusal of these volumes names it, followed by the
   specific conflict. When another process holds the folder:
   `Database admission refused: another process holds incompatible Direct/Shared access. macOS FAT/exFAT: one writer per folder; another process has a database in this directory open.`
@@ -187,7 +195,9 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
   invariant globalization, another case), a renamed one and one that grew after its
   creation are refused; in one process a renamed or moved open database (also into another
   folder, also to the other normalization) is refused as an alias under its new and its
-  old name, and the old name creates no file; two processes
+  old name, and the old name creates no file; a database that was deleted or replaced
+  while open is not taken for the file now at its path; a folder that took the name of a
+  renamed one, or whose lock file was replaced, is not joined; two processes
   creating one database, or two databases, admit one; a Shared database admits its
   peers and refuses other databases of its folder; and a rebuild (Direct and Shared)
   keeps the folder. Every refusal must name the rule, and must not be a busy, retry or
