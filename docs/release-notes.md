@@ -74,6 +74,16 @@ Use the [transaction handle migration guide](transaction-handles.md) for bound
 collections, sequential thread handoff, TIMEOUT and error 141, Shared writer
 reservations, disposal, and migration from BeginTrans.
 
+## Shared calls wait at most TIMEOUT (v6 migration note)
+
+A call on a Shared connection waits for the other connections to the file at most
+`TIMEOUT` (`LiteDatabase.Timeout`, 60 seconds by default). Then it throws `LiteException`
+120 (`LOCK_TIMEOUT`) and has changed nothing. 5.0.21 waited for the writer without a
+limit: a write behind another connection's long transaction or import succeeded once that
+ended. Code that relied on it needs a `Timeout` above its longest transaction, or has to
+catch 120 and repeat the call. A call made inside a call on another database (in its input
+sequence, for example) has the `TIMEOUT` of its own database.
+
 ## Same-thread transaction writes (Phase 5 migration note)
 
 When one `LiteDatabase` has a legacy explicit transaction open, a write through
