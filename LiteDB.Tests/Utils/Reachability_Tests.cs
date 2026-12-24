@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -18,16 +17,16 @@ namespace LiteDB.Tests
         private static IDictionary Counters => (IDictionary)typeof(Reachability).GetField("_hits", Hidden).GetValue(null);
 
         // A 32-bit process aligns objects to 4 bytes only. A counter of 8 bytes can then lie across two cache lines,
-        // where one atomic increment takes up to 130 microseconds on some processors, and these run for every document.
+        // where one atomic increment takes up to 130 microseconds on some processors.
         [Fact]
         public void Counters_of_the_test_build_never_lie_across_two_cache_lines()
         {
             Reachability.Sometimes("test:size");
-            Marshal.SizeOf(Counters["test:size"].GetType().GetElementType()).Should().BeLessOrEqualTo(4);
+            Buffer.ByteLength((Array)Counters["test:size"]).Should().BeLessOrEqualTo(4);
 
             var fields = typeof(BorrowedQueryDiagnostics).GetNestedType("Counters", BindingFlags.NonPublic).GetFields();
             fields.Should().NotBeEmpty();
-            fields.Select(field => Marshal.SizeOf(field.FieldType)).Should().OnlyContain(size => size <= 4);
+            fields.Select(field => field.FieldType).Should().OnlyContain(type => type == typeof(int));
         }
 
         [Fact]
@@ -53,7 +52,7 @@ namespace LiteDB.Tests
             }
 
             Parallel.For(0, 10_000, _ => Reachability.Sometimes("test:full"));
-            Reachability.Snapshot()["test:full"].Should().Be(int.MaxValue);
+            counter.GetValue(0).Should().Be(int.MaxValue); // corrected in the counter, not only where it is read
         }
 
         // Another thread can look between the increment and the correction.
