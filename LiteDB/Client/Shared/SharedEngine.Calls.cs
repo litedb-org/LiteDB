@@ -213,22 +213,25 @@ namespace LiteDB
         /// <summary>
         /// Take the write turn of this process, or validate the one this connection holds. Only for a thread
         /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
-        /// for the mutex would block every writer.
+        /// for the mutex would block every writer. True if this call took it, and has to give it back.
         /// </summary>
-        private void EnterMappedWriter(bool abandonedOwner = false)
+        private bool EnterMappedWriter(bool abandonedOwner = false)
         {
 #if NET8_0_OR_GREATER
-            if (!_settings.SharedOneFile) return;
+            if (!_settings.SharedOneFile) return false;
             this.AtOwnershipStage("write-turn");
             if (_mappedWriterHeld)
             {
                 this.ValidateMappedWriter();
-                return;
+                return false;
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
             mapped.Table.EnterWriter(abandonedOwner);
             _mappedWriterHeld = true;
+            return true;
+#else
+            return false;
 #endif
         }
 

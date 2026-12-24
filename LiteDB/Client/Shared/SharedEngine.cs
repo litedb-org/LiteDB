@@ -167,16 +167,18 @@ namespace LiteDB
             using var acquiring = writing ? this.EnterAcquiring() : default;
             // Acquire mutex for every call to open DB.
             var recoveredAbandonedOwner = this.EnterOwner(scoped && this.CanScope, writing);
+            // A nested write uses the turn of the call around it, which goes on when this one is refused.
+            var tookTurn = false;
 
             try
             {
                 // A Dispose that did not see this write above may have detached the participant already.
                 if (writing && Volatile.Read(ref _disposed) != 0) throw RefusedAfterDispose();
                 RejectAbandonedTransaction();
-                if (writing) this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writing) tookTurn = this.EnterMappedWriter(recoveredAbandonedOwner);
                 this.AtOwnershipStage("before-admission");
             }
-            catch { this.ExitMappedWriter(false); this.EndWriterPressure(); _owner.Exit(); throw; }
+            catch { this.GiveBack(tookTurn); throw; }
 
             // Check, open and count under one lock. A reader disposed on another thread
             // closes the engine in CloseDatabase once the count reaches zero; between a
@@ -184,7 +186,7 @@ namespace LiteDB
             lock (_useLock)
             {
                 try { this.AdmitLocked(); }
-                catch { this.ExitMappedWriter(false); this.EndWriterPressure(); _owner.Exit(); throw; }
+                catch { this.GiveBack(tookTurn); throw; }
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
@@ -192,12 +194,7 @@ namespace LiteDB
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch
-                    {
-                        this.ExitMappedWriter(false);
-                        this.EndWriterPressure(); _owner.Exit();
-                        throw;
-                    }
+                    catch { this.GiveBack(tookTurn); throw; }
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -205,6 +202,16 @@ namespace LiteDB
                 _databaseUsers++;
             }
             return null;
+        }
+
+        private void GiveBack(bool turn)
+        {
+            try { if (turn) this.ExitMappedWriter(false); }
+            finally
+            {
+                this.EndWriterPressure();
+                _owner.Exit();
+            }
         }
 
         private LiteEngine CreateEngine(bool recoveredAbandonedOwner, EngineSettings settings = null)

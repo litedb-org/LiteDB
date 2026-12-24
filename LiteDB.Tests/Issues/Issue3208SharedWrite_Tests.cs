@@ -1,5 +1,6 @@
 #if DEBUG || TESTING
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -129,6 +130,46 @@ namespace LiteDB.Tests.Issues
             foreach (var other in others) other.Dispose();
         }
 #endif
+
+        [Theory]
+        [InlineData(false)]
+#if NET8_0_OR_GREATER
+        [InlineData(true)]
+#endif
+        public void A_refused_nested_write_leaves_the_write_around_it_alone(bool oneFile)
+        {
+            using var other = this.Open(oneFile);
+            var connection = this.Open(oneFile);
+            // A write that waited for another thread's transaction runs without a pin.
+            connection.BeginTrans().Should().BeTrue();
+            Task closing = null;
+            Exception refused = null;
+            IEnumerable<BsonDocument> Documents()
+            {
+                yield return Row(1);
+                closing = OnAnotherThread(connection.Dispose);
+                SpinWait.SpinUntil(() => Disposed(connection), Bound).Should().BeTrue();
+                refused = Record.Exception(() => connection.Insert("other", new[] { Row(1) }, BsonAutoId.Int32));
+                yield return Row(2);
+            }
+            Exception error = null;
+            var writer = OnAnotherThread(() => error = Record.Exception(() => connection.Insert("rows", Documents(), BsonAutoId.Int32)));
+            SpinWait.SpinUntil(() => Waiters(connection) > 0, Bound).Should().BeTrue("the write waits for the transaction");
+            connection.Commit();
+
+            writer.Wait(Bound).Should().BeTrue();
+            error.Should().BeNull("it was admitted before the dispose, which waits for it");
+            refused.Should().BeOfType<ObjectDisposedException>();
+            closing.Wait(Bound).Should().BeTrue();
+            other.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32).Should().Be(1);
+            using var reader = other.Query("rows", new Query());
+            var rows = 0;
+            while (reader.Read()) rows++;
+            rows.Should().Be(3);
+        }
+
+        private static bool Disposed(SharedEngine connection) => (int)typeof(SharedEngine)
+            .GetField("_disposed", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(connection) != 0;
 
         private SharedEngine Open(bool oneFile) =>
             new SharedEngine(new EngineSettings { Filename = _file.Filename, SharedOneFile = oneFile });
