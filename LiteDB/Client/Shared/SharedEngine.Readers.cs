@@ -94,7 +94,7 @@ namespace LiteDB
             {
                 // Reused pins still validate the live authority before every
                 // write, just like OpenDatabase's ordinary ownership path.
-                if (_mappedWriterHeld) this.EnterMappedWriter();
+                this.ValidateMappedWriter();
                 this.StartWriterPressure();
                 var result = write();
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);

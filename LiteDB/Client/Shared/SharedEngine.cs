@@ -146,11 +146,15 @@ namespace LiteDB
             if (writing || _localTransactions != null) this.ThrowIfForeignLocalTransaction(writing);
             // Writers retire idle read handles before _useLock, preserving lock order.
             if (writing) this.RetireCoordinatedReads();
-            if (writing && _mappedWriterHeld) this.EnterMappedWriter();
             var pin = _pin;
             if (pin != null)
             {
-                if (this.TryEnterPin(pin)) return pin;
+                if (this.TryEnterPin(pin))
+                {
+                    try { if (writing) this.ValidateMappedWriter(); }
+                    catch { this.CloseDatabase(pin); throw; }
+                    return pin;
+                }
                 // Another thread needs the mutex: end the pin at its next idle moment.
                 if (!ReferenceEquals(pin.Owner, Thread.CurrentThread)) pin.RequestRelease(force: false);
             }

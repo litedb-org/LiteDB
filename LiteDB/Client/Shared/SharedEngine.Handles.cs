@@ -173,7 +173,7 @@ namespace LiteDB
                     }
                     if (_shared._mappedWriterHeld)
                     {
-                        _shared.EnterMappedWriter();
+                        _shared.ValidateMappedWriter();
 #if NET8_0_OR_GREATER
                         if ((_shared._readers as SharedMemoryReaders)?.Table.WriterTenure != _tenure)
                             throw new InvalidOperationException("Stale mapped handle tenure.");

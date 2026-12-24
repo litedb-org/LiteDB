@@ -82,11 +82,61 @@ namespace LiteDB.Tests.Issues
             writer.Wait(Bound).Should().BeTrue();
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// The write starts while another thread's transaction holds the write turn. That transaction ends and
+        /// another connection takes the turn before the write has got the mutex.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_write_takes_the_write_turn_only_with_the_mutex(bool dispose)
+        {
+            var connection = this.Open(oneFile: true);
+            var others = new[] { this.Open(oneFile: true), this.Open(oneFile: true) };
+            foreach (var other in others) other.Insert("rows", new[] { Row() }, BsonAutoId.Int32);
+            using var atTurn = new ManualResetEventSlim();
+            using var goOn = new ManualResetEventSlim();
+            connection.BeginTrans().Should().BeTrue();
+            connection.Insert("rows", new[] { Row() }, BsonAutoId.Int32);
+            var transaction = Thread.CurrentThread;
+            connection.OwnershipStage = stage =>
+            {
+                if (stage != "write-turn" || Thread.CurrentThread == transaction) return;
+                atTurn.Set();
+                goOn.Wait(Bound);
+            };
+            Exception error = null;
+            var writer = OnAnotherThread(() => error = Record.Exception(() => connection.Insert("rows", new[] { Row() }, BsonAutoId.Int32)));
+            try
+            {
+                SpinWait.SpinUntil(() => atTurn.IsSet || Waiters(connection) > 0, Bound).Should().BeTrue();
+                atTurn.IsSet.Should().BeFalse("the transaction has the mutex");
+                if (dispose) OnAnotherThread(connection.Dispose).Wait(Bound).Should().BeTrue();
+                else connection.Commit();
+            }
+            finally
+            {
+                goOn.Set();
+            }
+
+            foreach (var other in others)
+                OnAnotherThread(() => other.Insert("rows", new[] { Row() }, BsonAutoId.Int32)).Wait(Bound).Should().BeTrue("nobody keeps the turn");
+            writer.Wait(Bound).Should().BeTrue();
+            if (dispose) error.Should().BeOfType<ObjectDisposedException>();
+            else error.Should().BeNull();
+            connection.Dispose();
+            foreach (var other in others) other.Dispose();
+        }
+#endif
+
         private SharedEngine Open(bool oneFile) =>
             new SharedEngine(new EngineSettings { Filename = _file.Filename, SharedOneFile = oneFile });
 
         private static int Waiters(SharedEngine connection) => (int)typeof(SharedEngine)
             .GetField("_mutexWaiters", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(connection);
+
+        private static BsonDocument Row() => new BsonDocument();
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id };
 
