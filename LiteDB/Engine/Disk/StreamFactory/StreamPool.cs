@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -26,7 +27,7 @@ namespace LiteDB.Engine
 
 #if DEBUG || TESTING
         // Test hook: this pool passed its last check and is about to open its file.
-        internal Action BeforeOpen { get; set; }
+        internal Action BeforeOpen;
 #endif
 
         public StreamPool(IStreamFactory factory, bool appendOnly)
@@ -120,7 +121,8 @@ namespace LiteDB.Engine
             }
             finally
             {
-                lock (_openGate)
+                // Also on an interrupted thread: Dispose waits for this count to go down.
+                using (UninterruptedLock.Enter(_openGate))
                 {
                     closed = Volatile.Read(ref _disposed) != 0;
                     try
@@ -147,7 +149,7 @@ namespace LiteDB.Engine
         private void WaitForOpens()
         {
             var interrupted = false;
-            lock (_openGate)
+            using (UninterruptedLock.Enter(_openGate))
             {
                 while (this.OpensByPath && _opening != 0)
                 {

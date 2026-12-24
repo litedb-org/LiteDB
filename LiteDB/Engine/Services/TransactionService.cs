@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -47,7 +48,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A copy of the snapshots for a thread that does not use this transaction. Only the call that
-        /// uses it changes the two collections, and does so under this lock.
+        /// uses it changes the two collections, and does so under this lock, also when it is interrupted:
+        /// a snapshot that is missing here is never released.
         /// </summary>
         internal Snapshot[] CopySnapshots() { lock (_snapshots) return this.Snapshots.ToArray(); }
 
@@ -171,7 +173,7 @@ namespace LiteDB.Engine
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
                     var retain = snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0;
                     if (!retain) snapshot.Dispose();
-                    lock (_snapshots)
+                    using (UninterruptedLock.Enter(_snapshots))
                     {
                         if (retain) _cursorSnapshots.Add(snapshot);
                         _snapshots[collection] = snapshot = replacement;
@@ -182,7 +184,7 @@ namespace LiteDB.Engine
             {
                 // if not exits, let's create here
                 snapshot = create();
-                lock (_snapshots) _snapshots[collection] = snapshot;
+                using (UninterruptedLock.Enter(_snapshots)) _snapshots[collection] = snapshot;
             }
 
             // update transaction mode to write in first write snaphost request
@@ -422,7 +424,7 @@ namespace LiteDB.Engine
         internal void ReleaseCommitSnapshots()
         {
             foreach (var snapshot in this.Snapshots) snapshot.Dispose();
-            lock (_snapshots)
+            using (UninterruptedLock.Enter(_snapshots))
             {
                 _snapshots.Clear();
                 _cursorSnapshots.Clear();

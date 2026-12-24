@@ -44,6 +44,8 @@ stop unsafe continuation, and make detected corruption visible.
 - Open the data file or the log only through its `StreamPool`. The close waits for an open in progress
   and refuses later ones: a call that opens the path after `Dispose` returned takes the file of the engine
   that opens it next, whose first commit then fails with a sharing violation on Windows and stops it (#3208).
+- A lock in a `finally` or in a close must not throw when the thread is interrupted, if somebody waits for what
+  it protects or nobody else does it. Take it with `UninterruptedLock` (#3208).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.

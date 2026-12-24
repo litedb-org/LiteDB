@@ -43,7 +43,8 @@ namespace LiteDB
 
         private void ExitAcquiring(Thread thread)
         {
-            lock (_useLock)
+            // Also on an interrupted thread: Dispose waits for the count to go down.
+            using (UninterruptedLock.Enter(_useLock))
             {
                 if (_acquiring[thread] > 1) _acquiring[thread]--;
                 else _acquiring.Remove(thread);

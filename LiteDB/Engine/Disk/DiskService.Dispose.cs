@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -52,18 +53,12 @@ namespace LiteDB.Engine
         /// </summary>
         private bool IsLogEmpty()
         {
-            // A caller's stream is never deleted, and its callbacks may run inside a batch.
-            var writer = _logPool.OpensByPath && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : null;
-            var locked = false;
-            try
+            // A caller's stream is never deleted, and its callbacks may run inside a batch: no wait then.
+            var writer = _logPool.OpensByPath && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : new object();
+            using (UninterruptedLock.Enter(writer))
             {
-                if (writer != null) Monitor.Enter(writer, ref locked);
                 return _checksums.JournalBytes == 0 && _logFactory.Exists() &&
                     (_logPool.Writer.IsValueCreated ? _logPool.Writer.Value.Length : _logFactory.GetLength()) == 0;
-            }
-            finally
-            {
-                if (locked) Monitor.Exit(writer);
             }
         }
 
