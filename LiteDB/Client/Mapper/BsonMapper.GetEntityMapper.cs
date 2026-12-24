@@ -33,6 +33,11 @@ public partial class BsonMapper
             throw new InvalidOperationException($"A source-generated entity mapper is already registered for '{mapper.ForType.FullName}'.");
         }
 
+        foreach (var member in mapper.Members)
+        {
+            member.DefaultSetter = member.Setter;
+        }
+
         // Generated metadata belongs exclusively to GetGeneratedCollection<T>.
         // Populating the ordinary mapper cache here made GetCollection<T> depend on
         // whether generated registration happened first and bypassed ordinary mapper

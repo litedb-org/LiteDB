@@ -49,17 +49,10 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
             var document = _map.Serialize(entity, options);
-            var removedId = RemoveEmptyId(document);
 
-            _engine.Insert(_collection, new[] { document }, _autoId);
+            _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId);
 
-            var id = document["_id"];
-            if (removedId)
-            {
-                _id.Setter(entity, id.RawValue);
-            }
-
-            return id;
+            return document["_id"];
         }
 
         public bool Update(T entity)
@@ -105,34 +98,13 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
-        private bool RemoveEmptyId(BsonDocument document)
-        {
-            if (_id is null || document.TryGetValue("_id", out var id) == false) return false;
-
-            var isEmpty =
-                (_autoId == BsonAutoId.Int32 && (id.IsNull || (id.IsInt32 && id.AsInt32 == 0))) ||
-                (_autoId == BsonAutoId.Int64 && (id.IsNull || (id.IsInt64 && id.AsInt64 == 0))) ||
-                (_autoId == BsonAutoId.Guid && (id.IsNull || (id.IsGuid && id.AsGuid == Guid.Empty))) ||
-                (_autoId == BsonAutoId.ObjectId && (id.IsNull || (id.IsObjectId && id.AsObjectId == ObjectId.Empty)));
-
-            if (isEmpty == false) return false;
-
-            document.Remove("_id");
-            return true;
-        }
-
         private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options)
         {
             foreach (var entity in entities)
             {
-                var document = _map.Serialize(entity, options);
-                var removedId = RemoveEmptyId(document);
-
-                yield return document;
-
-                if (removedId && _id is not null)
+                foreach (var document in CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId))
                 {
-                    _id.Setter(entity, document["_id"].RawValue);
+                    yield return document;
                 }
             }
         }
@@ -156,15 +128,8 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
             var document = _map.Serialize(entity, options);
-            var removedId = RemoveEmptyId(document);
-            var count = _engine.Upsert(_collection, new[] { document }, _autoId);
 
-            if (removedId && _id is not null)
-            {
-                _id.Setter(entity, document["_id"].RawValue);
-            }
-
-            return count == 1;
+            return _engine.Upsert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId) == 1;
         }
 
         public int Upsert(IEnumerable<T> entities)
