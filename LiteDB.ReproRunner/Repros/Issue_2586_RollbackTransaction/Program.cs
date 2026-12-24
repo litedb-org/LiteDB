@@ -439,10 +439,10 @@ internal static class Program
 
             var monitor = monitorField.GetValue(engine) ?? throw new InvalidOperationException("TransactionMonitor is unavailable.");
 
-            var getThreadTransaction = monitor.GetType().GetMethod("GetThreadTransaction", BindingFlags.Public | BindingFlags.Instance)
-                                       ?? throw new InvalidOperationException("GetThreadTransaction method not found.");
-
-            var transaction = getThreadTransaction.Invoke(monitor, Array.Empty<object>())
+            var getTransaction = monitor.GetType().GetMethod("GetTransaction", BindingFlags.Public | BindingFlags.Instance)
+                                 ?? throw new InvalidOperationException("GetTransaction method not found.");
+            // create: false, queryOnly: false, out isNew. The transaction of this thread, and never a new one.
+            var transaction = getTransaction.Invoke(monitor, new object?[] { false, false, null })
                               ?? throw new InvalidOperationException("Thread transaction is not available.");
 
             var transactionType = transaction.GetType();
