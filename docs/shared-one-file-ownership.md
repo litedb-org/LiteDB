@@ -489,7 +489,13 @@ removes it.
 
 Lock order is bootstrap, then DMS, then main for an opener, which is the only one
 that waits for bootstrap. The checkpoint and the close run under main and only
-*try* bootstrap (and DMS) once, so they cannot close a cycle; and an opener
+*try* bootstrap (and DMS) once, so they cannot close a cycle. Between two tries for
+DMS an opener holds none of it. Processes whose named mutexes live in different
+stores have no common bootstrap mutex, and two of them can meet at a map that is
+not Ready: each lets go of shared DMS before it waits, so one of them gets it
+exclusively and becomes the first participant, and the other one attaches to its
+Ready map. An earlier v6 prerelease keeps shared DMS while it waits; next to it the
+new opener gives way. An opener
 cannot be waiting for DMS under bootstrap while the truncating writer is attached,
 because nobody can hold DMS exclusively or retire the map next to its shared DMS.
 

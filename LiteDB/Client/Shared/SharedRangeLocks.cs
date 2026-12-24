@@ -73,6 +73,28 @@ namespace LiteDB.Client.Shared
             _sharedDms = true;
             return true;
         }
+        /// <summary>
+        /// Exclusive DMS of a file that nobody uses (true: the first participant), or shared DMS of one that
+        /// is ready (false). Nothing is held while waiting: two openers that both kept shared DMS of a file
+        /// that is not ready would each wait for the other one's to go. Processes with their named mutexes in
+        /// different stores (accounts, containers) meet here, because the bootstrap mutex does not separate them.
+        /// </summary>
+        /// <param name="wait">Called between two attempts, with whether the file was there but not ready.</param>
+        internal bool EnterDms(Func<bool> ready, Action<bool> wait)
+        {
+            while (true)
+            {
+                var shared = this.TryShareDms();
+                if (shared)
+                {
+                    if (ready()) return false;
+                    _owner.Unlock(SharedMemoryLayout.Dms);
+                    _sharedDms = false;
+                }
+                wait(shared);
+                if (this.TryExclusiveDms()) return true;
+            }
+        }
         internal void DowngradeDms() { _owner.Downgrade(SharedMemoryLayout.Dms); ExclusiveDms = false; _sharedDms = true; }
         /// <summary>
         /// The whole claim's budget for liveness bytes still held after their claim byte was taken

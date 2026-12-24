@@ -132,19 +132,15 @@ namespace LiteDB.Client.Shared
                 if (!first)
                 {
                     Stage("dms-share-wait");
-                    while (!result.Locks.TryShareDms()) result.WaitForDms(path);
-                    // Retiring needs exclusive DMS, so a retired or never-Ready map
-                    // with another DMS holder is a holder on its way out: a killed
-                    // closer whose descriptors are still closing, or a process it
-                    // forked that has not exec'd. Bootstrap is ours; once that
-                    // holder leaves, open as the sole participant.
-                    if (!result.IsReady())
+                    // Retiring needs exclusive DMS, so a retired or never-Ready map with another DMS
+                    // holder is a holder on its way out (a killed closer whose descriptors are still
+                    // closing, or a process it forked that has not exec'd) or, where that process has its
+                    // named mutexes in another store, one that opens the database just now.
+                    first = result.Locks.EnterDms(result.IsReady, notReady =>
                     {
-                        Stage("not-ready-wait");
-                        // Bootstrap is ours, so nobody new attaches while the holder leaves.
-                        while (!result.Locks.TryExclusiveDms()) result.WaitForDms(path);
-                        first = true;
-                    }
+                        if (notReady) Stage("not-ready-wait");
+                        result.WaitForDms(path);
+                    });
                 }
                 // Bootstrap plus sole DMS exclude every live participant. A killed
                 // holder's teardown frees the mutex (robust, not always reported as
