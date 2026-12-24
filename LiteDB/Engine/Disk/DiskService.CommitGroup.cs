@@ -75,7 +75,8 @@ namespace LiteDB.Engine
             }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
-            _state.Validate();
+            // A Dispose does not count: it waits for this commit, which is then saved.
+            _state.ThrowIfStopped();
             SyncLogDirectory();
         }
     }

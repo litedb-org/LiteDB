@@ -115,8 +115,8 @@ namespace LiteDB.Tests.Issues
 
             closing.Wait(Bound).Should().BeTrue();
             this.Saved().Should().Be(2 * Rows, "the commit was in the log");
-            if (error is LiteException refused) refused.Message.Should().Contain("while a commit was running");
-            else if (error != null) error.Should().BeOfType<System.IO.IOException>("it says that the outcome is unknown");
+            if (error != null) error.Should().BeOfType<LiteException>("no I/O failed")
+                .Which.Message.Should().Contain("while a commit was running", "the outcome is unknown");
         }
 
         [Theory]

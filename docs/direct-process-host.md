@@ -80,8 +80,9 @@ Do not dispose a facade while its calls run: they fail. But only they do (#3208)
   ([handle lifetime](transaction-handles/lifetime.md)).
 - A commit that has begun completes and is reported as a success, also when the last `Dispose` ends the
   automatic checkpoint that follows it. Only when the *last* facade closes
-  can a commit find the engine gone before its device sync. It then throws the `IOException` of a failed
-  sync, or 137 with a message that says a commit was running: its outcome is unknown.
+  can a commit find the engine gone before its device sync. It then throws 137 with a message that says a
+  commit was running: its outcome is unknown. A commit whose device sync has succeeded is a success, also when
+  the last facade closed during that sync. An `IOException` always means that a write or sync failed.
 - A `Checkpoint` or `Rebuild` that a `Dispose` of its own facade overtakes is refused, also when one other
   facade is left: that one's engine is not touched.
 - An open explicit transaction is rolled back. Its thread can use another facade as soon as `Dispose` has

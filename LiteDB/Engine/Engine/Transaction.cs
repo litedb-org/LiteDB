@@ -253,8 +253,9 @@ namespace LiteDB.Engine
                 if (IsStorageFailure(ex)) state.Disk?.RecordWriteFailure("A commit", ex);
                 state.Stop(ex);
                 // The engine did not fail: it was closed under this commit, whose confirmation may
-                // already be in the log. A failed write or sync already says so as an IOException.
-                if (state.ClosedUnderCall(ex) && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
+                // already be in the log, but whose sync had not begun. After the sync a commit succeeds.
+                // A failed write or sync says itself, as an IOException, that the outcome is unknown.
+                if (state.ClosedByDispose && !IsStorageFailure(ex)) throw LiteException.CommitCutOff(ex);
                 throw;
             }
 

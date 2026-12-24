@@ -241,7 +241,7 @@ namespace LiteDB.Tests.Issues
 
             Exception refused = null;
             try { engine.Insert("rows", new[] { Row(1000) }, BsonAutoId.Int32).Should().Be(1); }
-            catch (IOException ex) { refused = ex; }
+            catch (LiteException ex) when (ex.Message.Contains("while a commit was running")) { refused = ex; }
 
             closing.Wait(Bound).Should().BeTrue();
             // A durable commit can find the engine closed before its sync. It then does not know the outcome.
