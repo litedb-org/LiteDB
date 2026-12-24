@@ -65,20 +65,7 @@ namespace LiteDB.Client.Direct
 
         private void ReleaseCore()
         {
-            var host = Interlocked.Exchange(ref _host, null);
-            if (host == null) return;
-            var admitted = false;
-            try
-            {
-                host.Release(this, ref admitted);
-            }
-            finally
-            {
-                // A failure before the host admitted this release (an interrupted monitor
-                // entry) changed nothing: keep the pointer so a retry or the finalizer
-                // releases the reference exactly once. After admission the host owns it.
-                if (!admitted) Volatile.Write(ref _host, host);
-            }
+            Interlocked.Exchange(ref _host, null)?.Release(this);
         }
     }
 }
