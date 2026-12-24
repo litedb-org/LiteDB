@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -47,32 +48,32 @@ namespace LiteDB
         /// <summary>Whether a call of this handle executes on the current thread.</summary>
         internal bool IsExecutingOnCurrentThread
         {
-            get { lock (_gate) return ReferenceEquals(_executing, Thread.CurrentThread); }
+            get { using (UninterruptedLock.Enter(_gate)) return ReferenceEquals(_executing, Thread.CurrentThread); }
         }
 
         /// <summary>Whether a call of this handle executes on any thread.</summary>
         internal bool IsExecuting
         {
-            get { lock (_gate) return _executing != null; }
+            get { using (UninterruptedLock.Enter(_gate)) return _executing != null; }
         }
 
         /// <summary>Wait up to <paramref name="milliseconds"/> for an executing call to return.</summary>
         internal void WaitForCallExit(int milliseconds)
         {
-            lock (_gate) if (_executing != null) Monitor.Wait(_gate, milliseconds);
+            using (UninterruptedLock.Enter(_gate)) if (_executing != null) Monitor.Wait(_gate, milliseconds);
         }
 
         /// <summary>Database close: refuse calls not yet admitted; an idle handle then stays idle.</summary>
         internal void RefuseNewCalls()
         {
-            lock (_gate) _closing = true;
+            using (UninterruptedLock.Enter(_gate)) _closing = true;
         }
 
         private void Enter(bool terminalAllowed = false)
         {
             if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
             // Before any side effect: the handle stays usable from a non-impersonating thread.
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _handles?.ThrowIfClosed();
                 // A sequential call that lands during close sees the close, not an overlap;
@@ -120,7 +121,7 @@ namespace LiteDB
                 _transaction?.Transaction?.State == TransactionState.Disposed)
             {
                 Abort(error);
-                lock (_gate) _disposed = true;
+                using (UninterruptedLock.Enter(_gate)) _disposed = true;
                 return false;
             }
         }
@@ -148,7 +149,7 @@ namespace LiteDB
 
         private void ExitGuard()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _executing = null;
                 // Database close waits for an executing call before rolling back.
@@ -172,7 +173,7 @@ namespace LiteDB
         /// </summary>
         internal void DisposeBoundObject(Action detach, Action release)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_closing || _disposed || State != LiteTransactionState.Active) { detach(); return; }
                 if (ReferenceEquals(_executing, Thread.CurrentThread))
@@ -192,7 +193,7 @@ namespace LiteDB
             while (_deferred != null)
             {
                 List<Action> pending;
-                lock (_gate) { pending = _deferred; _deferred = null; }
+                using (UninterruptedLock.Enter(_gate)) { pending = _deferred; _deferred = null; }
                 foreach (var dispose in pending) dispose();
             }
         }
@@ -231,7 +232,7 @@ namespace LiteDB
         internal T Dispatch<T>(Func<T> action, bool authorizeEngine = true) => Dispatch(action, HandleCallScope.Invoke, authorizeEngine);
         internal T Dispatch<TState, T>(TState state, Func<TState, T> action, bool authorizeEngine = true)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
                 if (!ReferenceEquals(_executing, Thread.CurrentThread))
                     throw new InvalidOperationException("A bound engine call requires its transaction operation.");
             // Inside this handle's own call the thread is already bound to the context: no second frame.
@@ -266,7 +267,7 @@ namespace LiteDB
                 _calls.Release();
                 _handles = null;
                 _client = null;
-                lock (_gate) _deferred = null;
+                using (UninterruptedLock.Enter(_gate)) _deferred = null;
                 handles.Completed(this);
             }
             if (cause == null && failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
@@ -417,13 +418,13 @@ namespace LiteDB
         }
 
         // Database close owns rollback once it reaches this handle (or waits for its call).
-        // Cleanup is idempotent across that handoff; a close that never got here (it was
-        // interrupted) leaves an idle handle that its own disposal still rolls back.
+        // Cleanup is idempotent across that handoff; a close that never got here leaves an
+        // idle handle that its own disposal still rolls back.
         // Normal overlapping/reentrant user operations remain invalid.
         private bool EnterCleanup()
         {
             if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_disposed || State != LiteTransactionState.Active) return false;
                 if (_executing != null)
@@ -438,7 +439,7 @@ namespace LiteDB
 
         public void Dispose()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
                 if (State != LiteTransactionState.Active) { _disposed = true; return; }
             if (!EnterCleanup()) return;
             try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
@@ -452,10 +453,10 @@ namespace LiteDB
         /// </summary>
         internal void CloseForDatabase()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 _closing = true;
-                while (_executing != null) Monitor.Wait(_gate);
+                UninterruptedLock.WaitUntil(_gate, () => _executing == null);
                 if (_disposed) return;
                 _executing = Thread.CurrentThread;
             }
@@ -467,7 +468,7 @@ namespace LiteDB
         private void DisposeCore()
         {
             try { if (State == LiteTransactionState.Active) RollbackCore(onlyIfActive: true); }
-            finally { lock (_gate) _disposed = true; }
+            finally { using (UninterruptedLock.Enter(_gate)) _disposed = true; }
         }
 
         [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]
