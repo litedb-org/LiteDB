@@ -432,6 +432,17 @@
       ]
     },
     {
+      "repro": "Issue_3194_MovedRowsUpdatedAgain",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3194_Tests.cs#Raising_an_indexed_price_raises_each_product_once",
+        "LiteDB.Tests/Issues/Issue3194_Tests.cs#Documents_moved_along_the_scanned_index_are_changed_once"
+      ]
+    },
+    {
       "repro": "Issue_2722_MapperCloneAttributes",
       "knownBad": {
         "kind": "package",

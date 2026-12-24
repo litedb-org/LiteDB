@@ -1,0 +1,16 @@
+{
+  "id": "Issue_3194_MovedRowsUpdatedAgain",
+  "title": "An update fed by an indexed query changes moved rows more than once",
+  "issues": [
+    "https://github.com/litedb-org/LiteDB/issues/3194"
+  ],
+  "failingSince": "6.0.0-prerelease.355",
+  "timeoutSeconds": 120,
+  "requiresParallel": false,
+  "defaultInstances": 1,
+  "args": [],
+  "tags": [
+    "regression-proof"
+  ],
+  "state": "green"
+}
