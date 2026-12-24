@@ -31,6 +31,11 @@ namespace LiteDB.Internals
             seed.GetCollection("sentinel").Insert(Row(42, 9));
             seed.GetCollection("sentinel").EnsureIndex("value");
         }
+        /// <summary>
+        /// For <c>PinIdleLimit</c>, where a test needs the writer tenure to last between two steps, however slow the machine
+        /// is. When an idle tenure ends by itself is the matter of <see cref="SharedWriterTenureIdle_Tests"/>.
+        /// </summary>
+        internal static readonly TimeSpan LongIdle = TimeSpan.FromMinutes(5);
         internal static BsonDocument Row(int id, int value) => new BsonDocument
         { ["_id"] = id, ["value"] = value, ["payload"] = new string('x', 1024) };
         internal static T Field<T>(object value, string name) =>

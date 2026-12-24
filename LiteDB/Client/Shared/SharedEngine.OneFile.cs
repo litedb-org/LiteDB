@@ -143,7 +143,7 @@ namespace LiteDB
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)
                         throw new ObjectDisposedException(nameof(SharedEngine));
                     return SharedMutexPin.AcquireTenure(_mutex, _turnstile, this.WeakPinWaiters(), this.WeakPinClose(),
-                        new SharedWriterTenure(table), this.WeakPinCancelled());
+                        new SharedWriterTenure(table), this.PinIdleLimit, this.WeakPinCancelled());
                 }
             }
 #endif

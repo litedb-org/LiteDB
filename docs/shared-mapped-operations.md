@@ -20,8 +20,8 @@ reported cause and reopen; never delete `-shm` while a participant is alive. See
 
 On .NET 8+, repeated Shared queries can retain a read-only engine and use a small
 memory-mapped status page to avoid reopening under the database mutex. Writers
-publish changes to that page; cached readers briefly yield while a writer is
-active. This changes neither the database/WAL format nor commit durability.
+publish changes to that page; cached readers briefly yield while a writer waits
+for its turn. This changes neither the database/WAL format nor commit durability.
 
 ## Opt-out and diagnostics
 

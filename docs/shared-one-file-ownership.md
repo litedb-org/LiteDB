@@ -209,7 +209,17 @@ legacy explicit transactions still complete on their creating Thread.
 
 A writable mapped facade uses a dedicated native mutex holder from its first
 writable open, including legacy BeginTrans. While alone, it retains main, WRITE
-and the same core between calls and while idle. Idle tenure can move to another
+and the same core between calls. After 100 ms without an operation, an explicit
+transaction or an open result it gives them up unasked, as the pin of the unmapped
+path does. The next write opens a core again. Only a running holder thread can
+answer a request, so a tenure without an end would let a process that is paused
+while idle (a debugger, a frozen container) keep the writer from all others for as
+long as it is paused. The limit is far above the pause between two commits of a busy
+writer, which keeps its tenure, and it grows with the cost of opening the core (a
+large WAL): an owner never spends more than about half its time on reopening. Its
+holder thread, which looks for contention every 20 ms, ends with the tenure, so an
+idle connection does no periodic work for the writer. A process that is paused within
+these 100 ms, or in a transaction, still holds the writer. An idle tenure can move to another
 application Thread; a running call, explicit transaction or retained reader still
 belongs to its actual Thread. A sibling facade requests a boundary handoff through
 the participant; facade callbacks/settings and stale-result generations stay
@@ -221,8 +231,9 @@ one monotonic millisecond after observing contention. `SharedWriterTenure`
 contains the internal budgets. Contention is a participant that asked: a local
 queued caller, an unexpired request record of another process, or a waiter the
 holder found queued at the turnstile. An attached process that asked for nothing
-is not contention; a writer next to idle peers keeps its tenure exactly as a
-writer alone does. The budget starts no earlier than the moment the tenure's
+is not contention; a busy writer next to idle peers keeps its tenure exactly as a
+writer alone does. Reads from the cache make room only for a participant that asked
+(a writer request), not for the tenure that is merely there, which can be their own. The budget starts no earlier than the moment the tenure's
 core is open and counted: contention seen while the owner is still reopening
 the engine starts it then, so a reopen longer than the budget cannot spend it
 before the first operation. An owner that has had no operation and no hold for
@@ -380,6 +391,8 @@ interrupted. Times are nominal; OS timer granularity and scheduling add to them.
 
 | Property | Bound | Enforced by |
 | --- | --- | --- |
+| An idle tenure ends unasked | 100 ms after its last operation, or the cost of opening its core if that is more; seen by the holder within one wait (20 ms) | `SharedWriterTenureIdle_Tests.An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one`; `A_process_that_is_paused_while_idle_stops_nobody` |
+| Constant reads from the cache do not keep a writer of another process waiting | A writer request slows them down (seven parts pause to one part work) | `SharedWriterTenureIdle_Tests.Constant_reads_leave_the_writers_of_other_processes_their_turn`; `Reads_do_not_wait_for_the_idle_tenure_of_their_own_process` |
 | An attached participant that asked for nothing does not end a tenure | Any number of operations keep one pin, one core and one WRITE acquisition | `SharedWriterTenurePressure_Tests.Attached_idle_peer_does_not_end_a_busy_writer_tenure` (never read, read once, open cursor) |
 | A participant that publishes a request ends a busy tenure | At most 8 completed operations or 1 ms of the owner's work after the request is seen, then the operation in flight and the close | `SharedWriterTenurePressure_Tests.Published_request_ends_a_busy_tenure_within_the_operation_budget`; `SharedWriterTenure_Tests.Transaction_budget_and_time_budget_are_independent_and_reset_when_alone` |
 | The budget is not spent by the reopen | Budgets count from the ready core | `SharedWriterTenureLiveness_Tests.Budget_runs_from_a_ready_core_not_from_the_first_look_at_pressure`; `Pressured_tenure_completes_its_operation_budget_after_a_slow_open` |

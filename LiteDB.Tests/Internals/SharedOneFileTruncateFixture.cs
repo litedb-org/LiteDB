@@ -27,6 +27,8 @@ namespace LiteDB.Internals
         internal int? Drain;
         /// <summary>DurableCommits of this process's participants; false opts their commits out.</summary>
         internal bool DurableCommits = true;
+        /// <summary>Long, so that what a checkpoint finds does not depend on the speed of the machine.</summary>
+        internal TimeSpan PinIdleLimit = SharedOneFilePublicationFixture.LongIdle;
         private readonly List<IDisposable> _owned = new List<IDisposable>();
 
         internal SharedOneFileTruncateFixture(string password = null, bool legacy = false)
@@ -60,7 +62,7 @@ namespace LiteDB.Internals
 
         internal SharedEngine Open(bool on = true)
         {
-            var engine = new SharedEngine(this.Settings(on)) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1) };
+            var engine = new SharedEngine(this.Settings(on)) { CoordinatedIdleLimit = TimeSpan.FromMinutes(1), PinIdleLimit = PinIdleLimit };
             _owned.Add(engine);
             return engine;
         }

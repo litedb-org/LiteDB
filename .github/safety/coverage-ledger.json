@@ -2325,6 +2325,22 @@
         "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
         "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
       ]
+    },
+    {
+      "id": "v6-review-shared-open-idle-tenure",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedWriterTenure_Tests.Alone_keeps_main_WRITE_and_the_same_core_across_transactions_and_idle"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, finding 4 (orchestrating agent, 2026-12-24)",
+      "invariant": "A busy writer that nobody asks keeps main, WRITE and one core between two operations. An idle one does not keep them from other processes.",
+      "reason": "The removed test also required that an idle tenure lasts for ever. A process that is paused while idle then stops every other process, because only its holder thread can answer a request. The renamed test keeps the assertions about the busy writer; the end of an idle tenure has its own tests.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedWriterTenure_Tests.cs#Alone_keeps_main_WRITE_and_the_same_core_across_transactions",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one",
+        "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#A_process_that_is_paused_while_idle_stops_nobody"
+      ]
     }
   ]
 }
