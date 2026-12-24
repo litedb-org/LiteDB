@@ -22,8 +22,8 @@ namespace LiteDB.AotTests
 
         public void Execute()
         {
-            var ordinaryPath = Path.Combine(Path.GetTempPath(), $"litedb-ordinary-{Guid.NewGuid():N}.db");
-            var generatedPath = Path.Combine(Path.GetTempPath(), $"litedb-generated-{Guid.NewGuid():N}.db");
+            var ordinaryPath = TemporaryFiles.NewDatabasePath();
+            var generatedPath = TemporaryFiles.NewDatabasePath();
             var ordinaryEntity = CreateOrdinary();
             var generatedEntity = CreateGenerated();
             BsonValue ordinaryId;

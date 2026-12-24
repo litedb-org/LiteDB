@@ -47,7 +47,7 @@ internal static class SourceGeneratedMappingTestHelper
 
     public static string GetDatabasePath()
     {
-        return Path.Combine(Path.GetTempPath(), $"litedb-source-generated-test-{Guid.NewGuid():N}.db");
+        return TemporaryFiles.NewDatabasePath();
     }
 
     private static long GetCanonicalDateTimeOffsetTicks(DateTimeOffset value) =>

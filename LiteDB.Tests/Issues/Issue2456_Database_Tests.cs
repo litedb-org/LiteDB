@@ -182,36 +182,27 @@ public class Issue2456_Database_Tests
     [Fact]
     public void Checkpoint_rebuild_and_reopen_should_preserve_wrapped_documents()
     {
-        var path = Path.Combine(Path.GetTempPath(), "issue2456-" + Guid.NewGuid().ToString("N") + ".db");
+        using var file = new TempFile();
+        var path = file.Filename;
 
-        try
+        using (var db = new LiteDatabase(path))
         {
-            using (var db = new LiteDatabase(path))
-            {
-                var col = db.GetCollection("docs");
-                col.EnsureIndex("items", "$.tags[*]");
-                for (var i = 1; i <= 100; i++) col.Insert(NewDocument(i, "t" + i, "shared"));
-                db.Checkpoint();
-                db.Rebuild().Should().BeGreaterThanOrEqualTo(0);
-                col.Count().Should().Be(100);
-            }
-
-            using (var db = new LiteDatabase(path))
-            {
-                var col = db.GetCollection("docs");
-
-                col.Count().Should().Be(100);
-                col.FindById(42)["tags"].AsArray.Select(x => x.AsString).Should().Equal("t42", "shared");
-                col.Count(BsonExpression.Create("$.tags[*] ANY = @0", "shared")).Should().Be(100);
-                col.Count(BsonExpression.Create("$.tags[*] ANY = @0", "t7")).Should().Be(1);
-            }
+            var col = db.GetCollection("docs");
+            col.EnsureIndex("items", "$.tags[*]");
+            for (var i = 1; i <= 100; i++) col.Insert(NewDocument(i, "t" + i, "shared"));
+            db.Checkpoint();
+            db.Rebuild().Should().BeGreaterThanOrEqualTo(0);
+            col.Count().Should().Be(100);
         }
-        finally
+
+        using (var db = new LiteDatabase(path))
         {
-            foreach (var file in Directory.GetFiles(Path.GetTempPath(), Path.GetFileNameWithoutExtension(path) + "*"))
-            {
-                File.Delete(file);
-            }
+            var col = db.GetCollection("docs");
+
+            col.Count().Should().Be(100);
+            col.FindById(42)["tags"].AsArray.Select(x => x.AsString).Should().Equal("t42", "shared");
+            col.Count(BsonExpression.Create("$.tags[*] ANY = @0", "shared")).Should().Be(100);
+            col.Count(BsonExpression.Create("$.tags[*] ANY = @0", "t7")).Should().Be(1);
         }
     }
 
