@@ -74,17 +74,77 @@ public sealed class FuzzArtifactBudget_Tests
     }
 
     [Fact]
-    public void The_gate_counts_active_runs_beyond_their_allowance()
+    public void The_gate_counts_what_stays_and_leaves_active_runs_to_their_polls()
     {
         using var root = new ScratchDirectory();
         var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
         var active = Run(root, "active", budget);
-        Write(active, 1000);
+        Write(active, 1300);
+        // The active run overflows the root alone. Its poll stops it; another shard's epoch may still start.
         Assert.False(budget.Exhausted());
-        Write(active, 250);
+        Assert.Equal(1300, budget.Used);
+        Assert.Equal(1050, budget.Accounted);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(active));
+        Assert.False(budget.Exhausted());
+
+        // Bytes that no run will free close the gate at the limit, whatever the active run holds.
+        var retained = Path.Combine(root.Path, "retained");
+        Write(retained, 999);
+        Assert.False(budget.Exhausted());
+        Write(retained, 1);
         Assert.True(budget.Exhausted());
-        Assert.Equal(1250, budget.Used);
-        Assert.Equal(1000, budget.Accounted);
+
+        // A finished run's bytes are retained bytes.
+        Directory.Delete(retained, true);
+        Assert.False(budget.Exhausted());
+        budget.Unregister(active);
+        Assert.True(budget.Exhausted());
+    }
+
+    [Fact]
+    public void A_finished_run_is_judged_although_another_run_waits_to_be_stopped()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        var pending = Run(root, "pending", budget);
+        var over = Run(root, "over", budget);
+        var small = Run(root, "small", budget);
+        Write(pending, 3000);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+        Write(over, 1251);
+        Write(small, 1250);
+
+        // Running runs wait until the pending stop has freed its bytes.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(over));
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.Poll(small));
+
+        // Finished ones get their decision now: one byte over the budget by itself, and exactly at it.
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(over));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(over));
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(small));
+    }
+
+    [Fact]
+    public void A_finished_run_that_passes_counts_as_retained_for_the_next_judgement()
+    {
+        using var root = new ScratchDirectory();
+        var budget = new FuzzArtifactBudget(root.Path, 1000, 4, refresh: TimeSpan.Zero);
+        var pending = Run(root, "pending", budget);
+        var first = Run(root, "first", budget);
+        var second = Run(root, "second", budget);
+        var innocent = Run(root, "innocent", budget);
+        Write(pending, 3000);
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.Poll(pending));
+        Write(first, 900);
+        Write(second, 900);
+        Write(innocent, 250);
+
+        // Alone each of the two fits (650 beyond its allowance), but not both. The first one has passed and its
+        // bytes stay, although its runner has not unregistered it yet.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(first));
+        Assert.Equal(FuzzBudgetVerdict.Offender, budget.JudgeFinished(second));
+        // A run within its allowance is never blamed for the others.
+        Assert.Equal(FuzzBudgetVerdict.Continue, budget.JudgeFinished(innocent));
     }
 
     [Fact]
@@ -201,7 +261,8 @@ public sealed class FuzzArtifactBudget_Tests
         var running = Run(root, "running", budget);
         Write(retiring, 900);
         Write(running, 1000);
-        Assert.True(budget.Exhausted());
+        budget.Exhausted();
+        Assert.Equal(1600, budget.Accounted);
 
         budget.Retire(retiring);
 
