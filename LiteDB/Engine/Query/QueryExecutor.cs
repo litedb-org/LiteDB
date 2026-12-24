@@ -173,9 +173,10 @@ namespace LiteDB.Engine
                 {
                     try
                     {
-                        // Also when the caller disposes the reader between two documents: releasing the
-                        // pipeline can still read pages.
-                        this.ReleasePipeline(enumerator, call.Resume(transaction));
+                        // Also when the caller disposes the reader between two documents: the pipeline gives
+                        // back its pages. It reads none any more, so this works in a closed engine too.
+                        call.Resume(transaction);
+                        enumerator.Dispose();
                     }
                     finally
                     {
@@ -216,20 +217,6 @@ namespace LiteDB.Engine
                 _state.Handle(ex);
                 if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
                 throw;
-            }
-        }
-
-        private void ReleasePipeline(IDisposable pipeline, bool entered)
-        {
-            try
-            {
-                pipeline.Dispose();
-            }
-            catch (Exception ex) when (!entered || _state.ClosedByDispose)
-            {
-                // It looked for more documents, but its transaction or the files are gone. The caller only
-                // closes its reader.
-                LOG($"releasing a cut off query: {ex.Message}", "QUERY");
             }
         }
 

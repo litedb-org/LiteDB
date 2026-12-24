@@ -130,6 +130,22 @@ namespace LiteDB.Tests.Issues
             Ids(cold).Should().Equal(Enumerable.Range(1, Rows));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_cut_off_reader_can_be_disposed_with_documents_left(bool last)
+        {
+            if (last) _survivor.Dispose();
+            _peer.EnsureIndex("rows", "group", "$.group", false);
+            var reader = _peer.Query("rows", new Query { GroupBy = "$.group", Select = "{ key: @key, first: FIRST(*._id) }" });
+            reader.Read().Should().BeTrue();
+
+            OnAnotherThread(_peer.Dispose);
+
+            reader.Invoking(r => r.Dispose()).Should().NotThrow("whoever closes a reader wants nothing from it");
+            if (!last) this.OnlyThePeerEnded();
+        }
+
 #if TESTING
         [Fact]
         public void A_commit_starts_no_checkpoint_beside_the_close()
