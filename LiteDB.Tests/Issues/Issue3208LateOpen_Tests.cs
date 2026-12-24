@@ -21,8 +21,13 @@ namespace LiteDB.Tests.Issues
     {
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
         private readonly TempFile _file = new TempFile();
+        private readonly TestEngines _engines = new TestEngines();
 
-        public void Dispose() => _file.Dispose();
+        public void Dispose()
+        {
+            _engines.Dispose();
+            _file.Dispose();
+        }
 
         [Theory]
         [InlineData("_logPool", null)]
@@ -174,7 +179,7 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        private LiteEngine Open(string password) => new LiteEngine(new EngineSettings { Filename = _file.Filename, Password = password });
+        private LiteEngine Open(string password) => _engines.Open(new EngineSettings { Filename = _file.Filename, Password = password });
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 200) };
 

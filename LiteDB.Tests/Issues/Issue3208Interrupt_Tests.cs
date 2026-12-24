@@ -22,8 +22,13 @@ namespace LiteDB.Tests.Issues
     {
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
         private readonly TempFile _file = new TempFile();
+        private readonly TestEngines _engines = new TestEngines();
 
-        public void Dispose() => _file.Dispose();
+        public void Dispose()
+        {
+            _engines.Dispose();
+            _file.Dispose();
+        }
 
         [Fact]
         public void An_interrupted_open_does_not_keep_Dispose_waiting()
@@ -33,15 +38,19 @@ namespace LiteDB.Tests.Issues
             var pool = Pool(engine, "_dataPool");
             var idle = (ConcurrentBag<Stream>)Field(pool, "_pool");
             while (idle.TryTake(out var stream)) stream.Dispose();
+            var interrupted = false;
             pool.BeforeOpen = () =>
             {
                 pool.BeforeOpen = null;
                 HoldBriefly(Field(pool, "_openGate"));
                 Thread.CurrentThread.Interrupt();
+                interrupted = true;
             };
 
-            OnThread(() => Record.Exception(() => { using var reader = engine.Query("rows", new Query()); while (reader.Read()) { } }));
+            Exception error = null;
+            OnThread(() => error = Record.Exception(() => { using var reader = engine.Query("rows", new Query()); while (reader.Read()) { } }));
 
+            interrupted.Should().BeTrue("otherwise this tests nothing, but the query reported {0}", error);
             ((int)Field(pool, "_opening")).Should().Be(0);
             OnThread(engine.Dispose);
         }
@@ -155,7 +164,7 @@ namespace LiteDB.Tests.Issues
             error.Should().BeNull();
         }
 
-        private LiteEngine Open() => new LiteEngine(new EngineSettings { Filename = _file.Filename });
+        private LiteEngine Open() => _engines.Open(new EngineSettings { Filename = _file.Filename });
 
         private static void Insert(LiteEngine engine, int id) =>
             engine.Insert("rows", new[] { new BsonDocument { ["_id"] = id } }, BsonAutoId.Int32);
