@@ -24,11 +24,14 @@ if ($IsLinux -and !$env:LITEDB_CI_TMPDIR) {
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $temporary = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 if (!$RuntimeDirectory) {
+    . (Join-Path $PSScriptRoot 'download-retry.ps1')
     $RuntimeDirectory = Join-Path $temporary "litedb-runtime-$RuntimeMajor-$Architecture"
     # Explicit versions bypass aka.ms, which can point at an unavailable release.
     $metadataUrl = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$RuntimeMajor.0/releases.json"
+    $metadataFile = Join-Path $temporary "litedb-dotnet-releases-$RuntimeMajor.json"
     try {
-        $metadata = Invoke-RestMethod -Uri $metadataUrl -ErrorAction Stop
+        Save-Download $metadataUrl $metadataFile
+        $metadata = Get-Content $metadataFile -Raw | ConvertFrom-Json
     } catch {
         throw "Could not fetch .NET $RuntimeMajor runtime release metadata from ${metadataUrl}: $($_.Exception.Message)"
     }
@@ -39,11 +42,11 @@ if (!$RuntimeDirectory) {
     Write-Host "Installing .NET runtime $runtimeVersion ($Architecture)."
     if ($IsWindows) {
         $installer = Join-Path $temporary 'litedb-dotnet-install.ps1'
-        Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installer
+        Save-Download 'https://dot.net/v1/dotnet-install.ps1' $installer
         & $installer -Runtime dotnet -Version $runtimeVersion -Architecture $Architecture -InstallDir $RuntimeDirectory -NoPath
     } else {
         $installer = Join-Path $temporary 'litedb-dotnet-install.sh'
-        Invoke-WebRequest 'https://dot.net/v1/dotnet-install.sh' -OutFile $installer
+        Save-Download 'https://dot.net/v1/dotnet-install.sh' $installer
         & bash $installer --runtime dotnet --version $runtimeVersion --architecture $Architecture --install-dir $RuntimeDirectory --no-path
         if ($LASTEXITCODE -ne 0) { throw 'Runtime installation failed.' }
     }

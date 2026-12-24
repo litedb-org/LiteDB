@@ -327,6 +327,20 @@
       "reason": "Only adds tests: the run summary now reports retained corpus cases the harness dropped for a missing input (count, reasons, targets) and adds nothing when none were dropped. No existing test or assertion changed."
     },
     {
+      "id": "fuzz-budget-gate-counts-retained-bytes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.FuzzArtifactBudget_Tests.The_gate_counts_active_runs_beyond_their_allowance"
+      ],
+      "disposition": "replaced",
+      "invariant": "No epoch starts once the bytes that stay in the artifact root reach the budget. A running run that overflows the root is still stopped and blamed by its own poll, and the limits and the poll interval are unchanged.",
+      "reason": "The old test pinned that one running run beyond its allowance closes the pre-epoch check. That ended an innocent shard for good while the offender was about to be stopped, and it made Concurrent_child_processes_share_one_budget_and_only_the_offender_is_blamed fail now and then (Fuzz runs 50220835781, 50297375525, 50379795460, 50917072601 and 51429504078). The check now counts only bytes outside running runs; the renamed test asserts that, the limit itself, and that a finished run's bytes count.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/FuzzArtifactBudget_Tests.cs#The_gate_counts_what_stays_and_leaves_active_runs_to_their_polls",
+        "LiteDB.Fuzz.Tests/BudgetProcess_Tests.cs#An_epoch_starts_while_another_run_is_over_its_allowance"
+      ]
+    },
+    {
       "id": "3060-preserve-corpus-producer",
       "kind": "harness-changed",
       "subjects": [
@@ -335,6 +349,18 @@
       "disposition": "strengthened",
       "invariant": "The pinned corpus producer must match its exact recorded source hash; all 56 fixture/archive/database hashes and pending-failure diagnostics remain enforced.",
       "reason": "Preserves the byte-identical original generator in tools/ReleaseCompatibility/provenance/generate-release-corpus.py while the current operational tool gains bounded timeouts. The verifier still requires an exact producer hash match and rejects unknown producer hashes."
+    },
+    {
+      "id": "3219-bounded-download-retry",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-release-compatibility.py",
+        "scripts/test-5021-regression-compatibility.py",
+        "scripts/test-prerelease-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The same files and versions are checked. Every pinned file must match its SHA-256, and a file that cannot be downloaded fails the script.",
+      "reason": "A download is asked again at most three times, and only after HTTP 429, HTTP 5xx, a timeout or a broken connection (scripts/download_retry.py). The manifest of the released databases, which had no hash check, is now pinned by tools/ReleaseCompatibility/artifacts-manifest.sha256. .github/scripts/test_download_retry.py covers the retry, HTTP 404 and a wrong hash."
     },
     {
       "id": "3059-refuse-volatile-only-writes",
@@ -723,6 +749,16 @@
         "LiteDB.Tests/Regressions/VectorMetadataDamageMatrix_Tests.cs#Rebuild_reports_only_the_damaged_index_and_preserves_documents"
       ],
       "followUp": "https://github.com/litedb-org/LiteDB/issues/3141"
+    },
+    {
+      "id": "ci-arm64-registration-without-lse-atomics",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The full tier's ARM64 legs still run every partition of the complete suite with unchanged filters, limits and guards.",
+      "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
     },
     {
       "id": "3163-unix-lock-file-coordination-artifact",

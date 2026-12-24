@@ -43,12 +43,13 @@ namespace LiteDB.Engine
             return _current.Value == null ? 0 : selector(_current.Value);
         }
 
+        /// <summary>32 bits each, because a 32-bit process does not align fields of 64 (see <see cref="Utils.Reachability"/>).</summary>
         private sealed class Counters
         {
-            public long DocumentsExamined;
-            public long DocumentsMaterialized;
-            public long BorrowedPredicateExecutions;
-            public long BorrowedPredicateFallbacks;
+            public int DocumentsExamined;
+            public int DocumentsMaterialized;
+            public int BorrowedPredicateExecutions;
+            public int BorrowedPredicateFallbacks;
         }
     }
 }

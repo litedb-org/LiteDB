@@ -40,7 +40,7 @@ namespace LiteDB.Engine
 
                 // Callers can release page-backed nodes at a safepoint while
                 // suspended. Retain only the next address across each yield.
-                next = node.GetNextPrev(0, this.Order);
+                next = indexer.GetFollowing(node, this.Order);
                 yield return node;
                 indexer.Safepoint();
             }
