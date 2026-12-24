@@ -92,8 +92,10 @@ How it works: each transaction counts the calls that use it, in the same `int` a
 it off. Whoever brings that count to zero on a transaction that was cut off (`Dispose`, or the last call)
 ends it, so its pages are never released under a running call. A query of `$dump`, `$page_list` or
 `$indexes` reads through the transaction that the query itself has entered. When the engine closes, its state
-(disposed, not stopped by a failure) decides that a call ends with 137, never the type of the exception. A
-lease goes back to the gate only through `TransactionLease.TryReturn`, which succeeds once.
+(disposed, not stopped by a failure) decides that a call ends with 137, never the type of the exception.
+`Dispose` does not wait for calls, but it waits for one that is just opening the data file or the log, so that
+nobody opens them under the next engine. A lease goes back to the gate only through
+`TransactionLease.TryReturn`, which succeeds once.
 
 ## Settings and maintenance
 

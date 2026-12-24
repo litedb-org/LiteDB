@@ -41,6 +41,9 @@ stop unsafe continuation, and make detected corruption visible.
   entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
+- Open the data file or the log only through its `StreamPool`. The close waits for an open in progress
+  and refuses later ones: a call that opens the path after `Dispose` returned takes the file of the engine
+  that opens it next, whose first commit then fails with a sharing violation on Windows and stops it (#3208).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.

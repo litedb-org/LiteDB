@@ -20,12 +20,28 @@ namespace LiteDB.Engine
         private Stream _createdWriter;
         private int _disposed;
 
+        // Opens of a file that have not finished yet. Dispose waits for them.
+        private readonly object _openGate = new object();
+        private int _opening;
+
+#if DEBUG || TESTING
+        // Test hook: this pool passed its last check and is about to open its file.
+        internal Action BeforeOpen { get; set; }
+#endif
+
         public StreamPool(IStreamFactory factory, bool appendOnly)
         {
             _factory = factory;
+            this.OpensByPath = factory is FileStreamFactory || factory is ChecksummedWalFactory { IsFile: true };
 
             _writer = new Lazy<Stream>(() => this.CreateWriter(appendOnly), true);
         }
+
+        /// <summary>
+        /// This pool opens a file by its name. Otherwise it wraps a stream that exists already: nothing is
+        /// opened or deleted, and the callbacks of a caller's stream may dispose the engine from inside.
+        /// </summary>
+        internal bool OpensByPath { get; }
 
         /// <summary>
         /// Get single Stream writer instance
@@ -40,7 +56,7 @@ namespace LiteDB.Engine
             this.ThrowIfDisposed();
             if (!_pool.TryTake(out var stream))
             {
-                stream = _factory.GetStream(false, false);
+                stream = this.Open(false, false);
             }
 
             if (Volatile.Read(ref _disposed) != 0)
@@ -78,17 +94,69 @@ namespace LiteDB.Engine
         private Stream CreateWriter(bool appendOnly)
         {
             this.ThrowIfDisposed();
-            var stream = _factory.GetStream(true, appendOnly);
-            Interlocked.Exchange(ref _createdWriter, stream);
-            // Lazy.IsValueCreated is still false inside this callback. Publish
-            // ownership separately so concurrent disposal cannot miss the writer.
-            if (Volatile.Read(ref _disposed) != 0)
+            return this.Open(true, appendOnly);
+        }
+
+        /// <summary>
+        /// Open the file by its path. An open that began before <see cref="Dispose"/> ends before it returns,
+        /// with its stream closed, and none begins later: the file then belongs to whoever opens the database
+        /// next. On Windows a late writer kept the next engine from opening its log, which stopped that engine.
+        /// </summary>
+        private Stream Open(bool canWrite, bool sequential)
+        {
+            lock (_openGate)
             {
-                var abandoned = Interlocked.Exchange(ref _createdWriter, null);
-                if (_factory.CloseOnDispose) abandoned?.Dispose();
-                throw new ObjectDisposedException(nameof(StreamPool));
+                this.ThrowIfDisposed();
+                _opening++;
             }
+            Stream stream = null;
+            var closed = false;
+            try
+            {
+#if DEBUG || TESTING
+                BeforeOpen?.Invoke();
+#endif
+                stream = _factory.GetStream(canWrite, sequential);
+            }
+            finally
+            {
+                lock (_openGate)
+                {
+                    closed = Volatile.Read(ref _disposed) != 0;
+                    try
+                    {
+                        // Lazy.IsValueCreated is still false inside its callback. Publish ownership
+                        // separately so concurrent disposal cannot miss the writer.
+                        if (!closed && canWrite) _createdWriter = stream;
+                        if (closed && _factory.CloseOnDispose) stream?.Dispose();
+                    }
+                    finally
+                    {
+                        _opening--;
+                        Monitor.PulseAll(_openGate);
+                    }
+                }
+            }
+            if (closed) throw new ObjectDisposedException(nameof(StreamPool));
             return stream;
+        }
+
+        /// <summary>
+        /// After this an open has either published its stream or sees that the pool is disposed.
+        /// </summary>
+        private void WaitForOpens()
+        {
+            var interrupted = false;
+            lock (_openGate)
+            {
+                while (this.OpensByPath && _opening != 0)
+                {
+                    // The files must be released also when the closing thread is interrupted.
+                    try { Monitor.Wait(_openGate); }
+                    catch (ThreadInterruptedException) { interrupted = true; }
+                }
+            }
+            if (interrupted) Thread.CurrentThread.Interrupt();
         }
 
         private void ThrowIfDisposed()
@@ -110,6 +178,7 @@ namespace LiteDB.Engine
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            this.WaitForOpens();
 
             var errors = new List<Exception>();
 

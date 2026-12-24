@@ -53,7 +53,7 @@ namespace LiteDB.Engine
         private bool IsLogEmpty()
         {
             // A caller's stream is never deleted, and its callbacks may run inside a batch.
-            var writer = _logFactory.CloseOnDispose && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : null;
+            var writer = _logPool.OpensByPath && _logPool.Writer.IsValueCreated ? _logPool.Writer.Value : null;
             var locked = false;
             try
             {
