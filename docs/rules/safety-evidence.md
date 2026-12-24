@@ -52,7 +52,8 @@ contracts. Each entry links to the normative documents, the paths that
 implicate it, and evidence items. Each evidence item is a test, fuzz target or
 compatibility script, with the failure model and the observed event it `proves`
 (a hit list, two live snapshots, an index plan, a real handoff), plus the known
-gaps. Every reference must resolve. Fuzz targets must run in `fuzz.yml`, and
+gaps. Two different tests never share a sentence: a text written for a group
+claims more than each of its tests proves. Every reference must resolve. Fuzz targets must run in `fuzz.yml`, and
 scripts must run in a workflow, so a rename or an unscheduled target cannot leave
 a stale claim. The report's model matrix shows unclaimed models; a `-` is a gap,
 not a pass.

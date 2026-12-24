@@ -2100,6 +2100,21 @@
       "reason": "Review finding L11 of #3184: the Test step (timeout-minutes: 8) ran the whole solution in one session, which tests.runsettings ends after 300 seconds while the suite needs about 30 minutes, so the step always failed and nothing behind it ever ran. The suite now runs in the partitions of the ordinary CI (run-ci-tests.ps1 -PartitionSuite, timeout-minutes: 40) on .NET 8 and .NET 10, the two smaller projects run beside it (timeout-minutes: 10), and packing needs both. test_run_ci_tests.py fails on any workflow that runs the suite in one session."
     },
     {
+      "id": "review-pr3147-l8-contract-evidence-true-and-in-place",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation",
+        "reader-snapshot",
+        "query-meaning",
+        "safety-machinery",
+        "shared-one-file"
+      ],
+      "disposition": "obsolete",
+      "invariant": "Each evidence item names a test that observes what its own 'proves' text says, in a contract that text belongs to. No test, assertion or CI selection changes.",
+      "reason": "Groups of up to 22 tests shared one text that listed what the group as a whole covers, so single tests were cited for a process kill, an indexed query or a bound reader they do not contain, and the texts were copied into several contracts. Every shared text is replaced by one per test, read from the test body. Removed are entries whose test does not observe the contract (for example a rolled-back handle without any reader under reader-snapshot, or the public member list under durable-ack), legacy Shared and Direct tests under the one-file contract, and exact duplicates. The one-file contract now names the Mapped_ variants of the split transaction-handle tests; their legacy twins moved to durable-ack. No longer in the index because they prove no indexed contract: Close_cancels_Direct_begin_behind_exclusive_admission_without_waiting_on_its_owner, Begin_publication_after_close_rolls_back_without_returning_a_handle, Turnstile_deadline_releases_partial_request_and_next_handle_progresses (legacy), Handles_work_on_memory_and_temporary_storage, Collection_waiter_advances_only_after_final_owner_release, Large_graph_mutations_dirty_only_neighbourhood_pages, Articulation_mutation_never_rewrites_surviving_index_pages, Network_storage_refuses_create_and_open_by_default, Refused_create_leaves_no_file_and_names_no_other_process. They still run in the suite. check_contracts.py now fails when two tests share a text or an item is listed twice."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [
