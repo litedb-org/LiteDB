@@ -486,12 +486,18 @@ that is not a page of its type (an unknown type, or page 0 that is not the heade
 names a page beyond both files and every page a committed header counts, and a committed
 header of another database (another creation time), fail the open with `INVALID_DATABASE`,
 changing neither file (5.0.21 wrote it over the header, that far into the data file, or
-replayed the other database into it). Committed pages that concurrent 5.x writers allocated
+replayed the other database into it). Keep both files then: the log can hold commits that the
+data file does not have. Committed pages that concurrent 5.x writers allocated
 above the data file's last page stay valid, and a torn tail after the last commit is ignored
 as before. The creation time identifies the database that was created, not each copy of it: a
 log left beside a fresh copy of the same seed file still passes, as in 5.0.21 (#3043 tracks
 the ambiguous ownership cases). A 5.x data file found beside its conversion's WAL (whose
 converted header never reached the device) fails to open instead of being replayed.
+
+The first writable open can be stopped while it copies the 5.x WAL into the data file (a killed
+process, a power cut). 5.0.21 can still open that database, commit to it and end without closing.
+v6 recognises what its own stopped open appended to that WAL, between the commits of both 5.0.21
+sessions, and replays every commit. The v6 prereleases refused this WAL as damaged.
 
 ## Breaking change: exact numeric comparison
 

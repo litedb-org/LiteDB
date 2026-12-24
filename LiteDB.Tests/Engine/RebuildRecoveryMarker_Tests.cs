@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -54,6 +55,54 @@ namespace LiteDB.Tests.Engine
             db.Rebuild();
             db.GetCollection("rows").Count().Should().Be(1);
             File.Exists(Marker).Should().BeFalse();
+        }
+
+        /// <summary>
+        /// Does what the message of the refused open says, on the files as a crash in that phase leaves them. The
+        /// only document is in the log alone, so a data file put back without its log would lose it.
+        /// </summary>
+        [Theory]
+        [InlineData("before-log-backup")]
+        [InlineData("after-log-backup")]
+        [InlineData("before-source-backup")]
+        [InlineData("after-source-backup")]
+        [InlineData("before-temp-install")]
+        [InlineData("after-temp-install")]
+        public void Following_the_message_keeps_the_commits_of_the_log(string target)
+        {
+            var crashed = Directory.CreateDirectory(Path.Combine(_directory, "crashed")).FullName;
+            using var db = Seed();
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phase != target) return;
+                foreach (var file in Directory.GetFiles(_directory).Where(x => !x.EndsWith("-lock")))
+                    File.WriteAllBytes(Path.Combine(crashed, Path.GetFileName(file)), TempFile.ReadAllBytesShared(file));
+            };
+            db.Rebuild();
+            RebuildService.SimulateInstallFailure = null;
+
+            var filename = Path.Combine(crashed, Path.GetFileName(Filename));
+            Action open = () => new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = filename }).Dispose();
+            var message = open.Should().Throw<LiteException>().Which.Message;
+            message.Should().Contain("data file together with its log file").And.Contain("a backup that exists is the original");
+
+            // The marker names the files; those of the copy have the same names in another directory.
+            var marker = RebuildRecovery.GetMarkerFilename(filename);
+            string Named(string label)
+            {
+                foreach (var line in File.ReadAllLines(marker))
+                    if (line.StartsWith(label + ": ")) return Path.Combine(crashed, Path.GetFileName(line.Substring(label.Length + 2)));
+                throw new InvalidOperationException("The marker does not name " + label);
+            }
+            foreach (var (live, backup) in new[] { (Named("Data"), Named("Backup data")), (Named("WAL"), Named("Backup WAL")) })
+            {
+                if (!File.Exists(backup)) continue;
+                File.Delete(live);
+                File.Move(backup, live);
+            }
+            File.Delete(marker);
+            using var restored = new LiteDatabase(new ConnectionString { SharedOneFile = false, Filename = filename });
+            restored.GetCollection("rows").Count().Should().Be(1);
         }
 
         [Theory]

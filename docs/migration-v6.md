@@ -583,7 +583,7 @@ Use the exception message as well as its type/code; admission errors often have
 | 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
 | 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
 | 138 `UNSUPPORTED_FILE_VERSION` | Unsupported data-file version | Preserve files and use an engine supporting that version; do not force a downgrade. [Formats](rules/compatibility.md) |
-| 139 `REBUILD_INCOMPLETE` | Interrupted replacement/rebuild | Retain recovery files and follow reported recovery instructions. [Publication](header-publication.md) |
+| 139 `REBUILD_INCOMPLETE` | Interrupted replacement/rebuild | Keep every file the marker names. The original is the data file **and** its log, each at its live or its backup name; put both back before you remove the marker. [Recovering a guarded database](rebuild-recovery.md) |
 | 140 `CHECKSUM_MISMATCH` | Damaged checksummed data | Preserve evidence and restore a verified backup; do not suppress integrity validation. [Checksums](page-and-wal-checksums.md) |
 | 141 `SAME_THREAD_TRANSACTION` | Peer conflicts with this thread's legacy owner (including Q1) | Complete owner on its thread before peer work. [Ownership](transaction-handles.md) |
 | `IOException` (no numeric code) | Mixed admission families, live participant during retirement, unknown/aliased remnants, failed deletion, unsupported native volume or terminal I/O failure | Read message/inner exception. Close participants; correct I/O; retry only recognised offline transition. Never delete unknown remnants. [Admission](../LiteDB/Client/Shared/NativeAdmission.cs), [retirement](../LiteDB/Client/Shared/SharedCoordinationFilesOfflineUpgrade.cs) |
@@ -628,6 +628,7 @@ transaction API in this stack. See [handle lifetime](transaction-handles/lifetim
 
 Release-wide safety campaigns and final all-OS performance acceptance are tracked
 in [roadmap 3124](https://github.com/litedb-org/LiteDB/issues/3124).
+| 103 `INVALID_DATABASE` ("its log file holds a page (ID ...) that is not a valid page of its type", "commits the header of another database", "a committed page (ID ...) beyond any page") | A 5.x log that is damaged, or that belongs to another data file. Neither file changes | Keep both files: the log can hold commits that the data file does not have, so do not delete it or go on without it. Put the data file and log that belong together back side by side. For a damaged page, let 5.0.21 open and close copies of both files, check their data, and open the copies with v6. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 Bulk performance [3145](https://github.com/litedb-org/LiteDB/issues/3145) remains
 open; single insert is report-only; background checkpoint stays off
 ([3143](https://github.com/litedb-org/LiteDB/issues/3143)); checkpoint option B

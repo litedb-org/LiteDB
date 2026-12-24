@@ -520,6 +520,11 @@
           "fuzz": "rebuild-transition",
           "model": "exception",
           "proves": "All backup and install gates are faulted while rebuilding indexes/FileStorage and changing passwords."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Following_the_message_keeps_the_commits_of_the_log",
+          "model": "process-death",
+          "proves": "The files as they are in each installation phase of a two-file rebuild refuse the open; doing what the refusal's message says, with the names from the marker, returns the document that only the log holds."
         }
       ],
       "gaps": [
@@ -1025,6 +1030,21 @@
           "script": "scripts/test-transaction-handle-compatibility.py",
           "model": "exception",
           "proves": "Precompiled old interface implementers and decorators load against candidate; legacy parity, warning-only CS0618 migration and synchronous Direct API compile/run checks."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/InterruptedDrainLegacyTail_Tests.cs#Commits_of_5_0_21_behind_the_journal_of_an_interrupted_drain_are_replayed",
+          "model": "process-death",
+          "proves": "Plain and encrypted pairs written by released 5.0.21: the first writable open is stopped at each of its writes in turn, together with every later one; a confirmed header page is appended as 5.0.21 appends it. Read-only (byte-identical files), converting and reopened opens return every document, every WAL-only value and that last commit. More than one of the stops leaves the drain's header journal in the middle of the WAL; fails before the fix with INVALID_DATABASE."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/InterruptedDrainLegacyTail_Tests.cs#A_journal_page_that_the_drain_did_not_write_there_is_refused",
+          "model": "corrupt-input",
+          "proves": "A page with the journal's magic at another position, or confirmed, is still refused as an invalid legacy page with both files byte-identical and a message that says to keep both."
+        },
+        {
+          "script": "scripts/test-index-compatibility.py",
+          "model": "process-death",
+          "proves": "With the released 5.0.21 package and killed processes only: 5.0.21 ends with commits in the WAL, the current engine is killed at the first and a later data write of its drain and when it empties the WAL, 5.0.21 commits inserts, updates and a pragma and is killed, and the current engine then returns all of them read-only and converted; plain and encrypted."
         }
       ],
       "gaps": [

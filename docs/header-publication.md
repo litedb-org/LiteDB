@@ -128,6 +128,16 @@ writes on conversion, with or without an intervening legacy checkpoint. The same
 holds when conversion stopped at the redo or footer slot before sealing. If older
 engines append commits after the completed footer, current recovery locates that
 footer from the intent and replays the subsequent legacy transactions too.
+
+The checkpoint that drains a legacy WAL before conversion appends a header journal to that
+WAL too: an unconfirmed copy of the header and the footer descriptor. When it is interrupted
+and an older engine then appends commits, the pair is no longer at the end. Legacy replay
+passes over the descriptor, known by its magic, its position and its missing confirmation;
+its checksum does not count, because the page holds no redo even when it is torn. Any other
+page that is not a legacy page still fails the open. The
+[index compatibility script](../scripts/test-index-compatibility.py) runs the sequence with
+LiteDB 5.0.21 and killed processes.
+
 Older engines still use their own legacy recovery rules;
 use the current engine to recover torn conversion records. After publication,
 the v10 format boundary prevents old engines from reading checksummed WAL frames.
