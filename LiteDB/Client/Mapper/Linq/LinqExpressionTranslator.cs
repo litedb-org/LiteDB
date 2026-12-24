@@ -22,6 +22,7 @@ namespace LiteDB
 
         internal List<Expression> Bindings { get; }
         internal List<LinqMemberGuard> MemberGuards { get; }
+        internal HashSet<int> WallClockBindings { get; }
 
         internal LinqExpressionTranslator(BsonMapper mapper, Expression expression, bool recordBindings = false, bool useGeneratedMappers = false)
         {
@@ -35,6 +36,7 @@ namespace LiteDB
             {
                 Bindings = new List<Expression>();
                 MemberGuards = new List<LinqMemberGuard>();
+                WallClockBindings = new HashSet<int>();
             }
         }
 
@@ -194,7 +196,10 @@ namespace LiteDB
                 if (!ParameterExpressionVisitor.Test(node) && !ContainsClosedElement(node)) return Bind(Evaluate(node), node);
                 throw Unsupported(node, Reflection.MethodName(node.Method));
             }
+            var comparesWallClock = _comparesWallClock;
+            if (node.Method.Name == nameof(DateTime.Equals) && node.Object != null) CompareDates(node.Object, node.Arguments[0]);
             var result = binding(new LinqBindingContext(this, node.Object, node.Arguments));
+            _comparesWallClock = comparesWallClock;
             if (node.Method.DeclaringType == typeof(string) && !node.Method.IsStatic && node.Arguments.Count > 0 &&
                 ParameterExpressionVisitor.Test(node.Arguments[0]) &&
                 (node.Method.Name == nameof(string.StartsWith) || node.Method.Name == nameof(string.EndsWith) ||
@@ -286,8 +291,11 @@ namespace LiteDB
             }
             if (node.NodeType == ExpressionType.Equal || node.NodeType == ExpressionType.NotEqual) CompareChars(ref leftExpression, ref rightExpression);
             if (TryRefuseOperator(node, out var refused)) return refused;
+            var comparesWallClock = _comparesWallClock;
+            if (node.Type == typeof(bool) || node.Type == typeof(bool?)) CompareDates(leftExpression, rightExpression);
             var left = AsPredicate(leftExpression, logical);
             var right = AsPredicate(rightExpression, logical);
+            _comparesWallClock = comparesWallClock;
             return LinqComparisonTranslator.Translate(node, Operator(node.NodeType), left, right, _context, _parameters);
         }
 

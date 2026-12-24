@@ -21,6 +21,14 @@ namespace LiteDB
             Justification = "Queries that carry no warning use SerializeGeneratedConstant or SerializeDocumentConstant; runtime serialization is reached only through annotated typed LINQ APIs.")]
         private BsonExpression Bind(object value, Expression origin = null)
         {
+            var wallClock = _comparesWallClock && origin != null && IsWallClock(origin);
+
+            if (wallClock)
+            {
+                value = WallClock(value);
+                WallClockBindings?.Add(Bindings.Count);
+            }
+
             Bindings?.Add(origin);
             var name = "p" + _parameterIndex++;
             _parameters[name] = value == null ? BsonValue.Null : value is BsonValue bson ? bson :
