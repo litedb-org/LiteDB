@@ -13,11 +13,13 @@ was measured on Linux only, so the repro runs there. The permanent guard,
 
 ## Expected outcome
 
-- Known-bad `6.0.0-prerelease.355`: exit `0` with `PROVEN_HANG`. Waiters are still stuck
-  after 40 s; the log tells whether a second connection to the file is blocked as well.
+- Known-bad `6.0.0-prerelease.355`: exit `0` with `PROVEN_HANG`. The owner thread ended, no waiter
+  owns the connection, and none returned for 40 s, while a healthy database did the same work in
+  the last 20 s. The log tells whether a second connection to the file is blocked as well.
 - Fixed source: exit `2` with `FIXED_VERIFIED`. No waiter hung in 120 s, and a cold reopen finds
   exactly the committed rows.
-- Anything else exits `1` and satisfies neither variant.
+- Anything else exits `1` and satisfies neither variant: an owner thread that does not end, a waiter
+  that fails, a machine too slow to tell. Waiters that are only slow are waited for.
 
 ```bash
 dotnet run --project LiteDB.ReproRunner/LiteDB.ReproRunner.Cli -- run Issue_3213_SharedLostRelease

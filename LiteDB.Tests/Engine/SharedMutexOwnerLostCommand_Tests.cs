@@ -103,7 +103,6 @@ namespace LiteDB.Tests.Engine
             var goOn = new ManualResetEventSlim();
             var releaseStalled = new ManualResetEventSlim();
             var release = new ManualResetEventSlim();
-            var sent = new ManualResetEventSlim();
             var entered = new ManualResetEventSlim();
 
             var exited = Start(() =>
@@ -120,7 +119,9 @@ namespace LiteDB.Tests.Engine
             exited.Join(Prompt).Should().BeTrue();
 
             var admitted = false;
-            owner.BeforeExitedOwnerSend = () => { saw.Set(); goOn.Wait(Prompt); };
+            var wentOn = false;
+            var releaseWentOn = false;
+            owner.BeforeExitedOwnerSend = () => { saw.Set(); Volatile.Write(ref wentOn, goOn.Wait(Prompt)); };
             var late = Start(() =>
             {
                 admitted = owner.TryEnter(out _);
@@ -135,7 +136,7 @@ namespace LiteDB.Tests.Engine
             RunPromptly(() =>
             {
                 owner.Enter();
-                Action stall = () => { releaseStalled.Set(); release.Wait(Prompt); };
+                Action stall = () => { releaseStalled.Set(); release.Wait(Prompt); Volatile.Write(ref releaseWentOn, true); };
                 if (performing) owner.BeforePostedRelease = stall;
                 else
                 {
@@ -146,11 +147,14 @@ namespace LiteDB.Tests.Engine
                 releaseStalled.Wait(Prompt).Should().BeTrue();
             });
 
-            owner.BeforeNotify = sent.Set;
             goOn.Set();
-            // Nothing is sent when the caller finds the ownership ended; it waits for the release.
-            sent.Wait(TimeSpan.FromMilliseconds(500));
-            owner.BeforeNotify = owner.BeforeTakeCommand = owner.BeforePostedRelease = owner.BeforeExitedOwnerSend = null;
+            // After the hook nothing contends for the caller's locks, so it blocks only once it has
+            // decided: it waits for the release, or, if it sent its command, for the holder. Either
+            // way it must get there while the release is stalled; a run that did not may not pass.
+            SpinWait.SpinUntil(() => Volatile.Read(ref wentOn) && (late.ThreadState & ThreadState.WaitSleepJoin) != 0, Prompt)
+                .Should().BeTrue("the late caller must have passed its check");
+            Volatile.Read(ref releaseWentOn).Should().BeFalse("the late caller must come before the release");
+            owner.BeforeTakeCommand = owner.BeforePostedRelease = owner.BeforeExitedOwnerSend = null;
             release.Set();
 
             return () =>

@@ -16,22 +16,23 @@ namespace Issue_3213_SharedLostRelease;
 /// If it came slightly later, its own command was lost: only this connection then hangs.
 ///
 /// The race is not forced, so several independent databases repeat it until one hangs or the time
-/// is up. Exit 0 (bug reproduced): waiters never return, although the owner thread ended and nobody
-/// else uses the file; the log names which of the two forms each lane shows. Exit 2 (fixed): no lane hung for
-/// the whole time, enough owner exits were observed, and every file holds exactly its committed rows.
+/// is up. Exit 0 (bug reproduced): the owner thread ended, no waiter owns the connection, and none of
+/// them returns while a healthy database does the same work; the log names which of the two forms each
+/// lane shows. Slow waiters are waited for. Exit 2 (fixed): no lane hung for the whole time, enough
+/// owner exits were observed, and every file holds exactly its committed rows. Anything else is exit 1.
 /// </summary>
 internal static class Program
 {
     private const int Fixed = 2, Lanes = 4, Waiters = 12, MinimumRounds = 200;
     private static readonly TimeSpan Duration = TimeSpan.FromSeconds(120);
-    // A round takes milliseconds; the hang never ends.
+    // A round takes milliseconds; the hang never ends. Counted anew whenever a waiter returns.
     private static readonly TimeSpan Stuck = TimeSpan.FromSeconds(20);
     private static volatile bool _stop;
 
     private sealed class Lane
     {
         internal string File = "";
-        internal int Rounds, OwnerExits;
+        internal int Rounds, OwnerExits, Admitted;
         internal bool Hung;
         internal string Form = "none";
         internal Exception? Error;
@@ -102,7 +103,7 @@ internal static class Program
             var end = new ManualResetEventSlim();
             Exception? failed = null;
             // Ends without Commit: its row must never appear.
-            Start(() =>
+            var owner = Start(() =>
             {
                 try
                 {
@@ -116,27 +117,41 @@ internal static class Program
             began.Wait();
             if (failed != null) throw new InvalidOperationException("The owner could not begin.", failed);
 
-            var waiters = Enumerable.Range(0, Waiters).Select(_ => Start(() =>
+            var returned = new SemaphoreSlim(0);
+            for (var i = 0; i < Waiters; i++) Start(() =>
             {
+                var admitted = 0;
                 try
                 {
                     db.BeginTrans();
+                    Interlocked.Add(ref lane.Admitted, admitted = 1);
                     db.Rollback();
                 }
                 catch (LiteException ex) when (ex.Message.Contains("owner thread exited")) { Interlocked.Increment(ref lane.OwnerExits); }
                 catch (Exception ex) { failed = ex; }
-            })).ToArray();
+                finally
+                {
+                    // In this order a waiter that is done is seen as admitted or as returned.
+                    returned.Release();
+                    Interlocked.Add(ref lane.Admitted, -admitted);
+                }
+            });
             Thread.Sleep(5);
             end.Set();
+            // Waiting for a live owner is correct, so it would prove nothing.
+            if (!owner.Join(Stuck)) throw new InvalidOperationException("The owner thread did not end.");
 
-            var waited = Stopwatch.StartNew();
-            foreach (var waiter in waiters)
+            for (var i = 0; i < Waiters; i++)
             {
-                var left = Stuck - waited.Elapsed;
-                if (waiter.Join(left > TimeSpan.Zero ? left : TimeSpan.Zero)) continue;
-                lane.Form = ConfirmHang(lane.File, waiters);
-                lane.Hung = true;
-                return;
+                while (!returned.Wait(Stuck))
+                {
+                    var form = ConfirmHang(lane, returned);
+                    if (failed != null) throw new InvalidOperationException("A waiter failed.", failed);
+                    if (form == null) continue;
+                    lane.Form = form;
+                    lane.Hung = true;
+                    return;
+                }
             }
             if (failed != null) throw new InvalidOperationException("A waiter failed.", failed);
             if (round % 50 == 0) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = round });
@@ -150,14 +165,26 @@ internal static class Program
             throw new InvalidOperationException("Unexpected rows: " + string.Join(",", ids));
     }
 
-    /// <summary>Not only slow: the same callers are still stuck after a second, equal wait.</summary>
-    private static string ConfirmHang(string file, Thread[] waiters)
+    /// <summary>
+    /// Waits as long again. Returns null if the connection still works: a waiter returned, or one owns
+    /// the connection and the others rightly wait for it. A machine on which a healthy database cannot
+    /// do the waiters' work in that time proves nothing either.
+    /// </summary>
+    private static string? ConfirmHang(Lane lane, SemaphoreSlim returned)
     {
-        var second = Start(() => { using var other = Open(file); other.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 }); });
-        var blocked = !second.Join(Stuck);
-        Thread.Sleep(blocked ? TimeSpan.Zero : Stuck);
-        if (waiters.All(x => !x.IsAlive)) throw new InvalidOperationException("The waiters were only slow.");
-        return blocked ? "mutex held without an owner, other connections are blocked too" : "only this connection";
+        var second = Start(() => { using var other = Open(lane.File); other.GetCollection("other").Insert(new BsonDocument()); });
+        var healthy = Start(() =>
+        {
+            using var control = Open(lane.File + "-" + Guid.NewGuid().ToString("N") + ".control");
+            for (var i = 0; i < Waiters; i++)
+            {
+                control.BeginTrans();
+                control.Rollback();
+            }
+        });
+        if (returned.AvailableWaitHandle.WaitOne(Stuck) || Volatile.Read(ref lane.Admitted) != 0 || returned.CurrentCount != 0) return null;
+        if (healthy.IsAlive) throw new InvalidOperationException("The machine is too slow to tell a hang.");
+        return second.IsAlive ? "mutex held without an owner, other connections are blocked too" : "only this connection";
     }
 
     private static Thread Start(Action action)
