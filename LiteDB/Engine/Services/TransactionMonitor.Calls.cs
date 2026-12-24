@@ -40,7 +40,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal void EndOrdinaryTransactions()
         {
-            Volatile.Write(ref _ordinaryEnded, true);
+            // A full fence between this mark and the look at the registry. A creating thread registers first
+            // (also with a full fence) and then reads the mark, so one of the two sees the other.
+            Interlocked.Exchange(ref _ordinaryEnded, 1);
             this.EndOwned(transaction => transaction.Lease.Kind == TransactionOwnerKind.Legacy);
         }
 
@@ -68,11 +70,11 @@ namespace LiteDB.Engine
             failure?.Throw();
         }
 
-        private bool _ordinaryEnded;
+        private int _ordinaryEnded;
 
         private void ThrowIfOrdinaryEnded()
         {
-            if (Volatile.Read(ref _ordinaryEnded)) throw LiteException.EngineDisposed();
+            if (Volatile.Read(ref _ordinaryEnded) != 0) throw LiteException.EngineDisposed();
         }
 
         private void EndCutOff(TransactionService transaction)
