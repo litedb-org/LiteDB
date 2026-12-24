@@ -8,5 +8,9 @@
   "defaultInstances": 1,
   "args": [],
   "tags": ["transaction", "rollback", "safepoint"],
-  "state": "green"
+  "state": "green",
+  "expectedOutcomes": {
+    "package": { "kind": "reproduce", "exitCode": 0 },
+    "latest": { "kind": "noRepro", "exitCode": 1, "logContains": "Rollback returned without throwing" }
+  }
 }

@@ -247,7 +247,7 @@ internal static class Program
             Log(host, "Simulating failure after safepoint flush.");
             throw new InvalidOperationException("Simulating transaction failure after safepoint flush.");
         }
-        catch (Exception ex) when (ex is not LiteException)
+        catch (Exception ex) when (ex is not LiteException && inspector is not null) // without it nothing was tested
         {
             Log(host, $"Caught application exception: {ex.Message}");
             Log(host, "Requesting rollback — this should trigger 'discarded page must be writable'.");
