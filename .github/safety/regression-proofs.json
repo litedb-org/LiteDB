@@ -526,6 +526,17 @@
         "LiteDB.Tests/Issues/Issue3202_Tests.cs#Snapshot_list_goes_on_when_its_transaction_opens_another_snapshot",
         "LiteDB.Tests/Issues/Issue3202_Tests.cs#Queries_beside_a_busy_writer_all_succeed"
       ]
+    },
+    {
+      "repro": "Issue_3213_SharedLostRelease",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
+        "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
+      ]
     }
   ]
 }
