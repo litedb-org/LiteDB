@@ -79,7 +79,7 @@ namespace LiteDB.Tests.Engine
             if (value.Type == BsonType.Document && entity != 0) return Entity(values, entity, value.Bits.First);
             if (value.Type != BsonType.Array) return values.ToBson(value);
             var array = new BsonArray();
-            for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = values[item].Next) array.Add(Value(values, entity, item));
+            for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = values.NextItem(item)) array.Add(Value(values, entity, item));
             return array;
         }
 

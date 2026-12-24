@@ -88,7 +88,7 @@ namespace LiteDB.Engine
                 return;
             }
 
-            ref var value = ref values[position];
+            ref var value = ref values.Edit(position);
             switch (type)
             {
                 case 0x01: value.Set(reader.ReadDouble()); return;

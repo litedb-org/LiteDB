@@ -14,13 +14,13 @@ namespace LiteDB.Engine
 
         internal MappedBits Bits;
 
-        /// <summary>For an item of an array, the position of the next one.</summary>
-        internal int Next;
-
         internal BsonType Type;
 
         /// <summary>Whether the document has the field at all.</summary>
         internal bool IsPresent;
+
+        /// <summary>Whether what the value contains has places of its own: an array kept as items or a nested entity.</summary>
+        internal readonly bool IsContainer => Reference == null && (Type == BsonType.Array || Type == BsonType.Document);
 
         internal void Set(BsonType type) { Type = type; IsPresent = true; }
         internal void SetObject(BsonType type, object reference) { this.Set(type); Reference = reference; }
@@ -36,7 +36,7 @@ namespace LiteDB.Engine
 
     /// <summary>
     /// The bits of a scalar, or the positions of other values: the first item of an array and the number of items, or
-    /// the first field of a nested entity.
+    /// the first field of a nested entity. Either can itself be an item and then has the position of the next one.
     /// </summary>
     [StructLayout(LayoutKind.Explicit)]
     internal struct MappedBits
@@ -48,10 +48,11 @@ namespace LiteDB.Engine
         [FieldOffset(8)] private int _kind;
         [FieldOffset(0)] internal int First;
         [FieldOffset(4)] internal int Count;
+        [FieldOffset(8)] internal int Next;
 
         internal DateTime DateTime
         {
-            get => new DateTime(Int64, (DateTimeKind)_kind);
+            readonly get => new DateTime(Int64, (DateTimeKind)_kind);
             set { Int64 = value.Ticks; _kind = (int)value.Kind; }
         }
     }

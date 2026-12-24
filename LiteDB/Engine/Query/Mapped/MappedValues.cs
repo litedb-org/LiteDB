@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -14,13 +15,18 @@ namespace LiteDB.Engine
         /// <summary>Positions from here on belong to the fields of nested entities.</summary>
         private const int FirstEntityField = 1 << 30;
 
+        /// <summary>
+        /// What a field that is not stored reads as. All documents share it, which is why reading gives read-only
+        /// references: a place for it in every list would cost each query as much as another field.
+        /// </summary>
+        private static readonly MappedValue Missing = default;
+
         private MappedValue[] _values;
         private int _count;
 
         /// <summary>For each field of the nested entities the index of its value, or zero when it is not stored.</summary>
         private int[] _entityFields = Array.Empty<int>();
         private int _entityFieldCount;
-        private MappedValue _missing;
         private HashSet<string> _unmapped;
 
         internal MappedValues(MappedFields fields)
@@ -33,19 +39,34 @@ namespace LiteDB.Engine
         internal MappedFields Fields { get; }
 
         /// <summary>The value at a position. The reference is valid until another value is added.</summary>
-        internal ref MappedValue this[int position]
+        internal ref readonly MappedValue this[int position]
         {
             get
             {
                 if (position >= FirstEntityField && position - FirstEntityField < _entityFieldCount)
                 {
                     position = _entityFields[position - FirstEntityField];
-                    if (position == 0) return ref _missing;
+                    if (position == 0) return ref Missing;
                 }
 
                 if ((uint)position >= (uint)_count) throw new ArgumentOutOfRangeException(nameof(position), position, "The document has no value at this position.");
                 return ref _values[position];
             }
+        }
+
+        /// <summary>
+        /// The place of an item, or of a field after <see cref="BeginField"/>, to put its value in. The reference is
+        /// valid until another value is added.
+        /// </summary>
+        internal ref MappedValue Edit(int position)
+        {
+            if (position >= FirstEntityField)
+            {
+                position = _entityFields[position - FirstEntityField];
+                DEBUG(position > 0, "a field of a nested entity must have its place before it gets a value");
+            }
+
+            return ref _values[position];
         }
 
         /// <summary>Forget the previous document, including everything it refers to.</summary>
@@ -68,7 +89,7 @@ namespace LiteDB.Engine
             _entityFieldCount = checked(index + fields.Count);
             var first = checked(FirstEntityField + index);
             if (_entityFieldCount > _entityFields.Length) Array.Resize(ref _entityFields, GetCapacity(index, _entityFieldCount));
-            ref var entity = ref this[position];
+            ref var entity = ref this.Edit(position);
             entity.Set(BsonType.Document);
             entity.Bits.First = first;
             return first;
@@ -86,22 +107,29 @@ namespace LiteDB.Engine
                 return;
             }
 
-            this[position] = default;
+            this.Edit(position) = default;
         }
 
-        internal void BeginItems(int array) => this[array].Set(BsonType.Array);
+        internal void BeginItems(int array) => this.Edit(array).Set(BsonType.Array);
 
         /// <summary>
-        /// Add an empty item to an array and return its position. Items are linked, because what they contain
-        /// lies between them. The list doubles as items are read, so a damaged count reserves nothing.
+        /// Add an empty item to an array and return its position. What an item contains lies between it and the next
+        /// one, so such an item is linked to it. The list doubles as items are read, so a damaged count reserves nothing.
         /// </summary>
         internal int AddItem(int array, int previous)
         {
             var item = this.Add();
-            ref var value = ref this[array];
+            ref var value = ref this.Edit(array);
             if (value.Bits.Count++ == 0) value.Bits.First = item;
-            else _values[previous].Next = item;
+            else if (_values[previous].IsContainer) _values[previous].Bits.Next = item;
             return item;
+        }
+
+        /// <summary>The position of the item that follows another one in its array.</summary>
+        internal int NextItem(int item)
+        {
+            ref readonly var value = ref this[item];
+            return value.IsContainer ? value.Bits.Next : item + 1;
         }
 
         private int Add()
@@ -138,7 +166,7 @@ namespace LiteDB.Engine
                 case BsonType.ObjectId: return (ObjectId)value.Reference;
                 case BsonType.Array:
                     var items = new List<BsonValue>(value.Bits.Count);
-                    for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = _values[item].Next) items.Add(this.ToBson(_values[item]));
+                    for (int i = 0, item = value.Bits.First; i < value.Bits.Count; i++, item = this.NextItem(item)) items.Add(this.ToBson(_values[item]));
                     return new BsonArray(items, true);
                 case BsonType.Document when value.Reference == null:
                     // Fields the entity does not have were not kept, so the document cannot be given back.

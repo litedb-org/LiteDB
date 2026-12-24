@@ -28,7 +28,7 @@ namespace LiteDB
         public bool HasValue(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.HasValue");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.IsPresent && value.Type != BsonType.Null;
         }
 
@@ -37,7 +37,7 @@ namespace LiteDB
         public bool IsNull(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.IsNull");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.IsPresent && value.Type == BsonType.Null;
         }
 
@@ -46,7 +46,7 @@ namespace LiteDB
         public bool IsString(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.IsString");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.IsPresent && value.Type == BsonType.String;
         }
 
@@ -63,7 +63,7 @@ namespace LiteDB
         public bool ReadBoolean(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadBoolean");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Boolean ? value.Bits.Int64 != 0 : _values.ToBson(value).AsBoolean;
         }
 
@@ -72,7 +72,7 @@ namespace LiteDB
         public int ReadInt32(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadInt32");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Int32 ? (int)value.Bits.Int64 : _values.ToBson(value).AsInt32;
         }
 
@@ -81,7 +81,7 @@ namespace LiteDB
         public long ReadInt64(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadInt64");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Int64 || value.Type == BsonType.Int32 ? value.Bits.Int64 : _values.ToBson(value).AsInt64;
         }
 
@@ -90,7 +90,7 @@ namespace LiteDB
         public double ReadDouble(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDouble");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Double ? value.Bits.Double : _values.ToBson(value).AsDouble;
         }
 
@@ -99,7 +99,7 @@ namespace LiteDB
         public decimal ReadDecimal(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDecimal");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Decimal ? value.Bits.Decimal : _values.ToBson(value).AsDecimal;
         }
 
@@ -116,7 +116,7 @@ namespace LiteDB
         public byte[] ReadBinary(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadBinary");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Binary ? (byte[])value.Reference : _values.ToBson(value).AsBinary;
         }
 
@@ -125,7 +125,7 @@ namespace LiteDB
         public DateTime ReadDateTime(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDateTime");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.DateTime ? value.Bits.DateTime : _values.ToBson(value).AsDateTime;
         }
 
@@ -134,7 +134,7 @@ namespace LiteDB
         public Guid ReadGuid(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadGuid");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.Guid ? value.Bits.Guid : _values.ToBson(value).AsGuid;
         }
 
@@ -143,7 +143,7 @@ namespace LiteDB
         public ObjectId ReadObjectId(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadObjectId");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             return value.Type == BsonType.ObjectId ? (ObjectId)value.Reference : _values.ToBson(value).AsObjectId;
         }
 
@@ -152,10 +152,10 @@ namespace LiteDB
         public List<string> ReadStringList(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadStringList");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             var count = _values.CountItems(value);
             var list = new List<string>(count);
-            for (int i = 0, item = value.Bits.First; i < count; i++, item = _values[item].Next) list.Add(_values.ToText(_values[item]));
+            for (int i = 0, item = value.Bits.First; i < count; i++, item = _values.NextItem(item)) list.Add(_values.ToText(_values[item]));
             return list;
         }
 
@@ -164,9 +164,9 @@ namespace LiteDB
         public string[] ReadStringArray(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadStringArray");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             var array = new string[_values.CountItems(value)];
-            for (int i = 0, item = value.Bits.First; i < array.Length; i++, item = _values[item].Next) array[i] = _values.ToText(_values[item]);
+            for (int i = 0, item = value.Bits.First; i < array.Length; i++, item = _values.NextItem(item)) array[i] = _values.ToText(_values[item]);
             return array;
         }
 
@@ -201,7 +201,7 @@ namespace LiteDB
         public int ReadDocument(int field)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadDocument");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             if (value.Type != BsonType.Document) throw new InvalidCastException($"A stored {value.Type} cannot be read as a document.");
             if (value.Reference != null) throw new InvalidOperationException("The generated entity map does not name the fields of this nested entity.");
             return value.Bits.First;
@@ -215,7 +215,7 @@ namespace LiteDB
         public int ReadItems(int field, out int count)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.ReadItems");
-            ref var value = ref this.At(field);
+            ref readonly var value = ref this.At(field);
             if (value.Type != BsonType.Array) throw new InvalidCastException($"A stored {value.Type} cannot be read as an array.");
             count = value.Bits.Count;
             return value.Bits.First;
@@ -227,13 +227,19 @@ namespace LiteDB
         public int NextItem(int item)
         {
             Utils.Reachability.Sometimes("api:GeneratedDocumentReader.NextItem");
-            return this.At(item).Next;
+            this.CheckActive();
+            return _values.NextItem(item);
         }
 
-        private ref MappedValue At(int field)
+        private ref readonly MappedValue At(int field)
+        {
+            this.CheckActive();
+            return ref _values[field];
+        }
+
+        private void CheckActive()
         {
             if (!this.Active) throw new InvalidOperationException("A generated document reader is only valid inside the read method it was passed to.");
-            return ref _values[field];
         }
     }
 }

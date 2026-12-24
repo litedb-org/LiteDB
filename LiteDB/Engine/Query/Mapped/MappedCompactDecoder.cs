@@ -85,7 +85,7 @@ namespace LiteDB.Engine
                 return;
             }
 
-            ref var value = ref _values[position];
+            ref var value = ref _values.Edit(position);
             switch (type)
             {
                 case BsonType.Null: value.Set(BsonType.Null); return;

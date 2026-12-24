@@ -6,6 +6,7 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace LiteDB.Tests.Engine
 {
@@ -16,6 +17,9 @@ namespace LiteDB.Tests.Engine
     public class WritePathAllocation_Tests
     {
         private const int Repeat = 200;
+        private readonly ITestOutputHelper _output;
+
+        public WritePathAllocation_Tests(ITestOutputHelper output) => _output = output;
 
         [Fact]
         public void Writing_the_fields_of_a_document_allocates_nothing()
@@ -119,6 +123,7 @@ namespace LiteDB.Tests.Engine
 
             var single = PerKey("$.Key");
             var multiple = PerKey("ITEMS($.Key)");
+            _output.WriteLine($"index key: {single} B with a single value, {multiple} B with an iterator and a set");
             (multiple - single).Should().BeGreaterThan(300, $"single {single}, multiple {multiple} bytes per key");
         }
 

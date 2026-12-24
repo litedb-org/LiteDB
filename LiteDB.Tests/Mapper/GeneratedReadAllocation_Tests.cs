@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -188,13 +189,14 @@ namespace LiteDB.Tests.Mapper
         }
 
         // An order owns itself, an address with two texts, a list and an array, and for each line an entity and a text.
-        // On 64 bits compact storage gives 1348 B through documents and 445 directly without lines, 6581 and 1418 with 10.
+        // Compact storage gives 1346 B through documents and 442 directly without lines, 6577 and 1408 with 10. A 32-bit
+        // process needs less for both, 832 and 280 without lines, so the limit is relative: a third at most is normal.
         [Theory]
-        [InlineData(CompactStorageMode.Legacy, 0, 900)]
-        [InlineData(CompactStorageMode.Compact, 0, 900)]
-        [InlineData(CompactStorageMode.Legacy, 10, 3500)]
-        [InlineData(CompactStorageMode.Compact, 10, 3500)]
-        public void Nested_entities_and_items_build_no_documents(CompactStorageMode mode, int lines, long limit)
+        [InlineData(CompactStorageMode.Legacy, 0)]
+        [InlineData(CompactStorageMode.Compact, 0)]
+        [InlineData(CompactStorageMode.Legacy, 10)]
+        [InlineData(CompactStorageMode.Compact, 10)]
+        public void Nested_entities_and_items_build_no_documents(CompactStorageMode mode, int lines)
         {
             using var engine = NestedOrder.Open(mode, Rows, lines);
             long Measure(bool direct)
@@ -214,8 +216,22 @@ namespace LiteDB.Tests.Mapper
             var bytes = Measure(direct: true);
             var documents = Measure(direct: false);
             _output.WriteLine($"{mode}, {lines} lines: {documents} B through documents, {bytes} B directly");
-            bytes.Should().BeLessThan(limit);
-            documents.Should().BeGreaterThan(limit);
+            bytes.Should().BeLessThan(documents / 2);
+        }
+
+        // Every query makes this state for its rows, also one that finds a single row. The sizes hold for 32 and 64 bits.
+        [Fact]
+        public void State_of_a_direct_read_is_a_slot_per_field_and_little_else()
+        {
+            var fields = new MappedFields(Row.Fields);
+            MappedValues Create() => new MappedValues(fields);
+            Create();
+            var bytes = Least(() => { for (var i = 0; i < Rounds; i++) Create(); }) / Rounds;
+            var slot = Unsafe.SizeOf<MappedValue>();
+            _output.WriteLine($"state: {bytes} B, {slot} B per slot");
+
+            slot.Should().Be(16 + 2 * IntPtr.Size, "a slot holds a reference, 16 bytes of value, its type and a flag");
+            (bytes - Row.Fields.Length * slot).Should().BeLessThan(13 * IntPtr.Size, "a slot more for each query is as much as another field");
         }
 
         [Fact]
