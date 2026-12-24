@@ -162,6 +162,30 @@ public sealed class BudgetProcess_Tests
     }
 
     [Fact]
+    public async Task A_run_over_the_budget_is_stopped_while_it_is_still_writing()
+    {
+        using var root = new ScratchDirectory();
+        var options = FuzzOptions.Parse(new[]
+        {
+            "--artifact-dir", root.Path, "--max-artifact-mb", BudgetMb.ToString(), "--seed", "2",
+            "--duration", "60s", "--epoch-duration", "60s"
+        });
+
+        // The child stays alive over the budget until the runner stops it. If nobody does, it leaves a file behind
+        // before it exits, so a judgement after an ordinary exit cannot satisfy this test.
+        var results = await FuzzProcessRunner.RunEpochsAsync(
+            new BudgetLiveSelfTestFuzzer(), options, 0, TimeSpan.FromSeconds(60));
+
+        Assert.False(Directory.EnumerateFiles(root.Path, BudgetLiveSelfTestFuzzer.NotStoppedFile, SearchOption.AllDirectories)
+            .Any(), "the runner did not stop a live run over the budget");
+        var result = Assert.Single(results);
+        Assert.False(result.Passed);
+        Assert.False(result.BudgetStopped);
+        Assert.Equal("ARTIFACT_BUDGET_BUDGET-LIVE-SELFTEST", result.Finding.FailureId);
+        Assert.False(File.Exists(Path.Combine(result.Directory, "filler.db")), "the bulk file was kept");
+    }
+
+    [Fact]
     public async Task A_child_that_exits_before_the_first_poll_is_still_judged()
     {
         using var root = new ScratchDirectory();
