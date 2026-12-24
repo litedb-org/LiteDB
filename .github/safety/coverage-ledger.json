@@ -1776,6 +1776,16 @@
       "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
     },
     {
+      "id": "3208-vector-compatibility-open-transaction",
+      "kind": "harness-changed",
+      "subjects": [
+        "tools/VectorCompatibility/Current/WalReuseCompatibility.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The reclaimed-WAL fixture still compares the IDs of the delayed, the abandoned and the recovered transaction, plain and encrypted, and LiteDB 5.0.21 still reads the result. Every check, order and time limit is unchanged.",
+      "reason": "TransactionMonitor.GetThreadTransaction is gone: it guessed, and could return the transaction of another reader (#3208). All three calls come right after BeginTrans on the same thread, where GetTransaction without creating returns the same transaction. The tool now also fails by name if that transaction is missing."
+    },
+    {
       "id": "3163-unix-lock-file-coordination-artifact",
       "kind": "harness-changed",
       "subjects": [
