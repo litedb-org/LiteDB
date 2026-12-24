@@ -24,7 +24,7 @@ namespace LiteDB.Client.Shared
         {
             file.Admit(shared: true);
             DatabasePathLock.Claim(file, entry.Path);
-            ClaimFamily(file, entry.OneFile);
+            if (!entry.ProtectedReads) ClaimFamily(file, entry.OneFile);
             var point = entry.CoordinationUsers > 0 ? DatabaseCoordinationLock.Claim(file, entry.Coordination) : 0;
             var previous = entry.File;
             entry.File = file;

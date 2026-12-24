@@ -21,7 +21,7 @@ namespace LiteDB.Client.Shared
             internal string Path;
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
             internal string OffReason;
-            internal bool Shared, OneFile;
+            internal bool Shared, OneFile, ProtectedReads;
             internal volatile bool Faulted;
             internal int References;
             internal readonly SharedLocalTransactionOwner HandleAdmissions = new SharedLocalTransactionOwner();

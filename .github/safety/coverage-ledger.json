@@ -2341,6 +2341,21 @@
         "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#An_idle_tenure_ends_without_being_asked_and_the_next_write_starts_one",
         "LiteDB.Tests/Internals/SharedWriterTenureIdle_Tests.cs#A_process_that_is_paused_while_idle_stops_nobody"
       ]
+    },
+    {
+      "id": "v6-review-shared-open-protected-reader",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.SharedOneFileDefaultFallback_Tests.Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3132, finding 5, and of #3146, finding 5 (orchestrating agent, 2026-12-24)",
+      "invariant": "A reader without write access to the coordination file never reads data that a participant of either Shared protocol changes meanwhile, and changes nothing itself.",
+      "reason": "The removed test pinned that such a reader is refused next to a one-file participant, because it used the legacy protocol. It now uses neither protocol and owns the database mutex during each read, which writers and checkpoints of both protocols need, so it works next to them.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
+        "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
+      ]
     }
   ]
 }

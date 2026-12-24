@@ -170,8 +170,14 @@ Deployment requirements on Unix:
   Root also hands it to the owner of the data file. So:
   - To **write**, an account needs read and write access to the data file and the
     right to create files in its directory.
-  - To **read**, it needs the same: a Shared reader publishes its snapshot in `-shm`.
-    For an account that may only read the data file, see the next point but two.
+  - To **read** next to a writer without waiting for it, an account needs the same:
+    such a reader publishes its snapshot in `-shm`. An account that may only read the
+    data file can use a connection with `readonly=true`. Each of its reads then holds
+    the writer lock until the result is complete, as every Shared read did in 5.0.21:
+    writers wait for it (dispose results promptly), and it waits for a transaction or a
+    writer without pauses. It needs read access to the log and to `<database>-lock`.
+    `-shm` is never opened to such accounts, because whoever may write it can disturb
+    the writers.
   - An account cannot give a file to a group that it is not a member of. The group of
     the new file then gets no more than everybody gets. Let the accounts share the
     group of the data file, or use a directory with the setgid bit.

@@ -270,12 +270,10 @@ unchanged: their `.db` file is complete when `Dispose` returns.
 - by a Direct or legacy-family open of the same file in the same process, which
   releases this process's idle participant first.
 
-The read-only legacy fallback does not ask: a default read-only open that falls
-back to legacy reads because it cannot create or open the one-file coordination
-files (no permission, or a read-only file system) is refused with an
-`IOException` while another process's participant lingers, that is for up to
-that process's interval (1 s by default). Retry after the interval, or set
-`shared linger=0` in the other process.
+A default read-only open that cannot create or open the one-file coordination
+files (no permission, or a read-only file system) need not ask: it reads under the
+database mutex, as 5.0.21 did, next to a lingering or active participant of another
+process.
 
 **Windows: `File.Delete` and other exclusive file operations.** A lingering
 process keeps the database files open. On Windows, `File.Delete`, `File.Move`,

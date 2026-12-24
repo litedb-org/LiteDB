@@ -14,7 +14,8 @@ whose `-shm` attach fails (access denied, a sharing violation, an unknown or
 damaged map) throws from the constructor; there is no connection to inspect and
 no protected-read fallback. The one exception is a default read-only open that
 cannot create or open the coordination files for lack of permission (including
-a read-only file system): it uses protected legacy reads, as 5.0.21 did. Fix the
+a read-only file system): each of its reads owns the database mutex until the result
+is complete, as in 5.0.21, so it works next to writers, and they wait for each other. Fix the
 reported cause and reopen; never delete `-shm` while a participant is alive. See
 [Shared coordination deployment](shared-one-file-prototype.md).
 

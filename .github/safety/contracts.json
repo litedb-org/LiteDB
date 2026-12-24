@@ -1444,12 +1444,12 @@
         {"test": "LiteDB.Tests/Internals/SharedRequestAdmission_Tests.cs#Concurrent_processes_open_use_dispose_behind_a_retired_map_and_a_departing_dms_holder", "model": "exception", "proves": "Four processes open, write, read and dispose default Shared connections 40 times each behind a gracefully retired map and another process holding exclusive DMS; every constructor waits instead of failing not-Ready, and a cold reopen finds all 160 rows and the sentinel (failed on macOS and Windows in run 42605154488 before the fix)."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#One_deadline_covers_both_DMS_waits", "model": "exception", "proves": "With the whole open budget spent before the shared DMS wait, the takeover wait makes no retry and the open fails with the operator-facing not-Ready message: both waits under bootstrap share one deadline."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Child_forked_without_exec_keeps_no_lock_after_the_participant_closes", "model": "exception", "proves": "Linux and macOS: a real fork() of the test host, stopped and never exec'd, shares the participant's descriptions; after the participant's final close an independent probe takes exclusive DMS, a Direct open is admitted and a Shared open proceeds as first without waiting, because every OFD lock is unlocked before close. Without the unlock DMS and native admission stay held for the child's lifetime."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_takes_over_an_empty_map_once_its_holder_leaves", "model": "exception", "proves": "A zero-length, never-Ready map whose exclusive DMS outlives its owner is waited for, then reset and validated by the opener as sole participant."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Two_openers_without_a_common_bootstrap_do_not_wait_for_each_other_and_one_becomes_first", "proves": "Without a common bootstrap mutex (accounts, containers) two openers that have both waited behind a leaving holder of a map that is not Ready end with exactly one first participant, 25 times; the other one attaches once the map is Ready. Failed first: each kept shared DMS and waited for the other."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#An_opener_that_waits_leaves_the_way_to_another_one_free", "proves": "At each retry a real open holds no DMS: a holder of shared DMS, as earlier builds keep it while they wait, becomes exclusive, and the open becomes first only after that one left."},
         {"test": "LiteDB.Tests/Internals/SharedOpenWait_Tests.cs#Open_waits_for_a_transaction_that_is_longer_than_five_seconds", "proves": "A real process that attaches behind a six second transaction waits for its commit instead of failing after five seconds."},
         {"test": "LiteDB.Tests/Internals/SharedOpenWait_Tests.cs#Open_waits_past_its_limit_while_the_other_process_works_on_the_files", "proves": "Behind a held bootstrap mutex the limit counts from the last change of the data file, the log, the sort file or the rebuild file: with a TIMEOUT of one second an open waits for four seconds of visible work and then attaches."},
         {"test": "LiteDB.Tests/Internals/SharedOpenWait_Tests.cs#Open_behind_a_bootstrap_that_does_nothing_ends_in_a_lock_timeout_that_names_the_cause", "model": "exception", "proves": "Behind a bootstrap mutex whose owner changes nothing the open ends after TIMEOUT in LOCK_TIMEOUT that says what it waited for, and changes nothing for the next open."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_takes_over_an_empty_map_once_its_holder_leaves", "model": "exception", "proves": "A zero-length, never-Ready map whose exclusive DMS outlives its owner is waited for, then reset and validated by the opener as sole participant."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyOpen_Tests.cs#Open_takes_over_when_a_shared_holder_leaves_during_the_wait", "model": "exception", "proves": "A shared DMS holder on a retired map leaves after the opener's first failed takeover attempt (not-ready-retry); the opener retries, takes over and reads complete indexed rows."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Takeover_waits_for_WRITE_of_a_holder_whose_DMS_died_first", "model": "process-death", "proves": "A DMS holder process is killed while the opener waits and a WRITE holder process only when the opener retries WRITE (the kernel's close order for a killed holder); the takeover waits for the real WRITE lock and reads every committed row instead of failing with WRITE ownership mismatch."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileNotReadyProcess_Tests.cs#Opener_after_a_killed_bootstrapper_waits_for_its_dying_WRITE", "model": "process-death", "proves": "After a bootstrapper is killed mid-bootstrap (mutex and DMS free, not reported abandoned on Linux), a WRITE holder killed on the opener's WRITE retry is waited for; the first opener resets and validates the map."},
@@ -2112,11 +2112,18 @@
           "proves": "macOS, directory without create rights: the default read-only open still refuses twice with the permission error, creating and changing no file, when the data file is writable (writers not fenced by permissions) or an ABI-2 authority (-shm) exists (a participant may be live and its family claim cannot be read)."
         },
         {
-          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_with_an_unusable_authority_still_refuses_a_live_one_file_participant",
-          "model": "process-death",
-          "proves": "With an unwritable -shm and a live one-file participant in another process, the default read-only fallback is refused twice by the legacy family claim without changing the data; after the participant exits the same open falls back and reads.",
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
+          "proves": "With an unwritable -shm a default read-only connection reads under the database mutex next to a live one-file writer of another process: it sees each acknowledged commit that is only in the log, a second one joins it, a writer that starts later attaches, and a commit behind its open result completes after that result with the result unchanged.",
           "via": [
-            "LiteDB.Tests.SharedMutexHarness/SharedOneFileReuseHarness.cs"
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
+          ]
+        },
+        {
+          "test": "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free",
+          "model": "process-death",
+          "proves": "Such a reader is killed with an open result, so while it owns the database mutex: the writer that waited for it commits, and every row is there.",
+          "via": [
+            "LiteDB.Tests.SharedMutexHarness/SharedWriterTenureHarness.cs"
           ]
         },
         {
