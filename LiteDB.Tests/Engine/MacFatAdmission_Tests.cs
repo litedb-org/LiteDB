@@ -20,7 +20,7 @@ namespace LiteDB.Tests.Engine
     /// (LITEDB_HARNESS_REFUSAL) and reject busy, retry and timeout refusals, and this process times its own.
     /// </summary>
     [Collection("DirectProcessHost")]
-    public class MacFatAdmission_Tests : IDisposable
+    public partial class MacFatAdmission_Tests : IDisposable
     {
         private const string Nfc = "caf\u00e9.db";
         private const string Nfd = "cafe\u0301.db";

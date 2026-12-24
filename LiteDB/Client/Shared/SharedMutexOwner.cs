@@ -90,23 +90,18 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         /// <summary>Runs on the holder before it performs a release posted by <see cref="Exit"/>.</summary>
         internal Action BeforePostedRelease { get; set; }
-
         /// <summary>Runs on a caller after it published a command, before it signals the holder.</summary>
         internal Action BeforeNotify { get; set; }
-
         /// <summary>Holder wake-ups by a signal that carried no command.</summary>
         internal int EmptySignaledWakes;
-
         /// <summary>Runs on the holder after it found the owner thread exited, before it cleans up.</summary>
         internal Action BeforeOwnerExitedCleanup { get; set; }
-#endif
-
-#if DEBUG || TESTING
+        /// <summary>Runs on a caller after it found the owner thread exited, before it sends the cleanup.</summary>
+        internal Action BeforeExitedOwnerSend { get; set; }
+        /// <summary>Runs on the holder after it woke, before it reads the pending command.</summary>
+        internal Action BeforeTakeCommand { get; set; }
         /// <summary>Test hook: whether a holder thread was started and has not exited.</summary>
-        internal bool HasHolderThread
-        {
-            get { lock (_sync) return _holder != null; }
-        }
+        internal bool HasHolderThread { get { lock (_sync) return _holder != null; } }
 #endif
 
         /// <summary>Changes whenever ownership ends, so a stale release is ignored.</summary>
@@ -269,11 +264,7 @@ namespace LiteDB.Client.Shared
                 }
                 return true;
             }
-            catch
-            {
-                _gate.Release();
-                throw;
-            }
+            catch { _gate.Release(); throw; }
         }
 
         /// <summary>
@@ -306,6 +297,9 @@ namespace LiteDB.Client.Shared
                 _gate.Release();
                 return true;
             }
+#if DEBUG || TESTING
+            this.BeforeExitedOwnerSend?.Invoke();
+#endif
             this.Send(Command.ReleaseExitedOwner);
             return true;
         }
@@ -338,8 +332,8 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// Run a command on the holder thread and wait for it. Only the gate's holder,
-        /// or a caller that finds the gate's owner exited, sends; a posted release
-        /// opens the gate only after it completed, so one command is pending at most.
+        /// or a caller while the gate's owner is exited, sends; a posted release opens
+        /// the gate only after it completed, so one command is pending at most.
         /// </summary>
         private bool Send(Command command)
         {
@@ -347,6 +341,9 @@ namespace LiteDB.Client.Shared
             {
                 lock (_sync)
                 {
+                    // The exited ownership may have ended since the caller saw it, and the slot may hold a
+                    // later owner's posted release. While the exited owner is still set, the slot is empty.
+                    if (command == Command.ReleaseExitedOwner && (_owner == null || _owner.IsAlive)) return false;
                     this.EnsureHolder();
                     _command = command;
                     _commandTimeout = Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
@@ -373,6 +370,9 @@ namespace LiteDB.Client.Shared
             while (true)
             {
                 var signaled = _posted.Wait(Poll);
+#if DEBUG || TESTING
+                this.BeforeTakeCommand?.Invoke();
+#endif
                 Command command;
                 var ownerExited = false;
                 lock (_sync)

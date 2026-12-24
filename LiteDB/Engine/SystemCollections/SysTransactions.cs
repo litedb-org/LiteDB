@@ -24,7 +24,7 @@ namespace LiteDB.Engine
                     ["pagesInLogFile"] = transaction.Pages.DirtyPages.Count,
                     ["newPages"] = transaction.Pages.NewPages.Count,
                     ["deletedPages"] = transaction.Pages.DeletedPages,
-                    ["modifiedPages"] = transaction.CopySnapshots().Sum(x => x.EstimateModifiedPages())
+                    ["modifiedPages"] = transaction.CopySnapshots().Sum(x => x.CountModifiedPages())
                 };
             }
         }

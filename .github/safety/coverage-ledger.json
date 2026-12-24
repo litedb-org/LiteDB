@@ -162,6 +162,34 @@
       "owner": "JKamsker",
       "review": "2027-03-31",
       "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_folder_that_takes_the_name_of_a_renamed_folder_is_not_joined",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.A_folder_whose_lock_file_was_replaced_is_not_joined",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_deleted_and_copied_back_is_not_taken_for_the_new_file",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
+    },
+    {
+      "test": "LiteDB.Tests.Engine.MacFatAdmission_Tests.An_open_database_replaced_by_a_rename_is_not_taken_for_the_new_file",
+      "reason": "MacFatStorageFact: runs only on macOS with LITEDB_STORAGE_DIR on an exFAT or msdos (FAT) disk image, which the storage-matrix CI job attaches (macos-exfat item, full tier; storage-matrix-macos.sh runs one session per image). The partition legs have no such volume, so the test is skipped there; the storage-matrix job runs it and fails on any skipped or failed test (check_trx_executed.py), and Safety evidence requires that job to succeed.",
+      "owner": "JKamsker",
+      "review": "2027-03-31",
+      "gap": "Not counted by the partition evidence: it covers D-33 admission on macOS FAT and exFAT (one writer per folder on the directory's lock file, read-only coexistence, one host per file in a process) only through the storage-matrix job's own TRX check on the macOS exFAT and FAT32 images, not through the per-leg evidence manifest."
     }
   ],
   "dispositions": [
@@ -827,6 +855,20 @@
       "reason": "Only adds tests: the run summary now reports retained corpus cases the harness dropped for a missing input (count, reasons, targets) and adds nothing when none were dropped. No existing test or assertion changed."
     },
     {
+      "id": "fuzz-budget-gate-counts-retained-bytes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.FuzzArtifactBudget_Tests.The_gate_counts_active_runs_beyond_their_allowance"
+      ],
+      "disposition": "replaced",
+      "invariant": "No epoch starts once the bytes that stay in the artifact root reach the budget. A running run that overflows the root is still stopped and blamed by its own poll, and the limits and the poll interval are unchanged.",
+      "reason": "The old test pinned that one running run beyond its allowance closes the pre-epoch check. That ended an innocent shard for good while the offender was about to be stopped, and it made Concurrent_child_processes_share_one_budget_and_only_the_offender_is_blamed fail now and then (Fuzz runs 50220835781, 50297375525, 50379795460, 50917072601 and 51429504078). The check now counts only bytes outside running runs; the renamed test asserts that, the limit itself, and that a finished run's bytes count.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/FuzzArtifactBudget_Tests.cs#The_gate_counts_what_stays_and_leaves_active_runs_to_their_polls",
+        "LiteDB.Fuzz.Tests/BudgetProcess_Tests.cs#An_epoch_starts_while_another_run_is_over_its_allowance"
+      ]
+    },
+    {
       "id": "3060-preserve-corpus-producer",
       "kind": "harness-changed",
       "subjects": [
@@ -835,6 +877,18 @@
       "disposition": "strengthened",
       "invariant": "The pinned corpus producer must match its exact recorded source hash; all 56 fixture/archive/database hashes and pending-failure diagnostics remain enforced.",
       "reason": "Preserves the byte-identical original generator in tools/ReleaseCompatibility/provenance/generate-release-corpus.py while the current operational tool gains bounded timeouts. The verifier still requires an exact producer hash match and rejects unknown producer hashes."
+    },
+    {
+      "id": "3219-bounded-download-retry",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-release-compatibility.py",
+        "scripts/test-5021-regression-compatibility.py",
+        "scripts/test-prerelease-compatibility.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The same files and versions are checked. Every pinned file must match its SHA-256, and a file that cannot be downloaded fails the script.",
+      "reason": "A download is asked again at most three times, and only after HTTP 429, HTTP 5xx, a timeout or a broken connection (scripts/download_retry.py). The manifest of the released databases, which had no hash check, is now pinned by tools/ReleaseCompatibility/artifacts-manifest.sha256. .github/scripts/test_download_retry.py covers the retry, HTTP 404 and a wrong hash."
     },
     {
       "id": "3059-refuse-volatile-only-writes",
@@ -2166,6 +2220,10 @@
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_database_admits_its_peers_under_any_spelling_and_is_alone_in_its_folder",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_rebuild_keeps_every_spelling_of_the_database_out",
         "LiteDB.Tests/Engine/MacFatAdmission_Tests.cs#A_Shared_rebuild_keeps_the_folder_and_admits_peers_after",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#A_folder_that_takes_the_name_of_a_renamed_folder_is_not_joined",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#A_folder_whose_lock_file_was_replaced_is_not_joined",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#An_open_database_deleted_and_copied_back_is_not_taken_for_the_new_file",
+        "LiteDB.Tests/Engine/MacFatAdmission_Tests.Replaced.cs#An_open_database_replaced_by_a_rename_is_not_taken_for_the_new_file",
         "LiteDB.Tests/Internals/NativeBindingResolution_Tests.cs#The_folder_admission_lock_file_has_one_fixed_name"
       ]
     },

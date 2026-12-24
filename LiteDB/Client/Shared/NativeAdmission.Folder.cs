@@ -41,18 +41,18 @@ namespace LiteDB.Client.Shared
 
         /// <summary>
         /// One file, one host. A folder-keyed key is the path the file had when it was opened, and a database can be
-        /// renamed or moved (also into another directory) while open. So every folder-keyed open compares the volume's
-        /// current name of its file (F_GETPATH) with that of every folder-keyed host of this process: two descriptors of
-        /// one file always agree, two files never. The host its key found must be that file; any other host must not.
+        /// renamed or moved (also into another directory) while open, or deleted or replaced by another file. So every
+        /// folder-keyed open compares its file with that of every folder-keyed host of this process, by current name and
+        /// file ID (<see cref="DatabaseFileLock.SameDatabase"/>). The host its key found must have that file open; any
+        /// other host must not.
         /// </summary>
         private static void RequireOwnPath(DatabaseFileLock file, Entry hit)
         {
             if (!file.FolderKeyed) return;
-            var path = file.CurrentPath();
             foreach (var other in Entries.Values)
             {
                 if (other.Folder == null) continue;
-                var same = other.File.TryCurrentPath() == path;
+                var same = file.SameDatabase(other.File);
                 if (other == hit ? !same : same) throw new LocalConflictException(Alias);
             }
         }
@@ -66,6 +66,7 @@ namespace LiteDB.Client.Shared
             if (Entries.TryGetValue("folder:" + filename, out var stale) && stale.Folder != null)
                 throw new LocalConflictException(Alias);
         }
+
         /// <summary>
         /// Another database of the directory is already admitted in this process: share its description. A writer
         /// converts the directory's admission to exclusive (atomically; refused while another process holds a
@@ -79,6 +80,11 @@ namespace LiteDB.Client.Shared
             if (folder.Lock.LocksDataFile)
                 throw new LocalConflictException(FolderRule + ": this process reads a database of this directory without its lock file " +
                     "(the directory is not writable); open one database of this directory at a time.");
+            // The folder is found by its path. A directory that was renamed, moved or replaced since then took the held
+            // lock file with it: sharing that lock would leave the directory now at this path open to other processes.
+            if (!file.SameLockFile(folder.Lock))
+                throw new LocalConflictException(FolderRule + ": this directory, or its lock file, was renamed, moved or replaced while " +
+                    "this process had a database of it open; close that database first.");
             // A rebuild's temporary database, next to the database it rebuilds (which this process holds for writing):
             // the directory's admission already keeps every other process out of it.
             if (candidate) return;

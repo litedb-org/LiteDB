@@ -108,26 +108,47 @@ namespace LiteDB.Client.Shared
             return DatabaseLockFile.Open(Path, LockKey, readOnly, create);
         }
 
+        /// <summary>D-33: this admission's database file is the one <paramref name="held"/> has open (<see cref="SameFile"/>).</summary>
+        internal bool SameDatabase(DatabaseFileLock held) => SameFile(_handle, held._handle);
+
         /// <summary>
-        /// D-33: the path of this open file as the volume stores it now (Darwin <c>F_GETPATH</c>): after a rename while
-        /// open, the new name. Tells two names of one open file apart from two files where file IDs cannot.
+        /// D-33: this admission's lock file is the one <paramref name="held"/> has open and locked. The lock must also
+        /// show through this description: two empty lock files, one of them deleted, could have one name and one ID.
         /// </summary>
-        internal string CurrentPath()
+        internal bool SameLockFile(DatabaseFileLock held) => SameFile(_lockHandle, held._lockHandle) && this.Conflicts(Admission);
+
+        /// <summary>
+        /// Whether two open descriptors on macOS FAT or exFAT are one file: one current path and one file ID. Neither is
+        /// enough alone. A file that was deleted, or replaced by a rename, while open keeps its last path, so the file now
+        /// at that path has the same one. An ID is not stable, but at one moment both descriptors of a file report the
+        /// same one. Path and ID can change between the two reads (a rename, a first cluster): then they are read again.
+        /// </summary>
+        private static bool SameFile(SafeFileHandle opened, SafeFileHandle held)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                var file = PathAndIdentity(opened);
+                string other;
+                try { other = PathAndIdentity(held); }
+                catch (IOException) { return false; } // no path or no link any more: not a file just opened by its path
+                if (file == other) return true;
+                if (attempt == 4 || file == PathAndIdentity(opened)) return false;
+            }
+        }
+
+        private static string PathAndIdentity(SafeFileHandle handle) => CurrentPath(handle) + "\0" + DatabaseFileIdentity.Read(handle);
+
+        // The path of an open file as the volume stores it (Darwin F_GETPATH): after a rename while open, the new name;
+        // after a delete or a replacement, the last one.
+        private static string CurrentPath(SafeFileHandle handle)
         {
             var buffer = new byte[1024]; // MAXPATHLEN
             int result;
-            do result = DatabaseUnixNative.Api.PathDarwin(_handle, 50, buffer); // F_GETPATH
+            do result = DatabaseUnixNative.Api.PathDarwin(handle, 50, buffer); // F_GETPATH
             while (result < 0 && Marshal.GetLastWin32Error() == 4);
             if (result < 0) throw Error("fcntl F_GETPATH");
             var length = Array.IndexOf(buffer, (byte)0);
             return System.Text.Encoding.UTF8.GetString(buffer, 0, length < 0 ? buffer.Length : length);
-        }
-
-        /// <summary><see cref="CurrentPath"/>, or null when the volume names the open file no more (deleted while open).</summary>
-        internal string TryCurrentPath()
-        {
-            try { return this.CurrentPath(); }
-            catch (IOException) { return null; }
         }
 
         /// <summary>A read-only fallback that holds its locks on the data descriptor itself, not on a lock file.</summary>

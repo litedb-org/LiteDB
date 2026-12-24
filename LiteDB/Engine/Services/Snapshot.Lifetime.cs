@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 
 namespace LiteDB.Engine
@@ -16,26 +17,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The changed pages in memory, for a thread that does not use this snapshot: an estimate while
-        /// the call that does adds or releases pages, and never a failure.
+        /// Count the changed pages for a diagnostic query on any thread. The owner may commit and dispose
+        /// this snapshot meanwhile, which is no damage: it has no changed pages then. An ENSURE here (as in
+        /// <see cref="GetWritablePages"/>, for the owner) would stop the engine and mark the file (#3202).
+        /// Reads only page flags, never a buffer, which may belong to the disk writer or another page by now.
         /// </summary>
-        internal int EstimateModifiedPages()
+        internal int CountModifiedPages()
         {
-            var count = 0;
-            if (_mode == LockMode.Read) return count;
-            try
-            {
-                if (_collectionPage != null && _collectionPage.OwnsBuffer && _collectionPage.IsDirty) count++;
-                foreach (var page in _localPages.Values)
-                {
-                    if (page.OwnsBuffer && page.IsDirty) count++;
-                }
-            }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is NullReferenceException || ex is IndexOutOfRangeException)
-            {
-                // The dictionary changed under this enumeration.
-            }
-            return count;
+            if (_disposed || _mode == LockMode.Read) return 0;
+
+            var count = UnsynchronizedCopy.Of(_localPages.Values).Count(x => x.OwnsBuffer && x.IsDirty);
+
+            return _collectionPage != null && _collectionPage.OwnsBuffer && _collectionPage.IsDirty ? count + 1 : count;
         }
 
         public void Dispose()
