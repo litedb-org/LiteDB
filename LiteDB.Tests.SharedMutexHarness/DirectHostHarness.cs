@@ -84,14 +84,18 @@ internal static class DirectHostHarness
         }
         if (mode == "direct-host-rebuild-refused")
         {
+            // The rebuild is held for as long as this process runs, so the opens wait for it in vain.
+#if TESTING
+            LiteDB.Client.Shared.NativeAdmission.PathTimeout = TimeSpan.FromMilliseconds(500);
+#endif
             foreach (var connection in new[] { ConnectionType.Direct, ConnectionType.Shared })
             {
                 try
                 {
                     using var database = new LiteDatabase(new ConnectionString { Filename = filename, Password = password, Connection = connection, SharedOneFile = false });
-                    throw new InvalidOperationException("Incomplete rebuild unexpectedly opened");
+                    throw new InvalidOperationException("A file that a rebuild is replacing unexpectedly opened");
                 }
-                catch (LiteException error) when (error.ErrorCode == LiteException.REBUILD_INCOMPLETE) { }
+                catch (IOException error) when (error.Message == "Database admission is busy; retry opening.") { }
             }
             Console.WriteLine("done");
             return true;

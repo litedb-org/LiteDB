@@ -11,7 +11,11 @@ namespace LiteDB.Client.Shared
         private const string PathLockRequirement =
             "Database creation, maintenance and replacement on Unix exclude other processes";
 
+#if DEBUG || TESTING
+        internal static TimeSpan PathTimeout = TimeSpan.FromSeconds(5); // tests of a refusal shorten the bound
+#else
         internal static readonly TimeSpan PathTimeout = TimeSpan.FromSeconds(5);
+#endif
 
         /// <summary>
         /// The file whose exclusive flock is the cross-process half of the path fence on Unix:
@@ -40,17 +44,19 @@ namespace LiteDB.Client.Shared
 
             /// <param name="lockFile">False: keep the mutex alone and leave the lock file untouched
             /// (see <see cref="EnterOpenPath"/>).</param>
-            internal PathMutex(string filename, bool readOnly, bool lockFile = true)
+            /// <param name="wait">How long to wait for the fence; <see cref="PathTimeout"/> when not given.</param>
+            internal PathMutex(string filename, bool readOnly, bool lockFile = true, TimeSpan? wait = null)
             {
+                var timeout = wait ?? PathTimeout;
                 _mutex = SharedMutexFactory.CreateFileFenced("LiteDB.Admission.Path." + SharedMutexNameFactory.CreateUsingSha1(filename));
                 try
                 {
                     var waited = Stopwatch.StartNew();
-                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, PathTimeout)) throw PathBusy(); }
+                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, timeout)) throw PathBusy(); }
                     catch (AbandonedMutexException) { }
                     if (lockFile)
                     {
-                        try { _file = EnterPathLock(filename, PathTimeout - waited.Elapsed, readOnly); }
+                        try { _file = EnterPathLock(filename, timeout - waited.Elapsed, readOnly); }
                         catch { _mutex.ReleaseMutex(); throw; }
                     }
                     FencesCreation = lockFile || RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
@@ -91,6 +97,15 @@ namespace LiteDB.Client.Shared
             var lockFile = System.IO.File.Exists(PathLockFilename(canonical)) || (!readOnly && create && !System.IO.File.Exists(canonical));
             return new PathMutex(canonical, readOnly, lockFile);
         }
+
+        /// <summary>
+        /// The path fence for a look at a rebuild's guard: it creates nothing. The native registry gate comes after
+        /// the fence in the lock order, so a caller inside it does not wait: a rebuild that runs is busy at once.
+        /// Null on a platform without the fence.
+        /// </summary>
+        internal static IDisposable EnterPathOfRebuild(string canonical) => !DatabaseFileIdentity.SupportedFor(canonical) ? null :
+            new PathMutex(canonical, readOnly: true, lockFile: System.IO.File.Exists(PathLockFilename(canonical)),
+                wait: Monitor.IsEntered(Gate) ? TimeSpan.Zero : PathTimeout);
 
         // The mutex is recursive (Maintain -> Rebuild -> LockReplacement), but a second descriptor's
         // flock would conflict with the owner's own. Holding the mutex excludes every other thread of
