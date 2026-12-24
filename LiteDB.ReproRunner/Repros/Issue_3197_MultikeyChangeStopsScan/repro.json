@@ -12,5 +12,17 @@
   "tags": [
     "regression-proof"
   ],
-  "state": "green"
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: the update skipped documents and the delete stopped"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: both changes reached every document"
+    }
+  }
 }
