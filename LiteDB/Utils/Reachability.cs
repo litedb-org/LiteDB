@@ -17,7 +17,11 @@ namespace LiteDB.Utils
     internal static class Reachability
     {
 #if DEBUG || TESTING
-        private static ConcurrentDictionary<string, long[]> _hits = NewCounters();
+        /// <summary>
+        /// A counter has 32 bits: a 32-bit process does not align one of 64, and an atomic increment across two
+        /// cache lines is thousands of times slower on some processors.
+        /// </summary>
+        private static ConcurrentDictionary<string, int[]> _hits = NewCounters();
 
         /// <summary>
         /// Test observer: runs on the hitting thread after the hit is counted, for example to
@@ -31,7 +35,9 @@ namespace LiteDB.Utils
         internal static void Sometimes(string situation)
         {
 #if DEBUG || TESTING
-            Interlocked.Increment(ref Volatile.Read(ref _hits).GetOrAdd(situation, _ => new long[1])[0]);
+            var counter = Volatile.Read(ref _hits).GetOrAdd(situation, _ => new int[1]);
+            // A full counter keeps its maximum, because a marker that was hit must never read as not hit.
+            if (Interlocked.Increment(ref counter[0]) < 0) Volatile.Write(ref counter[0], int.MaxValue);
             Volatile.Read(ref Observer)?.Invoke(situation);
 #endif
         }
@@ -49,18 +55,22 @@ namespace LiteDB.Utils
         }
 
 #if DEBUG || TESTING
-        /// <summary>Hit counts since the last <see cref="Reset"/>, by marker name.</summary>
+        /// <summary>Hit counts since the last <see cref="Reset"/>, by marker name; at most <see cref="int.MaxValue"/>.</summary>
         internal static IDictionary<string, long> Snapshot()
         {
             var hits = new SortedDictionary<string, long>(StringComparer.Ordinal);
-            foreach (var pair in Volatile.Read(ref _hits)) hits[pair.Key] = Interlocked.Read(ref pair.Value[0]);
+            foreach (var pair in Volatile.Read(ref _hits))
+            {
+                var count = Volatile.Read(ref pair.Value[0]);
+                hits[pair.Key] = count < 0 ? int.MaxValue : count; // negative while another thread corrects it
+            }
             return hits;
         }
 
         internal static void Reset() => Volatile.Write(ref _hits, NewCounters());
 
-        private static ConcurrentDictionary<string, long[]> NewCounters() =>
-            new ConcurrentDictionary<string, long[]>(StringComparer.Ordinal);
+        private static ConcurrentDictionary<string, int[]> NewCounters() =>
+            new ConcurrentDictionary<string, int[]>(StringComparer.Ordinal);
 #endif
     }
 }

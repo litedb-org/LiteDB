@@ -12,9 +12,10 @@ import os
 import pathlib
 import subprocess
 import tempfile
-import urllib.request
 import zipfile
 from xml.sax.saxutils import escape
+
+from download_retry import DownloadError, fetch
 
 ARCHIVES = ("DropIndex_5_0_21", "WalCrash_5_0_21", "ForeignWal_5_0_21", "ConcurrentWalCrash_5_0_21")
 RAW_BASE_URL = "https://raw.githubusercontent.com/litedb-org/LiteDB-Artifacts/"
@@ -40,10 +41,10 @@ def artifact(root, name):
         if not path.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)
             url = RAW_BASE_URL + manifest["revision"] + "/" + entry["path"]
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
-            if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-                raise SystemExit(f"{name}: {url} has SHA-256 {hashlib.sha256(data).hexdigest()}, pinned {entry['sha256']}.")
+            try:
+                data = fetch(url, entry["sha256"])
+            except DownloadError as error:
+                raise SystemExit(f"{name}: {error}") from None
             partial = path.with_name(path.name + ".part")
             partial.write_bytes(data)
             partial.replace(path)

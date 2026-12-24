@@ -38,7 +38,7 @@ namespace LiteDB.Engine
             {
                 if (previous != null && previous.CompareTo(value, indexer.Collation) == 0) continue;
                 previous = value;
-                var idx = new IndexEquals(this.Name, value);
+                var idx = new IndexEquals(this.Name, value) { Order = this.Order };
 
                 foreach (var node in idx.Execute(indexer, index))
                 {
