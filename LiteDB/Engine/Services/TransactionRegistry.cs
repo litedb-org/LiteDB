@@ -9,12 +9,22 @@ namespace LiteDB.Engine
     /// Bounded transaction registration without a monitor lock. Each slot owns
     /// one transaction reference; readers copy references with acquire semantics
     /// and never enumerate a collection that another thread can resize.
+    /// A slot only publishes the reference. Who removed a transaction, and so returns
+    /// its admission lease, is decided by <see cref="TransactionService.ClaimRegistration"/>.
     /// </summary>
     internal sealed class TransactionRegistry
     {
         private readonly TransactionService[] _slots = new TransactionService[MAX_OPEN_TRANSACTIONS];
         private int _count;
         private int _closed;
+
+#if DEBUG || TESTING
+        /// <summary>
+        /// Test hook between the steps of an operation: "publishing" (registered, not in a slot yet),
+        /// "drained" (closing emptied a slot, not claimed yet), "claimed" (removal won, slot not empty yet).
+        /// </summary>
+        internal Action<string> RegistrationStage;
+#endif
 
         public void Add(TransactionService transaction)
         {
@@ -27,6 +37,12 @@ namespace LiteDB.Engine
                 if (count == _slots.Length) throw new LiteException(0, "Maximum number of transactions reached");
                 if (Interlocked.CompareExchange(ref _count, count + 1, count) == count) break;
             }
+
+            // Before publication: closing can take the transaction as soon as a slot holds it.
+            transaction.MarkRegistered();
+#if DEBUG || TESTING
+            RegistrationStage?.Invoke("publishing");
+#endif
 
             while (true)
             {
@@ -56,6 +72,11 @@ namespace LiteDB.Engine
             {
                 var transaction = Interlocked.Exchange(ref _slots[i], null);
                 if (transaction == null) continue;
+#if DEBUG || TESTING
+                RegistrationStage?.Invoke("drained");
+#endif
+                // A removal that claimed it first gives back the capacity and the lease.
+                if (!transaction.ClaimRegistration()) continue;
                 Interlocked.Decrement(ref _count);
                 transactions.Add(transaction);
             }
@@ -67,18 +88,34 @@ namespace LiteDB.Engine
             if (Volatile.Read(ref _closed) != 0) throw new ObjectDisposedException(nameof(TransactionRegistry));
         }
 
+        /// <summary>
+        /// Remove a transaction. At most one caller gets true, and nobody does once <see cref="Close"/> took it.
+        /// Releasing a finished transaction returns its lease only on true. A registration that failed returns
+        /// the lease it has just taken whatever this answers, and leases of transactions that closing took end
+        /// with the lock service.
+        /// </summary>
         public bool Remove(TransactionService transaction)
         {
+            // The reference returned by a CompareExchange that stores null must not decide this:
+            // on ARM64 without LSE atomics (every Native AOT build for Linux and Windows) a
+            // collection can move the object before the comparison, so a successful swap looks
+            // failed and nobody returns the lease (#3206, dotnet/runtime#139805).
+            if (!transaction.ClaimRegistration()) return false;
+#if DEBUG || TESTING
+            RegistrationStage?.Invoke("claimed");
+#endif
             for (var i = 0; i < _slots.Length; i++)
             {
-                if (ReferenceEquals(Volatile.Read(ref _slots[i]), transaction) &&
-                    ReferenceEquals(Interlocked.CompareExchange(ref _slots[i], null, transaction), transaction))
-                {
-                    Interlocked.Decrement(ref _count);
-                    return true;
-                }
+                if (!ReferenceEquals(Volatile.Read(ref _slots[i]), transaction)) continue;
+                // Only the claim's owner and closing empty an occupied slot. A slot that
+                // closing emptied can be reused only by an Add that will refuse and
+                // remove itself, so this write never hides a live transaction.
+                Volatile.Write(ref _slots[i], null);
+                break;
             }
-            return false;
+            // After the slot is empty, so reserved capacity always finds a vacancy.
+            Interlocked.Decrement(ref _count);
+            return true;
         }
 
         public TransactionService FindForThread(Thread thread)
