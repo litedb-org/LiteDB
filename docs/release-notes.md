@@ -843,8 +843,15 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Mapping failures throw `LiteException` 221** (`MAPPING_ERROR`), which names the
   member. 5.0.21 threw `InvalidCastException`, `ArgumentException` and others.
   `mapper.ToDocument(...)` of an array or list throws it too; 5.0.21 returned null.
-- **A `ulong` assigned to a `BsonValue`** (`doc["n"] = 5UL`) becomes an Int64 (a
-  Double in 5.0.21). Members of mapped classes are not affected.
+- **A `ulong` converted to a `BsonValue`** (`doc["n"] = 5UL`, `FindById(5UL)`) becomes
+  an Int64 (a Double in 5.0.21). Raw documents of 5.0.21 with a `ulong` key or field
+  above 2^53 hold the rounded Double and are not found by the exact value: use
+  `(double)id`, or
+  [rewrite them](migration-v6.md#large-ulong-values-in-raw-documents). Members of
+  mapped classes are not affected.
+- **A pragma value that the pragma cannot hold** is refused in every spelling. 5.0.21
+  took a negative number as text and a fraction below 1 (`PRAGMA TIMEOUT = '-5'`,
+  `PRAGMA TIMEOUT = 0.4`); after the first of these every call failed.
 - **`Min` and `Max` of an empty collection** return null or the default instead of
   throwing.
 - **Other exception types**: use after `Dispose` throws `LiteException` 137 instead

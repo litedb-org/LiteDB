@@ -35,6 +35,7 @@ normal app is most likely to hit.
 | LINQ: `x.N < 5` on a nullable member | Rows where `N` is null no longer match, as in C# | `x.N < 5 \|\| x.N == null` if you want them |
 | LINQ range on an enum stored by name: `x.Level >= Level.Mid` | Throws `InvalidOperationException`. 5.0.21 compared the names as text and returned wrong rows | `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)` |
 | Compares a `decimal` member with a fractional `double`: `Find("Price = 31.6")`, `Query.EQ("Price", 31.6)`, `x.Price == (decimal)d`, `(double)x.Price == d` | No longer matches, and `>= 31.6` misses the boundary | `Query.EQ("Price", 31.6m)`, a `decimal` variable in LINQ, or `DECIMAL(31.6)` in SQL and string expressions |
+| Raw documents with a `ulong` above 2^53, such as a Discord or Twitter ID: `doc["_id"] = 175928847299117063UL`, `col.FindById(id)`, `Query.EQ("user", id)` | Documents that 5.0.21 wrote are no longer found: `FindById` returns null, `Update` returns `false`, `Upsert` inserts a second document. Classes with `ulong` members are not affected | `col.FindById((double)id)`, or [rewrite the keys once](#large-ulong-values-in-raw-documents) |
 | `var q = col.Query().Select(x => x.Name); q = q.Limit(10);` | Does not compile (CS0266) | `ILiteQueryableResult<string> q = …` |
 | `new Query { OrderBy = "$.Name", Order = Query.Descending }` | Does not compile | `new Query { OrderBy = { new QueryOrder("$.Name", Query.Descending) } }` |
 | A class whose only id-like member is inherited and named after the class: `Invoice : InvoiceBase` with `InvoiceBase.InvoiceId` | v6 uses it as `_id`. Existing documents fail to read | `mapper.Entity<Invoice>().Field(x => x.InvoiceId, "InvoiceId")` keeps the 5.0.21 mapping |
@@ -511,6 +512,53 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | The assembly has the strong name of 5.x (public key token `4ee40123013c9f27`) and version 6.0.0.0 in every 6.x release | .NET Framework only: a [binding redirect](#binding-redirect) if a library was built against 5.x. Most builds generate it | [Compiled packages](#compiled-packages) |
 | Targets are `netstandard2.0`, `net8.0`, `net10.0` (no `net45`, `netstandard1.3`) | Target .NET Framework 4.6.2+ or a supported .NET. .NET Core 2.1 and later still load the `netstandard2.0` build; .NET Core 2.0 does not | same |
 
+### Large `ulong` values in raw documents
+
+Affected is only code that puts a `ulong` into a `BsonDocument` or passes one as a key or
+query value, and only above 2^53 (9,007,199,254,740,992): Discord, Twitter and similar IDs,
+hashes. 5.0.21 stored such a value as the nearest Double, and rounded the search value in the
+same way, so it found the document although the ID in the file is not exact. v6 stores and
+searches the exact Int64, which is not equal to the rounded Double. Without an error,
+`FindById(id)` returns null, `Update` and `Delete` return `false`, `Upsert` inserts a second
+document, and `Query.EQ("user", id)` finds nothing.
+
+Not affected: `ulong` members of mapped classes, which both versions store as Int64, and
+values that a Double holds exactly, such as everything up to 2^53. Field values above
+`long.MaxValue` become negative Int64s in v6, so `n > 0` and sorting change for them.
+
+`(double)id` is the value 5.0.21 used. It finds the old documents, and
+`doc["_id"] = (double)id` keeps writing them as before:
+
+```csharp
+var doc = col.FindById((double)id);
+var mine = col.Find(Query.EQ("user", (double)id));
+```
+
+The file does not contain the exact ID, so a rewrite needs the IDs from your application.
+This loop gives each known ID its exact key. It can run again, also for IDs you learn later:
+
+```csharp
+var twice = new List<ulong>();
+db.BeginTrans();
+foreach (ulong id in knownIds)
+{
+    var old = col.FindById((double)id);                 // the key as 5.0.21 stored it
+    if (old == null || !old["_id"].IsDouble) continue;  // not there, or already rewritten
+    var now = col.FindById(id);
+    if (now != null && !now["_id"].IsDouble) { twice.Add(id); continue; } // v6 has added one: compare the two
+    col.Delete(old["_id"]);
+    old["_id"] = id;
+    col.Insert(old);
+}
+db.Commit();
+```
+
+For another field, also one that refers to such a key, look the documents up with
+`(double)id`, assign `doc["user"] = id` and `Update` them. IDs that round to the same Double shared one document in 5.0.21, where the
+last write won: the loop gives it to the first of them, so check a field that tells them
+apart if your IDs can be that close (IDs around 10^18 round to steps of 128).
+[Tests](../LiteDB.Tests/Document/UnsignedKeyMigration_Tests.cs) run the loop as it stands here.
+
 ### Compiled packages
 
 A NuGet package built against 5.0.21 runs with v6 unless it uses one of the members
@@ -580,6 +628,7 @@ Use the exception message as well as its type/code; admission errors often have
 | --- | --- | --- |
 | 103 `INVALID_DATABASE` | Invalid legacy WAL/header relationship or unsupported input | Preserve data/WAL together, investigate; do not force conversion. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 | 103 `INVALID_DATABASE` ("log file holds WAL frames of a converted database or an unsupported page format while its data file still has the legacy (v5) header", or "A modern header journal ... cannot repair this primary header") | Data file restored from a pre-upgrade backup beside the newer WAL, a WAL copied from another database, a lost synced write of the cutover header, or a damaged data-file header the journal cannot verify. Refused before replay, repair or truncation; neither file changes | Keep both files. Restore data file and WAL as one pair from the same backup or filesystem snapshot; never delete the WAL to get past the refusal. [Format guards](../LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs), [residual](#known-limits-and-remaining-release-work) |
+| 103 `INVALID_DATABASE` ("its log file holds a page (ID ...) that is not a valid page of its type", "commits the header of another database", "a committed page (ID ...) beyond any page") | A 5.x log that is damaged, or that belongs to another data file. Neither file changes | Keep both files: the log can hold commits that the data file does not have, so do not delete it or go on without it. Put the data file and log that belong together back side by side. For a damaged page, let 5.0.21 open and close copies of both files, check their data, and open the copies with v6. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 | 0 (message-specific) | Read-only open of an unmigrated file with `legacy index scan=false`, or migration capacity exceeds LIMIT_SIZE | Open writable once, remove that setting, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
 | 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
 | 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
@@ -629,7 +678,6 @@ transaction API in this stack. See [handle lifetime](transaction-handles/lifetim
 
 Release-wide safety campaigns and final all-OS performance acceptance are tracked
 in [roadmap 3124](https://github.com/litedb-org/LiteDB/issues/3124).
-| 103 `INVALID_DATABASE` ("its log file holds a page (ID ...) that is not a valid page of its type", "commits the header of another database", "a committed page (ID ...) beyond any page") | A 5.x log that is damaged, or that belongs to another data file. Neither file changes | Keep both files: the log can hold commits that the data file does not have, so do not delete it or go on without it. Put the data file and log that belong together back side by side. For a damaged page, let 5.0.21 open and close copies of both files, check their data, and open the copies with v6. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 Bulk performance [3145](https://github.com/litedb-org/LiteDB/issues/3145) remains
 open; single insert is report-only; background checkpoint stays off
 ([3143](https://github.com/litedb-org/LiteDB/issues/3143)); checkpoint option B
