@@ -47,7 +47,7 @@ internal static class GeneratedMappingCheck
         context.Trace("mapper-generated", new { rows = rows.Count, serializeNulls, enumAsInteger });
     }
 
-    // GetStorage<TFileId> maps a scalar custom ID without runtime model mapping.
+    // GetStorage<TFileId> maps file records with a scalar custom ID through the ordinary mapper.
     private static void VerifyCustomIdStorage(FuzzContext context, LiteDatabase db)
     {
         var storage = db.GetStorage<int>("generated_files", "generated_chunks");

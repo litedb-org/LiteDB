@@ -853,6 +853,12 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
   method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
   `right`.
+- **LINQ on a `BsonDocument` collection or on `FileStorage` does not map your own
+  objects.** `col.Find(x => owners.Contains(x["owner"]))` with captured `Person`
+  objects throws `NotSupportedException`; 5.0.21 mapped them through reflection.
+  Register a converter for the type, or convert the objects to `BsonDocument`
+  before the query. BSON-native values, values with a registered converter and
+  typed collections work as before. See [AOT](AOT.md).
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
 - **Typed dictionary keys are read and written with the invariant culture**

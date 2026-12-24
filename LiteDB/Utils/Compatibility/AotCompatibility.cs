@@ -18,6 +18,13 @@ namespace LiteDB
             System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields |
             System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors;
 
+        /// <summary>
+        /// Makes the trimmer keep what the reflection mapper reads from <typeparamref name="T"/>. Does nothing at run time.
+        /// </summary>
+        public static void KeepMappedMembers<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(FileIdMembers)] T>()
+        {
+        }
+
         public const string PersistedTypeResolution = "Resolving persisted type names requires runtime type lookup and cannot guarantee that the resolved type is preserved.";
     }
 }

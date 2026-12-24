@@ -223,7 +223,17 @@ namespace LiteDB.AotSmokeTests
                 () => items.Count(x => captured.Contains(x["name"])),
                 "A document collection mapped a captured application object at run time.");
 
-            Console.WriteLine("        Passed: document LINQ with captured variables, and rejection of a captured application object.");
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Guid>(value => value.ToString("N"), value => Guid.Parse(value.AsString));
+            using var convertedDatabase = new LiteDatabase(new MemoryStream(), mapper);
+            var converted = convertedDatabase.GetCollection("items");
+            var key = new Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+            var keys = new[] { key };
+            converted.Insert(new BsonDocument { ["_id"] = 1, ["key"] = key.ToString("N") });
+            Require(converted.Count(x => x["key"].AsGuid == key) == 1 && converted.Count(x => Enumerable.Contains(keys, x["key"].AsGuid)) == 1,
+                "Document LINQ ignored a registered converter.");
+
+            Console.WriteLine("        Passed: document LINQ with captured and converted variables, and rejection of a captured application object.");
         }
 
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The custom ID cases are int and the flat AotFileKey (int/string members), whose top-level members are preserved by GetStorage's type parameter annotation. Nested IDs are not admitted here.")]
@@ -255,13 +265,16 @@ namespace LiteDB.AotSmokeTests
             numbered.Upload(7, "seven.txt", new MemoryStream(new byte[] { 7 }));
             Report("integer file id exists", numbered.Exists(7));
 
-            // An application class as file id is the one place file storage still maps by reflection. The file id type
+            // File storage maps an application class as file id by reflection, member by member. The file id type
             // parameter is annotated, so the trimmer has to keep the members of AotFileKey without any hint here.
             var keyed = database.GetStorage<AotFileKey>("keyedFiles", "keyedChunks");
             keyed.Upload(new AotFileKey { Tenant = 3, Name = "invoice" }, "invoice.pdf", new MemoryStream(new byte[] { 9, 8, 7 }));
             var keyedFile = keyed.FindById(new AotFileKey { Tenant = 3, Name = "invoice" });
             using var keyedContent = new MemoryStream();
             keyed.Download(new AotFileKey { Tenant = 3, Name = "invoice" }, keyedContent);
+            var tenant = 3;
+            Require(keyed.Find(x => x.Id.Tenant == tenant).Count() == 1 && keyed.Find(x => x.Id == keyedFile.Id).Count() == 1,
+                "File storage did not find a file by its class ID with LINQ.");
             Report("class file id as stored", JsonSerializer.Serialize(database.GetCollection("keyedFiles").FindAll().Single()["_id"]));
             Report("class file id read back", $"{keyedFile.Id.Tenant}/{keyedFile.Id.Name} {keyedFile.Filename} bytes={string.Join(",", keyedContent.ToArray())}");
 
@@ -277,6 +290,11 @@ namespace LiteDB.AotSmokeTests
             Require(storedId == "key:one" && customDatabase.FileStorage.FindById("one").Id == "one",
                 "The custom string file ID converter did not round-trip.");
             Report("converted string file id", storedId);
+
+            var captured = new object[] { new UnmappedCapturedValue { Threshold = 1 } };
+            RequireThrows<NotSupportedException>(
+                () => storage.Find(x => captured.Contains(x.Metadata["name"])).Count(),
+                "String-ID file storage mapped a captured application object at run time.");
 
             Console.WriteLine("        Passed: file storage upload, typed and metadata queries, download, custom id type, and delete.");
         }

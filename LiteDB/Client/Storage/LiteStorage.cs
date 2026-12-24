@@ -20,16 +20,12 @@ namespace LiteDB
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(AotCompatibility.RuntimeTypeConstruction)]
         public LiteStorage(ILiteDatabase db, string filesCollection, string chunksCollection)
         {
-            _db = db;
+            // The ordinary mapper reads and writes file records, so converters, attributes, mapper events and mapper
+            // overrides apply to them as they always did. Trimming must therefore keep the members of LiteFileInfo.
+            AotCompatibility.KeepMappedMembers<LiteFileInfo<TFileId>>();
 
-            // LiteFileInfo is LiteDB's own model and has a hand-written mapping, so file storage needs no runtime
-            // member discovery and works trimmed and as Native AOT.
-            LiteFileInfoMapping<TFileId>.EnsureRegistered(db.Mapper);
-            // Existing ILiteDatabase decorators need not implement a new generated-collection API.
-            // Keep their original typed-collection path; this constructor already warns about runtime mapping.
-            _files = db is LiteDatabase database
-                ? database.GetGeneratedCollection<LiteFileInfo<TFileId>>(filesCollection)
-                : db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
+            _db = db;
+            _files = db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
             _chunks = db.GetCollection(chunksCollection);
         }
 
@@ -88,7 +84,10 @@ namespace LiteDB
         /// <summary>
         /// Find all files that match with predicate expression.
         /// </summary>
-        public IEnumerable<LiteFileInfo<TFileId>> Find(Expression<Func<LiteFileInfo<TFileId>, bool>> predicate) => this.Find(_db.Mapper.GetGeneratedExpression(predicate));
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "The predicate reads LiteFileInfo, whose members the constructor keeps, and the file ID, for which the constructor warns. " +
+                "LINQ rejects captured application objects for string IDs, the only storage that can be reached without that warning.")]
+        public IEnumerable<LiteFileInfo<TFileId>> Find(Expression<Func<LiteFileInfo<TFileId>, bool>> predicate) => this.Find(_db.Mapper.GetExpression(predicate));
 
         /// <summary>
         /// Find all files inside file collections

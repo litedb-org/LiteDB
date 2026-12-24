@@ -2283,6 +2283,20 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-review-file-storage-mapper",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.Storage_Mapping_Tests.A_Customized_Mapper_Does_Not_Affect_File_Storage"
+      ],
+      "disposition": "replaced",
+      "invariant": "An ID type with a registered converter works with a customized mapper, and a customized mapper shapes the file records exactly as 5.0.21 did.",
+      "reason": "Renamed without changing its checks. The old name stated the defect that a review found: a customized mapper must affect file storage, as in 5.0.21.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/Storage_Mapping_Tests.cs#An_Id_With_A_Converter_Works_With_A_Customized_Mapper",
+        "LiteDB.Tests/Database/Compatibility5021_Tests.cs#File_storage_answers_as_5_0_21"
+      ]
     }
   ]
 }
