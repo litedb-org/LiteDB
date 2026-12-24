@@ -74,20 +74,26 @@ There are no operation or cursor host leases and no per-call context binding.
 Do not dispose a facade while its calls run: they fail. But only they do (#3208):
 
 - A call that a `Dispose` of its own facade overtakes throws `LiteException` 137
-  (`ENGINE_DISPOSED`), and what it had not committed is rolled back. Peers, the host and the file
+  (`ENGINE_DISPOSED`), whatever it ran into when the files closed (the inner exception), and what it
+  had not committed is rolled back. Peers, the host and the file
   are not affected. `Dispose` does not wait for the call, except for transaction-handle calls
   ([handle lifetime](transaction-handles/lifetime.md)).
-- A commit that has begun completes and is reported as a success. Only when the *last* facade closes
+- A commit that has begun completes and is reported as a success, also when the last `Dispose` ends the
+  automatic checkpoint that follows it. Only when the *last* facade closes
   can a commit find the engine gone before its device sync. It then throws the `IOException` of a failed
   sync, or 137 with a message that says a commit was running: its outcome is unknown.
+- A `Checkpoint` or `Rebuild` that a `Dispose` of its own facade overtakes is refused, also when one other
+  facade is left: that one's engine is not touched.
 - An open explicit transaction is rolled back. Its thread can use another facade as soon as `Dispose` has
   returned; until then the other facade can still refuse that thread.
 - A rollback that fails still stops the host, as any failed rollback does.
 
 How it works: each transaction counts the calls that use it, in the same `int` as the mark that cuts
 it off. Whoever brings that count to zero on a transaction that was cut off (`Dispose`, or the last call)
-ends it, so its pages are never released under a running call. A lease goes back to the gate only through
-`TransactionLease.TryReturn`, which succeeds once.
+ends it, so its pages are never released under a running call. A query of `$dump`, `$page_list` or
+`$indexes` reads through the transaction that the query itself has entered. When the engine closes, its state
+(disposed, not stopped by a failure) decides that a call ends with 137, never the type of the exception. A
+lease goes back to the gate only through `TransactionLease.TryReturn`, which succeeds once.
 
 ## Settings and maintenance
 

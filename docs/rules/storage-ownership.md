@@ -37,7 +37,8 @@ stop unsafe continuation, and make detected corruption visible.
   (`TransactionService.CutOff`) and leaves the end to a running call; releasing its pages under
   that call fails an internal assertion, which stops the host for every facade and marks the
   file as damaged. Every public path that uses a transaction enters and leaves it
-  (`TransactionMonitor.EnterTransaction`, `ExitCall`). Return a lease only through
+  (`TransactionMonitor.EnterTransaction`, `ExitCall`), or is handed one that its caller
+  entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
 - Cursors retain all snapshots they use, including referenced collections through
