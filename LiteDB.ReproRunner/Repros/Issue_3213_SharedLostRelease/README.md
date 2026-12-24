@@ -7,8 +7,9 @@ wait for it. A waiter that was late to clean up overwrote the release that the n
 posted. The native mutex then stayed held without an owner, which also blocks other processes.
 If the waiter came slightly later, its own command was lost, and only that connection hangs.
 
-The race is not forced: four independent databases repeat it for up to 120 s. The permanent
-guard, `SharedMutexOwnerLostCommand_Tests`, forces both orders with hooks.
+The race is not forced: four independent databases repeat it for up to 120 s. How soon it shows
+was measured on Linux only, so the repro runs there. The permanent guard,
+`SharedMutexOwnerLostCommand_Tests`, forces both orders with hooks on every platform.
 
 ## Expected outcome
 
