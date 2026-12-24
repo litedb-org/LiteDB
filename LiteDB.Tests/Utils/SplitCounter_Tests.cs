@@ -122,6 +122,7 @@ namespace LiteDB.Tests
 #endif
             };
             often.SelectMany(Atomic64).Should().BeEmpty();
+            Atomic64(typeof(SortDisk)).Should().NotContain(call => call.Contains(nameof(SortDisk.HasSpilled)), "a Shared read asks for it; taking a container is rare");
         }
 
         private static IEnumerable<string> Atomic64(Type type)
