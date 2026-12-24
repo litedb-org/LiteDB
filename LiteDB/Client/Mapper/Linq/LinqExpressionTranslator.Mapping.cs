@@ -114,8 +114,10 @@ namespace LiteDB
             }
             else
             {
+                // Compile(bool) does not exist on .NET Framework 4.6.2, and its interpreter cannot call methods
+                // with span parameters. Compile() interprets by itself where the runtime has no dynamic code.
                 value = Expression.Lambda<Func<object>>(Expression.Convert(expression, typeof(object)))
-                    .Compile(preferInterpretation: true).DynamicInvoke();
+                    .Compile().DynamicInvoke();
             }
             if (validTypes.Length > 0 && (value == null || !validTypes.Contains(value.GetType())))
                 throw new NotSupportedException($"Expression {expression} must return one of: {string.Join(", ", validTypes.Select(x => x.Name))}");
