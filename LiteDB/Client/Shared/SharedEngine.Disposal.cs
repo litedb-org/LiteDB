@@ -48,6 +48,7 @@ namespace LiteDB
             var closed = false;
             try
             {
+                this.AtOwnershipStage("before-connection-close");
                 using (this.OwnershipFrame(() => _owner.IsHeld))
                 lock (_useLock)
                 {

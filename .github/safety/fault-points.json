@@ -2035,6 +2035,11 @@
           "test": "LiteDB.Tests/Issues/Issue3208SharedWrite_Tests.cs#A_write_that_meets_a_dispose_before_its_admission_gives_everything_back",
           "model": "exception",
           "proves": "The before-admission stage holds a write that owns the mutex and the mapped write turn while Dispose closes its connection: the write is refused, and other connections, also of the same process, can write."
+        },
+        {
+          "test": "LiteDB.Tests/Issues/Issue3212_Tests.cs#A_call_while_another_thread_closes_the_connection_is_refused",
+          "model": "interleaving",
+          "proves": "The before-connection-close and before-tenure-close stages hold a Dispose before it ends the transaction of another thread, with and without a holder thread: commit, begin, insert and checkpoint are refused, rollback answers false, and only the row saved before is there after a cold open."
         }
       ]
     },

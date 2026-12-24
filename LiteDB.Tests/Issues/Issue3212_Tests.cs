@@ -25,21 +25,36 @@ namespace LiteDB.Tests.Issues
 
         public static IEnumerable<object[]> Calls()
         {
-            foreach (var linger in new[] { 0, 1000 })
+            foreach (var mode in new[] { "default", "default without linger", "two-file", "two-file with reader" })
             foreach (var ended in new[] { false, true })
             foreach (var call in new[] { "commit", "begin", "insert", "checkpoint", "rollback" })
-                yield return new object[] { linger, ended, call };
+                yield return new object[] { mode, ended, call };
         }
 
 #if DEBUG || TESTING
+        /// <summary>
+        /// In one-file mode a holder thread owns the mutex for the transaction and closes the connection. In
+        /// two-file mode, the only one of .NET Framework and 32-bit processes, the thread of the transaction owns
+        /// it, and the disposing thread closes. There is a holder only if the transaction begins shortly after a
+        /// write beside an open reader.
+        /// </summary>
         [Theory]
         [MemberData(nameof(Calls))]
-        public void A_call_while_the_holder_thread_closes_the_connection_is_refused(int linger, bool transactionEnded, string call)
+        public void A_call_while_another_thread_closes_the_connection_is_refused(string mode, bool transactionEnded, string call)
         {
-            using (var db = this.OpenShared(linger))
+            var twoFile = mode.StartsWith("two-file");
+            using (var db = this.OpenShared(mode == "default" ? 1000 : 0, twoFile))
             {
                 var connection = ((SharedConnectionLease)Field(db, "_engine")).Engine;
-                BeginAndInsert(db.BeginTrans, id => db.GetCollection("rows").Insert(Row(id)));
+                var first = new BsonDocument { ["_id"] = 1, ["payload"] = new byte[200_000] };
+                db.GetCollection("rows").Insert(first);
+                using var reader = mode == "two-file with reader" ? connection.Query("rows", new Query()) : null;
+                connection.PinIdleLimit = Bound;
+                if (reader != null) db.GetCollection("rows").Update(first);
+                db.BeginTrans().Should().BeTrue();
+                db.GetCollection("rows").Insert(Row(2));
+                var holder = connection.Pin != null;
+                if (twoFile) holder.Should().Be(reader != null);
                 using var paused = new ManualResetEventSlim();
                 using var called = new ManualResetEventSlim();
                 var held = false;
@@ -50,15 +65,18 @@ namespace LiteDB.Tests.Issues
                     held = called.Wait(Bound);
                 }
                 if (transactionEnded) SharedOwnershipEvents.Releasing = _ => Pause();
-                else connection.OwnershipStage = stage => { if (stage == "before-tenure-close") Pause(); };
+                else connection.OwnershipStage = stage =>
+                {
+                    if (stage == (holder ? "before-tenure-close" : "before-connection-close")) Pause();
+                };
                 try
                 {
                     var closing = OnAnotherThread(connection.Dispose);
-                    paused.Wait(Bound).Should().BeTrue("the holder thread closes the connection");
+                    paused.Wait(Bound).Should().BeTrue("the other thread closes the connection");
 
                     if (call == "rollback") connection.Rollback().Should().BeFalse("rolling back nothing is safe, also in a catch block");
-                    // The other calls wait for the mutex or are refused before that; only a completion never waits.
-                    if (call != "rollback" && call != "commit") called.Set();
+                    // A completion never waits. The other calls wait for the mutex, unless this thread still owns it.
+                    if (call != "rollback" && call != "commit" && (holder || transactionEnded)) called.Set();
                     if (call != "rollback")
                     {
                         connection.Invoking(c => Run(c, call)).Should().Throw<ObjectDisposedException>();
@@ -79,10 +97,12 @@ namespace LiteDB.Tests.Issues
             this.OnlyTheFirstRowIsSaved();
         }
 
-        [Fact]
-        public void A_commit_that_was_admitted_before_the_database_closed_is_refused()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_commit_that_was_admitted_before_the_database_closed_is_refused(bool twoFile)
         {
-            using (var db = this.OpenShared(1000))
+            using (var db = this.OpenShared(1000, twoFile))
             {
                 BeginAndInsert(db.BeginTrans, id => db.GetCollection("rows").Insert(Row(id)));
                 var caller = Thread.CurrentThread;
@@ -120,11 +140,12 @@ namespace LiteDB.Tests.Issues
 #endif
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void A_handle_that_a_closed_connection_took_away_cannot_commit(bool shared)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void A_handle_that_a_closed_connection_took_away_cannot_commit(bool shared, bool twoFile)
         {
-            using (var db = shared ? this.OpenShared(0) : new LiteDatabase(_file.Filename))
+            using (var db = shared ? this.OpenShared(0, twoFile) : new LiteDatabase(_file.Filename))
             {
                 db.GetCollection("rows").Insert(Row(1));
                 var handle = db.BeginTransaction();
@@ -218,8 +239,9 @@ namespace LiteDB.Tests.Issues
             cold.GetCollectionNames().Should().Equal("rows");
         }
 
-        private LiteDatabase OpenShared(int linger) =>
-            new LiteDatabase($"filename={_file.Filename};connection=shared;shared linger={linger}");
+        /// <summary>The mode of this platform by default, or two-file mode, which every platform has.</summary>
+        private LiteDatabase OpenShared(int linger, bool twoFile) => new LiteDatabase(
+            $"filename={_file.Filename};connection=shared;shared linger={linger}" + (twoFile ? ";shared one file=false" : ""));
 
         private LiteEngine OpenDirect() => new LiteEngine(new EngineSettings { Filename = _file.Filename });
 

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 
@@ -23,13 +24,27 @@ namespace LiteDB.Tests.Issues
 
         public void Dispose() => _file.Dispose();
 
+        /// <summary>Two-file mode, and one-file mode where the platform has it (not .NET Framework or 32-bit).</summary>
+        public static TheoryData<bool> Modes()
+        {
+            var modes = new TheoryData<bool> { false };
+            if (SharedProtocolDefaults.OneFile) modes.Add(true);
+            return modes;
+        }
+
+        public static TheoryData<bool, bool> ModesAndPeers()
+        {
+            var cases = new TheoryData<bool, bool> { { false, false }, { false, true } };
+            if (SharedProtocolDefaults.OneFile)
+            {
+                cases.Add(true, false);
+                cases.Add(true, true);
+            }
+            return cases;
+        }
+
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-#if NET8_0_OR_GREATER
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-#endif
+        [MemberData(nameof(ModesAndPeers))]
         public void A_write_that_meets_a_dispose_before_its_admission_gives_everything_back(bool oneFile, bool peer)
         {
             var other = this.Open(oneFile);
@@ -88,7 +103,7 @@ namespace LiteDB.Tests.Issues
         /// The write starts while another thread's transaction holds the write turn. That transaction ends and
         /// another connection takes the turn before the write has got the mutex.
         /// </summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void A_write_takes_the_write_turn_only_with_the_mutex(bool dispose)
@@ -132,10 +147,7 @@ namespace LiteDB.Tests.Issues
 #endif
 
         [Theory]
-        [InlineData(false)]
-#if NET8_0_OR_GREATER
-        [InlineData(true)]
-#endif
+        [MemberData(nameof(Modes))]
         public void A_refused_nested_write_leaves_the_write_around_it_alone(bool oneFile)
         {
             using var other = this.Open(oneFile);
