@@ -247,7 +247,7 @@ connection first runs one checkpoint (as 5.0.21 did on every close) and empties
 No writer tenure, main mutex or WRITE lock survives `Dispose`, and a commit by
 another process ends the idle state at the next 20 ms tick.
 
-**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
+**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file, also when `.db` and `-log` are copied together: a release between the two copies moves the commits from `-log` into `.db`, and the pair then misses them. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
 `DurableCommits=false` syncs and publishes its own commits when its tenure ends,
 then lingers next to that WAL while it is below 50 pages instead of running the
 idle checkpoint; the release completes the `.db` file. A killed process loses
@@ -307,14 +307,20 @@ example a read-only process left last, another writable process was attached, or
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
 (Informational, with a reason). Callers that need a hard guarantee call
 `Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
-together needs no check.
+together needs no check with durable commits (the default). With
+`durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
+release at the end of the interval can fall between the two copies.
 
 **Mixed runtimes.** The coordination that lets a process ask a lingering one to
 leave exists only in .NET 8 and later builds. A .NET Framework or netstandard2.0
 process that opens the file exclusively (Direct mode) next to a lingering .NET 8+
 process is refused until the interval ends, in every release. In mixed-runtime
-deployments set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle` there
-before the other process opens the file.
+deployments of that kind set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle`
+there before the other process opens the file. When both kinds of process open the file
+with `connection=shared`, set `Shared One File=false` in the .NET 8+ processes instead:
+.NET Framework, netstandard2.0 and 32-bit processes use the older coordination files, the
+two families refuse each other ("Incompatible Shared coordination ABI family"), and
+`shared linger=0` does not change that.
 
 **Reserved key.** The connection-string key `shared linger checkpoint` is
 reserved for a possible later opt-out from the idle checkpoint (lingering with

@@ -99,7 +99,8 @@ File.Delete(filename);
 `ReleaseAllIdle()` does the same for every database of the process (test
 fixtures, shutdown code). Applications that cannot add the call set
 `shared linger=0`. Linux and macOS do not refuse these operations; the next open
-validates the files and sees the new state. LiteDB's own test helpers (`TempFile`,
+validates the files and sees the new state (for a file that was moved, see the
+table above). LiteDB's own test helpers (`TempFile`,
 `WindowsFileRelease.DeleteDirectory`) release idle participants before deleting.
 
 ### What an idle participant holds
@@ -118,6 +119,13 @@ The words a requester uses to ask a lingering process to leave live in the mappe
 of a database that a .NET 8+ process lingers on is refused until that interval
 ends, in every release. Mixed-runtime deployments set `shared linger=0` on the
 .NET 8+ side, or call `ReleaseIdle` there before the other process opens the file.
+
+That is for a process that opens the file in Direct mode. When a .NET Framework,
+netstandard2.0 or 32-bit process and a 64-bit .NET 8+ process both use
+`connection=shared`, set `Shared One File=false` in the .NET 8+ process. Without it they
+use different coordination files and refuse each other ("Incompatible Shared
+coordination ABI family"), with any `shared linger`. That connection then does not
+linger.
 Whether those builds get a requester is open (design Q8).
 
 ### Reserved key: `shared linger checkpoint`
@@ -297,7 +305,7 @@ left its WAL unsynced for the next open to sync and re-read.
   data file, and the opener bootstraps cold. The bytes between them are not read
   ("What the stamp compares" below). A WAL at the threshold is checkpointed at `Dispose`
   as before, so the WAL an adopted request re-reads stays small.
-- **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file.
+- **Completion moves to the release** (accepted by the owner, 2026-12-17). With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file, also when `.db` and `-log` are copied together: a release between the two copies moves the commits from `-log` into `.db`, and the pair then misses them.
   The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL).
   Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring.
   In that case `.db` is complete at that release for that connection, not when

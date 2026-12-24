@@ -216,7 +216,8 @@ namespace LiteDB.Client.Shared
             // Claim before probing: unlike concurrent claimants cannot both pass.
             file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
             if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
-                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching. " +
+                    "A .NET Framework, netstandard2.0 or 32-bit process next to a 64-bit .NET 8+ process needs Shared One File=false in the .NET 8+ process.");
         }
 
         // The caller also owns the path mutex. Conversion proves absence of every
