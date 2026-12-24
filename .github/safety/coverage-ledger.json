@@ -2283,6 +2283,48 @@
       "coveredBy": [
         "LiteDB.Tests/Engine/ReadOnlyTransaction_Tests.cs#A_read_only_connection_accepts_a_transaction"
       ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Empty_and_zero_partial_initialization_reset_but_declared_wrong_length_refuses",
+        "LiteDB.Internals.SharedOneFileBootstrap_Tests.Replay_or_copied_path_cannot_authorize_another_database",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+        "LiteDB.Internals.SharedOneFileEnvelopeCut_Tests.Sparse_or_non_prefix_images_are_preserved_and_refused",
+        "LiteDB.Internals.SharedOneFileLiveDimensions_Tests.Checksummed_impossible_dimensions_refuse_without_storage_mutation",
+        "LiteDB.Internals.SharedOneFileReuse_Tests.Untrusted_namespace_unknown_layout_and_wrong_physical_size_refuse_without_reset"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The removed tests pinned a refusal of maps that a moved or copied folder, a changed mutex name strategy, a cut length, a power loss inside a rekey or bootstrap, or another build leaves, although exclusive DMS proves that nobody is attached. Such a database could not be opened in Shared mode any more. All of their inputs are kept and now require a reset with one storage validation; the unknown ABI input is a newer major and still refuses, the partial copy beside a live participant too.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Empty_zero_partial_and_wrong_length_leftovers_reset",
+        "LiteDB.Tests/Internals/SharedOneFileBootstrap_Tests.cs#Copied_coordination_file_is_reset_and_never_authorizes_another_database",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLiveDimensions_Tests.cs#Checksummed_impossible_dimensions_that_nobody_uses_are_reset_without_storage_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
+    },
+    {
+      "id": "v6-review-shared-open-leftover-reset-evidence",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "shared-one-file"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Review of #3146, findings 1 and 7 (orchestrating agent, 2026-12-24)",
+      "invariant": "A coordination file never decides about committed data: a first opener validates and recovers the data file and the log itself. With a participant attached every difference is still refused without a change. A file that no build of this ABI major wrote is still refused and kept.",
+      "reason": "The contract named the three tests that pinned the refusal. It now names the tests that require the reset, the refusal beside a live participant, and the refusal of files that no build of this ABI major wrote.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
+        "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached",
+        "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept"
+      ]
     }
   ]
 }

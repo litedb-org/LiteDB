@@ -102,7 +102,7 @@ namespace LiteDB.Client.Shared
                 var a = map.Read(0, SharedMemoryLayout.EnvelopeBytes);
                 var b = map.Read(SharedMemoryLayout.Page, SharedMemoryLayout.EnvelopeBytes);
                 if (SharedMemoryEnvelope.IsZero(a) || !a.SequenceEqual(b)) return Fail(file, map);
-                var header = SharedMemoryEnvelope.DecodeForReuse(a, settings.Filename, quiescent: false, strategy: settings.SharedMutexNameStrategy);
+                var header = SharedMemoryEnvelope.DecodeForReuse(a, settings.Filename, strategy: settings.SharedMutexNameStrategy);
                 if (header.Size != length || map.Load(SharedMemoryLayout.Control) != 1 || map.Load(SharedMemoryLayout.Control + 8) == 0)
                     return Fail(file, map);
                 return new SharedRequesterView(map, header, file, locks);

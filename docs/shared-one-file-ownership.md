@@ -593,6 +593,45 @@ actual DB/WAL independently before publishing Ready. A kill at any close edge
 leaves either a fenced recovery or a reusable retired mapping; neither admits
 unvalidated storage. Managed I/O/flush failures preserve recovery evidence.
 
+### A coordination file that was left behind
+
+`<database>-shm` stays after the last close, so an opener can find one from
+another path, another file or another build. One rule decides
+(`SharedMemoryEnvelope.Leftover`):
+
+- **The opener is alone** (bootstrap and exclusive DMS). Every participant of ABI
+  major 2 keeps a shared DMS lock on this file for its whole life, under any path
+  name, so exclusive DMS proves that nobody is attached. The file is then only
+  leftover state: it is used again when both envelopes are equal, valid, of this
+  database, path and mutex name strategy, and declare the actual length and the
+  requested dimensions. Anything else is reset: a folder that was moved, copied or
+  mounted at another path, a changed name strategy, a replaced data file, another
+  length, lower ABI major or capability word, reserved fields, a wrong checksum,
+  two different envelopes, and every partial image that a kill or a power loss can
+  leave inside a bootstrap or a rekey.
+- **Somebody is attached.** Every difference is refused and nothing is changed.
+- **Never touched, also when alone:** a file that no build of this ABI major wrote.
+  That is a file with other bytes where a magic belongs, or with content behind an
+  envelope (`-shm` of SQLite, a database that has this name), and a file of a
+  newer ABI major, whose processes may lock other bytes. The message names the file
+  and the remedy: delete or move only that file, never the log.
+
+A reset cannot lose committed data. The map holds three kinds of words: records of
+live processes (slots, reader generations, requests, owner), which mean nothing
+without the process; fences and epochs that order those processes; and the
+committed version, which is computed from the log. The first opener validates and
+recovers the data file and the log itself before Ready, after a reset as after a
+reuse, and the result is the same as with a missing `-shm`.
+
+A copied `-shm` carries the authority id of its original, which may be open. The
+reset gives the copy a new id, so the two never share a wake name, and it removes
+the name of the old id only when the file belongs to this path. A database that was
+moved after its last process was killed therefore leaves one unused semaphore name
+on macOS until the next restart. The mutexes are named after the path. On Unix a
+path that differs only in case has the same mutexes, as in 5.0.21, so two such
+databases take turns; a first opener waits at the turnstile like every other
+operation, so a writer of the other database lets it in.
+
 `SharedOneFileMaintenance*` and `SharedOneFileFinalClose*` cover sole/peer admission,
 rekey, indexed payload preservation, encrypted files, installation and repeated
 recovery death cuts, directory-sync errors, guard damage and warm remote readers.

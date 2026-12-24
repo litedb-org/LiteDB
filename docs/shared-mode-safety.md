@@ -189,9 +189,12 @@ Deployment requirements on Unix:
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no
-  data and never needs a backup. When you delete, move or rename a database, do the
-  same with its `-lock` (and `-log`, `-readers`) once every participant has closed;
-  a missing lock file is recreated on the next open. LiteDB itself has no API that
+  data and never needs a backup. Close every participant before you delete, move,
+  rename or copy a database, and always take the log (`name-log.db`) along if there
+  is one: it can hold committed data. `-lock`, `-shm` and `-readers` hold no data.
+  You may move them along or leave them out; a missing one is recreated on the next
+  open, and a `-shm` from another path is reset by the first process that opens the
+  database. LiteDB itself has no API that
   deletes a database, so it never removes the file.
 - The database directory must be on a file system that supports `flock` (local
   ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses

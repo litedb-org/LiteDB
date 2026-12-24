@@ -1488,7 +1488,11 @@
         {"test": "LiteDB.Tests/Internals/SharedOneFileOwnershipProcess_Tests.cs#Issue3094_3125_repeated_and_failed_retries_release_to_another_process_while_owner_stays_alive", "model": "exception", "proves": "Repeated false Begin, implicit duplicate abort, failed retry registration and commit/rollback release to another process while the original owner remains alive."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileReuse_Tests.cs#Death_during_proven_reuse_validation_repeats_and_recovers_the_same_authority", "model": "process-death", "proves": "Reuse-only death barriers assert no reset and actual marker reachability, repeat each death twice and preserve the same authority and complete indexed data through repeated protected recovery."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileReuse_Tests.cs#Quiescent_reuse_or_reset_is_discriminated_and_the_result_reuses_again", "model": "corrupt-input", "proves": "Matching header reuses; checksum, identity, valid alternate layout, process/generation capacity and requested size mismatches reset only at quiescence, then reuse without another reset."},
-        {"test": "LiteDB.Tests/Internals/SharedOneFileReuse_Tests.cs#Untrusted_namespace_unknown_layout_and_wrong_physical_size_refuse_without_reset", "model": "corrupt-input", "proves": "Unknown ABI, untrusted namespace and inconsistent physical size repeatedly refuse before storage validation with byte-identical data/authority; restoring trusted bytes permits protected recovery."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#File_that_no_build_of_this_abi_wrote_is_refused_and_kept", "model": "corrupt-input", "proves": "A SQLite index, a database, a text file and a map of a newer ABI major under the coordination name refuse twice with byte-identical data and file; deleting only that file, as the message says, opens the database."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Fields_of_another_build_are_reset_when_nobody_is_attached", "model": "corrupt-input", "proves": "A validly hashed older ABI major, other envelope size, optional capability, reserved byte, capacity or namespace left behind is reset by the first opener and committed data is read."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Copy_of_an_open_database_keeps_logged_commits_and_does_not_disturb_the_original", "proves": "A copied folder with commits only in the log opens with all of them, and copy and open original keep writing independently."},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Folder_of_a_killed_process_opens_after_it_was_moved", "model": "process-death", "proves": "A folder moved after its only participant was killed opens with its committed data.", "via": ["LiteDB.Tests.SharedMutexHarness/SharedOneFileHarness.cs"]},
+        {"test": "LiteDB.Tests/Internals/SharedOneFileLeftover_Tests.cs#Interrupted_rekey_is_reset", "model": "modeled-power-loss", "proves": "After a rebuild, a new first envelope page beside the old second one, or a half cleared first page, is reset by the first opener and the rebuilt data is read."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileReuse_Tests.cs#Remote_participant_prevents_capacity_change_until_its_process_exits", "model": "process-death", "proves": "An attached remote process fills the declared capacity; process/generation/size changes repeatedly refuse without mutation or validation, then succeed after owner death."},
         {"test": "LiteDB.Tests/Engine/SharedIntegrationSeam_Tests.cs#Physical_file_opt_in_matches_qualification_and_refusal_preserves_storage", "proves": "Ordinary Fact independently checks the product and attribute platform predicate, verifies two supported opens, or repeats unsupported platform/runtime refusal without changing database/WAL bytes or creating a mapping, followed by indexed cold validation."},
         {"test": "LiteDB.Tests/Internals/SharedOneFileWarmLifetime_Tests.cs#A_blocked_cleanup_cannot_block_the_finalizer_or_finalize_its_pinned_pages", "proves": "GC finishes while cache Gate blocks abandoned-result cleanup; pins stay rooted until a normal thread releases the generation."},
@@ -2063,14 +2067,14 @@
           ]
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Conflicting_unexplained_unknown_or_live_partial_copies_still_refuse_without_mutation",
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Partial_copy_beside_a_live_participant_refuses_without_mutation",
           "model": "corrupt-input",
-          "proves": "Two different valid envelopes, a byte the complete copy does not explain, an unknown-ABI complete or partial copy, and a partial copy beside a live participant all refuse before storage validation with byte-identical authority."
+          "proves": "A partial copy beside a live participant refuses before storage validation with byte-identical authority, and the next first opener recovers."
         },
         {
-          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_or_non_prefix_images_are_preserved_and_refused",
+          "test": "LiteDB.Tests/Internals/SharedOneFileEnvelopeCut_Tests.cs#Sparse_and_conflicting_images_left_behind_are_reset",
           "model": "corrupt-input",
-          "proves": "Sparse, magic-less, gapped and foreign-namespace images beside a zero copy, and non-prefix copies beside a valid envelope, are no interrupted publication: two first opens refuse before storage validation and keep the authority bytes (B1-15-01)."
+          "proves": "Sparse, magic-less, gapped and foreign-namespace images beside a zero copy, non-prefix copies beside a valid envelope and two different valid envelopes are reset by two first openers in turn, each after one storage validation. This replaces B1-15-01, which kept and refused them: exclusive DMS proves that nobody is attached."
         },
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileRefusedAttach_Tests.cs#Refused_remote_writable_attach_keeps_the_authority_healthy_for_the_last_close",
