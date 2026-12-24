@@ -66,7 +66,7 @@ namespace LiteDB.Engine
         internal bool TryCommit(TransactionService transaction, HeaderPage header)
         {
             if (transaction.Pages.HasCommitCallbacks || transaction.OpenCursorCount != 0) return false;
-            lock (header)
+            using (UninterruptedLock.Enter(header))
             {
                 transaction.Pages.DeferCommitSync = true;
                 transaction.PersistAndConfirm();
@@ -96,7 +96,7 @@ namespace LiteDB.Engine
         {
             Exception failure = null;
             var ownsFailure = false;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 try
                 {
@@ -106,7 +106,7 @@ namespace LiteDB.Engine
                     int version;
                     Microsoft.Win32.SafeHandles.SafeFileHandle handle;
                     string path;
-                    lock (_disk.WalWriterLock)
+                    using (UninterruptedLock.Enter(_disk.WalWriterLock))
                     {
                         _state.Validate();
                         target = _appended;
@@ -139,7 +139,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
-                    lock (_disk.WalWriterLock)
+                    using (UninterruptedLock.Enter(_disk.WalWriterLock))
                     {
                         _state.Validate();
                         _durable = target;
@@ -156,7 +156,7 @@ namespace LiteDB.Engine
                     if (failure == null)
                     {
                         failure = AsWriteFailure(error);
-                        lock (_disk.WalWriterLock) ownsFailure = BeginStop(failure);
+                        using (UninterruptedLock.Enter(_disk.WalWriterLock)) ownsFailure = BeginStop(failure);
                     }
                 }
             }

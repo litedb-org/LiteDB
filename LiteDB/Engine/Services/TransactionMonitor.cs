@@ -62,8 +62,12 @@ namespace LiteDB.Engine
         internal void CloseOwner()
         {
             Interlocked.Exchange(ref _disposed, 1);
-            _explicitAborted.Dispose();
+            this.DisposeExplicitAborted();
         }
+
+        // The runtime guards all its thread-local slots with one lock, and an owner whose cleanup fails
+        // stops the engine of every facade.
+        private void DisposeExplicitAborted() => UninterruptedLock.Finish(_explicitAborted.Dispose);
 
         internal void DisposeOwner()
         {
@@ -75,7 +79,7 @@ namespace LiteDB.Engine
 #endif
                 return true;
             });
-            _explicitAborted.Dispose();
+            this.DisposeExplicitAborted();
         }
 
 #if TESTING
@@ -310,7 +314,7 @@ namespace LiteDB.Engine
             // Dispose on another thread may already have released the slot; a closing engine has nothing left to complete.
             try
             {
-                _explicitAborted.Value = true;
+                UninterruptedLock.Finish(() => _explicitAborted.Value = true);
             }
             catch (ObjectDisposedException)
             {
@@ -367,7 +371,7 @@ namespace LiteDB.Engine
             foreach (var transaction in idle) cleanup.Catch(() => this.EndTransaction(transaction));
 
             cleanup.Catch(_slot.Dispose);
-            cleanup.Catch(_explicitAborted.Dispose);
+            cleanup.Catch(this.DisposeExplicitAborted);
             if (cleanup.Exceptions.Count > 0) throw new AggregateException(cleanup.Exceptions);
         }
 

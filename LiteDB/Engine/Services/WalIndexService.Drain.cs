@@ -34,6 +34,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Repeat the lease scan under the caller's fence until it is empty or the deadline has
         /// passed. Returns the last scan: empty, still leased, or null when it became unreadable.
+        /// An interrupt ends the wait early: the checkpoint goes on with the leases it saw last.
         /// </summary>
         private int[] DrainLeases(int[] shared, Func<int[]> scan)
         {
@@ -46,7 +47,15 @@ namespace LiteDB.Engine
             {
                 _disk.CheckpointStage("drain-wait");
                 if (waited.ElapsedMilliseconds < DRAIN_SPIN_MILLISECONDS) Thread.Yield();
-                else Thread.Sleep(1);
+                else
+                {
+                    try { Thread.Sleep(1); }
+                    catch (ThreadInterruptedException)
+                    {
+                        Thread.CurrentThread.Interrupt();
+                        break;
+                    }
+                }
                 shared = scan();
             }
             return shared;

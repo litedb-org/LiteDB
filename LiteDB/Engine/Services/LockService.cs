@@ -143,7 +143,8 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Try exclusive mode, optionally queueing briefly behind readers. Timeout returns false.
+        /// Try exclusive mode, optionally queueing briefly behind readers. Timeout returns false, and so
+        /// does an interrupt, which the thread keeps: a commit that tries a checkpoint has succeeded.
         /// If mustExit returns true, must call ExitExclusive after use
         /// </summary>
         public bool TryEnterExclusive(out bool mustExit, bool waitForReaders = false, int milliseconds = 10)
@@ -163,9 +164,14 @@ namespace LiteDB.Engine
             }
 
             // try enter in exclusive mode - but if not possible, just exit with false
-            if (_transaction.TryEnterWriteLock(milliseconds) == false)
+            mustExit = false;
+            try
             {
-                mustExit = false;
+                if (_transaction.TryEnterWriteLock(milliseconds) == false) return false;
+            }
+            catch (ThreadInterruptedException)
+            {
+                Thread.CurrentThread.Interrupt();
                 return false;
             }
 

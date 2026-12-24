@@ -5,7 +5,8 @@ namespace LiteDB.Engine
 {
     internal partial class Snapshot
     {
-        private int _pinReleased;
+        // 0 only while this snapshot holds a pin: a failed constructor must not release another one's.
+        private int _pinReleased = 1;
 
         internal void ReleaseSnapshotPin()
         {

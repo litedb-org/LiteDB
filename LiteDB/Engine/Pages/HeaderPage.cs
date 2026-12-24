@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -159,7 +160,7 @@ namespace LiteDB.Engine
             using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = true })
             {
                 var collections = r.ReadDocument().GetValue();
-                lock (this.PublicationLock) _collections = collections;
+                using (UninterruptedLock.Enter(this.PublicationLock)) _collections = collections;
             }
 
             _isCollectionsChanged = false;
@@ -222,7 +223,7 @@ namespace LiteDB.Engine
         /// </summary>
         public uint GetCollectionPageID(string collection)
         {
-            lock (this.PublicationLock)
+            using (UninterruptedLock.Enter(this.PublicationLock))
             {
                 return _collections.TryGetValue(collection, out var pageID) ? (uint)pageID.AsInt32 : uint.MaxValue;
             }
@@ -233,7 +234,7 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<KeyValuePair<string, uint>> GetCollections()
         {
-            lock (this.PublicationLock)
+            using (UninterruptedLock.Enter(this.PublicationLock))
             {
                 return _collections.GetElements()
                     .Select(el => new KeyValuePair<string, uint>(el.Key, (uint)el.Value.AsInt32)).ToArray();
@@ -245,7 +246,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void InsertCollection(string name, uint pageID)
         {
-            lock (this.PublicationLock) _collections[name] = (int)pageID;
+            using (UninterruptedLock.Enter(this.PublicationLock)) _collections[name] = (int)pageID;
 
             _isCollectionsChanged = true;
         }
@@ -255,7 +256,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void DeleteCollection(string name)
         {
-            lock (this.PublicationLock) _collections.Remove(name);
+            using (UninterruptedLock.Enter(this.PublicationLock)) _collections.Remove(name);
 
             _isCollectionsChanged = true;
         }
@@ -265,7 +266,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void RenameCollection(string oldName, string newName)
         {
-            lock (this.PublicationLock)
+            using (UninterruptedLock.Enter(this.PublicationLock))
             {
                 var pageID = _collections[oldName];
 
@@ -282,7 +283,7 @@ namespace LiteDB.Engine
         /// </summary>
         public int GetAvailableCollectionSpace()
         {
-            lock (this.PublicationLock)
+            using (UninterruptedLock.Enter(this.PublicationLock))
             {
                 return COLLECTIONS_SIZE - _collections.GetBytesCount(true) -
                     1 - // for int32 type (0x10)
