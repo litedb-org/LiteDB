@@ -189,17 +189,19 @@ namespace LiteDB.Tests.Issues
             rows.EnsureIndex("multi", "$.multi[*]");
 
             // The multikey scan reads the same number of nodes and always retains addresses.
-            var retained = Scan("multi", "$.multi[*] ANY >= 1");
-            Scan("_id", "$._id >= 1").Should().BeLessThan(retained - perDocument * documents);
-            Scan("scalar", "$.scalar >= 1").Should().BeLessThan(retained - perDocument * documents);
-            Scan("unique", "$.unique >= 1").Should().BeLessThan(retained - perDocument * documents);
+            var multi = Scan("multi", "$.multi[*] ANY >= 1");
+            var id = Scan("_id", "$._id >= 1");
+            var scalar = Scan("scalar", "$.scalar >= 1");
+            var unique = Scan("unique", "$.unique >= 1");
+            id.Should().BeLessThan(multi - perDocument * documents);
+            scalar.Should().BeLessThan(multi - perDocument * documents);
+            unique.Should().BeLessThan(multi - perDocument * documents);
 
             db.BeginTrans();
             rows.Update(rows.FindById(1));
-            retained = Scan("multi", "$.multi[*] ANY >= 1");
-            Scan("_id", "$._id >= 1").Should().BeGreaterThan(retained - perDocument * documents);
-            Scan("scalar", "$.scalar >= 1").Should().BeGreaterThan(retained - perDocument * documents);
-            Scan("unique", "$.unique >= 1").Should().BeGreaterThan(retained - perDocument * documents);
+            Scan("_id", "$._id >= 1").Should().BeGreaterThan(id + perDocument * documents);
+            Scan("scalar", "$.scalar >= 1").Should().BeGreaterThan(scalar + perDocument * documents);
+            Scan("unique", "$.unique >= 1").Should().BeGreaterThan(unique + perDocument * documents);
             db.Rollback();
 
             long Scan(string index, string predicate)

@@ -25,11 +25,9 @@ namespace LiteDB.Engine
 
         public override IEnumerable<IndexNode> Execute(IndexService indexer, CollectionIndex index)
         {
-            foreach (var node in indexer.FindAll(index, this.Order))
+            foreach (var node in indexer.FindAll(index, this.Order, _func))
             {
-                var matches = _func(node.Key);
-
-                if (matches) yield return node;
+                yield return node;
 
                 indexer.Safepoint();
             }

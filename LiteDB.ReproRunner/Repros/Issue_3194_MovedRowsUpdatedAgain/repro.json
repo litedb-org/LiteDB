@@ -12,5 +12,17 @@
   "tags": [
     "regression-proof"
   ],
-  "state": "green"
+  "state": "green",
+  "expectedOutcomes": {
+    "package": {
+      "kind": "reproduce",
+      "exitCode": 0,
+      "logContains": "REPRODUCED: products were raised more than once"
+    },
+    "latest": {
+      "kind": "noRepro",
+      "exitCode": 10,
+      "logContains": "FIXED: every product was raised exactly once"
+    }
+  }
 }

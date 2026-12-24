@@ -7,10 +7,9 @@ using LiteDB.ReproRunner.Shared.Messaging;
 namespace Issue_3194_MovedRowsUpdatedAgain;
 
 /// <summary>
-/// Repro of LiteDB issue #3194. Exit code 0 means the bug reproduced, which the known-bad
-/// LiteDB pinned in the .csproj must do; any other exit code means it did not, which the fixed
-/// source must do. Catch the bug's own exception inside <see cref="Reproduce"/>: an escaping
-/// exception counts as "did not reproduce".
+/// Repro of LiteDB issue #3194. Exit code 0 means the bug reproduced, which the known-bad LiteDB pinned
+/// in the .csproj must do. Exit code 10 means the fixed result was verified, which the fixed source must
+/// do; repro.json requires it. An escaping exception exits with 1 and proves neither state.
 /// </summary>
 internal static class Program
 {
@@ -26,8 +25,8 @@ internal static class Program
         try
         {
             var reproduced = Reproduce(Path.Combine(directory, "repro.db"));
-            host.SendResult(reproduced, reproduced ? "The bug reproduced." : "The bug did not reproduce.");
-            return reproduced ? 0 : 1;
+            host.SendResult(reproduced, reproduced ? "REPRODUCED: products were raised more than once" : "FIXED: every product was raised exactly once");
+            return reproduced ? 0 : 10;
         }
         catch (Exception error)
         {
