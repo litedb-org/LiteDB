@@ -128,6 +128,9 @@ namespace LiteDB.Tests.Engine
             });
             saw.Wait(Prompt).Should().BeTrue();
             owner.BeforeTakeCommand = null;
+            // Until the poll has ended the ownership, the next owner would find the exited thread too, and
+            // would stop in the hook meant for the late caller.
+            SpinWait.SpinUntil(() => !owner.IsHeld, Prompt).Should().BeTrue();
 
             RunPromptly(() =>
             {
