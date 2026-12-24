@@ -6,19 +6,24 @@ namespace LiteDB.Engine
 {
     // One sampled TIMEOUT per synchronous call. Only blocking admission/lock time
     // consumes it; user callbacks, I/O and commit durability are not timed out.
+    // A budget belongs to one database: a nested call joins the budget of the calls around it on the same
+    // database (also through another connection), and never that of a call on another one.
     internal sealed class TransactionWaitBudget : IDisposable
     {
         [ThreadStatic] private static TransactionWaitBudget _current;
         private TransactionWaitBudget _previous;
         private TransactionWaitBudget _budget;
+        private object _database;
         private TimeSpan _timeout;
         private TimeSpan _spent;
 
-        internal TransactionWaitBudget(TimeSpan timeout) : this(timeout, isolated: false) { }
-
+        /// <param name="timeout">The TIMEOUT that the call has.</param>
+        /// <param name="database">Names the database, by value. Null for a part of the call that opened the
+        /// innermost budget.</param>
         /// <param name="isolated">The scope has its own budget instead of joining the caller's: a bound that
         /// must hold whatever the calling thread is doing (Shared linger's tenure reacquisition in Dispose).</param>
-        internal TransactionWaitBudget(TimeSpan timeout, bool isolated) => this.Begin(timeout, isolated);
+        internal TransactionWaitBudget(TimeSpan timeout, object database = null, bool isolated = false) =>
+            this.Begin(timeout, database, isolated);
 
         private TransactionWaitBudget() { }
 
@@ -31,14 +36,41 @@ namespace LiteDB.Engine
         internal static TransactionWaitBudget Reusable() => new TransactionWaitBudget();
 
         /// <summary>Start a fresh operation budget on this thread; dispose to end it.</summary>
-        internal TransactionWaitBudget Begin(TimeSpan timeout, bool isolated = false)
+        internal TransactionWaitBudget Begin(TimeSpan timeout, object database, bool isolated = false)
         {
             _previous = _current;
-            _budget = isolated ? this : _previous?._budget ?? this;
+            _database = database ?? _previous?._database;
+            _budget = isolated ? this : Find(database)?._budget ?? this;
             _timeout = timeout;
             _spent = TimeSpan.Zero;
             _current = this;
             return this;
+        }
+
+        // A budget without a database (a test's own) counts for every one.
+        private static TransactionWaitBudget Find(object database)
+        {
+            var scope = _current;
+            while (scope != null && database != null && scope._database != null && !scope._database.Equals(database))
+                scope = scope._previous;
+            return scope;
+        }
+
+        /// <summary>
+        /// Until it is disposed, the waits of this thread are for <paramref name="database"/>: they use the
+        /// budget of the innermost call on it, or none when the calls around are on other databases.
+        /// </summary>
+        internal static DatabaseScope Of(object database) => new DatabaseScope(database);
+
+        internal readonly struct DatabaseScope : IDisposable
+        {
+            private readonly TransactionWaitBudget _outer;
+            internal DatabaseScope(object database)
+            {
+                _outer = _current;
+                if (_outer != null) _current = Find(database);
+            }
+            public void Dispose() { if (_outer != null) _current = _outer; }
         }
 
         internal static TimeSpan Timeout(TimeSpan fallback) => _current?._budget._timeout ?? fallback;
@@ -150,6 +182,7 @@ namespace LiteDB.Engine
             _current = _previous;
             _previous = null;
             _budget = null;
+            _database = null;
         }
     }
 

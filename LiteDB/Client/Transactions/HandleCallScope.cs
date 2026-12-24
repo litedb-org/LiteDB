@@ -16,7 +16,7 @@ namespace LiteDB
         private readonly TransactionWaitBudget _budget = TransactionWaitBudget.Reusable();
         private IDisposable _frame;
 
-        internal IDisposable Budget(TimeSpan timeout) => _budget.Begin(timeout);
+        internal IDisposable Budget(LiteEngine engine) => _budget.Begin(engine.HandleTimeout, engine.WaitBudgetKey);
 
         internal IDisposable Bind(TransactionContext context) =>
             TransactionContext.Enter(_frame ?? (_frame = TransactionContext.CreateFrame(context)));

@@ -201,7 +201,7 @@ namespace LiteDB
         {
             try
             {
-                using var budget = _calls.Budget(_transaction.Engine.HandleTimeout);
+                using var budget = _calls.Budget(_transaction.Engine);
                 using var binding = _calls.Bind(_transaction);
                 try
                 {

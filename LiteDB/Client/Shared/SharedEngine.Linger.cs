@@ -188,7 +188,7 @@ namespace LiteDB
             var waited = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                using (new TransactionWaitBudget(IdleReacquireBound, isolated: true)) return this.StartPin();
+                using (new TransactionWaitBudget(IdleReacquireBound, _mutexName, isolated: true)) return this.StartPin();
             }
             catch (LiteException error) when (error.ErrorCode == LiteException.LOCK_TIMEOUT)
             {

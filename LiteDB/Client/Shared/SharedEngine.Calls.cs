@@ -72,7 +72,7 @@ namespace LiteDB
         /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
         private T Call<T>(Func<T> call)
         {
-            using var budget = new TransactionWaitBudget(SharedHandleTimeout);
+            using var budget = new TransactionWaitBudget(SharedHandleTimeout, _mutexName);
             var readers = default(ConversionTurns);
             while (true)
             {

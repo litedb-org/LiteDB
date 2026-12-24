@@ -52,7 +52,7 @@ namespace LiteDB.Engine
 
         internal T Execute<T>(Func<T> action)
         {
-            using var budget = new TransactionWaitBudget(Engine.HandleTimeout);
+            using var budget = new TransactionWaitBudget(Engine.HandleTimeout, Engine.WaitBudgetKey);
             if (Interlocked.CompareExchange(ref _executing, 1, 0) != 0)
                 throw new InvalidOperationException("A handle already has an executing operation.");
             using var frame = Enter(this);
