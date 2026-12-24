@@ -9,7 +9,8 @@ using static LiteDB.AotSmokeTests.SmokeAssert;
 namespace LiteDB.AotSmokeTests
 {
     /// <summary>
-    /// Runs every SQL statement kind and every SELECT clause through <see cref="LiteDatabase.Execute(string, BsonValue[])"/>
+    /// Runs every SQL statement kind and every SELECT clause <c>SqlParser</c> accepts (also EXPLAIN, FOR UPDATE, INTO
+    /// with an auto-id type, and SELECT without FROM) through <see cref="LiteDatabase.Execute(string, BsonValue[])"/>
     /// and writes each result into the transcript, including the system collections.
     /// </summary>
     internal static class SqlSweepScenarios
@@ -60,6 +61,12 @@ namespace LiteDB.AotSmokeTests
             "SELECT { city: @key, people: COUNT(*), names: ARRAY(*.name) } FROM people GROUP BY city HAVING COUNT(*) > 1",
             "SELECT { id: _id, customer: customer.name, total } FROM orders INCLUDE customer ORDER BY _id",
             "SELECT name FROM people WHERE age BETWEEN @0 AND @1 ORDER BY name",
+            "SELECT { sum: 1 + 2, text: UPPER('no from') }",
+            "EXPLAIN SELECT name FROM people WHERE age > 30 ORDER BY name LIMIT 2",
+            "SELECT name, age FROM people ORDER BY city DESC, age ASC LIMIT 3 OFFSET 0 FOR UPDATE",
+            "SELECT { name } INTO names:INT FROM people ORDER BY name",
+            "SELECT $ FROM names ORDER BY _id",
+            "DROP COLLECTION names",
             "SELECT $ INTO seniors FROM people WHERE age > 40",
             "SELECT name FROM seniors ORDER BY name"
         };

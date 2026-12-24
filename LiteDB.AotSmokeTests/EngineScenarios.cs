@@ -144,9 +144,9 @@ namespace LiteDB.AotSmokeTests
                 {
                     using var unsupported = new LiteDatabase(connection);
                     unsupported.GetCollection("shared").Count();
-                }, "Unix Native AOT accepted a shared connection without cross-process mutex support.");
+                }, "A Unix application without dynamic code accepted a shared connection without cross-process mutex support.");
                 Require(!File.Exists(path), "Rejected shared connection created a database file.");
-                Console.Error.WriteLine("[PLATFORM] Shared mode rejected before file access: Unix Native AOT has no cross-process named mutexes.");
+                Console.Error.WriteLine("[PLATFORM] Shared mode rejected before file access: no cross-process named mutexes on Unix without dynamic code.");
                 Console.WriteLine("        Passed: shared-connection platform contract.");
                 return;
             }

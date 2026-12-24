@@ -2134,6 +2134,51 @@
       "reason": "#3184 (Native AOT, from #2907/#2766) adds the Native AOT smoke job (timeout-minutes: 30) and the aot-parity and aot-parity-alpine matrices (timeout-minutes: 45 each). Run 50623152566 ran the whole suite under the JIT and then as Native AOT in one job; the JIT run alone took 1872 s on windows-latest and 1837 s on macos-latest, and the Windows legs were cancelled at 45 minutes. Instead of raising the timeout, each leg is split into two shards of whole test classes (AOT_TEST_SHARD=1/2 and 2/2), and the JIT build runs only the tests that failed as Native AOT (it lists every discovered test, which the Native AOT run must match); every test still runs as Native AOT. The feature-parity step runs once per leg, in shard 1. Run 50649507565 took up to 34.2 min of 45 for a Windows shard (Windows runs every Shared test as Native AOT), so Windows uses three shards (AOT_TEST_SHARD=1/3..3/3) instead of a longer timeout."
     },
     {
+      "id": "review-m11-aot-jobs-in-evidence-gate",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The Safety evidence job is green only when every other job of _reusable-ci.yml finished as its tier requires.",
+      "reason": "Review finding M11 of #3184: aot-smoke-linux, aot-parity and aot-parity-alpine were neither declared here nor in the job's needs, so the evidence job could pass while they failed. All three are declared for both tiers and needed. check_test_evidence.py now also reads the workflow file and fails on a job that is not declared, and test_test_evidence.py compares the three lists of the real files."
+    },
+    {
+      "id": "review-l11-release-workflow-partitioned-suite",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/publish-release.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A stable release is packed only after every LiteDB.Tests, LiteDB.Fuzz.Tests, LiteDB.ReproRunner.Tests and LiteDB.AotTests test passed on the release commit.",
+      "reason": "Review finding L11 of #3184: the Test step (timeout-minutes: 8) ran the whole solution in one session, which tests.runsettings ends after 300 seconds while the suite needs about 30 minutes, so the step always failed and nothing behind it ever ran. The suite now runs in the partitions of the ordinary CI (run-ci-tests.ps1 -PartitionSuite, timeout-minutes: 40) on .NET 8 and .NET 10, the two smaller projects run beside it (timeout-minutes: 10), and packing needs both. test_run_ci_tests.py fails on any workflow that runs the suite in one session."
+    },
+    {
+      "id": "review-pr3147-l8-contract-evidence-true-and-in-place",
+      "kind": "contract-evidence-removed",
+      "subjects": [
+        "durable-ack",
+        "recovery-generation",
+        "reader-snapshot",
+        "query-meaning",
+        "safety-machinery",
+        "shared-one-file"
+      ],
+      "disposition": "obsolete",
+      "invariant": "Each evidence item names a test that observes what its own 'proves' text says, in a contract that text belongs to. No test, assertion or CI selection changes.",
+      "reason": "Groups of up to 22 tests shared one text that listed what the group as a whole covers, so single tests were cited for a process kill, an indexed query or a bound reader they do not contain, and the texts were copied into several contracts. Every shared text is replaced by one per test, read from the test body. Removed are entries whose test does not observe the contract (for example a rolled-back handle without any reader under reader-snapshot, or the public member list under durable-ack), legacy Shared and Direct tests under the one-file contract, and exact duplicates. The one-file contract now names the Mapped_ variants of the split transaction-handle tests; their legacy twins moved to durable-ack. No longer in the index because they prove no indexed contract: Close_cancels_Direct_begin_behind_exclusive_admission_without_waiting_on_its_owner, Begin_publication_after_close_rolls_back_without_returning_a_handle, Turnstile_deadline_releases_partial_request_and_next_handle_progresses (legacy), Handles_work_on_memory_and_temporary_storage, Collection_waiter_advances_only_after_final_owner_release, Large_graph_mutations_dirty_only_neighbourhood_pages, Articulation_mutation_never_rewrites_surviving_index_pages, Network_storage_refuses_create_and_open_by_default, Refused_create_leaves_no_file_and_names_no_other_process. They still run in the suite. check_contracts.py now fails when two tests share a text or an item is listed twice."
+    },
+    {
+      "id": "review-m12-both-mode-failures-gated",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-aot-test-suite-gate.py"
+      ],
+      "disposition": "strengthened",
+      "invariant": "A test that fails as Native AOT and does not pass under the JIT fails scripts/validate-aot-test-suite.sh, unless LiteDB.AotTestHost/known-host-failures.tsv lists it for that runtime identifier with a reason.",
+      "reason": "Such failures were printed and passed. The Alpine legs are the only ones that run the suite on musl, so 28 failures there went unseen: 24 because the container's overlayfs /tmp is refused by the mapped Shared layout, and 4 because the container runs as root. With a volume for /tmp 22 of the 24 pass and 2 end at the documented refusal of Shared under Unix Native AOT, as on the other Linux legs; the 4 are listed. The gate test now expects a both-mode failure to fail on linux-x64, win-x64 and, with an entry without a reason, linux-arm64, and to pass only where it is listed; a JIT skip explains nothing either."
+    },
+    {
       "id": "v6-storage-refused-unless-opted-in",
       "kind": "test-removed",
       "subjects": [

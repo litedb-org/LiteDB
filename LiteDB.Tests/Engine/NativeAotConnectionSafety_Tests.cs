@@ -70,6 +70,14 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        [Fact]
+        public void The_refusal_names_every_runtime_it_applies_to()
+        {
+            // The guard asks for dynamic code, which Mono full AOT (iOS) lacks as well.
+            Assert.Contains("Native AOT", SharedMutexFactory.UnsupportedNativeAotMessage);
+            Assert.Contains("Mono full AOT as on iOS", SharedMutexFactory.UnsupportedNativeAotMessage);
+        }
+
         private static LiteDatabase Open(string filename, bool coordinated) => coordinated
             ? new LiteDatabase(new CoordinatedEngine(filename))
             : new LiteDatabase(new ConnectionString { Filename = filename, Connection = ConnectionType.Shared });

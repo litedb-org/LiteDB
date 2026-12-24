@@ -341,7 +341,11 @@ jobs:
   aot-parity-alpine:
     name: Native AOT parity (alpine, ${{ matrix.tfm }}, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:10.0-alpine
+      # The mapped Shared layout refuses overlayfs, the root of a container. A volume puts the test databases on the
+      # runner's own file system, so the tests of that layout run here instead of failing at the refusal.
+      volumes: [/tmp]
     timeout-minutes: 45
 
     strategy:
@@ -1119,7 +1123,7 @@ jobs:
   safety-evidence:
     name: Safety evidence
     if: ${{ !cancelled() }}
-    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, storage-linux-arm32, released-file-compatibility, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
+    needs: [safety-policy, oracle-smoke, checkpoint-modes, storage-admission, storage-matrix, storage-linux-arm32, released-file-compatibility, aot-smoke-linux, aot-parity, aot-parity-alpine, build-linux, test-linux, build-macos, test-macos, build-windows, test-windows, test-windows-framework, test-linux-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Artifacts of the current run download with the runner's own token; fork PRs
