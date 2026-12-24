@@ -9,37 +9,25 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void ConnectionString_Should_Treat_Path_With_Equal_Sign_As_Filename()
         {
-            var filename = GetTempDatabasePathWithEqualSign();
+            using var file = new TempFile();
+            var filename = PathWithEqualSign(file);
 
-            try
-            {
-                var connectionString = new ConnectionString(filename);
+            var connectionString = new ConnectionString(filename);
 
-                Assert.Equal(filename, connectionString.Filename);
-            }
-            finally
-            {
-                DeleteDatabaseFiles(filename);
-            }
+            Assert.Equal(filename, connectionString.Filename);
         }
 
         [Fact]
         public void LiteDatabase_Should_Open_File_Path_With_Equal_Sign()
         {
-            var filename = GetTempDatabasePathWithEqualSign();
+            using var file = new TempFile();
+            var filename = PathWithEqualSign(file);
 
-            try
+            using (var db = new LiteDatabase(filename))
             {
-                using (var db = new LiteDatabase(filename))
-                {
-                    var collection = db.GetCollection<Data>("data");
+                var collection = db.GetCollection<Data>("data");
 
-                    Assert.Equal(0, collection.Count());
-                }
-            }
-            finally
-            {
-                DeleteDatabaseFiles(filename);
+                Assert.Equal(0, collection.Count());
             }
         }
 
@@ -198,30 +186,9 @@ namespace LiteDB.Tests.Issues
             Assert.Null(connectionString.Password);
         }
 
-        private static string GetTempDatabasePathWithEqualSign()
+        private static string PathWithEqualSign(TempFile file)
         {
-            var filename = "litedb-" + Guid.NewGuid().ToString("d").Substring(0, 5) + "=issue2211.db";
-
-            return Path.Combine(Path.GetTempPath(), filename);
-        }
-
-        private static void DeleteDatabaseFiles(string filename)
-        {
-            DeleteIfExists(filename);
-            DeleteIfExists(Path.Combine(
-                Path.GetDirectoryName(filename),
-                Path.GetFileNameWithoutExtension(filename) + "-log" + Path.GetExtension(filename)));
-            DeleteIfExists(Path.Combine(
-                Path.GetDirectoryName(filename),
-                Path.GetFileNameWithoutExtension(filename) + "-tmp" + Path.GetExtension(filename)));
-        }
-
-        private static void DeleteIfExists(string filename)
-        {
-            if (File.Exists(filename))
-            {
-                File.Delete(filename);
-            }
+            return Path.Combine(Path.GetDirectoryName(file.Filename), "sample=issue2211.db");
         }
 
         public class Data

@@ -283,16 +283,16 @@ namespace LiteDB.AotSmokeTests
 
         private static void WithDatabaseFile(Action<string> scenario)
         {
-            var path = Path.Combine(Path.GetTempPath(), $"litedb-aot-engine-{Guid.NewGuid():N}.db");
+            var directory = Directory.CreateDirectory(
+                Path.Combine(Path.GetTempPath(), $"litedb-aot-engine-{Guid.NewGuid():N}")).FullName;
 
             try
             {
-                scenario(path);
+                scenario(Path.Combine(directory, "engine.db"));
             }
             finally
             {
-                File.Delete(path);
-                File.Delete(Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-log.db"));
+                Directory.Delete(directory, recursive: true);
             }
         }
     }
