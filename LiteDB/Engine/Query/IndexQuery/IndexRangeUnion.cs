@@ -29,7 +29,7 @@ namespace LiteDB.Engine
         public override IEnumerable<IndexNode> Execute(IndexService indexer, CollectionIndex index)
         {
             // Merged intervals are disjoint and the planner proved one scalar key
-            // per document. Read queries need no address set; ORDER BY can use this order.
+            // per document. Read snapshots need no address set; ORDER BY can use this order.
             for (var i = 0; i < _ranges.Count; i++)
             {
                 var range = _ranges[Order == Query.Ascending ? i : _ranges.Count - i - 1];
