@@ -432,6 +432,28 @@
       ]
     },
     {
+      "repro": "Issue_3194_MovedRowsUpdatedAgain",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3194_Tests.cs#Raising_an_indexed_price_raises_each_product_once",
+        "LiteDB.Tests/Issues/Issue3194_Tests.cs#Documents_moved_along_the_scanned_index_are_changed_once"
+      ]
+    },
+    {
+      "repro": "Issue_3197_MultikeyChangeStopsScan",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Delete_by_array_items_deletes_every_match",
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Update_of_array_items_skips_no_match"
+      ]
+    },
+    {
       "repro": "Issue_2722_MapperCloneAttributes",
       "knownBad": {
         "kind": "package",
@@ -517,6 +539,29 @@
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_whatever_salt_the_first_trailer_carries",
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Cleared_format_marker_is_refused_with_a_truncated_first_trailer",
         "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Damaged_modern_wal_beside_legacy_data_refuses_twice_without_mutation"
+      ]
+    },
+    {
+      "repro": "Issue_3202_SystemCollectionStopsEngine",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3202_Tests.cs#Query_of_an_ending_transaction_leaves_engine_and_file_healthy",
+        "LiteDB.Tests/Issues/Issue3202_Tests.cs#Snapshot_list_goes_on_when_its_transaction_opens_another_snapshot",
+        "LiteDB.Tests/Issues/Issue3202_Tests.cs#Queries_beside_a_busy_writer_all_succeed"
+      ]
+    },
+    {
+      "repro": "Issue_3213_SharedLostRelease",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
+        "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
     }
   ],

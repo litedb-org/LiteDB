@@ -60,6 +60,33 @@ internal sealed class BudgetFillerSelfTestFuzzer : IFuzzTarget
 }
 
 /// <summary>
+/// Writes more than any test's budget at once, then stays alive with a heartbeat until the runner stops it. If
+/// the runner does not, it writes <see cref="NotStoppedFile"/> and ends like a passed run.
+/// </summary>
+internal sealed class BudgetLiveSelfTestFuzzer : IFuzzTarget
+{
+    internal const string TargetName = "budget-live-selftest";
+    internal const string NotStoppedFile = "not-stopped.txt";
+    public string Name => TargetName;
+    public string Description => "Stays alive over the artifact budget until it is stopped (self-test only).";
+
+    public Task RunAsync(FuzzContext context)
+    {
+        if (!context.Next()) return Task.CompletedTask;
+        File.WriteAllBytes(context.RegisterFile(Path.Combine(context.DirectoryPath, "filler.db")),
+            new byte[4 * FuzzProcessRunner.MaxParallelism * 1024 * 1024]);
+        var fallback = System.Diagnostics.Stopwatch.StartNew();
+        while (fallback.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            context.PulseHeartbeat();
+            Thread.Sleep(100);
+        }
+        File.WriteAllText(Path.Combine(context.DirectoryPath, NotStoppedFile), "");
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
 /// Stops making progress on its first step (a hang): writes some scratch data, then blocks without a
 /// heartbeat, so a test can put the budget under pressure while the run is silent (#3032 review F3).
 /// </summary>

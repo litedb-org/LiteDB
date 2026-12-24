@@ -23,7 +23,8 @@ internal static class Program
     private static readonly IFuzzTarget[] SelfTestTargets =
         { new SelfTests.DeadlineSelfTestFuzzer(), new SelfTests.DeadlineCompletionSelfTestFuzzer(),
           new SelfTests.BudgetFailureSelfTestFuzzer(), new SelfTests.BudgetFillerSelfTestFuzzer(),
-          new SelfTests.BudgetHangSelfTestFuzzer(), new SelfTests.MinimizationSelfTestFuzzer() };
+          new SelfTests.BudgetHangSelfTestFuzzer(), new SelfTests.BudgetLiveSelfTestFuzzer(),
+          new SelfTests.MinimizationSelfTestFuzzer() };
 
     internal static async Task<int> Main(string[] args)
     {
