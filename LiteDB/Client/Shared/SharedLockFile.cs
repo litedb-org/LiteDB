@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -61,7 +62,7 @@ namespace LiteDB.Client.Shared
         /// <summary>True while this instance holds the lock (test observation).</summary>
         internal bool IsHeld
         {
-            get { lock (_sync) return _holds > 0; }
+            get { using (UninterruptedLock.Enter(_sync)) return _holds > 0; }
         }
 
         internal static string PathFor(string filename) => filename + "-lock";
@@ -90,7 +91,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool Enter(TimeSpan timeout)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 // A recursion of the named mutex by the same owner keeps the lock.
                 if (_holds > 0) { _holds++; return true; }
@@ -127,7 +128,7 @@ namespace LiteDB.Client.Shared
                 throw;
             }
 
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _descriptor = descriptor;
                 _holds = 1;
@@ -139,7 +140,7 @@ namespace LiteDB.Client.Shared
         internal void Exit()
         {
             int descriptor;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_holds == 0) return;
                 if (--_holds > 0) return;

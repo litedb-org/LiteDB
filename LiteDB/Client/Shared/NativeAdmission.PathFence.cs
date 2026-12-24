@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -101,7 +102,7 @@ namespace LiteDB.Client.Shared
 
         private static void ExitPathLock(SharedLockFile file)
         {
-            lock (PathLocks)
+            using (UninterruptedLock.Enter(PathLocks))
             {
                 file.Exit();
                 if (!file.IsHeld && PathLocks.TryGetValue(file.Path, out var current) && ReferenceEquals(current, file))
@@ -132,7 +133,7 @@ namespace LiteDB.Client.Shared
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return null;
             var path = PathLockFilename(canonical);
-            lock (PathLocks)
+            using (UninterruptedLock.Enter(PathLocks))
             {
                 if (PathLocks.TryGetValue(path, out var held) && held.IsHeld)
                 {
@@ -158,10 +159,10 @@ namespace LiteDB.Client.Shared
                     // SharedLockFile could not create the file; it reopens an existing one with read access only.
                     return null;
                 }
-                lock (PathLocks) PathLocks[path] = file;
+                using (UninterruptedLock.Enter(PathLocks)) PathLocks[path] = file;
                 return file;
             }
-            catch (Exception error) when (!(error.Data[BusyKey] is bool) && OnUnqualifiedStorage(canonical))
+            catch (Exception error) when (!(error.Data[BusyKey] is bool) && !(error is ThreadInterruptedException) && OnUnqualifiedStorage(canonical))
             {
                 return null;
             }

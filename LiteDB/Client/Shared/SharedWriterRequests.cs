@@ -20,14 +20,14 @@ namespace LiteDB.Client.Shared
         private Timer _renewal;
         private Exception _failure;
         internal SharedWriterRequests(SharedMemoryAuthority authority) => _authority = authority;
-        internal bool Pending { get { lock (_gate) return _queue.Count != 0; } }
+        internal bool Pending { get { using (UninterruptedLock.Enter(_gate)) return _queue.Count != 0; } }
 
         internal IDisposable Enter(Func<bool> cancelled = null)
         {
             var lease = new Lease(this);
             try
             {
-                lock (_gate)
+                using (UninterruptedLock.Enter(_gate))
                 {
                     lease.Node = _queue.AddLast(lease);
                     while (!ReferenceEquals(_queue.First.Value, lease))
@@ -46,7 +46,7 @@ namespace LiteDB.Client.Shared
                 while (true)
                 {
                     RefuseCancelled(cancelled);
-                    lock (_gate)
+                    using (UninterruptedLock.Enter(_gate))
                     {
                         // An expired published request is renewed before it is admitted. It
                         // keeps its ticket: lapsing means only that its renewal ran late.
@@ -122,7 +122,7 @@ namespace LiteDB.Client.Shared
                 if (stall()) return;
             }
 #endif
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (_ticket == 0) return;
                 try { Refresh(); }
@@ -178,7 +178,7 @@ namespace LiteDB.Client.Shared
 
         private void Exit(Lease lease)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (lease.Node == null) return;
                 var published = ReferenceEquals(_queue.First, lease.Node);
@@ -205,7 +205,7 @@ namespace LiteDB.Client.Shared
         }
 
 #if DEBUG || TESTING
-        internal int WaitingCount { get { lock (_gate) return _queue.Count; } }
+        internal int WaitingCount { get { using (UninterruptedLock.Enter(_gate)) return _queue.Count; } }
         [ThreadStatic] internal static Action<string> RequestStage;
         // Process-wide (renewal runs on a timer thread): models a requester whose renewal does
         // not run, as in a starved thread pool, so its record lapses while it keeps waiting.

@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -100,7 +101,7 @@ namespace LiteDB.Client.Shared
             // A Shared create takes the path fence's lock file: refuse unqualified storage first, as Direct does.
             if (shared) RefuseUnqualifiedCreate(settings, create, allowUnqualified);
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 RebuildRecovery.EnsureAvailable(settings);
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) DatabaseVolumePolicy.RequireDatabaseMount(settings.Filename);
@@ -222,7 +223,7 @@ namespace LiteDB.Client.Shared
         // remote Direct/Shared participant, including an idle legacy facade.
         internal IDisposable ExclusiveOffline()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 // Facade, transient registry probe, and initializing table.
@@ -246,7 +247,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool TryProbeExclusive()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 if (!_entry.Shared) return true;
@@ -298,7 +299,7 @@ namespace LiteDB.Client.Shared
 
         internal NativeAdmission Retain()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 this.EnsureValid();
                 var reference = new NativeAdmission(_entry);
@@ -321,7 +322,7 @@ namespace LiteDB.Client.Shared
             GC.SuppressFinalize(this);
             var entry = Interlocked.Exchange(ref _entry, null);
             if (entry == null) return;
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 if (--entry.References != 0) return;
                 Entries.Remove(entry.Key);
@@ -336,7 +337,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static IDisposable BindCoordination(string identity, string coordination)
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 var entry = FindByIdentity(identity, coordination);
                 if (entry == null || !entry.Shared)
@@ -366,7 +367,7 @@ namespace LiteDB.Client.Shared
             {
                 var entry = Interlocked.Exchange(ref _entry, null);
                 if (entry == null) return;
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (--entry.CoordinationUsers != 0) return;
                     entry.Coordination = null;

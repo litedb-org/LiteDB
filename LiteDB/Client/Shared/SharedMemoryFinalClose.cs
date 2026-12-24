@@ -59,13 +59,19 @@ namespace LiteDB.Client.Shared
             try
             {
                 Stage("begin");
-                try { held = bootstrap.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
+                try { held = UninterruptedLock.Finish(() => bootstrap.WaitOne(0)); } catch (AbandonedMutexException) { held = true; }
                 if (!held || !authority.Locks.TryExclusiveDms()) return SharedFinalCloseResult.NotAlone;
                 Stage("exclusive");
                 // An interrupted/stopped core's uncertain fence is repaired only by
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null) return SharedFinalCloseResult.Alone;
-                mainHeld = main.TryEnter(TimeSpan.FromSeconds(2), out var abandoned);
+                var abandoned = false;
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                mainHeld = UninterruptedLock.Finish(() =>
+                {
+                    var left = TimeSpan.FromSeconds(2) - waited.Elapsed;
+                    return main.TryEnter(left > TimeSpan.Zero ? left : TimeSpan.Zero, out abandoned);
+                });
                 if (!mainHeld || abandoned) return SharedFinalCloseResult.Alone;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.

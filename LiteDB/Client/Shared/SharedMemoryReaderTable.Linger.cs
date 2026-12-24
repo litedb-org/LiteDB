@@ -106,7 +106,7 @@ namespace LiteDB.Client.Shared
             if (readOnly) return SharedIdleSkip.ReadOnlyLastLeaver;
             return close == SharedFinalCloseResult.CheckpointDisabled ? SharedIdleSkip.CheckpointDisabled : SharedIdleSkip.FinalCloseDeclined;
         }
-        internal bool Idle { get { lock (_gate) return _idle; } }
+        internal bool Idle { get { using (UninterruptedLock.Enter(_gate)) return _idle; } }
 
         /// <summary>
         /// The sweep's cold participant: release its only reference and hand the outcome of its
@@ -114,7 +114,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal void ReleaseCold(Action<SharedFinalCloseResult, Exception> observe)
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (--_references != 0) throw new InvalidOperationException("The sweep's cold participant is still referenced.");
                 _closing = true;
@@ -129,13 +129,13 @@ namespace LiteDB.Client.Shared
         /// not this process committed (orchestrator decision, review r-linger-onp5 F2/F3).
         /// A connection that races in afterwards only makes that checkpoint redundant.
         /// </summary>
-        internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0; } }
+        internal bool IdleCheckpointDue { get { using (UninterruptedLock.Enter(_gate)) return _facades == 1 && _versions.Count == 0; } }
 
         /// <summary>
         /// The disposing writable connection is the participant's last writable one (review r-linger-onp5-round2
         /// G1): read-only connections of this process may remain, and they never write, so the step is due now.
         /// </summary>
-        internal bool LastWritableFacade { get { lock (_gate) return _writableFacades == 1; } }
+        internal bool LastWritableFacade { get { using (UninterruptedLock.Enter(_gate)) return _writableFacades == 1; } }
 
         /// <summary>
         /// Another process is attached: a slot other than ours is marked ready and its owner
@@ -271,7 +271,7 @@ namespace LiteDB.Client.Shared
             TimeSpan? idleCloseBound = null)
         {
             SharedIdleStamp stamp;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 var deadline = Environment.TickCount64 + (long)(idleCloseBound ?? IdleCloseWait).TotalMilliseconds;
                 while (_closing)
@@ -313,7 +313,7 @@ namespace LiteDB.Client.Shared
         {
             SharedIdleStamp stamp;
             bool moved, requested;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!_idle || _idleInterval != interval) return;
                 // Five mapped loads under the gate, as at idle entry; no file I/O.
@@ -348,7 +348,7 @@ namespace LiteDB.Client.Shared
         internal bool EvictForCap(long interval)
         {
             SharedIdleStamp stamp;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!_idle || _idleInterval != interval) return false;
                 stamp = this.BeginIdleClose();
@@ -362,7 +362,7 @@ namespace LiteDB.Client.Shared
         internal void DrainQueued(SharedIdleStamp stamp)
         {
             bool requested;
-            lock (_gate) requested = _requestedDrain;
+            using (UninterruptedLock.Enter(_gate)) requested = _requestedDrain;
             this.CloseResources(this.Drain(stamp, null), stamp, sweepAllowed: !requested);
         }
 
@@ -395,7 +395,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool TryBeginInspection()
         {
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!_idle) return false;
                 _inspecting++;
@@ -405,11 +405,11 @@ namespace LiteDB.Client.Shared
 
         internal void EndInspection()
         {
-            lock (_gate) if (--_inspecting == 0) Monitor.PulseAll(_gate);
+            using (UninterruptedLock.Enter(_gate)) if (--_inspecting == 0) Monitor.PulseAll(_gate);
         }
 
 #if DEBUG || TESTING
-        internal long IdleInterval { get { lock (_gate) return _idle ? _idleInterval : 0; } }
+        internal long IdleInterval { get { using (UninterruptedLock.Enter(_gate)) return _idle ? _idleInterval : 0; } }
         internal long IdleUntilWord => Authority.Map.Load(Authority.Block + SharedMemoryLayout.IdleUntil);
         internal long ExclusiveSequenceWord => Authority.Map.Load(SharedMemoryLayout.ExclusiveSequence);
 #endif
@@ -452,7 +452,7 @@ namespace LiteDB.Client.Shared
         internal SharedIdleMismatch ValidateIdle()
         {
             SharedIdleStamp stamp;
-            lock (_gate)
+            using (UninterruptedLock.Enter(_gate))
             {
                 if (!_idle) return SharedIdleMismatch.None;
                 stamp = _stamp;

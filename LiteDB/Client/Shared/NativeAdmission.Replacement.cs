@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -50,7 +51,7 @@ namespace LiteDB.Client.Shared
             Entry upgraded = null, fenced = null;
             try
             {
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     // Storage that does not qualify holds no native entry: only path-keyed unlocked ones.
                     DatabaseFileLock probe;
@@ -113,7 +114,7 @@ namespace LiteDB.Client.Shared
                 try
                 {
                     if (_entry == null) return;
-                    lock (Gate)
+                    using (UninterruptedLock.Enter(Gate))
                     {
                         if (_entry.Folder != null)
                         {

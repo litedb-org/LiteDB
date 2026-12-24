@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -122,7 +123,7 @@ namespace LiteDB.Client.Shared
         /// <summary>A Direct open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>
         internal static NativeAdmission OpenPlatformUnlocked(EngineSettings settings, string reason)
         {
-            lock (Gate) return OpenUnlocked(settings, reason);
+            using (UninterruptedLock.Enter(Gate)) return OpenUnlocked(settings, reason);
         }
 
         private static NativeAdmission OpenUnlocked(EngineSettings settings, string reason)

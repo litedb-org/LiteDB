@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -31,12 +32,13 @@ namespace LiteDB.Client.Shared
         internal static IDisposable TryEnterReset(SharedMemoryAuthority authority, string filename) =>
             TryEnter(authority, filename, sole: false);
 
+        // One try: a checkpoint must not end here because its thread was interrupted.
         private static IDisposable TryEnter(SharedMemoryAuthority authority, string filename, bool sole)
         {
             var lease = new SharedMemoryTruncate(authority, filename);
             try
             {
-                try { lease._held = lease._bootstrap.WaitOne(0); }
+                try { lease._held = UninterruptedLock.Finish(() => lease._bootstrap.WaitOne(0)); }
                 catch (AbandonedMutexException) { lease._held = true; }
                 if (!lease._held) { lease.Dispose(); return null; }
                 // Bootstrap initialization, maintenance and final close can already

@@ -1,5 +1,6 @@
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -30,7 +31,7 @@ namespace LiteDB
 #if NET8_0_OR_GREATER
             long request = 0;
             if (writing)
-                lock (_snapshotGate) request = (MappedReads?.RequestWriterTurn(System.Environment.TickCount64) ??
+                using (UninterruptedLock.Enter(_snapshotGate)) request = (MappedReads?.RequestWriterTurn(System.Environment.TickCount64) ??
                     _coordination?.RequestWriterTurn(System.Environment.TickCount64) ?? 0);
 #endif
             this.AddMutexWaiter();
@@ -123,12 +124,12 @@ namespace LiteDB
 
         private void AddMutexWaiter()
         {
-            lock (_waitersLock) _mutexWaiters++;
+            using (UninterruptedLock.Enter(_waitersLock)) _mutexWaiters++;
         }
 
         private void RemoveMutexWaiter()
         {
-            lock (_waitersLock)
+            using (UninterruptedLock.Enter(_waitersLock))
             {
                 if (--_mutexWaiters == 0) Monitor.PulseAll(_waitersLock);
             }
@@ -137,7 +138,7 @@ namespace LiteDB
         /// <summary>Block until no thread of this instance waits for the mutex.</summary>
         private void WaitForMutexWaiters()
         {
-            lock (_waitersLock)
+            using (UninterruptedLock.Enter(_waitersLock))
             {
                 while (_mutexWaiters > 0)
                 {
