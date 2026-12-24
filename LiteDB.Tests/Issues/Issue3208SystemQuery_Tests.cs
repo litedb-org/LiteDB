@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -11,7 +12,8 @@ using Xunit;
 namespace LiteDB.Tests.Issues
 {
     /// <summary>
-    /// A query of a system collection uses its own transaction.
+    /// A query of a system collection uses its own transaction, and what it shows of other transactions
+    /// does not depend on when they change or end.
     /// </summary>
     [Collection("DirectProcessHost")]
     public class Issue3208SystemQuery_Tests : IDisposable
@@ -97,6 +99,62 @@ namespace LiteDB.Tests.Issues
             this.NobodyElseIsAffected();
         }
 
+        [Fact]
+        public void A_list_of_snapshots_survives_a_transaction_that_goes_on()
+        {
+            using var other = new Worker();
+            other.Run(() =>
+            {
+                _peer.BeginTrans();
+                _peer.Insert("c0", new[] { Row(1000) }, BsonAutoId.Int32);
+                _peer.Insert("c1", new[] { Row(1000) }, BsonAutoId.Int32);
+            });
+
+            using (var reader = _survivor.Query("$snapshots", new Query()))
+            {
+                reader.Read().Should().BeTrue();
+                other.Run(() => _peer.Insert("c2", new[] { Row(1000) }, BsonAutoId.Int32));
+                reader.Read().Should().BeTrue();
+                other.Run(() => _peer.Commit());
+                while (reader.Read()) { }
+            }
+
+            this.NobodyElseIsAffected();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_list_of_transactions_survives_one_that_ends(bool commit)
+        {
+            using var first = new Worker();
+            using var second = new Worker();
+            foreach (var worker in new[] { first, second })
+            {
+                var collection = ReferenceEquals(worker, first) ? "c0" : "c1";
+                worker.Run(() =>
+                {
+                    _peer.BeginTrans();
+                    _peer.Insert(collection, new[] { Row(1000) }, BsonAutoId.Int32);
+                });
+            }
+            var modified = new List<int>();
+
+            using (var reader = _survivor.Query("$transactions", new Query()))
+            {
+                reader.Read().Should().BeTrue();
+                modified.Add(reader.Current["modifiedPages"].AsInt32);
+                second.Run(() => (commit ? _peer.Commit() : _peer.Rollback()).Should().BeTrue());
+                while (reader.Read()) modified.Add(reader.Current["modifiedPages"].AsInt32);
+            }
+
+            modified.Should().HaveCount(3, "two transactions and the query's own");
+            modified[0].Should().BeGreaterThan(0);
+            modified.Skip(1).Should().OnlyContain(pages => pages == 0);
+            first.Run(() => _peer.Rollback());
+            this.NobodyElseIsAffected();
+        }
+
         private void NobodyElseIsAffected()
         {
             _state.Stopped.Should().BeFalse();
@@ -121,5 +179,36 @@ namespace LiteDB.Tests.Issues
         private LiteEngine Open() => new LiteEngine(new EngineSettings { Filename = _file.Filename });
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 200) };
+
+        /// <summary>One thread that owns a transaction over several steps.</summary>
+        private sealed class Worker : IDisposable
+        {
+            private readonly System.Collections.Concurrent.BlockingCollection<Action> _steps = new System.Collections.Concurrent.BlockingCollection<Action>();
+            private readonly Thread _thread;
+
+            public Worker()
+            {
+                _thread = new Thread(() => { foreach (var step in _steps.GetConsumingEnumerable()) step(); }) { IsBackground = true };
+                _thread.Start();
+            }
+
+            public void Run(Action action)
+            {
+                var done = new TaskCompletionSource<bool>();
+                _steps.Add(() =>
+                {
+                    try { action(); done.SetResult(true); }
+                    catch (Exception ex) { done.SetException(ex); }
+                });
+                done.Task.Wait(Bound).Should().BeTrue();
+            }
+
+            public void Dispose()
+            {
+                _steps.CompleteAdding();
+                _thread.Join(Bound);
+                _steps.Dispose();
+            }
+        }
     }
 }

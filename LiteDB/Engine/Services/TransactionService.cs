@@ -44,6 +44,13 @@ namespace LiteDB.Engine
         public TransactionPages Pages => _transPages;
         public DateTime StartTime => _startTime;
         public IEnumerable<Snapshot> Snapshots => _snapshots.Values.Concat(_cursorSnapshots);
+
+        /// <summary>
+        /// A copy of the snapshots for a thread that does not use this transaction. Only the call that
+        /// uses it changes the two collections, and does so under this lock.
+        /// </summary>
+        internal Snapshot[] CopySnapshots() { lock (_snapshots) return this.Snapshots.ToArray(); }
+
         public bool QueryOnly { get; }
         internal int MaxObservedTransactionSize { get; private set; }
 
@@ -162,15 +169,20 @@ namespace LiteDB.Engine
                     // Includes can hold secondary collection snapshots not named
                     // by CursorInfo.Collection, so retain conservatively for any cursor.
                     // A retained read snapshot keeps its WAL version (Snapshot.ReadPage).
-                    if (snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0) _cursorSnapshots.Add(snapshot);
-                    else snapshot.Dispose();
-                    _snapshots[collection] = snapshot = replacement;
+                    var retain = snapshot.Mode == LockMode.Read && this.OpenCursorCount > 0;
+                    if (!retain) snapshot.Dispose();
+                    lock (_snapshots)
+                    {
+                        if (retain) _cursorSnapshots.Add(snapshot);
+                        _snapshots[collection] = snapshot = replacement;
+                    }
                 }
             }
             else
             {
                 // if not exits, let's create here
-                _snapshots[collection] = snapshot = create();
+                snapshot = create();
+                lock (_snapshots) _snapshots[collection] = snapshot;
             }
 
             // update transaction mode to write in first write snaphost request
@@ -410,8 +422,11 @@ namespace LiteDB.Engine
         internal void ReleaseCommitSnapshots()
         {
             foreach (var snapshot in this.Snapshots) snapshot.Dispose();
-            _snapshots.Clear();
-            _cursorSnapshots.Clear();
+            lock (_snapshots)
+            {
+                _snapshots.Clear();
+                _cursorSnapshots.Clear();
+            }
         }
         internal void PersistAndConfirm()
         {
