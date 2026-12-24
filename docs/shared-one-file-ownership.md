@@ -326,13 +326,19 @@ The full mapping stays pinned through native holder release and request lease di
 both edges retain their own participant reference, independently of facade disposal.
 
 Windows uses an auto-reset named kernel event scoped by the validated authority
-UUID. `SetEvent` after sequence publication and `WaitForSingleObject` between
+UUID, in the `Global\` namespace and open to every account like the named mutexes,
+so accounts and sessions of one machine share it. `SetEvent` after sequence publication and `WaitForSingleObject` between
 predicate rechecks provide the same retained wake semantics; `WaitOnAddress` is
 not a cross-process substitute. macOS uses an authority-scoped POSIX named
 semaphore (`sem_open`/`sem_post`/`sem_wait`) with a bounded monotonic timer;
 Darwin's inconsistent `sem_timedwait` availability is not assumed. Both signals
 are recreated by authority UUID and never rely on unlinking while participants
-are live. .NET Framework continues to refuse mapped mode. The macOS timed wait
+are live. The signals are only hints. Where the system refuses the named object to an
+account (macOS reduces the mode of a semaphore by the umask of its creator, so
+usually only the creating account may open it), that process opens the database all
+the same and uses an event of its own in its place: it wakes the holder for
+requests of its own process, and the holder sees a request of another process at its
+next poll, at most 20 ms later. .NET Framework continues to refuse mapped mode. The macOS timed wait
 posts the semaphore from a thread-pool timer in the holder's process, so on macOS every
 holder-side bound above that relies on the timed wait (the 20 ms un-pressured
 wait, hence the probe cadence and a record published without a wake, and the
