@@ -135,7 +135,8 @@ namespace LiteDB.Client.Shared
                         // its first opener typed (D-33: a creator's path keeps the typed name).
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
-                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
+                                { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
                         if (NeedsWritableLock(entry, file))
                         {
@@ -381,6 +382,7 @@ namespace LiteDB.Client.Shared
         private sealed class LocalConflictException : IOException
         {
             internal LocalConflictException(string message) : base(message) { }
+            internal string PreviousPath;
         }
     }
 }

@@ -284,7 +284,17 @@ another tool are refused (sharing violation) for up to the interval after the
 last `Dispose`, for at most 8 databases per process. Call
 `LiteDatabase.ReleaseIdle(filename)` (or `ReleaseAllIdle()`) after disposing
 every owner and before such an operation, or set `shared linger=0`. On Linux and
-macOS the operations succeed; the next open sees the new file.
+macOS the operations succeed, also `File.Copy` over the database and
+`File.Create`; the next open sees the new file.
+
+**A file moved while another process lingers (every platform).** A process that
+moves or renames a database after its own last `Dispose` opens it under the new
+name at once. When *another* process lingers on it, the new name does not lead to
+that process: the open is refused with an `IOException` until that process's
+interval ends. Call `LiteDatabase.ReleaseIdle` with the previous name, or
+`ReleaseAllIdle()`, in that process before the move, or set `shared linger=0`
+there. The message names this. On macOS FAT and exFAT volumes this applies to the
+same process as well.
 
 **Checking that `.db` alone is complete.** The contract belongs to the last
 writable connection to leave: when it was writable and no other process has the

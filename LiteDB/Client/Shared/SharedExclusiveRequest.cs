@@ -83,7 +83,7 @@ namespace LiteDB.Client.Shared
         internal static T Run<T>(EngineSettings settings, Func<bool, T> attempt)
         {
             ExceptionDispatchInfo refusal;
-            try { return attempt(false); }
+            try { return SharedParticipantRegistry.OpenAfterMove(() => attempt(false)); }
             catch (Exception error) when (NativeAdmission.IsRefusedByAnotherProcess(error)) { refusal = ExceptionDispatchInfo.Capture(error); }
             if (!SharedMemoryAuthority.IsPlatformQualified) refusal.Throw();
             // Under Native AOT on Unix this process cannot take a Shared peer's bootstrap mutex (named mutexes
@@ -109,7 +109,8 @@ namespace LiteDB.Client.Shared
             // more try, then the refusal stands.
             Outcome("no-authority");
             Reachability.Sometimes("refusal:linger-exclusive-no-authority");
-            return attempt(false);
+            try { return attempt(false); }
+            catch (IOException error) when (NativeAdmission.IsRefusedByAnotherProcess(error)) { throw Annotate(error, NativeAdmission.MovedFileHint); }
         }
 
         /// <summary>

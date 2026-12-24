@@ -280,6 +280,22 @@ namespace LiteDB.Client.Shared
             ReleaseIdleForOpen(settings.Filename, waitForClose: false);
         }
 
+        /// <summary>
+        /// Run an open that takes native admission, with no lock held. This process's idle participant holds the
+        /// file under the path it was opened with. When the file was moved since, the open at the new path finds it
+        /// only by the file's identity, in the refusal: release that participant, or wait for its close that began
+        /// from idle, and open once more. One in use stays, and so does the refusal.
+        /// </summary>
+        internal static T OpenAfterMove<T>(Func<T> open)
+        {
+            string previous;
+            try { return open(); }
+            catch (System.IO.IOException error) when (NativeAdmission.PreviousPath(error) != null) { previous = NativeAdmission.PreviousPath(error); }
+            LiteDB.Utils.Reachability.Sometimes("situation:linger-released-at-previous-path");
+            if (Entries.TryGetValue(previous, out var entry)) entry.Table?.ReleaseIdle(waitForClose: false);
+            return open();
+        }
+
         internal static void ReleaseAllIdle()
         {
             foreach (var entry in Entries.Values) entry.Table?.ReleaseIdle();

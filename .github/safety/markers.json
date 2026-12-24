@@ -1231,6 +1231,20 @@
       "reason": "An idle participant whose files changed drains without opening storage or retiring the authority; so does a drain whose validation saw a difference next to a writer in flight when no content word moved by the time the close is exclusive."
     },
     {
+      "name": "situation:linger-released-at-previous-path",
+      "kind": "situation",
+      "paths": [
+        "LiteDB/Client/Shared/SharedParticipantRegistry.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Internals/SharedLingerMove_Tests.cs#Renamed_after_the_last_dispose_opens_under_its_new_name"
+      ],
+      "gate": "advisory",
+      "gateReason": "xUnit does not record markers and PR fuzz smoke never moves a database; the focused move tests force the branch on Linux and macOS (Windows refuses the move of an open file).",
+      "doc": "docs/shared-one-file-linger.md",
+      "reason": "An open at a new path met this process's own participant of the moved file: it releases the participant when it is idle and opens once more."
+    },
+    {
       "name": "situation:linger-idle-close-waited",
       "kind": "situation",
       "paths": [
