@@ -47,6 +47,9 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   returning a row, and never go back to a node chosen before an earlier row. Skip only
   for returned rows: after a key that does not match, the next entry of the same
   document still counts.
+  Look no further than the end of the scan, or a query that seeks many values gets
+  quadratic. A loop guard on such a scan must use the current page count and allow
+  for both the old and the new entries of the changed documents.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 

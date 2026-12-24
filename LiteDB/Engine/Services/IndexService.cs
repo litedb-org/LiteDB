@@ -37,8 +37,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// Address where a scan continues after it returned this node. Must be read before the node is returned: with
         /// <see cref="StepOverDocument"/> it never belongs to the returned document, so changing that document keeps it valid.
+        /// Empty when the next key is past the end of the scan: IN seeks every value, so looking further is quadratic.
         /// </summary>
-        internal PageAddress GetFollowing(IndexNode node, int order)
+        internal PageAddress GetFollowing(IndexNode node, int order, Func<BsonValue, bool> isPastEnd = null)
         {
             var next = node.GetNextPrev(0, order);
 
@@ -51,6 +52,8 @@ namespace LiteDB.Engine
                 ENSURE(counter++ < this.MaxTraversalItemsCount, "Detected loop in GetFollowing({0})", node.Position);
 
                 var other = this.GetNode(next);
+
+                if (isPastEnd != null && isPastEnd(other.Key)) return PageAddress.Empty;
 
                 // head/tail have no document
                 if (other.DataBlock != node.DataBlock) break;
@@ -397,11 +400,12 @@ namespace LiteDB.Engine
             var cur = order == Query.Ascending ? this.GetNode(index.Head) : this.GetNode(index.Tail);
             var next = cur.GetNextPrev(0, order);
             var counter = 0ul;
-            var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             while (!next.IsEmpty)
             {
-                ENSURE(counter++ < maxItemsCount, "Detected loop in FindAll({0})", index.Name);
+                // The consumer can change a document between two rows: the limit grows with the new pages, and the
+                // scan can pass the old nodes of a document that it returns later and then its new nodes.
+                ENSURE(counter++ < 2 * this.MaxTraversalItemsCount, "Detected loop in FindAll({0})", index.Name);
 
                 cur = this.GetNode(next);
 

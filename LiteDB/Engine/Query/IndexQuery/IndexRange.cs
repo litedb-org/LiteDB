@@ -80,17 +80,20 @@ namespace LiteDB.Engine
                 next = indexer.Find(index, start, true, this.Order, skipEqual: true)?.Position ?? PageAddress.Empty;
             }
 
+            bool IsPastEnd(BsonValue key)
+            {
+                var diff = key.CompareTo(end, indexer.Collation);
+
+                return diff == this.Order || (diff == 0 && !endEquals);
+            }
+
             while (!next.IsEmpty)
             {
                 var node = indexer.GetNode(next);
 
-                if (node.Key.IsMinValue || node.Key.IsMaxValue) yield break;
+                if (node.Key.IsMinValue || node.Key.IsMaxValue || IsPastEnd(node.Key)) yield break;
 
-                var diff = node.Key.CompareTo(end, indexer.Collation);
-
-                if (diff == this.Order || (diff == 0 && !endEquals)) yield break;
-
-                next = indexer.GetFollowing(node, this.Order);
+                next = indexer.GetFollowing(node, this.Order, IsPastEnd);
                 yield return node;
                 indexer.Safepoint();
             }
