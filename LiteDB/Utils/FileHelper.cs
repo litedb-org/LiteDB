@@ -55,11 +55,6 @@ namespace LiteDB
         public static string GetLogFile(string filename) => GetSuffixFile(filename, "-log", false);
 
         /// <summary>
-        /// Get TEMP file based on data file
-        /// </summary>
-        public static string GetTempFile(string filename) => GetSuffixFile(filename, "-tmp", false);
-
-        /// <summary>
         /// Test if file are used by any process
         /// </summary>
         public static bool IsFileLocked(string filename)

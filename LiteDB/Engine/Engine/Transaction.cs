@@ -298,7 +298,8 @@ namespace LiteDB.Engine
                 {
                     Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");
                     LOG($"checkpoint after a commit failed: {ex.Message}", "CHECKPOINT");
-                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ex);
+                    // The stop wraps the cause in advice for the next call on this engine.
+                    SharedDiagnostics.CheckpointFailed(_settings.Filename, ReferenceEquals(ex, state.Failure) ? ex.InnerException ?? ex : ex);
                 }
                 UninterruptedLock.HandBack(ex);
             }
@@ -308,14 +309,13 @@ namespace LiteDB.Engine
         {
             // After another thread's failure stopped the engine, or recorded a failure whose stop is
             // still in progress, nothing more may be written or synced on its handles.
-            if (state.Stopped || state.WriteFailure != null)
+            // A close that began meanwhile does its own checkpoint.
+            if (state.Stopped || state.WriteFailure != null || state.Disposed)
             {
-                // That failure can also have taken this commit with it.
-                if (changed && state.CommitInDoubt(state.Failure, changed)) state.Disk.RequireNoWriteFailure();
+                // That failure, or one of the close's checkpoint, can also have taken this commit with it.
+                if (changed && state.CommitInDoubt(state.Failure, changed)) state.ThrowCommitInDoubt();
                 return;
             }
-            // A close that began meanwhile does its own checkpoint.
-            if (state.Disposed) return;
 
             var checkpointPages = this.CheckpointPages;
 

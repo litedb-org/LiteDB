@@ -180,7 +180,7 @@ namespace LiteDB.Client.Shared
             using (UninterruptedLock.Enter(_writerGate))
             {
                 while (_writerDepth != 0 && !ReferenceEquals(_writerThread, Thread.CurrentThread))
-                    Monitor.Wait(_writerGate);
+                    UninterruptedLock.WaitOn(_writerGate);
                 if (_writerDepth != 0)
                 {
                     _writerDepth++;

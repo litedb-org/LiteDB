@@ -34,7 +34,7 @@ retain their exact recorded input, trace and database state (including `state-*`
 copies of registered databases, which passing runs no longer make).
 
 Targets that create a database per step use `FuzzContext.StepFile`: the previous
-step's database and its `-log`/`-tmp`/`-backup` companions are deleted when the next
+step's database and its `-log`/`-tmp-*`/`-backup` companions are deleted when the next
 step starts, so a failing step keeps its own files while a long run holds one step's.
 
 `--max-artifact-mb` (default 512, `0` disables) bounds the whole artifact root,
@@ -141,8 +141,7 @@ or writes `trace.jsonl`, so pinned corpus hashes do not change.
 | --- | --- | --- |
 | `context.Deadline(op, call, dimension, declared)` | the call, run inline on the caller's thread, completes or throws within the deadline its scenario declares (default for lock-bound operations: max(3 x TIMEOUT, 15 s); bulk, rebuild and callback operations declare their own; always kept 5 s below `--hang-timeout`). No other activity refreshes it. A harness bound, not an API guarantee | `DEADLINE_<TARGET>_<OP>` |
 | `context.ConnectionClean(connection)` | after each dispose: what that connection owned (cores, pins, mutex ownership, admitted calls, its owner thread) is released; leased readers may carry their lease | `CONNECTION_CLEAN_<TARGET>_<KIND>` |
-| `context.Quiescent(path)` | only at scenario end, after every participant stopped: no `LiteDB *` thread after the owner thread's idle limit plus two polls, no handle to the file or its companions, the Shared mutex and turnstile free, no live reader lease, no `-tmp` scratch | `QUIESCENT_<TARGET>_<KIND>` |
-| `context.ScratchLive(path, point)` | while a reader whose sort spilled is live, its scratch file exists | `SCRATCH_LIVE_<TARGET>` |
+| `context.Quiescent(path)` | only at scenario end, after every participant stopped: no `LiteDB *` thread after the owner thread's idle limit plus two polls, no handle to the file or its companions, the Shared mutex and turnstile free, no live reader lease, no `-tmp-*` scratch | `QUIESCENT_<TARGET>_<KIND>` |
 | `context.Ownership(db, point)` | a Shared core that requires writer exclusion and is active or still tearing down keeps the writer mutex; releasing the mutex implies that core's teardown completed (also latched at every release once `context.Oracles.WatchOwnership()` runs) | `OWNERSHIP_<TARGET>_<KIND>` |
 | `context.Durable(ledger, reopened, point)` | acknowledged effects survive close and cold reopen; known-aborted effects stay absent | `DURABLE_<TARGET>_<KIND>` |
 | `context.FaultReached(fault, injected, required)` | an injected fault the scenario requires actually fired | `FAULT_NOT_REACHED_<TARGET>_<FAULT>` |

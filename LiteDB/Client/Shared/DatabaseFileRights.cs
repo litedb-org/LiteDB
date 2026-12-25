@@ -10,10 +10,10 @@ namespace LiteDB.Client.Shared
     /// the read and write rights of the data file, so whoever may use the data file may use these too, and
     /// nobody else may read a log. By itself a new file belongs to the account that creates it, with what its
     /// umask leaves: the first account to open a database would lock all others out for good.
-    /// Only a file created here is changed, never one that is already there. Windows files inherit the access
-    /// list of the directory, as the data file does.
+    /// Only a file created here is changed, with one exception: a log that is already there can lose rights
+    /// (<see cref="Narrow"/>). Windows files inherit the access list of the directory, as the data file does.
     /// </summary>
-    internal static class DatabaseFileRights
+    internal static partial class DatabaseFileRights
     {
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
@@ -50,15 +50,21 @@ namespace LiteDB.Client.Shared
             if ((source.Mode & Kind) != Regular) return;
             // Exclusive, so this never follows a link at the name and never changes a file made by somebody else.
             var bits = source.Mode & 0x1b6 | OwnerReadWrite; // read and write bits, and always those of the owner
-            // With an access list, its own or one that the directory hands down, the group bits are a mask and not
-            // the rights of the group. Until the final rights are there the file belongs to its owner alone.
-            var lists = AdmissionDirectory.ReadAccessAcl(data) != null || AdmissionDirectory.HandsDownAcl(Path.GetDirectoryName(path));
-            using var file = Open(path, AdmissionDirectory.CreateNewFlags, lists ? OwnerReadWrite : bits);
+            // For its owner alone until it has its final group and access list: until then its group is that of the
+            // creator, and with an access list the group bits are a mask and not the rights of the group.
+            using var file = Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite);
             if (file.IsInvalid) return;
 #if DEBUG || TESTING
             Created?.Invoke(path);
 #endif
             Apply(file, data, source, bits);
+        }
+
+        /// <summary>Creates the file, empty and for this account alone, when it is missing. Best effort, as above.</summary>
+        internal static void CreatePrivate(string path)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            using (Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite)) { }
         }
 
         /// <summary>Gives a file that this process has just created the rights of the data file it will replace.</summary>
@@ -78,8 +84,11 @@ namespace LiteDB.Client.Shared
             var acl = AdmissionDirectory.ReadAccessAcl(data);
             if (!GiveTo(file, source))
             {
-                // The group of the new file is not the one of the data file: it gets what everybody gets.
-                bits = bits & ~Group | (bits & Others) << 3;
+                // The group of the new file is not the one of the data file: it gets no more than everybody gets. The
+                // group of the data file is part of everybody now, so everybody gets no more than that group. With
+                // a list the group bits do not say what that is, so nobody but the owner gets anything.
+                var everybody = acl == null ? bits & bits >> 3 & Others : 0;
+                bits = bits & ~(Group | Others) | everybody << 3 | everybody;
                 acl = null;
             }
             // The group bits of the data file are the mask of its list: until the list is copied, and when it

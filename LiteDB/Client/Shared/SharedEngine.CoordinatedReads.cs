@@ -352,7 +352,7 @@ namespace LiteDB
                         checkpoint = snapshot.HadStreamingReader;
                         snapshot.HadStreamingReader = false;
                         if (snapshot.Retired) snapshot.Close();
-                        if (_cachedSnapshot == null) { _snapshotIdle?.Dispose(); _snapshotIdle = null; }
+                        if (_cachedSnapshot == null) { SharedBackground.End(_snapshotIdle); _snapshotIdle = null; }
                     }
                 }
             }
@@ -369,7 +369,7 @@ namespace LiteDB
         {
             using (UninterruptedLock.Enter(_snapshotGate))
             {
-                _snapshotIdle?.Dispose();
+                SharedBackground.End(_snapshotIdle);
                 _snapshotIdle = null;
                 RetireSnapshot(_cachedSnapshot);
                 _cachedSnapshot = null;

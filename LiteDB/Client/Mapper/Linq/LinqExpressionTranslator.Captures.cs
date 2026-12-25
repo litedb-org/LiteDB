@@ -49,6 +49,8 @@ namespace LiteDB
             if (node.NodeType == ExpressionType.UnaryPlus && node.Method == null) return true;
             if (node.NodeType != ExpressionType.Convert && node.NodeType != ExpressionType.ConvertChecked &&
                 node.NodeType != ExpressionType.TypeAs) return false;
+            // the engine reads the date or the ID; the conversion to a BsonValue changes nothing
+            if (node.Type == typeof(BsonValue) && (node.Operand.Type == typeof(DateTime) || node.Operand.Type == typeof(Guid))) return true;
             if (node.Method != null || node.Type == typeof(byte) || node.Type == typeof(sbyte) ||
                 node.Type == typeof(short) || node.Type == typeof(ushort)) return false;
             if (node.Type.IsAssignableFrom(node.Operand.Type)) return true;

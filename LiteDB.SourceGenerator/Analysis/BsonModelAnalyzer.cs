@@ -93,6 +93,12 @@ internal static class BsonModelAnalyzer
             var isId = SymbolEqualityComparer.Default.Equals(property, id);
             if (!isId && IsComputedProperty(property))
             {
+                // The object holds a value that somebody set through the base class, so it is no computed one.
+                if (OverridesSetter(property))
+                {
+                    return ModelAnalysisResult.InvalidProperty($"property '{property.Name}' overrides a property with a setter but declares only a getter, so its value would not be stored; declare the setter too or mark it with BsonIgnore");
+                }
+
                 continue;
             }
 
@@ -140,7 +146,7 @@ internal static class BsonModelAnalyzer
 
         foreach (var property in mapped)
         {
-            // In generated code the name means the hiding member, but the runtime mapper stores the hidden property.
+            // In generated code the name means the hiding member. The runtime mapper can store the hidden property.
             var hiding = hierarchy.SkipWhile(level => !SymbolEqualityComparer.Default.Equals(level, property.ContainingType)).Skip(1)
                 .FirstOrDefault(level => !level.GetMembers(property.Name).IsEmpty);
             if (hiding is not null)
@@ -255,6 +261,17 @@ internal static class BsonModelAnalyzer
         }
 
         return !HasAttribute(property, BsonIdAttributeName) && !HasAttribute(property, BsonFieldAttributeName);
+    }
+
+    private static bool OverridesSetter(IPropertySymbol property)
+    {
+        while (property.OverriddenProperty is { } overridden)
+        {
+            if (overridden.SetMethod is not null) return true;
+            property = overridden;
+        }
+
+        return false;
     }
 
     /// <summary>The name of an attribute that gives a value for the mapping but does not have it in its arguments.</summary>
