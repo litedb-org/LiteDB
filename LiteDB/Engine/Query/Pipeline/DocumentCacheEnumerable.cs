@@ -26,7 +26,7 @@ namespace LiteDB.Engine
         {
             _enumerator = source.GetEnumerator();
             _lookup = lookup;
-            _removed = lookup.TrackRemovals();
+            _removed = lookup?.TrackRemovals();
             _safepoint = safepoint ?? (() => { });
             _drainOnDispose = drainOnDispose;
         }
