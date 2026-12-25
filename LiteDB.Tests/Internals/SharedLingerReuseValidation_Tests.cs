@@ -153,7 +153,7 @@ namespace LiteDB.Internals
         [InlineData(LingerNext.Writable, true)]
         [InlineData(LingerNext.ReadOnly, true)]
         [InlineData(LingerNext.Expire, true)]
-        public void Log_replaced_by_an_older_log_of_the_same_database_is_refused_and_changes_nothing(LingerNext next, bool encrypted)
+        public void Log_replaced_by_an_older_log_of_the_same_database_changes_nothing(LingerNext next, bool encrypted)
         {
             if (encrypted) _password = "linger-secret";
             SeedOlderCopy();
