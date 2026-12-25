@@ -417,12 +417,10 @@
       "subjects": [
         ".github/safety/ci-evidence.json"
       ],
-      "disposition": "covered-elsewhere",
-      "invariant": "Every change to dev passes the complete suite on Linux, Windows and .NET Framework before it is merged, and the full matrix after it. No test, partition, filter, limit or guard changes.",
-      "reason": "A pull request that touches no platform-specific code tests Linux only until it gets the label 'ci-platforms', which the merge rule in docs/rules/safety-evidence.md#ci-tiers requires. The pr and full tiers are unchanged, and dev, the nightly run and the merge queue still use them. Safety evidence judges the selected tier: a job that runs or skips against it still fails. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the pr tier still fails. The index migration workflow only skips changes outside its inputs.",
-      "coveredBy": [
-        ".github/scripts/test_select_ci_tier.py"
-      ]
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier, the old pr tier plus macOS; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU) and the repros moved from every merge to every night. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
     }
   ]
 }

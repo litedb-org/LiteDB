@@ -269,7 +269,7 @@ run is complete, current and executed:
   look green;
 - every test in `LiteDB.Tests` executed on at least one leg, or is quarantined.
   This includes tests compiled out of Release builds. The `linux` tier only warns
-  about such a test, because it cannot run Windows-only tests; the `pr` tier fails.
+  about such a test, because it cannot run Windows-only tests; the other tiers fail.
 
 Changing a CI matrix therefore means updating `ci-evidence.json`, which is itself
 a coverage change. The job uploads a `safety-evidence` summary with the revision,
@@ -280,26 +280,38 @@ privileged credentials for fork code.
 
 ## CI tiers
 
-`ci.yml` selects how much of the build-and-test workflow a PR runs:
+A pull request tests Linux. Windows and macOS run after the merge, and everything
+runs every night:
 
 | Tier | Runs | Selected by |
 | --- | --- | --- |
-| `linux` | Every test on Linux .NET 8 and 10, the released databases on ICU, the compatibility scripts, the policy checks and the oracle smoke | The default for a PR |
-| `pr` | Also every test on Windows .NET 10 and .NET Framework 4.8.1, and the released databases on NLS | The label `ci-platforms`; platform-specific changes; the merge queue; manual runs |
-| `full` | Also macOS, ARM64, x86, .NET 9, the second Windows image, .NET Framework 4.6.2 and the repros | The label `full-ci`; pushes to `dev`; every night |
+| `linux` | Every test on Linux .NET 8 and 10, the released databases on ICU, the policy checks and the oracle smoke | The default for a PR; the merge queue |
+| `platforms` | Also every test on Windows .NET 10, .NET Framework 4.8.1 and macOS .NET 10, the released databases on NLS and macOS, and the index migration between Linux and Windows | Pushes to `dev`; the label `ci-platforms` |
+| `full` | Also .NET 9, Windows x86, the second Windows image, .NET Framework 4.6.2, ARM64, the other runtimes on macOS and the repros | Every night; the label `full-ci` |
 
-A change is platform-specific when it touches a product file that contains
-platform or file-sharing code, or a build or CI file.
-[`select_ci_tier.py`](../../.github/scripts/select_ci_tier.py) holds the rule and
-names the files it found in the run's summary. The label `ci-linux-only` turns
-this off while a PR is still changing.
+- **Drafts run no CI.** It starts when the PR is marked ready for review and on
+  every later push. To test a draft, add `ci-platforms` or `full-ci`, or start the
+  **CI** workflow by hand on the branch and choose the tier.
+- **Ask for more when Linux cannot judge the change**, for example with file
+  locking, native calls or a .NET Framework code path. Adding a label starts CI at
+  once. Fuzz and the performance comparisons read the labels on their next run.
+- **On a PR, Fuzz and the performance comparisons use Linux too.** Every fuzz
+  target runs. The shards meant for Windows and macOS, and .NET Framework, run
+  there after the merge. The performance comparisons have no run after the merge,
+  so add a label to compare on Windows.
+- **A prerelease is published only from a commit whose `platforms` run passed**
+  (`publish-prerelease.yml`). While one run is in progress only the newest later
+  merge waits, so several merges in a row share a run.
+- **A failure on `dev` opens an issue**, for the run after a merge, for Fuzz and
+  for the nightly run (**Full CI**, which can also be started by hand). It names
+  the failed jobs and the commits with their PRs since the last run that passed.
+  Later failures are added to the same issue. Whoever finds the cause fixes or
+  reverts that PR and closes the issue.
 
-**A PR needs a green `pr` or `full` run on its final commit before it is merged.**
-Add `ci-platforms` with or after the last push. A Linux run is not enough: of 419
-CI runs up to December 2026 that had results for both systems, 58 failed on Windows
-only. The Safety evidence job judges the tier that was selected, and its summary
-says when Windows was not tested. Fuzz, Index migration and the
-other path-filtered workflows do not depend on the tier.
+A green PR therefore does not prove Windows, .NET Framework or macOS: of 419 CI
+runs up to December 2026 with results for both systems, 58 failed on Windows only.
+The Safety evidence job judges the tier that was selected, and its summary says
+when these platforms were not tested.
 
 ## Candidate-tree validation
 
@@ -308,13 +320,13 @@ earlier head or base is not evidence for a later integrated tree; relevant head,
 base or stack changes invalidate it. `ci.yml` and the Safety section workflow
 accept `merge_group`, so a merge queue for `dev` needs only the repository
 setting. Enabling it means requiring **build-and-test / Safety evidence** and
-**Safety section**. Queue runs carry no PR labels, so they use the `pr` tier, which tests Windows even if the PR's own runs did not; a
-change that needs the full tier on its candidate tree must get it before it is
+**Safety section**. Queue runs carry no PR labels, so they use the `linux` tier; a
+change that needs another tier on its candidate tree must get it before it is
 queued. Fuzz and index-migration workflows have no `merge_group` trigger and must
 not be made queue-required checks as they are. Until a queue is
 enabled, serialize high-risk merges: update the branch with `dev`, wait for a
-fresh green Safety evidence run on that merge ref, then merge. The scheduled full
-CI run is the post-merge backstop.
+fresh green Safety evidence run on that merge ref, then merge. The run after the
+merge and the nightly full run are the backstop.
 
 Repository settings are unchanged for now: no check is required and there is no
 merge queue, so a check that fails to start cannot block every merge. The merge
