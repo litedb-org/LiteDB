@@ -207,6 +207,7 @@ namespace LiteDB.Tests.Issues
             file.Verify(21);
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>The database cannot be opened, and giving back the ownership fails too.</summary>
         [Theory]
         [InlineData("insert", true)]
@@ -247,6 +248,7 @@ namespace LiteDB.Tests.Issues
             }
             file.Verify(21);
         }
+#endif
 
         /// <summary>The end of a Shared handle: its own failure, then the release.</summary>
         [Theory]
