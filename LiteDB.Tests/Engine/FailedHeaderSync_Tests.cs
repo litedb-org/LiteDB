@@ -27,7 +27,8 @@ namespace LiteDB.Tests.Engine
             WindowsFileRelease.DeleteDirectory(_directory);
         }
 
-        [Theory]
+        // The rewritten header has the same bytes. Only the file's time tells the test that it was written.
+        [LiteDB.Internals.UnixTheory]
         [InlineData(0, null)]
         [InlineData(1, null)]
         [InlineData(2, null)]
@@ -67,7 +68,7 @@ namespace LiteDB.Tests.Engine
         {
             private const int Block = 4096;
             private readonly Dictionary<string, byte[]> _saved = new Dictionary<string, byte[]>(), _seen = new Dictionary<string, byte[]>();
-            private readonly Dictionary<string, DateTime> _times = new Dictionary<string, DateTime>();
+            private static readonly DateTime Untouched = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             internal int FailDataSync;
             /// <summary>An encrypted file starts with the page of its salt.</summary>
             internal int HeaderPage;
@@ -78,11 +79,11 @@ namespace LiteDB.Tests.Engine
                 {
                     var now = TempFile.ReadAllBytesShared(path);
                     var time = File.GetLastWriteTimeUtc(path);
+                    File.SetLastWriteTimeUtc(path, Untouched);
                     _seen.TryGetValue(path, out var seen);
                     _saved.TryGetValue(path, out var saved);
-                    var written = !_times.TryGetValue(path, out var last) || last != time;
+                    var written = time != Untouched;
                     _seen[path] = now;
-                    _times[path] = time;
                     if (FailDataSync > 0 && Path.GetFileName(path) == "data.db" && --FailDataSync == 0) return 5;
                     var next = new byte[now.Length];
                     for (var at = 0; at < now.Length; at += Block)

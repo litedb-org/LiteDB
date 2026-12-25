@@ -16,10 +16,13 @@ namespace LiteDB.Engine
         /// A backup copy will be created with -backup extention. All data will be readed and re created in another database
         /// After run, will re-open database. Also after a failure, when a complete database is at the live path.
         /// </summary>
-        public long Rebuild(RebuildOptions options) => this.Rebuild(options, null);
+        public long Rebuild(RebuildOptions options) => this.Rebuild(options, null, null);
 
-        /// <summary><paramref name="rebuilt"/> runs when the rebuilt file is live, before it is opened.</summary>
-        private long Rebuild(RebuildOptions options, Action rebuilt)
+        /// <summary>
+        /// <paramref name="requireOpen"/> throws when the connection was disposed meanwhile: its locks are gone, and the
+        /// files are the next owner's. <paramref name="rebuilt"/> runs when the rebuilt file is live, before it is opened.
+        /// </summary>
+        private long Rebuild(RebuildOptions options, Action requireOpen, Action rebuilt)
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
@@ -59,6 +62,8 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
+            requireOpen?.Invoke();
+
             // run build service
             var rebuilder = new RebuildService(_settings);
 
@@ -66,7 +71,7 @@ namespace LiteDB.Engine
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = rebuilder.Rebuild(options, collation, requireOpen);
             }
             catch (Exception ex)
             {
@@ -97,8 +102,6 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            _state.Disposed = false;
-
             return diff;
         }
 
@@ -124,7 +127,7 @@ namespace LiteDB.Engine
             }
             try
             {
-                var result = core.Rebuild(options, () => { rebuilt = true; _host.RequireAdmittedFile(); });
+                var result = core.Rebuild(options, _host.RequireOpen, () => { rebuilt = true; _host.RequireAdmittedFile(); });
                 Publish();
                 return result;
             }
@@ -161,8 +164,9 @@ namespace LiteDB.Engine
                 try
                 {
                     // The files read back complete from the cache, but nobody knows what the device has. Later commits
-                    // would depend on it.
-                    if (closed.FailedCloseSync is Exception unsynced)
+                    // would depend on it. A replacement that is live has syncs of its own, which succeeded.
+                    if (closed.FailedCloseSync is Exception unsynced &&
+                        error.Data[RebuildService.LiveStateDataKey] as string != RebuildService.LiveStateReplacement)
                         throw new IOException("The files could not be synced before the rebuild. " + unsynced.Message, unsynced);
                     // The marker explains a missing or half-installed file better than the admission does.
                     RebuildRecovery.EnsureAvailable(_settings);

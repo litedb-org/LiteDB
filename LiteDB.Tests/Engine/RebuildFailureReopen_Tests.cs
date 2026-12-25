@@ -352,10 +352,9 @@ namespace LiteDB.Tests.Engine
 
         [Theory]
         [InlineData(Shared)]
-        [InlineData(SharedOneFile)]
+        [OneFileData(SharedOneFile)]
         public void Another_shared_connection_goes_on_after_the_failure(string mode)
         {
-            if (mode == SharedOneFile && !RebuildReopenState_Tests.OneFileAvailable) return;
             using (var db = Open(null, mode))
             using (var peer = Open(null, mode))
             {
@@ -551,10 +550,9 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(Direct)]
         [InlineData(Shared)]
-        [InlineData(SharedOneFile)]
+        [OneFileData(SharedOneFile)]
         public void A_failure_right_after_a_transaction_handle_leaves_the_database_usable(string mode)
         {
-            if (mode == SharedOneFile && !RebuildReopenState_Tests.OneFileAvailable) return;
             using (var db = Open(null, mode))
             {
                 Seed(db, wal: true);

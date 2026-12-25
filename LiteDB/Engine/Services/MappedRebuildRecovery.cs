@@ -35,7 +35,7 @@ namespace LiteDB.Engine
             var pending = markerName + ".pending";
             // A death before the guard is published cannot have moved data/WAL.
             // Publish only the flushed complete record, never a buffered prefix.
-            if (FileHelper.ExistsOrThrow(pending)) File.Delete(pending);
+            if (FileHelper.ExistsOrThrow(pending)) Delete(pending);
             using (var marker = new FileStream(pending, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
@@ -183,12 +183,22 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery could not establish the original data/WAL pair.");
             // Keep the unpublished replacement as evidence until the original pair
             // is confirmed. Recovery can die during cleanup and repeat safely.
-            if (FileHelper.ExistsOrThrow(candidate)) FileHelper.Exec(MoveTimeoutSeconds, () => File.Delete(candidate));
+            if (FileHelper.ExistsOrThrow(candidate)) Delete(candidate);
             Stage("recovery-candidate-cleaned");
         }
 
         // Waits out a program that inspects the file, as RebuildService does.
-        private static void Move(string source, string target) => FileHelper.Exec(MoveTimeoutSeconds, () => File.Move(source, target));
+        private static void Move(string source, string target) => FileHelper.Exec(MoveTimeoutSeconds, () =>
+        {
+            RebuildService.Simulate(source, target);
+            File.Move(source, target);
+        }, RebuildService.DeniedTimeoutSeconds);
+
+        private static void Delete(string file) => FileHelper.Exec(MoveTimeoutSeconds, () =>
+        {
+            RebuildService.Simulate(file, null);
+            File.Delete(file);
+        });
 
         internal static void Sync(EngineSettings settings)
         {

@@ -132,9 +132,15 @@ namespace LiteDB.Tests.Engine
             inspectFiles?.Invoke(savedData, savedLog);
             using var recoveredData = new PromotionPowerLossStream(savedData);
             using var recoveredLog = new PromotionPowerLossStream(savedLog, cachedLog);
+            var ordered = false;
+            recoveredData.TearNextWrite = (_, position, count) =>
+            {
+                recoveredData.TearNextWrite = null;
+                ordered = recoveredLog.DurableBytes.SequenceEqual(recoveredLog.ToArray());
+            };
             using (var recovered = Open(recoveredData, recoveredLog, password, CompactStorageMode.Auto, readOnly))
             {
-                if (cachedLog != null) Require(recoveredData.WriteCount == 0, "A valid header was unnecessarily rewritten from an OS-cached journal");
+                if (cachedLog != null) Require(ordered, "The header was not written again, or before its OS-cached journal was synced");
                 Verify(recovered, acknowledged, vector);
                 if (!readOnly)
                 {

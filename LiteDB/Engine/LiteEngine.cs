@@ -184,6 +184,7 @@ namespace LiteDB.Engine
                 // initialize disk service (will create database if needed)
                 _admittedFile = _sharedAdmission?.FileKey;
                 _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                this.RequireNotClosedInOpen();
 
                 // read page with no cache ref (has a own PageBuffer) - do not Release() support.
                 // An existing file's header was just read and validated by the disk service.
@@ -216,6 +217,7 @@ namespace LiteDB.Engine
                         // re-initialize disk service
                         _admittedFile = _sharedAdmission?.FileKey;
                         _disk = _state.Disk = new DiskService(_settings, _state, MEMORY_SEGMENT_SIZES);
+                        this.RequireNotClosedInOpen();
 
                         // read buffer header page again
                         _header = _disk.TakeOpeningHeader() ?? new HeaderPage(_disk.ReadFull(FileOrigin.Data).First());
@@ -267,6 +269,7 @@ namespace LiteDB.Engine
                 this.MigrateIndexOrdering();
                 _sortDisk.Progress = null;
                 _disk.TrimTrailingPages();
+                this.RequireNotClosedInOpen();
 
                 LOG("initialization completed", "ENGINE");
 
@@ -279,6 +282,18 @@ namespace LiteDB.Engine
                 this.Close(ex);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// A callback of the caller's stream can dispose the engine while it opens. That close ended the services it
+        /// found; those that the open had not handed over yet end here.
+        /// </summary>
+        private void RequireNotClosedInOpen()
+        {
+            if (!_state.Disposed) return;
+            var disposed = LiteException.EngineDisposed();
+            this.CloseOwned(disposed);
+            throw disposed;
         }
 
         /// <summary>

@@ -943,9 +943,9 @@
           ]
         },
         {
-          "test": "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_keeps_a_valid_header_when_the_journal_is_only_OS_cached",
+          "test": "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
           "model": "modeled-power-loss",
-          "proves": "An OS-cached (unsynced) journal never replaces a valid header."
+          "proves": "Recovery syncs an OS-cached (unsynced) journal before it writes the valid header again, and a power loss that tears that write is repaired from the journal."
         },
         {
           "fuzz": "compact-power-loss",
@@ -1684,9 +1684,9 @@
           "proves": "Escape guard: a successful rebuild's hit list must equal the registered install faults."
         },
         {
-          "test": "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_access_blocked",
+          "test": "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away",
           "model": "exception",
-          "proves": "A failed marker flush leaves the original pair untouched and access blocked."
+          "proves": "A failed marker flush leaves the original pair untouched and usable without a marker; when the marker cannot be deleted either, access is blocked."
         }
       ]
     },
@@ -2165,7 +2165,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
           "model": "exception",
-          "proves": "Each rename of the installation and of the undo is refused three times with a sharing violation, one rename at a time: the rebuild succeeds or restores the original pair, no marker or replacement stays, the same LiteDatabase reads and writes, and a cold open shows every row. Windows_files_held_by_another_program does it with real handles on Windows."
+          "proves": "Each rename of the installation and of the undo, the lock of the replacement and the deletion of the marker is refused three times with a sharing violation, one rename at a time: the rebuild succeeds or leaves a complete pair live, no marker or replacement stays, the same LiteDatabase reads and writes, and a cold open shows every row. Windows_files_held_by_another_program does it with real handles on Windows."
         }
       ]
     },

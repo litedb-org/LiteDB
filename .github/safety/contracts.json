@@ -423,7 +423,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction",
           "model": "exception",
-          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, or after the rebuild returned, for a rebuild that fails and one that succeeds: eight kinds of calls are refused, except that Commit answers false in an engine that is open again and that a checkpoint or pragma which had already passed its check runs there; no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
+          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, or after the rebuild returned, for a rebuild that fails and one that succeeds: eight kinds of calls are refused, except that Commit answers false in an engine that is open again and that a checkpoint or pragma which had already passed its check runs there (a checkpoint is not tried at the second moment); no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_refused_rebuild_keeps_the_open_transaction",
@@ -433,7 +433,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_failed_device_sync_in_the_close_keeps_the_engine_closed",
           "model": "exception",
-          "proves": "An injected EIO or ENOSPC from a sync of the log or of the data file in the close checkpoint, followed by a failed build, keeps the Direct engine closed with that reason. A cold open shows the confirmed rows. Which frames a real device lost is not modelled here; see FailedHeaderSync_Tests."
+          "proves": "An injected EIO or ENOSPC from a sync of the log, or an EIO from a sync of the data file, in the close checkpoint, followed by a failed build, keeps the Direct engine closed with that reason. A cold open shows the confirmed rows. Which frames a real device lost is not modelled here; see FailedHeaderSync_Tests."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_dispose_that_waits_for_the_rebuild_already_refuses_other_calls",
@@ -443,22 +443,87 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
           "model": "exception",
-          "proves": "Each rename of the installation and of the undo is refused three times with a sharing violation: the rebuild succeeds or restores a complete pair, no marker stays, the same connection writes, and a cold open shows every row."
+          "proves": "Each rename of the installation and of the undo, the lock of the replacement and the deletion of the marker is refused three times with a sharing violation: the rebuild succeeds or restores a complete pair, no marker stays, the same connection writes, and a cold open shows every row."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#Windows_files_held_by_another_program",
           "model": "exception",
-          "proves": "On Windows a real handle without delete sharing on the backup and the replacement delays the rebuild for one second, or makes it fail after five and be undone once the handle is gone; the same connection goes on and a cold open shows every row. Other platforms return without a check."
+          "proves": "On Windows a real handle without delete sharing on the backup and the replacement delays the rebuild for one second, or, held for twelve, makes it fail after five and be undone once the handle is gone; the same connection goes on and a cold open shows every row. Other platforms return without a check."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_file_whose_identity_changed_in_the_undo_keeps_its_admission",
           "model": "exception",
-          "proves": "With a simulated change of the original's file ID by the rename back, a second connection joins, the next rebuild succeeds and a separate descriptor still finds the live file locked."
+          "proves": "With a simulated change of the original's file ID by the rename back, to a new one or to the one the replacement had, a second connection joins, the next rebuild succeeds and a separate descriptor still finds the live file locked."
         },
         {
           "test": "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss",
           "model": "exception",
-          "proves": "In a device model that loses blocks whose sync failed, a failed first, second or last data sync of the close checkpoint does not cost commits of the next open, plain or encrypted (the last sync). The model tracks 4 KiB blocks of regular files, not directory entries."
+          "proves": "In a device model that loses blocks whose sync failed, a failure of the first or the second (last) data sync of the close checkpoint does not cost commits of the next open, plain or, for the last sync, encrypted. Unix only. The model tracks 4 KiB blocks of regular files, not directory entries."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#An_undo_whose_renames_are_all_refused_keeps_the_replacement_within_one_limit",
+          "model": "exception",
+          "proves": "When every rename of the undo is refused, the steps share one time limit, each is tried at least once, and the replacement stays live and usable."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_denied_rename_fails_the_installation_at_once_and_is_waited_out_in_the_undo",
+          "model": "exception",
+          "proves": "Denied access fails the installation at the first try; in the undo and for the marker it is retried, and the original pair is restored."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#The_recovery_of_an_incomplete_one_file_rebuild_waits_for_held_files",
+          "model": "exception",
+          "proves": "The next one-file open repairs an incomplete rebuild although each of its renames and deletions is refused twice with a sharing violation; every row is there."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_dispose_in_any_call_of_the_log_stream_leaves_nothing_open",
+          "model": "exception",
+          "proves": "A Dispose from each single call that the rebuild makes to the caller's log stream, for a rebuild that fails and one that succeeds: the rebuild reports an error, an exclusive open of the data file succeeds and later calls are refused."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_dispose_while_the_file_is_opened_again_leaves_nothing_open",
+          "model": "exception",
+          "proves": "A Dispose between the open of the files and the publication of the engine leaves no handle on the data file."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_rebuild_whose_connection_was_disposed_does_not_replace_the_next_owners_file",
+          "model": "exception",
+          "proves": "After a Dispose from any log stream call of the rebuild, commits of the engine that opened the file next are there in a cold open: the rebuild does not install its copy."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_handle_begun_while_a_dispose_waits_is_refused",
+          "model": "exception",
+          "proves": "A transaction handle that begins while a Dispose waits for the rebuild is refused with 137 and leaves no transaction."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_file_put_at_the_path_after_the_installation_is_not_opened",
+          "model": "exception",
+          "proves": "On Unix, a foreign database put at the path after the locks moved to the rebuilt file keeps its bytes, and the connection refuses calls."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_file_put_at_the_path_during_the_close_is_not_replaced",
+          "model": "exception",
+          "proves": "On Unix, a foreign database put at the path while the rebuild closes the engine keeps its bytes and gets no backup name."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_rebuild_beside_another_holder_of_the_locks_installs_nothing",
+          "model": "exception",
+          "proves": "On Unix, a shared admission lock on another descriptor refuses a rebuild of lease-file and one-file Shared; no file moves and the connection goes on."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_replacement_with_a_new_identity_that_stays_live_is_locked",
+          "model": "exception",
+          "proves": "With a simulated change of the installed file's ID, a replacement that the undo leaves live is opened, and a second connection joins it."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_failed_sync_of_the_old_file_does_not_close_a_live_replacement",
+          "model": "exception",
+          "proves": "A failed sync of the old data file in the close does not keep the connection closed when the undo leaves the replacement live."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildNestedDispose_Tests.cs#A_failed_flush_of_a_file_stream_keeps_the_engine_closed_unless_the_disk_is_full",
+          "model": "exception",
+          "proves": "A file stream with its own Flush(true), the path that all Windows files use: a device error keeps the engine closed, the two disk-full codes do not."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_rebuild_that_waits_in_an_engine_which_a_failure_stops_reports_that_failure",

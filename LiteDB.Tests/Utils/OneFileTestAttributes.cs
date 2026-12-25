@@ -15,6 +15,13 @@ namespace LiteDB.Tests
     {
         public OneFileTheoryAttribute() { Skip = OneFileTestPlatform.Reason; }
     }
+    /// <summary>InlineData of a case that needs one-file Shared; reported as skipped where that is not supported.</summary>
+    public sealed class OneFileDataAttribute : Xunit.Sdk.DataAttribute
+    {
+        private readonly object[] _data;
+        public OneFileDataAttribute(params object[] data) { _data = data; Skip = OneFileTestPlatform.Reason; }
+        public override System.Collections.Generic.IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) => new[] { _data };
+    }
     public sealed class LinuxFutexFactAttribute : FactAttribute
     {
         public LinuxFutexFactAttribute() { Skip = OneFileTestPlatform.LinuxFutexReason; }

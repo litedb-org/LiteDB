@@ -31,12 +31,19 @@ namespace LiteDB.Tests.Engine
         {
             RebuildService.SimulateInstallFailure = null;
             RebuildService.SimulateMoveFailure = null;
+            RebuildService.UndoTimeoutSeconds = 30;
             DatabaseFileIdentity.ChangedIdentity = null;
             WindowsFileRelease.DeleteDirectory(_directory);
         }
 
-        /// <summary>Source and target of every rename: forward, and in each way the undo can go.</summary>
+        /// <summary>
+        /// Source and target of every rename: forward, and in each way the undo can go. Without a target: the deletion
+        /// of the marker. With an empty one: locking the replacement.
+        /// </summary>
         [Theory]
+        [InlineData("data-temp.db", "", null, null)]
+        [InlineData("data-rebuild.db", null, null, null)]
+        [InlineData("data-rebuild.db", null, null, "original-restored")]
         [InlineData("data-log.db", "data-log-backup.db", null, null)]
         [InlineData("data.db", "data-backup.db", null, null)]
         [InlineData("data-temp.db", "data.db", null, null)]
@@ -75,11 +82,11 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>
         /// A program holds both files that the installation renames. Up to five seconds the rebuild waits and succeeds.
-        /// Longer, it gives up, and the undo waits until the files are free.
+        /// Longer, it gives up, and the undo waits until the files are free: here seven seconds more.
         /// </summary>
         [Theory]
         [InlineData(1000)]
-        [InlineData(7500)]
+        [InlineData(12000)]
         public void Windows_files_held_by_another_program(int milliseconds)
         {
             if (!WindowsFileRelease.IsWindows) return; // Unix renames an open file; the test above simulates the refusal.
@@ -109,23 +116,29 @@ namespace LiteDB.Tests.Engine
         /// On FAT a file ID is the place of the directory entry: the original can get another one when the undo renames it
         /// back. The next rebuild must still move this process's locks to the new file.
         /// </summary>
-        [Fact]
-        public void A_file_whose_identity_changed_in_the_undo_keeps_its_admission()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_file_whose_identity_changed_in_the_undo_keeps_its_admission(bool toTheReplacements)
         {
             using var fat = AdmissionTestHooks.VolumeUnder(DatabaseFileIdentity.CanonicalPath(_directory), StorageClass.Native, "vfat");
             using (var db = new LiteDatabase(Filename))
             {
                 Seed(db);
                 var original = DatabaseFileIdentity.At(Filename);
+                string replacement = null;
                 RebuildService.SimulateInstallFailure = phase =>
                 {
                     if (phase != "after-temp-install") return;
-                    DatabaseFileIdentity.ChangedIdentity = identity => identity == original ? "moved-" + identity : null;
+                    replacement = DatabaseFileIdentity.At(Filename);
+                    var moved = toTheReplacements ? replacement : "moved-" + original;
+                    // The system can use the replacement's ID again for the next one, which is then another file.
+                    DatabaseFileIdentity.ChangedIdentity = identity => identity == original ? moved : identity == replacement ? "later-" + identity : null;
                     throw new IOException("injected " + phase);
                 };
                 Record.Exception(() => db.Rebuild()).Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
                 RebuildService.SimulateInstallFailure = null;
-                DatabaseFileIdentity.At(Filename).Should().StartWith("moved-");
+                DatabaseFileIdentity.At(Filename).Should().Be(toTheReplacements ? replacement : "moved-" + original);
 
                 using (var second = new LiteDatabase(Filename)) second.GetCollection("rows").Count().Should().Be(2);
                 db.Rebuild();
@@ -133,6 +146,100 @@ namespace LiteDB.Tests.Engine
                     probe.Conflicts(DatabaseFileLock.Admission).Should().BeTrue("another process must be refused");
                 AssertUsable(db);
             }
+            AssertCold();
+        }
+
+        /// <summary>The undo's limit is for all of its steps, and each of them is tried once also after it.</summary>
+        [Fact]
+        public void An_undo_whose_renames_are_all_refused_keeps_the_replacement_within_one_limit()
+        {
+            RebuildService.UndoTimeoutSeconds.Should().Be(30);
+            RebuildService.UndoTimeoutSeconds = 1;
+            using (var db = new LiteDatabase(Filename))
+            {
+                Seed(db);
+                var undoing = false;
+                var tries = new List<string>();
+                RebuildService.SimulateInstallFailure = phase =>
+                {
+                    if (phase != "after-temp-install") return;
+                    undoing = true;
+                    throw new IOException("injected " + phase);
+                };
+                RebuildService.SimulateMoveFailure = (from, to) =>
+                {
+                    if (!undoing || to == null) return;
+                    tries.Add(Path.GetFileName(from));
+                    throw new IOException("in use", SharingViolation);
+                };
+                var error = Record.Exception(() => db.Rebuild());
+                RebuildService.SimulateInstallFailure = null;
+                RebuildService.SimulateMoveFailure = null;
+                error.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
+                tries.Count(x => x == "data.db").Should().BeGreaterThan(1);
+                tries.Count(x => x == "data-backup.db").Should().Be(1);
+                AssertUsable(db);
+            }
+            AssertCold();
+        }
+
+        /// <summary>Windows denies access to a name whose deletion waits for a handle. Only the undo waits: it has no other way.</summary>
+        [Fact]
+        public void A_denied_rename_fails_the_installation_at_once_and_is_waited_out_in_the_undo()
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                Seed(db);
+                var tries = new List<string>();
+                RebuildService.SimulateMoveFailure = (from, to) =>
+                {
+                    if (to == "") return;
+                    var step = Path.GetFileName(from) + ">" + Path.GetFileName(to);
+                    tries.Add(step);
+                    if (step == "data-temp.db>data.db" || tries.Count(x => x == step) <= 2 && tries.Contains("data-temp.db>data.db"))
+                        throw new UnauthorizedAccessException("denied " + step);
+                };
+                var error = Record.Exception(() => db.Rebuild());
+                RebuildService.SimulateMoveFailure = null;
+                error.Should().BeOfType<UnauthorizedAccessException>().Which.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
+                tries.Should().Equal("data-log.db>data-log-backup.db", "data.db>data-backup.db", "data-temp.db>data.db",
+                    "data-backup.db>data.db", "data-backup.db>data.db", "data-backup.db>data.db",
+                    "data-log-backup.db>data-log.db", "data-log-backup.db>data-log.db", "data-log-backup.db>data-log.db",
+                    "data-rebuild.db>", "data-rebuild.db>", "data-rebuild.db>");
+                AssertUsable(db);
+            }
+            AssertCold();
+        }
+
+        /// <summary>One-file Shared repairs an incomplete rebuild at the next open; its renames and deletions wait as well.</summary>
+        [OneFileFact]
+        public void The_recovery_of_an_incomplete_one_file_rebuild_waits_for_held_files()
+        {
+            var shared = new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true };
+            using (var db = new LiteDatabase(shared))
+            {
+                Seed(db);
+                RebuildService.SimulateInstallFailure = phase =>
+                {
+                    if (phase == "after-temp-install" || phase == "before-source-rollback" || phase == "before-candidate-republish") throw new IOException("injected " + phase);
+                };
+                Record.Exception(() => db.Rebuild()).Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateIncomplete);
+                RebuildService.SimulateInstallFailure = null;
+            }
+            var tries = new List<string>();
+            RebuildService.SimulateMoveFailure = (from, to) =>
+            {
+                var step = Path.GetFileName(from) + ">" + Path.GetFileName(to);
+                tries.Add(step);
+                if (tries.Count(x => x == step) < 3) throw new IOException("in use", SharingViolation);
+            };
+            using (var db = new LiteDatabase(shared))
+            {
+                AssertUsable(db);
+                RebuildService.SimulateMoveFailure = null;
+            }
+            tries.Distinct().Should().Equal("data-backup.db>data.db", "data-log-backup.db>data-log.db", "data-temp.db>", "data-rebuild.db>");
+            tries.Should().HaveCount(12);
             AssertCold();
         }
 
