@@ -69,7 +69,6 @@ namespace LiteDB.Engine
         // the log goes with the engine. A later sync of the log, or a whole checkpoint, saves all up to a number.
         private long _unsavedCommits;
         private long _savedCommits;
-        private long _degradedAt;
 
         /// <summary>The WAL's name is not known to be durable yet, and its storage may still sync it.</summary>
         private bool LogDirectorySyncPending => !_logDirectorySynced && !_logFlushDegraded && !_logDirectoryUnsyncable;
@@ -90,11 +89,12 @@ namespace LiteDB.Engine
         internal bool LogSyncFailed => _logSyncFailure != null;
 
         /// <summary>
-        /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). A grouped commit without a
-        /// number counts from the moment its storage turned out unable to sync.
+        /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). One without a number was synced.
         /// </summary>
-        internal bool MayBeLost(long commit) =>
-            (commit != 0 ? commit : Volatile.Read(ref _degradedAt)) > Volatile.Read(ref _savedCommits);
+        internal bool MayBeLost(long commit) => commit > Volatile.Read(ref _savedCommits);
+
+        /// <summary>The number of a commit, or of several that ended together, without a proven sync. Caller holds the log writer lock.</summary>
+        internal long NumberUnsavedCommit() => Interlocked.Increment(ref _unsavedCommits);
 
         /// <summary>Everything in the log is on the device, or in the data file. Caller holds the log writer lock.</summary>
         internal void CommitsSaved() => Volatile.Write(ref _savedCommits, Volatile.Read(ref _unsavedCommits));
@@ -170,7 +170,7 @@ namespace LiteDB.Engine
             if (_durableCommits) this.FlushLogToDisk(stream);
             else stream.Flush();
             if (transaction != null && (!_durableCommits || _logFlushDegraded || this.LogSyncUnverified || this.LogIsVolatile))
-                transaction.UnsavedCommit = Interlocked.Increment(ref _unsavedCommits);
+                transaction.UnsavedCommit = this.NumberUnsavedCommit();
         }
 
         /// <summary>
@@ -230,6 +230,7 @@ namespace LiteDB.Engine
             this.RequireNoLogSyncFailure();
             this.SyncCreatedHeader();
             this.FlushLogBuffer(log);
+            var synced = false;
             var alone = false;
             Interlocked.Increment(ref _logSyncsRunning);
             try
@@ -241,6 +242,7 @@ namespace LiteDB.Engine
                     if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
                 }
                 alone = this.LogSynced();
+                synced = true;
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -256,7 +258,7 @@ namespace LiteDB.Engine
             }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
-            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
+            if (synced && !this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
             // A grouped sync beside this one may have got the failure: this success then proves nothing.
             this.RequireNoLogSyncFailure();
         }
@@ -331,7 +333,6 @@ namespace LiteDB.Engine
             if (_sharedDurability != null) _sharedDurability.Degraded = true;
             if (_logFlushDegraded) return;
             _logFlushDegraded = true;
-            Volatile.Write(ref _degradedAt, Interlocked.Increment(ref _unsavedCommits));
             LOG($"log storage rejected durable flush ({ex.GetType().Name} 0x{ex.HResult:X8}); commits now flush to the OS cache only", "DISK");
         }
 
@@ -345,6 +346,8 @@ namespace LiteDB.Engine
             this.SyncLogDirectory();
             if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
             Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
+            // As in SyncLogBarrier: a grouped sync may have got the failure meanwhile.
+            this.RequireNoLogSyncFailure();
         }
 
         /// <summary>

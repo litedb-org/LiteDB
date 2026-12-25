@@ -243,6 +243,7 @@ namespace LiteDB.Tests.Issues
             reading.Wait(Bound).Should().BeTrue();
             Thread stop = null;
             var gate = Field<TransactionGate>(Field<LockService>(engine, "_locker"), "_transaction");
+            Field<EngineState>(engine, "_state").CheckpointReaderWait = (int)Bound.TotalMilliseconds;
             gate.ExclusiveWaitBegun = () =>
             {
                 if (stop != null) return;

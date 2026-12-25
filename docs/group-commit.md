@@ -65,7 +65,8 @@ unknown-outcome contract for an interrupted or failed commit.
 
 A failure that stops the engine does not undo a sync (#2821). A waiting commit
 still succeeds when its group's own sync completed, or when the checkpoint that
-failed had already synced the log with the commit in it, whatever failed after that. It fails, with an unknown
+failed had already synced the log with the commit in it, whatever failed after that. A sync that the storage
+refused does not count. It fails, with an unknown
 outcome, when neither did; when the WAL's directory entry still had to be synced;
 when a sync of the log failed before one covered the commit, or beside it, because the system
 reports lost writes only once per open file, so that a later sync of it can

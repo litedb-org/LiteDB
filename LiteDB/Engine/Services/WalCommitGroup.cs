@@ -21,6 +21,9 @@ namespace LiteDB.Engine
         private long _writerSynced;
         private long _writerSyncedAlone;
         private bool _syncFailed;
+        // The oldest ticket whose sync the storage refused while no other sync covered it, and the number of the commits from there on.
+        private long _refusedFrom = long.MaxValue;
+        private long _refusedNumber;
         private int _appendedVersion;
         private int _readVersionLimit = int.MaxValue;
         private readonly List<int> _pendingVersions = new List<int>();
@@ -120,15 +123,38 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A sync covered the commit before the engine stopped, so the failure that stopped it is not this
+        /// A sync covered the commit before the engine stopped or a Dispose began, so what failed then is not this
         /// commit's (#2821), unless that failure shows a damaged file. Caller holds <see cref="_sync"/>.
         /// </summary>
-        private bool Saved(long ticket) => _state.Stopped
+        private bool Saved(long ticket) => _state.Closing
             ? !EngineState.ShowsDamage(_state.Failure) &&
                 (_durable >= ticket || Interlocked.Read(ref _writerSyncedAlone) >= ticket || (!_syncFailed && Interlocked.Read(ref _writerSynced) >= ticket))
             : _durable >= ticket;
 
-        internal void EnsureDurable(long ticket)
+        /// <summary>The number of the commit when the storage refused its sync, or 0. Caller holds <see cref="_sync"/>.</summary>
+        private long Unsaved(long ticket) => ticket >= _refusedFrom ? _refusedNumber : 0;
+
+        /// <summary>
+        /// A sync of this group ended for all tickets up to <paramref name="target"/>, or the storage refused it.
+        /// Caller holds <see cref="_sync"/> and the WAL writer monitor.
+        /// </summary>
+        private void Completed(long target, bool refused)
+        {
+            var covered = Math.Max(_durable, Interlocked.Read(ref _writerSynced));
+            _durable = target;
+            // A sync by the log's writer beside this one covered later commits too. None failed, so a
+            // sync that fails after them does not take that back.
+            Interlocked.Exchange(ref _writerSyncedAlone, Interlocked.Read(ref _writerSynced));
+            if (!refused) _refusedFrom = long.MaxValue;
+            else if (covered < target)
+            {
+                _refusedFrom = Math.Min(_refusedFrom, covered + 1);
+                _refusedNumber = _disk.NumberUnsavedCommit();
+            }
+        }
+
+        /// <summary>Returns the commit's number when it completed without a proven sync, or 0 (<see cref="DiskService.MayBeLost"/>).</summary>
+        internal long EnsureDurable(long ticket)
         {
             Exception failure = null;
             var ownsFailure = false;
@@ -139,7 +165,7 @@ namespace LiteDB.Engine
                 try
                 {
                     // A sync that a Dispose overtook still saved what it covered: say so to every commit in it.
-                    if (this.Saved(ticket)) return;
+                    if (this.Saved(ticket)) return this.Unsaved(ticket);
                     _state.Validate();
                     long target;
                     int version;
@@ -189,14 +215,12 @@ namespace LiteDB.Engine
                         if (!certain) _disk.RequireNoLogSyncFailure();
                         _disk.GroupSyncEnded(synced: true);
                         if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
-                        _durable = target;
-                        // A sync by the log's writer beside this one covered later commits too. Both succeeded, so a
-                        // sync that fails after them takes back neither.
-                        Interlocked.Exchange(ref _writerSyncedAlone, Interlocked.Read(ref _writerSynced));
+                        this.Completed(target, _disk.GroupSyncRefused);
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
                         _pendingVersions.RemoveRange(0, remove);
                         Volatile.Write(ref _readVersionLimit, target == _appended ? int.MaxValue : version);
+                        return this.Unsaved(ticket);
                     }
                 }
                 // Not caught: a Dispose closed the engine before the sync, and no sync starts after that. Nothing
@@ -219,11 +243,9 @@ namespace LiteDB.Engine
                     saved = this.Saved(ticket);
                 }
             }
-            if (failure != null)
-            {
-                _state.CompleteStop(failure, ownsFailure);
-                if (!saved) throw failure;
-            }
+            _state.CompleteStop(failure, ownsFailure);
+            if (!saved) throw failure;
+            return 0;
         }
 
         private static IOException AsWriteFailure(Exception error) =>

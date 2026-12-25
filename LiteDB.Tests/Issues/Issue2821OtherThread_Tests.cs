@@ -54,6 +54,7 @@ namespace LiteDB.Tests.Issues
                 });
                 reading.Wait(Bound).Should().BeTrue("the other thread reads in its transaction");
                 Gate(engine).ExclusiveWaitBegun = waiting.Set;
+                ((EngineState)Private(engine, "_state")).CheckpointReaderWait = (int)Bound.TotalMilliseconds;
 
                 var commit = Record.Exception(() => db.GetCollection("more").Insert(Row(1)));
 

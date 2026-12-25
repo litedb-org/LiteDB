@@ -150,6 +150,9 @@ namespace LiteDB.Engine
             // Acquire transaction exclusion before the index lock. Snapshot disposal
             // needs the index lock, so waiting for transactions while holding it deadlocks.
             var readerWait = rationed ? _backoff.ClaimWaitingAttempt() : READER_WAIT_MILLISECONDS;
+#if DEBUG || TESTING
+            if (readerWait != 0) readerWait = _disk.ReaderWaitOverride ?? readerWait;
+#endif
             var wait = readerWait != 0;
             if (_signals is IOptOutRepairSignals repairable)
             {

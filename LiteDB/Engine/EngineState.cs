@@ -69,12 +69,12 @@ namespace LiteDB.Engine
         /// <summary>
         /// A commit returned, and then <paramref name="failure"/> ended the checkpoint after it or stopped the
         /// engine: whether the commit may be lost. It is when the log or the data turned out damaged; and, for a
-        /// transaction that <paramref name="changed"/> something, when another thread found that damage, when a sync
+        /// transaction that <paramref name="changed"/> something, when another thread or a Dispose found that damage, when a sync
         /// failed before any sync covered the commit, or when the log goes with the stopped engine and no checkpoint
         /// had copied the commit.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed, long unsaved) => ShowsDamage(failure) ||
-            (changed && (ShowsDamage(this.Failure) ||
+            (changed && (ShowsDamage(this.Failure) || ShowsDamage(this.CloseCheckpointFailure) ||
                 (this.Disk != null && this.Disk.MayBeLost(unsaved) && (this.Disk.LogSyncFailed || (this.Disk.LogIsVolatile &&
                     (this.Stopped || this.WriteFailure != null || this.CloseCheckpointFailure != null))))));
 
@@ -113,6 +113,9 @@ namespace LiteDB.Engine
         public Action<string> CheckpointStage;
         public Action<string> CheckpointOutcome;
         public int? CheckpointDrainMilliseconds;
+
+        // Test hook: how long a checkpoint waits for running transactions, instead of a few milliseconds.
+        public int? CheckpointReaderWait;
         public Action<PageBuffer> SimulateDiskReadFail = null;
         public Action<PageBuffer> SimulateDiskWriteFail = null;
 

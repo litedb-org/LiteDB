@@ -162,6 +162,28 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
         }
 
+        /// <summary>The checkpoint of a Dispose finds the log damaged: also a commit that was synced may be unreadable.</summary>
+        [Fact]
+        public void Damage_found_by_the_checkpoint_of_a_Dispose_is_not_hidden()
+        {
+            using var file = new SeededFile(null);
+            file.Seed();
+            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var insert = AfterCommit(() => db.GetCollection("rows").Insert(Row(1)), () =>
+            {
+                using (var log = new FileStream(file.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    log.Position = 200; // inside the first frame
+                    var value = log.ReadByte();
+                    log.Position = 200;
+                    log.WriteByte((byte)(value ^ 0xff));
+                }
+                engine.Dispose();
+            });
+            insert.Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(LiteException.CHECKSUM_MISMATCH);
+        }
+
         /// <summary>Control: the close saved the commit, or the commit was synced before it.</summary>
         [Theory]
         [InlineData(true, false)]

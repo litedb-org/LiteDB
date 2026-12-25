@@ -404,7 +404,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                 OwnershipAssertions.BeforeTicketWait(_header, _disk.WalWriterLock, _snapshots.Count + _cursorSnapshots.Count);
 #endif
-                _disk.CompleteCommitTicket(_transPages.CommitTicket);
+                var unsaved = _disk.CompleteCommitTicket(_transPages.CommitTicket);
+                if (_transPages.UnsavedCommit == 0) _transPages.UnsavedCommit = unsaved;
                 _disk.PublishCompletedCommit(_walIndex.CurrentReadVersion);
             }
 
