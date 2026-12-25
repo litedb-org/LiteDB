@@ -92,7 +92,7 @@ namespace LiteDB.Internals
         /// The writer request ends when the mutex is already held. An interrupt while its timer stopped replaced
         /// the pin of the call: nobody gave the mutex back as long as the interrupted thread lived.
         /// </summary>
-        [Theory]
+        [OneFileTheory]
         [InlineData("insert")]
         [InlineData("transaction")]
         public void An_interrupt_while_the_writer_request_ends_does_not_keep_the_mutex(string call)
@@ -144,6 +144,7 @@ namespace LiteDB.Internals
         [InlineData(true, "transaction")]
         public void A_waiter_that_gives_up_does_not_take_the_mutex(bool oneFile, string call)
         {
+            if (oneFile && !SharedMemoryAuthority.IsPlatformQualified) return;
             using var owner = this.Open(oneFile);
             using var other = this.Open(oneFile);
             Insert(owner, 1);

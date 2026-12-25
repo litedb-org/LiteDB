@@ -23,50 +23,92 @@ namespace LiteDB.Engine
         private long _syncedConfirmation = -PAGE_SIZE;
         private HashSet<long> _unsyncedSlots = new HashSet<long>();
 
-        // What the running grouped sync covers (its fields change under the WAL writer lock).
+        // What the running grouped sync covers, or null (these fields change under the WAL writer lock).
         private long _groupConfirmation = -PAGE_SIZE;
         private HashSet<long> _groupSlots;
+        private long _groupBase; // _syncedConfirmation when it began
+
+        // The device call of the grouped sync, which runs without the WAL writer lock. The system reports an error to one
+        // sync only: another one beside it, or right after it, can succeed without the frames that were lost.
+        private enum GroupSync { Captured, Running, Synced, Failed }
+        private volatile GroupSync _groupSync;
 
         private bool _dataHeaderUnproven;
 
+#if DEBUG || TESTING
+        /// <summary>Observer: a file, and the position and count of bytes that were written to it again.</summary>
+        internal static Action<string, long, int> WrittenAgain;
+#endif
+
         private void SlotWritten(long position)
         {
-            if (position <= _syncedConfirmation) _unsyncedSlots.Add(position);
+            // The running grouped sync does not cover it, and its end moves the confirmation over it.
+            if (position <= _syncedConfirmation || (_groupSlots != null && position <= _groupConfirmation)) _unsyncedSlots.Add(position);
         }
 
+        /// <summary>A sync of the log succeeded.</summary>
         private void LogSynced()
         {
+            if (_groupSlots != null)
+            {
+                var group = _groupSync;
+                if (group == GroupSync.Failed) throw new IOException("The device sync of a commit that ran beside this one failed.");
+                // Its result says whether this success holds: until then everything that it can have lost is remembered.
+                if (group == GroupSync.Running) _groupSlots.UnionWith(_unsyncedSlots);
+                else _groupSlots = null;
+            }
             _syncedConfirmation = _checksums.LastConfirmedPosition;
             _unsyncedSlots.Clear();
-            _groupSlots = null;
         }
 
-        /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows.</summary>
+        /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows the cut.</summary>
         private void LogCut(long length)
         {
             if (_syncedConfirmation >= length) _syncedConfirmation = length - PAGE_SIZE;
-            _groupSlots = null;
+            if (_groupConfirmation >= length) _groupConfirmation = length - PAGE_SIZE;
+            if (_groupBase >= length) _groupBase = length - PAGE_SIZE;
         }
 
         private void GroupSyncStarts()
         {
             _groupConfirmation = _checksums.LastConfirmedPosition;
             _groupSlots = _unsyncedSlots;
+            _groupBase = _syncedConfirmation;
+            _groupSync = GroupSync.Captured;
             _unsyncedSlots = new HashSet<long>();
         }
 
-        /// <summary>Caller holds the log writer lock.</summary>
-        internal void GroupSyncEnded(bool synced)
+        private void SyncGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
-            if (synced)
+            var result = GroupSync.Failed;
+            _groupSync = GroupSync.Running;
+            try
             {
-                if (_groupSlots != null) _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
+                NativeFileSync.FlushDevice(handle, path);
+                _logSyncProven = true;
+                result = GroupSync.Synced;
             }
-            else
+            catch (Exception error) when (IsDurableFlushUnsupported(error))
             {
-                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
+                MarkLogFlushDegraded(error);
+                result = GroupSync.Synced;
+            }
+            finally { _groupSync = result; }
+        }
+
+        /// <summary>
+        /// The grouped sync ended, or what follows it failed: then its frames are safe all the same.
+        /// Caller holds the log writer lock.
+        /// </summary>
+        internal void GroupSyncEnded()
+        {
+            if (_groupSync == GroupSync.Failed)
+            {
+                if (_groupSlots != null) _syncedConfirmation = Math.Min(_syncedConfirmation, _groupBase);
                 this.RewriteUnsyncedLog();
             }
+            // Null: another sync has covered the same frames since.
+            else if (_groupSlots != null) _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
             _groupSlots = null;
         }
 
@@ -78,6 +120,8 @@ namespace LiteDB.Engine
         {
             try
             {
+                // A grouped sync beside this one can have succeeded only because this one got the error.
+                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
                 var hidden = log is AesStream ? PAGE_SIZE : 0;
                 var frame = ChecksumsEnabled ? WalChecksum.FrameSize : PAGE_SIZE;
@@ -135,7 +179,9 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
-        /// can read and removes the journal, so after a failed sync the header is written again.
+        /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
+        /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
+        /// process that was killed before it could.
         /// </summary>
         private static void SyncPublishedHeader(Stream data)
         {
@@ -187,6 +233,9 @@ namespace LiteDB.Engine
                     if (count == 0) break;
                     stored.Position = start;
                     stored.Write(buffer, 0, count);
+#if DEBUG || TESTING
+                    if (stored is FileStream file) WrittenAgain?.Invoke(file.Name, start, count);
+#endif
                     start += count;
                 }
             }
