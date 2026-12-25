@@ -148,10 +148,29 @@ namespace LiteDB.Engine
 
             var expected = isExtended ? 0 : named;
 
-            if (expected < 0 || expected > ushort.MaxValue || expected == length) return null;
-            if (ReadBlocks(buffer, end, position, 6, expected, out items) == false || items.Count != count) return null;
+            if (expected == length) return null;
 
-            return new PageRepairV7(position + 6, expected, 2, $"the length of document {items.IndexOf(position) + 1} of {count} is {length} instead of {expected}");
+            var number = items.Count;
+            var isBlockWrong = expected >= 0 && expected <= ushort.MaxValue && ReadBlocks(buffer, end, position, 6, expected, out items) && items.Count == count;
+
+            // the document has its length as well, and that one can be damaged
+            if (isExtended == false && position + 8 + length <= buffer.Length)
+            {
+                var copy = (byte[])buffer.Clone();
+                var repair = new PageRepairV7(position + 8, length, 4, $"document {number} of {count} names {named} instead of {length} bytes as its length");
+
+                repair.Apply(copy);
+
+                if (ReadBlocks(copy, end, -1, 0, 0, out items) && items.Count == count)
+                {
+                    // behind the last document of a page are zeros, so both lengths can fit
+                    if (isBlockWrong == false || DataReaderV7.IsDocument(copy.Skip(position + 8).Take(length).ToArray())) return repair;
+                }
+            }
+
+            if (isBlockWrong == false) return null;
+
+            return new PageRepairV7(position + 6, expected, 2, $"the length of document {number} of {count} is {length} instead of {expected}");
         }
 
         /// <summary>

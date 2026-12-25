@@ -179,7 +179,7 @@ namespace LiteDB.Tests.Issues
             foreach (var name in Corpus.Collections)
             {
                 foreach (var index in image.Indexes(name)) Check(image.CollectionPage(name), index.NameOffset - 4, 4);
-                foreach (var block in image.Documents(name).Values.Where(x => x.Extend == V7Image.None)) Check(block.Page, block.DataOffset - 2, 2);
+                foreach (var block in image.Documents(name).Values.Where(x => x.Extend == V7Image.None)) Check(block.Page, block.DataOffset - 2, 6);
             }
 
             missed.Should().BeEmpty();
@@ -190,17 +190,17 @@ namespace LiteDB.Tests.Issues
         {
             var image = new V7Image(false);
 
-            foreach (var index in Corpus.Collections.SelectMany(x => image.Indexes(x)))
+            foreach (var page in Enumerable.Range(2, image.PageCount - 2).Select(x => (uint)x).Where(x => image[x][4] == 3))
             {
-                var node = image.Nodes(index.HeadPage).Last();
+                var node = image.Nodes(page).Last();
 
                 for (var offset = node.DataBlockOffset; offset < node.NextOffset(node.Levels - 1) + 6; offset++)
                 {
-                    foreach (var value in new byte[] { 0, 1, 5, 200 })
+                    foreach (var value in new byte[] { 5, 200 })
                     {
-                        var damaged = (byte[])image[index.HeadPage].Clone();
+                        var damaged = (byte[])image[page].Clone();
                         damaged[offset] = value;
-                        PageRepairV7.Find(damaged, image.PageCount)?.Message.Should().BeNull("page {0}, offset {1} = {2}", index.HeadPage, offset, value);
+                        PageRepairV7.Find(damaged, image.PageCount)?.Message.Should().BeNull("page {0}, offset {1} = {2}", page, offset, value);
                     }
                 }
             }

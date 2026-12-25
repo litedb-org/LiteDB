@@ -296,6 +296,26 @@ namespace LiteDB.Tests.Issues
             result.Messages().Should().ContainSingle(x => x == $"Page {row.Page} cannot be read: it has the unknown type 77");
         }
 
+        [Fact]
+        public void Single_bits_of_the_length_of_a_large_document_lose_nothing()
+        {
+            var builder = new V7Builder();
+            var row = builder.Add("rows", Docs("rows", 1, 9000))[0];
+            builder.Build();
+
+            for (var bit = 0; bit < 32; bit++)
+            {
+                builder[row.Extend][25 + bit / 8] ^= (byte)(1 << (bit % 8));
+
+                var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+                result["rows"].Should().ContainSingle("bit {0}", bit).Which["data"].AsBinary.Should().HaveCount(9000);
+                result.Messages().Should().ContainSingle().Which.Should().EndWith($"instead of {row.Document.Length} bytes as its length");
+
+                builder[row.Extend][25 + bit / 8] ^= (byte)(1 << (bit % 8));
+            }
+        }
+
         /// <summary>Each single bit of the collection page and of the frame of index and data pages</summary>
         [Theory]
         [InlineData("collection")]

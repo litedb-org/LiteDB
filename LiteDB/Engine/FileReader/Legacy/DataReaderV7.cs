@@ -65,7 +65,18 @@ namespace LiteDB.Engine
 
             if (block.IsExtended)
             {
-                this.ReadExtendData(block, result);
+                try
+                {
+                    this.ReadExtendData(block, result);
+                }
+                catch (LiteException)
+                {
+                    result = this.ReadCountedData(block.ExtendPageID);
+
+                    if (result == null) throw;
+                }
+
+                if (result.Warnings.Count > 0) result = this.ReadCountedData(block.ExtendPageID) ?? result;
             }
             else
             {
@@ -84,6 +95,64 @@ namespace LiteDB.Engine
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// The bytes are exactly one document
+        /// </summary>
+        public static bool IsDocument(byte[] bytes)
+        {
+            try
+            {
+                return BsonSerializer.Deserialize(bytes).GetBytesCount(true) == bytes.Length;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The length at the start of a document can be damaged. If nothing else is, the extend pages tell the right one.
+        /// Returns null if they are not intact, or if they agree with the document.
+        /// </summary>
+        private DocumentBytesV7 ReadCountedData(uint pageID)
+        {
+            var previous = uint.MaxValue;
+
+            using (var buffer = new MemoryStream())
+            {
+                while (pageID != uint.MaxValue)
+                {
+                    var page = _reader.ReadPage(pageID, PageV7.TYPE_EXTEND, out _);
+
+                    // all pages but the last are full
+                    if (page == null || page.IsMisnamed || page.PrevPageID != previous || buffer.Length % PageV7.EXTEND_DATA_SIZE != 0) return null;
+                    if (page.ItemCount == 0 || page.ItemCount > PageV7.EXTEND_DATA_SIZE || buffer.Length > MAX_DOCUMENT_SIZE) return null;
+
+                    buffer.Write(page.Data, 0, page.ItemCount);
+                    previous = pageID;
+                    pageID = page.NextPageID;
+                }
+
+                var data = buffer.ToArray();
+
+                if (data.Length < 5 || data.Length > MAX_DOCUMENT_SIZE) return null;
+
+                var named = BitConverter.ToInt32(data, 0);
+
+                if (named == data.Length) return null;
+
+                BitConverter.GetBytes(data.Length).CopyTo(data, 0);
+
+                if (IsDocument(data) == false) return null;
+
+                var result = new DocumentBytesV7 { Data = data, Length = data.Length };
+
+                result.Warnings.Add($"it names {named} instead of {data.Length} bytes as its length");
+
+                return result;
+            }
         }
 
         /// <summary>

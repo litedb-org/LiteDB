@@ -58,7 +58,7 @@ namespace LiteDB.Tests.Issues
             "first page links to itself", "last page but one links to the first", "link past the end", "link far past 4 GB",
             "link to a data page", "link to an empty page id", "chain ends early", "link into another document",
             "block links to itself", "block links past the end", "block links into another document", "block links to another document",
-            "block links to a document of another collection", "page is zeroed", "document length is negative");
+            "block links to a document of another collection", "page is zeroed");
 
         [Theory]
         [MemberData(nameof(ExtendDamages))]
@@ -90,7 +90,6 @@ namespace LiteDB.Tests.Issues
                 case "block links to another document": Start(other[0]); break;
                 case "block links to a document of another collection": Start(image.ExtendChain(image.Documents("strings")[9])[0]); break;
                 case "page is zeroed": Array.Clear(image[chain[2]], 0, V7Image.PageSize); break;
-                case "document length is negative": image.Set(chain[0], 25, 0x80000000u); break;
                 default: throw new ArgumentException(damage);
             }
 
