@@ -106,11 +106,9 @@ namespace LiteDB.Tests.Mapper
         {
             var start = new DateTime(2024, 1, 1);
             var end = start.AddHours(1);
-            var level = Level.High;
             var letter = 'b';
             char? noLetter = null;
             var number = 2;
-            var flags = 6;
             var numbers = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
             var money = new Money { Amount = 1 };
 
@@ -121,8 +119,6 @@ namespace LiteDB.Tests.Mapper
                 x => x.Length < (end - start) + (end - start),
                 x => x.Number > (end - start).TotalHours,
                 x => x.Levels.Contains((Level)number),
-                x => x.Ints.Contains((int)level),
-                x => x.Ints.Contains(flags & 3),
                 x => x.Number < numbers.Count,
                 x => x.Double > (double)(decimal)money,
 
@@ -143,7 +139,6 @@ namespace LiteDB.Tests.Mapper
                 x => x.Numbers.Count() > 1,
                 x => x.Numbers.Any(),
                 x => x.MoreNumbers.Count > 1,
-                x => x.Bytes.Contains((byte)1),
                 x => x.Bytes.Length == 2,
                 x => (int)x.Float == 2,
                 x => (int?)x.MaybeDouble == 2,
@@ -169,7 +164,24 @@ namespace LiteDB.Tests.Mapper
 
             var expected = stored.Where(predicate.Compile()).Select(x => x.Id).ToArray();
 
-            for (var i = 0; i < 3; i++) rows.Find(predicate).Select(x => x.Id).Should().BeEquivalentTo(expected, predicate.ToString());
+            // only the id is read back: Native AOT on .NET 8 cannot build the dictionaries of a row by reflection
+            for (var i = 0; i < 3; i++) rows.Query().Where(predicate).Select(x => x.Id).ToArray().Should().Equal(expected, predicate.ToString());
+        }
+
+        // C# 14 searches an array through a span. Native AOT cannot run that in Compile(), so the counts are written out.
+        [Fact]
+        public void An_array_member_is_searched_for_a_value_that_the_client_computes()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Row>();
+            var level = Level.High;
+            var flags = 6;
+
+            rows.Insert(new[] { Row.Create(1), Row.Create(2), Row.Create(3) });
+
+            rows.Count(x => x.Ints.Contains((int)level)).Should().Be(1);
+            rows.Count(x => x.Ints.Contains(flags & 3)).Should().Be(1);
+            rows.Count(x => x.Bytes.Contains((byte)1)).Should().Be(1);
         }
 
         [Fact]
