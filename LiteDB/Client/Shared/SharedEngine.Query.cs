@@ -145,8 +145,7 @@ namespace LiteDB
                 settings.AutoRebuild = false;
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
-                snapshot = new LiteEngine(settings);
-                this.NoteCheckpointPragma(snapshot);
+                this.NoteCheckpointPragma(snapshot = new LiteEngine(settings));
                 var reader = snapshot.Query(collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
