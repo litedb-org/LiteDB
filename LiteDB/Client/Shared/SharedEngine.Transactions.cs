@@ -169,7 +169,7 @@ namespace LiteDB
                 if (pinned)
                 {
                     this.CloseDatabase(pin);
-                    if (failed && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
+                    if (failed && this.CanWaitFor(pin)) pin.WaitReleased();
                 }
                 else _owner.Exit();
             }
@@ -417,7 +417,7 @@ namespace LiteDB
             }
             // Holder teardown takes _useLock. Never wait for it while owning that
             // gate, or while the caller still owes the retained Read admission.
-            if (stopped && waitForStopped && claim.Running && claim.Use?.CanWaitFrom(Thread.CurrentThread) == true)
+            if (stopped && waitForStopped && claim.Running && claim.Use != null && this.CanWaitFor(claim.Use))
                 claim.Use.WaitReleased();
         }
 
