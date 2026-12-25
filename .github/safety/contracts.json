@@ -196,6 +196,10 @@
         "tools/*Compatibility/**"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant","proves": "A v4 file with one date patched by the test keeps each of 98 dates (repeated and skipped local hours, both ends of the range) in five local zones, in Vienna also encrypted by the test; the source stays byte-identical as backup and a second open changes nothing."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key","proves": "The index migration of a file marked as v8 finds every date through scalar, unique, array, document, multikey and date-passing computed indexes and by _id in five local zones, in Vienna also encrypted and Shared; UTC is the control."
+        },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_fixture_drop_and_rebuild_release_all_allocated_vector_pages", "proves": "The pinned original dev disconnected graph retains documents while index drop/rebuild, rollback and checkpoint/reopen reclaim all allocated vector pages."},
         {"test": "LiteDB.Tests/Regressions/ForeignPrimaryJournal_Tests.cs#Released_legacy_primary_beside_modern_journal_refuses_without_changing_either_file", "model": "corrupt-input", "proves": "Existing released v4 plain/encrypted and 5.0.21 plain/encrypted primaries beside a valid modern journal refuse twice in each writable/read-only mode with explicit error codes and byte-identical primary/WAL, including v4 encryption with and without a supplied password."},
         {"test": "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Genuine_5_0_21_wal_recovers_both_rows_and_reopens", "model": "exception", "proves": "Authentic plain/encrypted 5.0.21 data and WAL recover both complete documents twice; data-only control proves the second row was WAL-only."},
@@ -243,6 +247,8 @@
         "LiteDB/Client/Database/LiteGrouping.cs"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Keys_Tests.cs#Computed_index_keeps_local_time","proves": "HOUR over a date returns the same rows by scan, by a new index, after a rebuild and after index migration, so computed keys still use local time."
+        },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnershipIsolation_Tests.cs#Census_read_failure_cannot_publish_a_partial_delete", "model": "exception", "proves": "An injected physical read failure on an unrelated collection page proves the ownership census ran; deletion aborts and reopen preserves the original documents, allocated links, healthy signal and unrelated payload."},
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Incoming_only_links_at_every_level_retain_tombstone_until_reconciliation", "proves": "All four incoming-only edge levels retain referenced tombstones until reconciliation; rollback, checkpoint/reopen and physical page reuse by another collection preserve allocated link ownership and current documents."},
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Disconnected_retry_and_drop_reclaim_pages_and_preserve_sibling_indexes", "proves": "Empty-root/disconnected inline and external vector nodes are reclaimed across retry and drop without orphan nodes, sibling index loss or payload page leaks against an independent document-only control."},

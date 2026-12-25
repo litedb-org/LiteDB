@@ -6,7 +6,8 @@ namespace LiteDB
     internal static class DateExtensions
     {
         /// <summary>
-        /// Truncate DateTime in milliseconds
+        /// Truncate DateTime in milliseconds. Subtracts instead of building a new value: .NET keeps a hidden mark that
+        /// tells the first pass of a repeated local hour from the second, and only arithmetic preserves it
         /// </summary>
         public static DateTime Truncate(this DateTime dt)
         {
@@ -15,9 +16,7 @@ namespace LiteDB
                 return dt;
             }
 
-            return new DateTime(dt.Year, dt.Month, dt.Day,
-                dt.Hour, dt.Minute, dt.Second, dt.Millisecond, 
-                dt.Kind);
+            return dt.AddTicks(-(dt.Ticks % TimeSpan.TicksPerMillisecond));
         }
 
         /// <summary>

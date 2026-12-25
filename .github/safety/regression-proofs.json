@@ -3,6 +3,19 @@
   "description": "Regression proofs: each ReproRunner repro pinned to a real state in which its bug existed (published package, then a dev commit, then a commit of the originating PR). Pull requests prove added or changed entries (known bad MUST FAIL, candidate MUST PASS), the push to dev proves them once on the integrated revision, then the historical comparison retires while the permanent guard stays in the ordinary suites. Maintained by .github/scripts/regression_proof.py; see docs/rules/safety-evidence.md.",
   "proofs": [
     {
+      "repro": "Issue_1776_RepeatedLocalHour",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Auto_rebuild_keeps_every_instant_and_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Opening_an_older_file_keeps_every_index_key",
+        "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Upgrade_from_v4_keeps_every_instant"
+      ]
+    },
+    {
       "repro": "Issue_2586_RollbackTransaction",
       "knownBad": {
         "kind": "package",
@@ -478,6 +491,18 @@
       ]
     },
     {
+      "repro": "Issue_2981_DeepDocument",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Refused_document_changes_nothing_and_the_engine_goes_on",
+        "LiteDB.Tests/Issues/Issue2981_Tests.cs#Deepest_supported_document_can_be_read_back",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
+    },
+    {
       "repro": "SharedSymlinkedTmpfsCoordination",
       "knownBad": {
         "kind": "dev-commit",
@@ -549,6 +574,17 @@
       "permanentGuard": [
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
+      ]
+    },
+    {
+      "repro": "Issue_3230_LogFileRights",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
       ]
     },
     {

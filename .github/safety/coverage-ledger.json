@@ -421,6 +421,20 @@
       "disposition": "strengthened",
       "invariant": "Every fault stage of the recovery probe is still reached, and files of every published version are still read, migrated or refused unchanged with complete documents and index results.",
       "reason": "PrereleaseCompatibility additionally writes an index whose keys the published prereleases computed differently (#3191) and checks its results after opening. IndexMigrationRecovery recognised the committing header by index revision 1; the revision is now 2, so it accepts any nonzero revision. No stage, fixture or assertion is removed."
+    },
+    {
+      "id": "2981-deep-document-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all ten existing entries keep their path and SHA-256.",
+      "reason": "Adds DeepDocuments.zip, written by the released 5.0.21, 4.1.4 and 6.0.0-prerelease.114 packages (tools/DeepDocumentFixture), and moves the pin to an artifacts commit that contains the previous pin d2d34f3de.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs#File_opens_with_every_document_whole"
+      ]
     }
   ]
 }

@@ -101,7 +101,7 @@ namespace LiteDB.Tests.Engine
             return File.Exists(log) ? data.Concat(File.ReadAllBytes(log)).ToArray() : data;
         }
 
-        private static bool ContainsCompactDocument(byte[] bytes)
+        internal static bool ContainsCompactDocument(byte[] bytes)
         {
             var magic = BitConverter.GetBytes(unchecked((int)0xC14C4442));
             return Enumerable.Range(0, bytes.Length - 3).Any(i => bytes[i] == magic[0] && bytes[i + 1] == magic[1] &&

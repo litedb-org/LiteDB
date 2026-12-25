@@ -48,7 +48,9 @@ class ReproMatrixTests(unittest.TestCase):
         retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
         platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
-        self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
+        self.assertEqual({"Issue_1776_RepeatedLocalHour", "Issue_2561_TransactionMonitor",
+                          "Issue_2722_MapperCloneAttributes",
+                          "Issue_2981_DeepDocument",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
@@ -60,6 +62,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3192_SharedExpressionText",
                           "Issue_3198_NestedOrAndOverflow", "Issue_3198_RebuiltFilterText",
                           "Issue_3202_SystemCollectionStopsEngine",
+                          "Issue_3230_LogFileRights",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
                           "SharedSymlinkedTmpfsCoordination",

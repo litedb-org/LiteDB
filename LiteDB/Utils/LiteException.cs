@@ -82,10 +82,15 @@ namespace LiteDB
         public int ErrorCode { get; private set; }
         public long Position { get; private set; }
 
-        // Mapper member failures: an outer entity extends the path instead of wrapping the exception again.
-        internal string MappingAction { get; set; }
-        internal string[] MappingPath { get; set; }
-        internal string MappingSource { get; set; }
+        // Mapper member failure: an outer entity extends the path instead of wrapping the exception again.
+        internal MappingFailure Mapping { get; set; }
+
+        /// <inheritdoc/>
+        // GetObjectData keeps the message the exception was created with; an extended path is not in it.
+        public override string Message => Mapping?.IsExtended == true ? Mapping.Describe(this.InnerException) : base.Message;
+
+        // Refused by NestingGuard: handlers on the way up must not need more stack.
+        internal bool StackExhausted { get; private set; }
 
         // Some detected metadata damage must refuse the operation while preserving
         // the original file for an explicit rebuild or index recreation.
@@ -95,6 +100,13 @@ namespace LiteDB
             : base(message)
         {
             this.ErrorCode = code;
+        }
+
+        internal LiteException(int code, Exception inner, MappingFailure mapping)
+            : base(mapping.CreateMessage(inner), inner)
+        {
+            this.ErrorCode = code;
+            this.Mapping = mapping;
         }
 
         internal LiteException(int code, string message, params object[] args)
@@ -223,12 +235,12 @@ namespace LiteDB
             return new LiteException(INVALID_UPDATE_FIELD, "'{0}' can't be modified in UPDATE command.", field);
         }
 
-        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null)
+        internal static LiteException IndexDuplicateKey(string field, BsonValue key, TimeZoneInfo zone = null, DateTime? local = null)
         {
             var message = "Cannot insert duplicate key in unique index '{0}'. The duplicate value is '{1}'.";
 
             // #2357: the duplicate is real, but baffling when the two inputs looked different
-            if (key.IsDateTime && CollapsesAcrossDaylightSaving(key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
+            if (key.IsDateTime && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
 
             return new LiteException(INDEX_DUPLICATE_KEY, message, field, key);
         }
@@ -319,6 +331,16 @@ namespace LiteDB
         internal static LiteException DocumentMaxDepth(int depth, Type type)
         {
             return new LiteException(DOCUMENT_MAX_DEPTH, "Document has more than {0} nested documents in '{1}'. Check for circular references (use DbRef).", depth, type == null ? "-" : type.FullName);
+        }
+
+        internal static LiteException DocumentNestingLimit(int depth)
+        {
+            return new LiteException(DOCUMENT_MAX_DEPTH, "Document exceeds the maximum nesting depth of {0} documents and arrays, counting the document itself. Check for circular references.", depth);
+        }
+
+        internal static LiteException DocumentNestingStack()
+        {
+            return new LiteException(DOCUMENT_MAX_DEPTH, "Documents and arrays are nested too deeply for the stack of this thread. Check for circular references, or run the operation on a thread with a larger stack.") { StackExhausted = true };
         }
 
         internal static LiteException InvalidCtor(Type type, Exception inner)
