@@ -73,13 +73,14 @@ namespace LiteDB.Tests.Engine
             var rows = db.GetCollection("rows");
             foreach (var field in new[] { "rank", "same", "name" }) rows.EnsureIndex(field);
             rows.EnsureIndex("tags", "tags[*]");
+            rows.EnsureIndex("code", true);
             rows.Insert(Enumerable.Range(1, Count).Select(id => Row(id)));
             return db;
         }
 
         private static BsonDocument Row(int id, int? rank = null) => new BsonDocument
         {
-            ["_id"] = id, ["rank"] = rank ?? id, ["same"] = 7, ["name"] = "n" + id.ToString("0000"), ["plain"] = id,
+            ["_id"] = id, ["rank"] = rank ?? id, ["code"] = id, ["same"] = 7, ["name"] = "n" + id.ToString("0000"), ["plain"] = id,
             ["tags"] = new BsonArray { id, id + 1, id + 2 }, ["text"] = new string('x', 300)
         };
 
@@ -182,8 +183,76 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData("SELECT { rank } FROM rows WHERE rank >= 1 ORDER BY rank % 7", "drop")]
+        [InlineData("SELECT { rank } FROM rows WHERE rank >= 1 ORDER BY rank % 7", "update")]
+        [InlineData("SELECT { rank, x } FROM rows WHERE rank >= 1 ORDER BY rank % 7", "update")]
+        [InlineData("SELECT { rank: @key } FROM rows GROUP BY rank", "update")]
+        public void A_sorted_result_keeps_the_documents_whose_index_nodes_are_gone(string query, string change)
+        {
+            using var file = new TempFile();
+            using var db = Create(file.Filename);
+            db.BeginTrans();
+            db.GetCollection("rows").Update(Row(1));
+            var count = 0;
+
+            using (var reader = db.Execute(query))
+            {
+                while (reader.Read())
+                {
+                    if (count++ > 0) continue;
+                    if (change == "drop") db.GetCollection("rows").DropIndex("rank").Should().BeTrue();
+                    else db.GetCollection("rows").UpdateMany("{ rank: rank + 100000 }", "rank % 3 = 0").Should().BeGreaterThan(0);
+                }
+            }
+
+            count.Should().Be(Count);
+            db.Commit().Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData(50)]
+        [InlineData(400)]
+        public void Every_step_can_move_all_documents_ahead(int count)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("rank");
+            rows.Insert(Enumerable.Range(1, count).Select(i => new BsonDocument { ["_id"] = i, ["rank"] = i }));
+
+            db.BeginTrans();
+            rows.Update(new BsonDocument { ["_id"] = 1, ["rank"] = 1 });
+            rows.Query().OrderBy("rank").ToEnumerable()
+                .Select(x => { rows.UpdateMany("{ rank: rank + 100000 }", "rank >= 0"); return x["_id"].AsInt32; })
+                .Should().BeEquivalentTo(Enumerable.Range(1, count));
+            db.Commit().Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("rank >= 1")]
+        [InlineData("rank != 7")]
+        [InlineData("rank IN [1, 2, 3, 1000]")]
+        public void A_collection_can_be_copied_into_itself(string filter)
+        {
+            using var file = new TempFile();
+            using var db = Create(file.Filename);
+            var rows = db.GetCollection("rows");
+            var expected = filter == null ? Count : rows.Count(filter);
+            var id = 1000000;
+
+            rows.Insert((filter == null ? rows.FindAll() : rows.Find(filter)).Select(x =>
+            {
+                x["code"] = x["_id"] = ++id;
+                return x;
+            }).Take(10 * Count)).Should().Be(expected);
+
+            rows.Count().Should().Be(Count + expected);
+        }
+
+        [Theory]
         [InlineData("SELECT $ FROM rows WHERE rank >= 1")]
-        [InlineData("SELECT { rank } FROM rows WHERE rank >= 1 ORDER BY rank % 7")]
+        [InlineData("SELECT $ FROM rows WHERE code IN [1, 2, 3, 4, 5]")]
         public void A_query_reports_that_its_index_was_dropped(string query)
         {
             using var file = new TempFile();
@@ -194,7 +263,7 @@ namespace LiteDB.Tests.Engine
             using (var reader = db.Execute(query))
             {
                 reader.Read().Should().BeTrue();
-                db.GetCollection("rows").DropIndex("rank").Should().BeTrue();
+                db.GetCollection("rows").DropIndex(query.Contains("code") ? "code" : "rank").Should().BeTrue();
                 Action read = () => { while (reader.Read()) { } };
                 read.Should().Throw<LiteException>().Where(x => !(x.Message.Contains("Detected loop") || x.Message.Contains("footer")));
             }

@@ -119,6 +119,7 @@ namespace LiteDB.Engine
                     if (ChecksumsEnabled && !Retirement.Slots.ContainsKey(position))
                         throw new PageChecksumException(FileOrigin.Log, position);
                     target.Position = ChecksumsEnabled ? position / PAGE_SIZE * WalChecksum.FrameSize : position;
+                    this.SlotWritten(position);
                     target.Write(empty, 0, empty.Length);
                     this.CheckpointStage("wal-slot-cleared");
                 }

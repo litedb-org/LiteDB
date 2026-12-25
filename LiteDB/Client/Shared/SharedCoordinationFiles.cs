@@ -20,14 +20,14 @@ namespace LiteDB.Client.Shared
                 if (SharedCoordinationRevocation.ExistsOrUnknown(pagePath) ||
                     SharedCoordinationRevocation.ExistsOrUnknown(SharedCoordinationFallback.DisabledPath(filename)))
                     throw new IOException("Unpaired or unknown Shared coordination files: " + filename);
-                SharedCoordinationFile.Publish(livePath, SharedCoordinationProtocol.CreateParticipation(filename));
+                SharedCoordinationFile.Publish(livePath, SharedCoordinationProtocol.CreateParticipation(filename), filename);
             }
             participation = new FileStream(livePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             var liveHeader = SharedCoordinationProtocol.Inspect(participation, page: false, filename);
             if (liveHeader == null || liveHeader.Legacy)
                 throw new IOException("Unsupported Shared participation protocol or database identity: " + livePath);
             if (!SharedCoordinationRevocation.ExistsOrUnknown(pagePath))
-                SharedCoordinationFile.Publish(pagePath, SharedCoordinationProtocol.CreatePage(liveHeader));
+                SharedCoordinationFile.Publish(pagePath, SharedCoordinationProtocol.CreatePage(liveHeader), filename);
             page = new FileStream(pagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
             var pageHeader = SharedCoordinationProtocol.Inspect(page, page: true, filename);
             if (pageHeader == null || pageHeader.Legacy || !liveHeader.SameAuthority(pageHeader))
