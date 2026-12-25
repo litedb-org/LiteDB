@@ -321,18 +321,26 @@ namespace LiteDB.Engine
         /// </summary>
         public int WriteArray(BsonArray value, bool recalc)
         {
-            var bytesCount = value.GetBytesCount(recalc);
-
-            this.Write(bytesCount);
-
-            for (var i = 0; i < value.Count; i++)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                this.WriteElement(null, value[i], i);
+                var bytesCount = value.GetBytesCount(recalc);
+
+                this.Write(bytesCount);
+
+                for (var i = 0; i < value.Count; i++)
+                {
+                    this.WriteElement(null, value[i], i);
+                }
+
+                this.Write((byte)0x00);
+
+                return bytesCount;
             }
-
-            this.Write((byte)0x00);
-
-            return bytesCount;
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         /// <summary>
@@ -340,18 +348,26 @@ namespace LiteDB.Engine
         /// </summary>
         public int WriteDocument(BsonDocument value, bool recalc)
         {
-            var bytesCount = value.GetBytesCount(recalc);
-
-            this.Write(bytesCount);
-
-            foreach (var el in value.GetElements())
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                this.WriteElement(el.Key, el.Value);
+                var bytesCount = value.GetBytesCount(recalc);
+
+                this.Write(bytesCount);
+
+                foreach (var el in value.GetElements())
+                {
+                    this.WriteElement(el.Key, el.Value);
+                }
+
+                this.Write((byte)0x00);
+
+                return bytesCount;
             }
-
-            this.Write((byte)0x00);
-
-            return bytesCount;
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private void WriteElement(string key, BsonValue value, int arrayIndex = -1)

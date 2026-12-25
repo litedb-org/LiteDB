@@ -150,50 +150,66 @@ namespace LiteDB
 
         private void WriteObject(BsonDocument obj)
         {
-            var length = obj.Keys.Count();
-            var hasData = length > 0;
-
-            this.WriteStartBlock("{", hasData);
-
-            var index = 0;
-
-            foreach (var el in obj.GetElements())
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                this.WriteKeyValue(el.Key, el.Value, index++ < length - 1);
-            }
+                var length = obj.Keys.Count();
+                var hasData = length > 0;
 
-            this.WriteEndBlock("}", hasData);
+                this.WriteStartBlock("{", hasData);
+
+                var index = 0;
+
+                foreach (var el in obj.GetElements())
+                {
+                    this.WriteKeyValue(el.Key, el.Value, index++ < length - 1);
+                }
+
+                this.WriteEndBlock("}", hasData);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private void WriteArray(BsonArray arr)
         {
-            var hasData = arr.Count > 0;
-
-            this.WriteStartBlock("[", hasData);
-
-            for (var i = 0; i < arr.Count; i++)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                var item = arr[i];
+                var hasData = arr.Count > 0;
 
-                // do not do this tests if is not pretty format - to better performance
-                if (this.Pretty && item != null)
+                this.WriteStartBlock("[", hasData);
+
+                for (var i = 0; i < arr.Count; i++)
                 {
-                    if (!((item.IsDocument && item.AsDocument.Keys.Any()) || (item.IsArray && item.AsArray.Count > 0)))
+                    var item = arr[i];
+
+                    // do not do this tests if is not pretty format - to better performance
+                    if (this.Pretty && item != null)
                     {
-                        this.WriteIndent();
+                        if (!((item.IsDocument && item.AsDocument.Keys.Any()) || (item.IsArray && item.AsArray.Count > 0)))
+                        {
+                            this.WriteIndent();
+                        }
                     }
+
+                    this.WriteValue(item ?? BsonValue.Null);
+
+                    if (i < arr.Count - 1)
+                    {
+                        _writer.Write(',');
+                    }
+                    this.WriteNewLine();
                 }
 
-                this.WriteValue(item ?? BsonValue.Null);
-
-                if (i < arr.Count - 1)
-                {
-                    _writer.Write(',');
-                }
-                this.WriteNewLine();
+                this.WriteEndBlock("]", hasData);
             }
-
-            this.WriteEndBlock("]", hasData);
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private void WriteString(string s)

@@ -100,31 +100,47 @@ namespace LiteDB
 
         private static int GetArrayHashCode(BsonArray array)
         {
-            var hash = CombineHashCodes(BsonType.Array.GetHashCode(), array.Count);
-
-            foreach (var value in array)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                hash = CombineHashCodes(hash, GetEqualityHashCode(value));
-            }
+                var hash = CombineHashCodes(BsonType.Array.GetHashCode(), array.Count);
 
-            return hash;
+                foreach (var value in array)
+                {
+                    hash = CombineHashCodes(hash, GetEqualityHashCode(value));
+                }
+
+                return hash;
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private static int GetDocumentHashCode(BsonDocument document)
         {
-            var elementsHash = 0;
-
-            foreach (var element in document)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                var elementHash = CombineHashCodes(
-                    StringComparer.OrdinalIgnoreCase.GetHashCode(element.Key),
-                    GetEqualityHashCode(element.Value));
-                elementsHash = unchecked(elementsHash + elementHash);
-            }
+                var elementsHash = 0;
 
-            return CombineHashCodes(
-                CombineHashCodes(BsonType.Document.GetHashCode(), document.Count),
-                elementsHash);
+                foreach (var element in document)
+                {
+                    var elementHash = CombineHashCodes(
+                        StringComparer.OrdinalIgnoreCase.GetHashCode(element.Key),
+                        GetEqualityHashCode(element.Value));
+                    elementsHash = unchecked(elementsHash + elementHash);
+                }
+
+                return CombineHashCodes(
+                    CombineHashCodes(BsonType.Document.GetHashCode(), document.Count),
+                    elementsHash);
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         private static int GetSequenceHashCode<T>(BsonType type, T[] values)

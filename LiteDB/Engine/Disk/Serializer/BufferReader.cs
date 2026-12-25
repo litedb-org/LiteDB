@@ -11,6 +11,9 @@ namespace LiteDB.Engine
     /// </summary>
     internal partial class BufferReader : IDisposable
     {
+        /// <summary>
+        /// Documents and arrays one document may nest, itself included. Writes refuse more (DocumentWriteCheck).
+        /// </summary>
         internal const int MAX_BSON_NESTING_DEPTH = 256;
         private IEnumerator<BufferSlice> _source;
         private readonly DataService _dataSource;
@@ -38,6 +41,12 @@ namespace LiteDB.Engine
         public bool IsEOF => _isEOF;
         internal bool AllowZeroLengthDocument { get; set; }
         internal BsonFieldNameCache FieldNames { get; set; }
+
+        /// <summary>
+        /// Read containers below <see cref="MAX_BSON_NESTING_DEPTH"/> as well. Set for stored documents:
+        /// LiteDB up to 5.0.21 accepted any depth, and those documents must stay readable.
+        /// </summary>
+        internal bool AllowDeeperNesting { get; set; }
 
         public BufferReader(byte[] buffer, bool utcDate = false)
             : this(new BufferSlice(buffer, 0, buffer.Length), utcDate)
@@ -396,7 +405,12 @@ namespace LiteDB.Engine
 
             try
             {
-                ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
+                if (this.IsDeeperNesting(containerDepth))
+                {
+                    DeepContainerReader.ReadInto(this, doc, _utcDate);
+                    return doc;
+                }
+
                 var length = storedLength ?? this.ReadInt32();
                 if (length == 0 && AllowZeroLengthDocument && containerDepth == 1) return doc;
                 ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
@@ -439,7 +453,12 @@ namespace LiteDB.Engine
 
             try
             {
-                ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
+                if (this.IsDeeperNesting(containerDepth))
+                {
+                    DeepContainerReader.ReadInto(this, arr, _utcDate);
+                    return arr;
+                }
+
                 var length = this.ReadInt32();
                 ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                     "array length must include its header and terminator and stay within the document limit");
@@ -463,13 +482,25 @@ namespace LiteDB.Engine
             }
         }
 
+        private bool IsDeeperNesting(int containerDepth)
+        {
+            if (containerDepth <= MAX_BSON_NESTING_DEPTH) return false;
+            ENSURE(this.AllowDeeperNesting, "BSON nesting depth exceeds the supported limit");
+            return true;
+        }
+
         internal void SkipDocument(int containerDepth) => this.SkipContainer(containerDepth);
 
         internal void SkipArray(int containerDepth) => this.SkipContainer(containerDepth);
 
         private void SkipContainer(int containerDepth)
         {
-            ENSURE(containerDepth <= MAX_BSON_NESTING_DEPTH, "BSON nesting depth exceeds the supported limit");
+            if (this.IsDeeperNesting(containerDepth))
+            {
+                DeepContainerReader.Skip(this);
+                return;
+            }
+
             var length = this.ReadInt32();
             ENSURE(length >= 5 && length <= MAX_DOCUMENT_SIZE,
                 "BSON container length must include its header and terminator and stay within the document limit");

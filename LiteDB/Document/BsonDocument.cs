@@ -79,30 +79,38 @@ namespace LiteDB
             // if types are different, returns sort type order
             if (other.Type != BsonType.Document) return base.CompareTo(other, collation);
 
-            var thisKeys = this.Keys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
-            var thisLength = thisKeys.Length;
-
-            var otherDoc = other.AsDocument;
-            var otherKeys = otherDoc.Keys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
-            var otherLength = otherKeys.Length;
-
-            var result = 0;
-            var i = 0;
-            var stop = Math.Min(thisLength, otherLength);
-
-            for (; 0 == result && i < stop; i++)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                result = Math.Sign(StringComparer.OrdinalIgnoreCase.Compare(thisKeys[i], otherKeys[i]));
-                if (result == 0) result = this[thisKeys[i]].CompareTo(otherDoc[otherKeys[i]], collation);
+                var thisKeys = this.Keys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
+                var thisLength = thisKeys.Length;
+
+                var otherDoc = other.AsDocument;
+                var otherKeys = otherDoc.Keys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
+                var otherLength = otherKeys.Length;
+
+                var result = 0;
+                var i = 0;
+                var stop = Math.Min(thisLength, otherLength);
+
+                for (; 0 == result && i < stop; i++)
+                {
+                    result = Math.Sign(StringComparer.OrdinalIgnoreCase.Compare(thisKeys[i], otherKeys[i]));
+                    if (result == 0) result = this[thisKeys[i]].CompareTo(otherDoc[otherKeys[i]], collation);
+                }
+
+                // are different
+                if (result != 0) return result;
+
+                // test keys length to check which is bigger
+                if (i == thisLength) return i == otherLength ? 0 : -1;
+
+                return 1;
             }
-
-            // are different
-            if (result != 0) return result;
-
-            // test keys length to check which is bigger
-            if (i == thisLength) return i == otherLength ? 0 : -1;
-
-            return 1;
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
 
         #endregion
@@ -174,14 +182,22 @@ namespace LiteDB
         {
             if (recalc == false && _length > 0) return _length;
 
-            var length = 5;
-
-            foreach(var element in this.RawValue)
+            var lowStack = NestingGuard.Enter();
+            try
             {
-                length += this.GetBytesCountElement(element.Key, element.Value);
-            }
+                var length = 5;
 
-            return _length = length;
+                foreach(var element in this.RawValue)
+                {
+                    length += this.GetBytesCountElement(element.Key, element.Value);
+                }
+
+                return _length = length;
+            }
+            finally
+            {
+                if (lowStack) NestingGuard.Exit();
+            }
         }
     }
 }

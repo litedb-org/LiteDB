@@ -20,6 +20,13 @@ namespace LiteDB.Engine
 
         public static bool TryCreate(string[] segments, int slot, out BorrowedFieldPath path)
         {
+            // Only documents of older versions nest this deep. The owning evaluator reads them.
+            if (segments.Length > BufferReader.MAX_BSON_NESTING_DEPTH)
+            {
+                path = null;
+                return false;
+            }
+
             var encoded = new byte[segments.Length][];
 
             for (var i = 0; i < segments.Length; i++)
