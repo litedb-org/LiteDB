@@ -157,7 +157,7 @@ One-file Shared does not follow the new file, because the coordination file
 
 A `-log` file of the old database that stays behind is not applied to another
 database. If it holds commits that the file at the path does not have, every open is refused
-with `INVALID_DATABASE`, also read-only. If it holds commits and there is no file at the path,
+with `INVALID_DATABASE`, also read-only (or `NOT_ENCRYPTED` or `INVALID_PASSWORD`, if its password differs). If it holds commits and there is no file at the path,
 every writable open is refused. Neither file changes
 ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). Move
 the old `-log` away together with the old database, and keep it as long as you may need its

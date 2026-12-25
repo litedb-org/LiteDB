@@ -60,7 +60,8 @@ namespace LiteDB.Engine
             var end = footer?.Position ?? HeaderJournal.FindFooter(log);
             var frames = (end ?? log.Length) / WalChecksum.FrameSize;
             var generations = new List<Generation>();
-            var hits = new List<long>();
+            // The position of the last damaged or overwritten frame.
+            var lastHit = -1L;
             var damagedFrames = 0L;
             var otherFrames = 0L;
             // A footer, or frames of the own generation: the log was obsolete when it was damaged.
@@ -88,7 +89,7 @@ namespace LiteDB.Engine
                     if (!intact && bytes.All(x => x == 0)) continue;
                     if (intact) otherFrames++;
                     else damagedFrames++;
-                    hits.Add(i * PAGE_SIZE);
+                    lastHit = i * PAGE_SIZE;
                     continue;
                 }
                 if (IsRetirementRecord(bytes)) reclaimed = true;
@@ -101,13 +102,15 @@ namespace LiteDB.Engine
             // while the truncation before them was lost. Each frame that they hit can have held the newest
             // version of one page, so that many pages can differ although all commits were copied.
             var hidden = damagedFrames + otherFrames;
+            var footerSalts = footer == null ? new List<byte[]>() : AcceptedSalts(new BufferSlice(footer.Header, 0, PAGE_SIZE));
+            // The one sync of a 2-sync checkpoint was lost: its footer arrived, and parts of the log before it did not.
+            if (footer != null) tornCheckpoint = footerSalts.Any(IsOwn);
             foreach (var generation in generations)
             {
                 // The checkpoint of this generation began, so the data file can have moved on from it.
-                var checkpointed = footer != null && AcceptedSalts(new BufferSlice(footer.Header, 0, PAGE_SIZE))
-                    .Any(x => WalGeneration.Equal(x, generation.Salt));
+                var checkpointed = footerSalts.Any(x => WalGeneration.Equal(x, generation.Salt));
                 var committed = generations.Count == 1 && otherFrames == 0 ? ReadCommitted(log, generation.Salt, checkpointed ? footer : null, frames * PAGE_SIZE) : null;
-                var damaged = committed == null && hidden > 0 && (checkpointed || (footer == null && tornCheckpoint));
+                var damaged = committed == null && hidden > 0 && (checkpointed || tornCheckpoint);
                 var unconfirmed = damaged ? ReadUnconfirmed(generation) : null;
                 var confirmations = new Dictionary<uint, long>();
                 foreach (var page in committed ?? ReadDamaged(generation, confirmations))
@@ -116,7 +119,7 @@ namespace LiteDB.Engine
                     // A newer version is intact, but the confirmation of its transaction was hit. Confirmations are
                     // always appended, other frames can be in reclaimed slots.
                     if (damaged && unconfirmed[page.Key].Any(x => (reclaimed || x.Position > page.Value) &&
-                        hits.Any(hit => hit > x.Position && hit > confirmations[page.Key]) &&
+                        lastHit > x.Position && lastHit > confirmations[page.Key] &&
                         IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
                     if (damaged && --hidden >= 0) continue;
                     missing = page.Key;

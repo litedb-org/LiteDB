@@ -85,7 +85,7 @@ namespace LiteDB.Engine
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }
-                var obsolete = this.RefuseForeignWal(journal, published ? header : journal.Header, published, reader.RawStream, primary);
+                var obsolete = this.RefuseForeignWal(journal, published ? header : journal.Header, header, published, reader.RawStream, primary);
                 // An intent-only journal proves the primary still matches the
                 // legacy header. Keep those exact bytes: rewriting the intent
                 // metadata here can tear an AES block without sealed redo to

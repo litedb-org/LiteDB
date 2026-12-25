@@ -17,14 +17,14 @@ namespace LiteDB.Engine
         /// What happens to such a log (D-44): the open fails and the user picks the files. Every refusal of D-44
         /// comes from here, before the open has written anything.
         /// </summary>
-        private LiteException KeepLog(string reason, string advice = null, int code = LiteException.INVALID_DATABASE)
+        private LiteException KeepLog(string reason, string advice = null, LiteException unread = null)
         {
             // Streams of the caller have no file name.
-            var stream = _logFactory.Name.StartsWith(":");
+            var stream = !((ChecksummedWalFactory)_logFactory).IsFile;
             var log = stream ? "the content of the log stream" : "the log file '" + _logFactory.Name + "'";
-            return new LiteException(code, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
-                // Without its content nothing would cut the log either.
-                code == LiteException.NOT_ENCRYPTED ? "This is about " + log + "." :
+            return new LiteException(unread?.ErrorCode ?? LiteException.INVALID_DATABASE, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
+                // No open cuts a log that it cannot read.
+                unread != null ? "This is about " + log + "." :
                     (_readOnly ? "Opening it for writing" : "Opening it") + " would delete " + log + ".",
                 advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
                     "what is in the log, keep a copy of it and open the data with an empty log stream." : PUT_BACK));
@@ -39,7 +39,7 @@ namespace LiteDB.Engine
         /// Checks the log next to a checkpoint's footer or a conversion's records. Returns whether the log
         /// is the complete previous generation, so that its frames can go together with the footer.
         /// </summary>
-        private bool RefuseForeignWal(HeaderJournal journal, byte[] header, bool published, Stream log, Stream data)
+        private bool RefuseForeignWal(HeaderJournal journal, byte[] header, byte[] primary, bool published, Stream log, Stream data)
         {
             var page = new BufferSlice(header, 0, PAGE_SIZE);
             if (!journal.Legacy)
@@ -49,7 +49,7 @@ namespace LiteDB.Engine
             }
             // The conversion of this data file is complete. It began with an empty log, so commits beside
             // its records are those of another file.
-            if (published && !journal.IsConversionOf(page, log.Length)) throw this.UnreadableForeignLog();
+            if (published ? !journal.IsConversionOf(page, log.Length) : journal.IsOfAnotherFile(primary)) throw this.UnreadableForeignLog();
             return false;
         }
 
@@ -114,7 +114,13 @@ namespace LiteDB.Engine
             catch (LiteException ex) when (ex.ErrorCode == LiteException.NOT_ENCRYPTED)
             {
                 throw this.KeepLog("its log is not encrypted, or its first page is damaged, but " +
-                    "the database is opened with a password.", code: ex.ErrorCode);
+                    "the database is opened with a password.", unread: ex);
+            }
+            // The password already opened the data file, if there is one.
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.INVALID_PASSWORD || ex.ErrorCode == LiteException.INVALID_DATABASE)
+            {
+                throw this.KeepLog("its log cannot be opened with this password: it is encrypted with another one, " +
+                    "or its first page is damaged.", unread: ex);
             }
         }
     }

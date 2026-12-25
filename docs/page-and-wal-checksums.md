@@ -149,7 +149,8 @@ threat model), so it compares content:
 - It is a 5.x log with commits, a log with the records of another file's conversion, or
   an encrypted log beside a data file opened without a password: refused, since nothing
   in it can be compared. A log that is not encrypted, or whose first page is damaged, is
-  refused with `NOT_ENCRYPTED` when the database is opened with a password.
+  refused with `NOT_ENCRYPTED` when the database is opened with a password; a log with
+  another password with `INVALID_PASSWORD`. Both messages name the log.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. If the data file is missing, empty, or
@@ -162,7 +163,7 @@ is only a copy.
 one exception. After a checkpoint, a power loss can undo the truncation of the log and
 still keep some sectors of the next, unacknowledged commit, which then tear an obsolete
 log. Such a log contains the footer of its checkpoint (also a half damaged one, or one in
-the middle of a longer file) or frames of the data file's generation. Each torn or
+the middle of a longer file), or frames or a footer of the data file's own generation. Each torn or
 overwritten frame can hide the newest version of one page. So as many of the pages that can
 still be read may differ as frames are torn or overwritten, and a page may also match a
 newer intact version whose confirmation was torn. `$database` reports the cut log. More

@@ -2945,6 +2945,7 @@
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",
     "BeforeEmptyLogDelete": "Interleaving hook after an engine teardown closed its streams, just before it deletes an empty WAL by its path; it pauses only and injects no fault. FatalCloseWalDelete_Tests holds a fatal close there to prove Dispose waits for it.",
     "BeforePageRead": "Observes page reads (position, origin) to force read interleavings; faults use SimulateDiskReadFail.",
+    "BeforeReadFirstPage": "Interleaving hook before the first page of a short encrypted WAL is read (a peer deleting it); no persistent state changes.",
     "BeforeReadLength": "Interleaving hook before a file length is read; no persistent state changes.",
     "BeforeValidationOpen": "Interleaving hook before a short WAL is opened read-only for format inspection (a peer deleting it); no persistent state changes.",
     "BeforeWaitOutHeartbeats": "Interleaving hook in coordinator status-page heartbeats; in-memory coordination only.",

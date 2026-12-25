@@ -20,9 +20,11 @@ namespace LiteDB.Engine
             {
                 if (stream.Length >= PAGE_SIZE)
                 {
-                    // A plain page can start with the byte that marks an encrypted file, as page 1 or 257 does.
-                    if (HeaderJournal.HoldsPlainPage(stream)) throw LiteException.FileNotEncrypted();
-                    return new AesStream(password, stream, allowRecovery: false);
+                    // A plain page can start with the byte that marks an encrypted file, as page 1 or 257 does. The
+                    // password decides first: damage to the unused bytes of the preamble does not matter.
+                    var plain = HeaderJournal.HoldsPlainPage(stream);
+                    try { return new AesStream(password, stream, allowRecovery: false); }
+                    catch (LiteException) when (plain) { throw LiteException.FileNotEncrypted(); }
                 }
 
                 var bytes = new byte[(int)stream.Length];
