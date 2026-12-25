@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using Xunit;
 
@@ -12,7 +13,8 @@ namespace LiteDB.Tests.Engine
     public class RebuildRecoveryMarker_Tests : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-marker-" + Guid.NewGuid().ToString("N"));
-        private string Filename => Path.Combine(_directory, "data.db");
+        // As the marker names it: on macOS the temporary folder is behind a link.
+        private string Filename => Path.Combine(DatabaseFileIdentity.CanonicalPath(_directory), "data.db");
         private string Marker => RebuildRecovery.GetMarkerFilename(Filename);
 
         public RebuildRecoveryMarker_Tests()
