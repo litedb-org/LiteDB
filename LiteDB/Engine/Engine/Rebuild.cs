@@ -16,13 +16,10 @@ namespace LiteDB.Engine
         /// A backup copy will be created with -backup extention. All data will be readed and re created in another database
         /// After run, will re-open database. Also after a failure, when a complete database is at the live path.
         /// </summary>
-        public long Rebuild(RebuildOptions options) => this.Rebuild(options, null, null);
+        public long Rebuild(RebuildOptions options) => this.Rebuild(options, null);
 
-        /// <summary>
-        /// <paramref name="requireOpen"/> throws when the connection was disposed meanwhile: its locks are gone, and the
-        /// files are the next owner's. <paramref name="rebuilt"/> runs when the rebuilt file is live, before it is opened.
-        /// </summary>
-        private long Rebuild(RebuildOptions options, Action requireOpen, Action rebuilt)
+        /// <summary><paramref name="rebuilt"/> runs when the rebuilt file is live, before it is opened.</summary>
+        private long Rebuild(RebuildOptions options, Action rebuilt)
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
@@ -62,8 +59,6 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
-            requireOpen?.Invoke();
-
             // run build service
             var rebuilder = new RebuildService(_settings);
 
@@ -71,7 +66,7 @@ namespace LiteDB.Engine
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation, requireOpen);
+                diff = rebuilder.Rebuild(options, collation);
             }
             catch (Exception ex)
             {
@@ -119,7 +114,7 @@ namespace LiteDB.Engine
             _host.RequireAdmittedFile();
             var rebuilt = false;
             // A callback of the caller, in a stream, can dispose this connection while its rebuild runs: the host
-            // then gave the locks back, and the core must not stay open without them.
+            // closes the core and gives the locks back when the rebuild ends, and this facade stays disposed.
             void Publish()
             {
                 _host.RequireOpen();
@@ -127,7 +122,7 @@ namespace LiteDB.Engine
             }
             try
             {
-                var result = core.Rebuild(options, _host.RequireOpen, () => { rebuilt = true; _host.RequireAdmittedFile(); });
+                var result = core.Rebuild(options, () => { rebuilt = true; _host.RequireAdmittedFile(); });
                 Publish();
                 return result;
             }

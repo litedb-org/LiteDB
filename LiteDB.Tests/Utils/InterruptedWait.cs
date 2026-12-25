@@ -70,7 +70,8 @@ namespace LiteDB.Tests
         {
             UninterruptedLock.EntryInterrupted = null;
             _reached.Set();
-            _holder?.Join(Bound).Should().BeTrue();
+            // The interrupt can still be pending here. An ordinary Join would throw it and skip the rest of the test.
+            if (_holder != null) UninterruptedLock.Finish(() => _holder.Join(Bound)).Should().BeTrue();
         }
 
         internal static void OnThread(Action action) => Outcome(action).Should().BeNull();

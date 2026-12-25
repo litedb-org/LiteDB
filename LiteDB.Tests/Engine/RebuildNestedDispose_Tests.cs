@@ -83,44 +83,46 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>
-        /// A Dispose inside the rebuild gives the locks back, and the next owner commits. The rebuild must not install
-        /// its older copy over that.
+        /// A Dispose inside the rebuild, or inside a checkpoint, returns while that still writes the files. The locks must
+        /// stay until it ends, or it overwrites what the next owner commits.
         /// </summary>
-        [Fact]
-        public void A_rebuild_whose_connection_was_disposed_does_not_replace_the_next_owners_file()
+        [Theory]
+        [InlineData("rebuild")]
+        [InlineData("failing rebuild")]
+        [InlineData("checkpoint")]
+        public void The_next_owner_after_a_nested_dispose_keeps_its_commits(string during)
         {
-            var after = 0;
-            for (var call = 0; call < 200; call++)
+            var call = 0;
+            for (; call < 200; call++)
             {
                 foreach (var file in Directory.GetFiles(_directory)) File.Delete(file);
                 var log = new CallbackLog();
-                LiteEngine next = null;
-                Thread opener = null;
+                Exception refused = null;
+                Thread next = null;
                 using var engine = new LiteEngine(new EngineSettings { Filename = Filename, LogStream = log });
-                engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+                engine.Insert("rows", Enumerable.Range(1, 30).Select(Large), BsonAutoId.Int32);
+                RebuildService.SimulateInstallFailure = phase => { if (during == "failing rebuild" && phase == "after-temp-install") throw new IOException("injected " + phase); };
                 log.Arm(call, () =>
                 {
                     engine.Dispose();
-                    opener = Start(() => Record.Exception(() =>
+                    next = Start(() => refused = Record.Exception(() =>
                     {
-                        next = new LiteEngine(new EngineSettings { Filename = Filename });
-                        next.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
+                        using var db = new LiteDatabase(Filename);
+                        db.GetCollection("next").Insert(Enumerable.Range(1, 40).Select(Large));
                     }));
-                    // At some calls the rebuild still holds what an open waits for, and lets go only afterwards.
-                    opener.Join(1000);
+                    next.Join(100);
                 });
-                Record.Exception(() => engine.Rebuild());
+                var ended = Start(() => Record.Exception(() => { if (during == "checkpoint") engine.Checkpoint(); else engine.Rebuild(); }));
+                ended.Join(30000).Should().BeTrue("call " + call);
+                RebuildService.SimulateInstallFailure = null;
                 if (!log.Disarm()) break;
-                opener.Join(60000).Should().BeTrue();
-                // The next owner can be refused while the files are still in use.
-                if (next == null) continue;
-                after++;
-                next.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32);
-                next.Dispose();
-                using var db = new LiteDatabase(Filename);
-                db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Where(x => x > 1).Should().Equal(new[] { 2, 3 }, "call " + call);
+                next.Join(30000).Should().BeTrue();
+                refused.Should().BeNull("call " + call);
+                using var cold = new LiteDatabase(Filename);
+                cold.GetCollection("next").Count().Should().Be(40, "call " + call);
+                cold.GetCollection("rows").Count().Should().BeOneOf(0, 30); // 0: only the caller's log has them
             }
-            after.Should().BeGreaterThan(0);
+            call.Should().BeInRange(5, 199);
         }
 
         /// <summary>A transaction handle that begins while a Dispose waits for the rebuild would make the rebuild wait for it.</summary>
@@ -188,6 +190,37 @@ namespace LiteDB.Tests.Engine
             }
             File.ReadAllBytes(Filename).Should().Equal(bytes);
             Directory.GetFiles(_directory, "*backup*").Should().BeEmpty();
+        }
+
+        /// <summary>The foreign file comes after the rename and before the locks move to the rebuilt file.</summary>
+        [UnixTheory]
+        [InlineData("direct", false)]
+        [InlineData("direct", true)]
+        [InlineData("shared", false)]
+        [InlineData("shared", true)]
+        [OneFileData("one-file", false)]
+        [OneFileData("one-file", true)]
+        public void A_file_put_at_the_path_during_the_installation_is_not_written(string mode, bool replacementLeftByTheUndo)
+        {
+            var bytes = CreateForeign();
+            using (var db = new LiteDatabase(new ConnectionString
+            {
+                Filename = Filename, Connection = mode == "direct" ? ConnectionType.Direct : ConnectionType.Shared, SharedOneFile = mode == "one-file"
+            }))
+            {
+                db.GetCollection("rows").Insert(Row(1));
+                var swapped = false;
+                RebuildService.SimulateInstallFailure = phase =>
+                {
+                    if (phase == "before-recovery-marker-delete" && !swapped) { swapped = true; Swap(); }
+                    if (replacementLeftByTheUndo && (phase == "after-temp-install" || phase == "before-source-rollback")) throw new IOException("injected " + phase);
+                };
+                Record.Exception(() => db.Rebuild()).Should().NotBeNull();
+                RebuildService.SimulateInstallFailure = null;
+                swapped.Should().BeTrue();
+                Record.Exception(() => db.GetCollection("rows").Insert(Row(2))).Should().NotBeNull();
+            }
+            File.ReadAllBytes(Filename).Should().Equal(bytes);
         }
 
         /// <summary>A holder of the locks is no file that is free again in a moment: the rebuild refuses at once.</summary>
@@ -278,6 +311,8 @@ namespace LiteDB.Tests.Engine
         }
 
         private static BsonDocument Row(int id) => new BsonDocument { ["_id"] = id };
+
+        private static BsonDocument Large(int id) => new BsonDocument { ["_id"] = id, ["payload"] = new string('x', 2000) };
 
         private byte[] CreateForeign()
         {

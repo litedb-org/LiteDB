@@ -141,9 +141,10 @@ namespace LiteDB.Tests.Engine
 
         /// <summary>No file has moved, so the marker guards nothing. One that cannot be taken away still blocks.</summary>
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away(bool stays)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away(bool stays, bool inTheSync)
         {
             using var db = Seed();
             var sourceBytes = TempFile.ReadAllBytesShared(Filename);
@@ -151,16 +152,19 @@ namespace LiteDB.Tests.Engine
             var logBytes = TempFile.ReadAllBytesShared(log);
             RebuildService.SimulateInstallFailure = phase =>
             {
-                if (phase == "before-recovery-marker-flush") throw new IOException("marker flush failure");
+                if (phase == "before-recovery-marker-flush" && !inTheSync) throw new IOException("marker flush failure");
             };
+            if (inTheSync) NativeFileSync.SimulateErrno = file => Path.GetFileName(file) == Path.GetFileName(Marker) ? 5 : 0;
             RebuildService.SimulateMoveFailure = (file, target) =>
             {
-                if (stays && file == Marker) throw new IOException("cleanup failure");
+                if (stays && Path.GetFileName(file) == Path.GetFileName(Marker)) throw new IOException("cleanup failure");
             };
             Action rebuild = () => db.Rebuild();
-            rebuild.Should().Throw<IOException>().WithMessage("marker flush failure");
+            var error = rebuild.Should().Throw<IOException>().Which;
+            if (!inTheSync) error.Message.Should().Be("marker flush failure");
             RebuildService.SimulateInstallFailure = null;
             RebuildService.SimulateMoveFailure = null;
+            NativeFileSync.SimulateErrno = null;
             File.Exists(Marker).Should().Be(stays);
             TempFile.ReadAllBytesShared(Filename).Should().Equal(sourceBytes);
             TempFile.ReadAllBytesShared(log).Should().Equal(logBytes);
@@ -281,6 +285,8 @@ namespace LiteDB.Tests.Engine
         public void Dispose()
         {
             RebuildService.SimulateInstallFailure = null;
+            RebuildService.SimulateMoveFailure = null;
+            NativeFileSync.SimulateErrno = null;
             Directory.Delete(_directory, true);
         }
     }

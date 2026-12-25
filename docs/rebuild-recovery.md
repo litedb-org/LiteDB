@@ -12,7 +12,7 @@ replacement paths, including any numbered suffixes. It contains no passwords.
 Only a confirmed complete original pair or replacement allows marker removal.
 
 A marker that cannot be written or flushed guards nothing yet: the rebuild fails, no file has
-moved, and the marker is deleted again.
+moved, and the marker is deleted again. If that fails too, it blocks access like any other.
 
 If recovery itself fails, the marker remains. Direct and shared file-backed opens
 throw `LiteException.REBUILD_INCOMPLETE` (139), including read-only opens and opens
@@ -48,8 +48,9 @@ recovery errors are in its `Data["LiteDB.Rebuild.RollbackErrors"]` aggregate. A 
 also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
 and sync clients briefly open a newly written file on Windows. Every rename of the
-installation waits as long. The undo of a failed installation and the removal of its
-marker share a limit of about 30 seconds, because access stays blocked when it fails too. They
+installation waits as long. The renames that undo a failed installation share a limit of 30
+seconds, because access stays blocked when they fail too. The deletion of the replacement and of
+the marker then gets at least five seconds for each file. The undo and the marker
 also wait up to two seconds while access is denied, which Windows reports for a name whose
 deletion waits for another program's handle.
 
@@ -64,7 +65,9 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
 
 - The original is live (also when building the replacement failed, for example on a full disk): it is
   opened again with the password and collation it had.
-- The replacement is live: it is opened with the requested password and collation.
+- The replacement is live: it is opened with the requested password and collation. One exception: when one-file
+  Shared also could not delete the marker (the connection then stays closed), the next one-file open restores the
+  original, with its old password and collation.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
   empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
   engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an

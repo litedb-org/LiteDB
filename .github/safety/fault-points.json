@@ -943,9 +943,9 @@
           ]
         },
         {
-          "test": "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
+          "test": "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_keeps_a_valid_header_when_the_journal_is_only_OS_cached",
           "model": "modeled-power-loss",
-          "proves": "Recovery syncs an OS-cached (unsynced) journal before it writes the valid header again, and a power loss that tears that write is repaired from the journal."
+          "proves": "An OS-cached (unsynced) journal never replaces a valid header."
         },
         {
           "fuzz": "compact-power-loss",

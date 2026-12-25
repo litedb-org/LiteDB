@@ -101,7 +101,7 @@ that a copy had started once page 0 changed (see the footer rule).
 - **Previous chain.** A writable open that replays a previous chain keeps
   appending to it; that chain's next checkpoint uses the four-sync protocol, so
   a mode-2 final header always carries the successor of its footer's salt.
-- **Durable copy flag.** Recovery writes a valid page 0 again unchanged, so an
+- **Durable copy flag.** Recovery does not rewrite a valid page 0, so an
   interrupted copy can leave its flag durable. A checkpoint whose durable page 0
   carries the flag uses the four-sync protocol, which clears it. Otherwise the
   flagged page would become the footer's header copy, identical to the copy's

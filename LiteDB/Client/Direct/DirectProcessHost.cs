@@ -247,7 +247,10 @@ namespace LiteDB.Client.Direct
                 }
                 if (final)
                 {
-                    this.CloseFinal(owner);
+                    // From a callback of this thread's own maintenance, which still uses the files: the locks stay until
+                    // it ends, or the next owner's commits would be overwritten.
+                    if (_maintaining) (_closeAfterMaintenance, _nestedOwner) = (true, owner);
+                    else this.CloseFinal(owner);
                     return;
                 }
             }
@@ -327,6 +330,10 @@ namespace LiteDB.Client.Direct
             }
         }
 
+        // The last facade's Dispose came from a callback of the maintenance. Under the lifecycle monitor.
+        private bool _closeAfterMaintenance;
+        private TransactionMonitor _nestedOwner;
+
         /// <summary>Inside maintenance, which keeps every other thread's final release out.</summary>
         internal void RequireOpen()
         {
@@ -346,6 +353,19 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
+        /// The Dispose of this facade begins. True when one of its calls has the files to itself: that call can wait
+        /// for the transactions of the facade, and <see cref="Release(DirectFacadeLifetime)"/> waits for that call.
+        /// </summary>
+        internal bool BeginDispose(DirectFacadeLifetime facade)
+        {
+            using (UninterruptedLock.Enter(Gate))
+            {
+                if (facade != null) facade.Ending = true;
+                return _maintaining;
+            }
+        }
+
+        /// <summary>
         /// Run <paramref name="action"/> with the files to itself: only for the last facade, and only while
         /// <paramref name="facade"/>, whose call this is, still holds its reference. A Dispose can overtake
         /// the call; the reference that is left is then another database's, whose engine this would close.
@@ -362,7 +382,7 @@ namespace LiteDB.Client.Direct
             {
                 using (UninterruptedLock.Enter(Gate))
                 {
-                    if (_closed || facade?.Released == true) throw LiteException.EngineDisposed();
+                    if (_closed || facade?.Released == true || facade?.Ending == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
                     if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
                     _maintaining = true;
@@ -381,6 +401,7 @@ namespace LiteDB.Client.Direct
                     {
                         _maintaining = false;
                     }
+                    if (_closeAfterMaintenance) this.CloseFinal(_nestedOwner);
                 }
             }
         }

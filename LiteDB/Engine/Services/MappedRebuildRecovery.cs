@@ -36,25 +36,38 @@ namespace LiteDB.Engine
             // A death before the guard is published cannot have moved data/WAL.
             // Publish only the flushed complete record, never a buffered prefix.
             if (FileHelper.ExistsOrThrow(pending)) Delete(pending);
-            using (var marker = new FileStream(pending, FileMode.CreateNew,
-                FileAccess.Write, FileShare.None))
+            var published = false;
+            try
             {
-                // Any account that may write to the database can finish the recovery, and has to read this.
-                DatabaseFileRights.Copy(pending, filename);
-                marker.Write(payload, 0, payload.Length);
-                using var sha = SHA256.Create();
-                var hash = sha.ComputeHash(payload);
-                marker.Write(hash, 0, hash.Length);
-                Stage("marker-written");
-                Stage("before-recovery-marker-flush");
-                marker.FlushToDisk();
-                Stage("marker-file-synced");
+                using (var marker = new FileStream(pending, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None))
+                {
+                    // Any account that may write to the database can finish the recovery, and has to read this.
+                    DatabaseFileRights.Copy(pending, filename);
+                    marker.Write(payload, 0, payload.Length);
+                    using var sha = SHA256.Create();
+                    var hash = sha.ComputeHash(payload);
+                    marker.Write(hash, 0, hash.Length);
+                    Stage("marker-written");
+                    Stage("before-recovery-marker-flush");
+                    marker.FlushToDisk();
+                    Stage("marker-file-synced");
+                }
+                Sync(settings);
+                Move(pending, markerName);
+                published = true;
+                Stage("marker-published");
+                Sync(settings);
+                Stage("marker-durable");
             }
-            Sync(settings);
-            Move(pending, markerName);
-            Stage("marker-published");
-            Sync(settings);
-            Stage("marker-durable");
+            catch
+            {
+                // No database file has moved: as for the text marker, nothing needs this guard. One that stays, or that
+                // a power loss brings back, only makes the next open confirm the original pair.
+                try { Delete(published ? markerName : pending); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                throw;
+            }
         }
 
         internal static bool TryRecover(EngineSettings settings)
@@ -200,7 +213,7 @@ namespace LiteDB.Engine
         {
             RebuildService.Simulate(file, null);
             File.Delete(file);
-        });
+        }, RebuildService.DeniedTimeoutSeconds);
 
         internal static void Sync(EngineSettings settings)
         {

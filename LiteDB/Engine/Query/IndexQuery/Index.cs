@@ -67,7 +67,19 @@ namespace LiteDB.Engine
 
             var nodes = this.Execute(indexer, index);
 
+            if (OnWriteSnapshot) nodes = WithoutAdded(indexer, nodes);
+
             return !OnWriteSnapshot && singleKey ? nodes : nodes.DistinctBy(x => x.DataBlock, null);
+        }
+
+        private static IEnumerable<IndexNode> WithoutAdded(IndexService indexer, IEnumerable<IndexNode> nodes)
+        {
+            using var added = indexer.TrackAdditions();
+
+            foreach (var node in nodes)
+            {
+                if (!added.Contains(node.DataBlock)) yield return node;
+            }
         }
 
         public IEnumerable<IndexNode> Run(CollectionPage col, IndexService indexer, bool onWriteSnapshot)
