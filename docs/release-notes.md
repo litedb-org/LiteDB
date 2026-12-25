@@ -1,5 +1,19 @@
 # Release notes
 
+## Unix: the log has the rights of the data file
+
+The log, the sort file and the replacement that a rebuild writes were created with
+what the umask leaves, usually `0644`. Beside a data file of mode `0600` every
+account that may enter the directory could read the documents in them, and a rebuild
+made the data file itself `0644`. On Linux (x64, arm64, arm) and macOS new files now
+get the read and write bits, the group and, on Linux, the access list of the data
+file; root also hands them to the owner of the data file. 5.0.21 has the same
+defect. File formats are unchanged.
+
+Only new files are touched. Correct a log that is already there, and backups of
+earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
+rights of a data file, change those of its log too.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
