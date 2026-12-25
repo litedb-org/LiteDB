@@ -710,7 +710,7 @@ namespace LiteDB
 
                 case BsonType.Boolean: return 1;
                 case BsonType.DateTime: return 8;
-                case BsonType.Vector: return 2 + (4 * this.AsVector.Length);
+                case BsonType.Vector: return LimitBytesCount(2 + (4L * this.AsVector.Length));
 
                 case BsonType.Document: return this.AsDocument.GetBytesCount(recalc);
                 case BsonType.Array: return this.AsArray.GetBytesCount(recalc);
@@ -724,15 +724,55 @@ namespace LiteDB
         /// </summary>
         protected int GetBytesCountElement(string key, BsonValue value)
         {
+            return LimitBytesCount((long)GetElementOverhead(key, value) + value.GetBytesCount(true));
+        }
+
+        private static int GetElementOverhead(string key, BsonValue value)
+        {
             // check if data type is variant
             var variant = value.Type == BsonType.String || value.Type == BsonType.Binary || value.Type == BsonType.Guid;
 
-            return LimitBytesCount(
-                1L + // element type
+            return
+                1 + // element type
                 StringEncoding.UTF8.GetByteCount(key) + // CString
                 1 + // CString \0
-                value.GetBytesCount(true) +
-                (variant ? 5 : 0)); // bytes.Length + 0x??
+                (variant ? 5 : 0); // bytes.Length + 0x??
+        }
+
+        /// <summary>Cache the size of a document or array, which <see cref="GetBytesCount"/> returns when not recalculating.</summary>
+        internal virtual void SetBytesCount(int length) { }
+
+        /// <summary>Size of a document or array and of every container in it, counted without recursion.</summary>
+        internal static int CountDeepContainer(BsonValue container)
+        {
+            var walk = new ContainerWalk(container);
+            var parents = new Stack<long>();
+            var length = 5L;
+
+            while (true)
+            {
+                if (walk.Next(out var key, out var value))
+                {
+                    length += GetElementOverhead(key ?? string.Empty, value) + (key == null ? BsonArray.CountDigits(walk.ArrayIndex) : 0);
+
+                    if (value.IsArray || value.IsDocument)
+                    {
+                        walk.Enter(value);
+                        parents.Push(length);
+                        length = 5;
+                    }
+                    else
+                    {
+                        length += value.GetBytesCount(true);
+                    }
+                }
+                else
+                {
+                    walk.Container.SetBytesCount(LimitBytesCount(length));
+                    if (!walk.Leave()) return LimitBytesCount(length);
+                    length += parents.Pop();
+                }
+            }
         }
 
         #endregion

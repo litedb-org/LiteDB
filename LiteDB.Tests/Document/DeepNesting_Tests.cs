@@ -37,6 +37,8 @@ namespace LiteDB.Tests.Document
             ["equals"] = (x, y) => x.Equals(y),
             ["hash code"] = (x, _) => x.GetHashCode(),
             ["query value"] = (x, _) => Query.EQ("Value", x),
+            // builds no text from the value, so only the copy of the parameters recurses
+            ["query parameter"] = (x, _) => Query.And(BsonExpression.Create("a = @0", x), BsonExpression.Create("b = 1")),
             ["dictionary"] = (x, _) => new BsonMapper().Deserialize<Dictionary<string, object>>(x),
             ["entity"] = (x, _) => new BsonMapper().Deserialize<Node>(x["Value"]),
             ["constructed entity"] = (x, _) => new BsonMapper().Deserialize<ConstructedNode>(x["Value"]),
@@ -66,22 +68,73 @@ namespace LiteDB.Tests.Document
             }
         }
 
-        [Theory]
-        [InlineData(4)]
-        [InlineData(200)]
-        [InlineData(700)]
-        public void Mapping_error_below_many_entities_names_the_whole_path(int containers)
+        [Fact]
+        public void Pretty_and_compact_json_and_bson_refuse_a_circular_reference()
         {
+            var document = new BsonDocument { ["_id"] = 1 };
+            document["self"] = new BsonArray { document, document };
             NestedDocuments.RunWithStack(1024, () =>
             {
-                var document = NestedDocuments.Create(1, containers);
-                var leaf = document["Value"];
-                while (!leaf.AsDocument.ContainsKey("leaf")) leaf = leaf["next"];
-                leaf["leaf"] = new BsonDocument();
-
-                Action map = () => new BsonMapper().Deserialize<Node>(document["Value"]);
-                map.Should().Throw<LiteException>().WithMessage("*'Node.next (x" + (containers - 2) + ") > Node.leaf'*");
+                foreach (var name in new[] { "json", "pretty json", "bson", "compare", "hash code", "query parameter" })
+                {
+                    Action operation = () => Operations[name](document, new BsonDocument(document));
+                    operation.Should().Throw<LiteException>(name).Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                }
             });
+        }
+
+        [Theory]
+        [InlineData('[', ']')]
+        [InlineData('{', '}')]
+        public void Reading_deep_json_refuses_instead_of_ending_the_process(char open, char close)
+        {
+            string Text(int depth) => string.Concat(Enumerable.Repeat(open == '[' ? "[" : "{\"a\":", depth)) + "1" + new string(close, depth);
+
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                Action parse = () => JsonSerializer.Deserialize(Text(BeyondAnyStack));
+                parse.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                JsonSerializer.Deserialize(Text(1000)).ToString().Should().Be(Text(1000));
+
+                using var db = new LiteDatabase(new MemoryStream());
+                Action insert = () => db.Execute("INSERT INTO rows VALUES {_id: 1, v: " + Text(BeyondAnyStack) + "}");
+                insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            });
+        }
+
+        // Encoding continues without recursion where the stack runs low: from the start on the small thread, never on the
+        // large one, and somewhere in the middle on the one between.
+        [Fact]
+        public void Encoders_write_the_same_on_every_stack_size()
+        {
+            var value = (BsonValue)AllTypes();
+            for (var level = 0; level < 3000; level++)
+            {
+                value = level % 3 == 0
+                    ? new BsonArray(Enumerable.Repeat((BsonValue)level, level % 13).Concat(new BsonValue[] { value, new BsonDocument(), new BsonArray(), (BsonValue)"x" }))
+                    : new BsonDocument { ["before"] = level, ["next"] = value, ["_id"] = "id", ["after"] = level % 2 == 0 ? BsonValue.Null : new BsonArray { 1 } };
+            }
+
+            var document = new BsonDocument { ["Value"] = value };
+            byte[] expected = null;
+            string json = null;
+            NestedDocuments.RunWithStack(64 * 1024, () =>
+            {
+                expected = BsonSerializer.Serialize(document);
+                json = document.ToString();
+            });
+
+            foreach (var stack in new[] { 128, 192, 512, 1024 })
+            {
+                NestedDocuments.RunWithStack(stack, () =>
+                {
+                    BsonSerializer.Serialize(document).Should().Equal(expected);
+                    document.ToString().Should().Be(json);
+                    var read = Read(expected, 8192, true);
+                    BsonSerializer.Serialize(read).Should().Equal(expected);
+                });
+            }
         }
 
         // The runtime reports a low stack here from the start.
@@ -104,15 +157,7 @@ namespace LiteDB.Tests.Document
         [InlineData(8192)]
         public void Every_value_type_reads_the_same_below_the_limit_as_above_it(int segment)
         {
-            var values = new BsonDocument
-            {
-                ["double"] = -0.1, ["string"] = "ä\0b", ["empty"] = "", ["document"] = new BsonDocument(), ["array"] = new BsonArray(),
-                ["binary"] = new byte[] { 1, 2, 3 }, ["guid"] = Guid.NewGuid(), ["objectId"] = ObjectId.NewObjectId(), ["true"] = true,
-                ["false"] = false, ["date"] = new DateTime(2024, 2, 29, 1, 2, 3, DateTimeKind.Utc), ["minDate"] = DateTime.MinValue,
-                ["maxDate"] = DateTime.MaxValue, ["null"] = BsonValue.Null, ["int"] = int.MinValue, ["long"] = long.MaxValue,
-                ["decimal"] = 1.10m, ["min"] = BsonValue.MinValue, ["max"] = BsonValue.MaxValue,
-                ["vector"] = new BsonVector(new[] { 1f, float.NaN }), ["items"] = new BsonArray { 1, "two", new BsonArray { 3 }, BsonValue.Null },
-            };
+            var values = AllTypes();
             var document = new BsonDocument { ["_id"] = 1, ["Value"] = values, ["after"] = "tail" };
             for (var i = 0; i < Limit + 50; i++) document = new BsonDocument { ["before"] = i, ["Value"] = document, ["after"] = new BsonArray { i } };
 
@@ -136,6 +181,20 @@ namespace LiteDB.Tests.Document
                 foreach (var key in direct.Keys) actual[key].Type.Should().Be(direct[key].Type);
                 actual["date"].AsDateTime.Kind.Should().Be(utc ? DateTimeKind.Utc : DateTimeKind.Local);
             }
+        }
+
+        // The container that crosses the limit is an array here, a document above.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Dates_below_deep_arrays_keep_the_requested_kind(bool utc)
+        {
+            BsonValue value = new BsonArray { new DateTime(2024, 2, 29, 1, 2, 3, DateTimeKind.Utc) };
+            for (var i = 0; i < Limit + 50; i++) value = new BsonArray { value };
+            value = Read(BsonSerializer.Serialize(new BsonDocument { ["Value"] = value }), 8192, utc)["Value"];
+            while (value.IsArray) value = value[0];
+            value.AsDateTime.Kind.Should().Be(utc ? DateTimeKind.Utc : DateTimeKind.Local);
+            value.AsDateTime.ToUniversalTime().Should().Be(new DateTime(2024, 2, 29, 1, 2, 3, DateTimeKind.Utc));
         }
 
         [Fact]
@@ -178,6 +237,7 @@ namespace LiteDB.Tests.Document
         [InlineData("length too short")]
         [InlineData("terminator")]
         [InlineData("unknown type")]
+        [InlineData("scalar beyond parent")]
         public void Damage_below_the_limit_is_reported(string damage)
         {
             foreach (var array in new[] { false, true })
@@ -194,13 +254,29 @@ namespace LiteDB.Tests.Document
                     case "length too short": BitConverter.GetBytes(4).CopyTo(bytes, start); break;
                     case "terminator": bytes[start + BitConverter.ToInt32(bytes, start) - 1] = 1; break;
                     case "unknown type": bytes[start + 4] = 0x33; break;
+                    case "scalar beyond parent":
+                        // a deep container whose last element, an int32, ends one byte after it
+                        bytes = Encode(depth, array, scalarLeaf: true);
+                        BitConverter.GetBytes(BitConverter.ToInt32(bytes, depth * 7) - 1).CopyTo(bytes, depth * 7);
+                        break;
                 }
 
                 using var reader = new BufferReader(bytes) { AllowDeeperNesting = true };
                 Action read = () => reader.ReadDocument(fields).GetValue();
-                read.Should().Throw<Exception>().Which.Should().Match(x => x is LiteException || x is NotSupportedException);
+                if (damage == "unknown type") read.Should().Throw<NotSupportedException>();
+                else read.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE);
             }
         }
+
+        private static BsonDocument AllTypes() => new BsonDocument
+        {
+            ["double"] = -0.1, ["string"] = "ä\0b", ["empty"] = "", ["document"] = new BsonDocument(), ["array"] = new BsonArray(),
+            ["binary"] = new byte[] { 1, 2, 3 }, ["guid"] = Guid.NewGuid(), ["objectId"] = ObjectId.NewObjectId(), ["true"] = true,
+            ["false"] = false, ["date"] = new DateTime(2024, 2, 29, 1, 2, 3, DateTimeKind.Utc), ["minDate"] = DateTime.MinValue,
+            ["maxDate"] = DateTime.MaxValue, ["null"] = BsonValue.Null, ["int"] = int.MinValue, ["long"] = long.MaxValue,
+            ["decimal"] = 1.10m, ["min"] = BsonValue.MinValue, ["max"] = BsonValue.MaxValue,
+            ["vector"] = new BsonVector(new[] { 1f, float.NaN }), ["items"] = new BsonArray { 1, "two", new BsonArray { 3 }, BsonValue.Null },
+        };
 
         private static BsonDocument Read(byte[] bytes, int segment, bool utc)
         {
@@ -211,10 +287,11 @@ namespace LiteDB.Tests.Document
         }
 
         /// <summary>{x:{x:{...}},after:7} written without the recursive serializer.</summary>
-        private static byte[] Encode(int depth, bool array)
+        private static byte[] Encode(int depth, bool array, bool scalarLeaf = false)
         {
             const int tail = 11; // type, "after\0", int32
-            var bytes = new byte[depth * 8 + 5 + tail]; // depth containers around an empty one
+            var leaf = scalarLeaf ? 7 : 0; // type, "x\0", int32
+            var bytes = new byte[depth * 8 + 5 + leaf + tail]; // depth containers around an empty one or one with a number
             var position = 0;
             var type = (byte)(array ? 0x04 : 0x03);
 
@@ -228,8 +305,13 @@ namespace LiteDB.Tests.Document
                 position += 7;
             }
 
-            bytes[position] = 5; // the innermost, empty container
-            position += 5 + depth - 1;
+            bytes[position] = (byte)(5 + leaf); // the innermost container
+            if (scalarLeaf)
+            {
+                bytes[position + 4] = 0x10;
+                bytes[position + 5] = (byte)'x';
+            }
+            position += 5 + leaf + depth - 1;
             bytes[position++] = 0x10;
             foreach (var c in "after") bytes[position++] = (byte)c;
             position++;

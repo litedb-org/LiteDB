@@ -8,8 +8,13 @@ using LiteDB;
 //   dotnet run --project tools/DeepDocumentFixture -p:LiteDbVersion=5.0.21 -- v5.db
 //   dotnet run --project tools/DeepDocumentFixture -p:LiteDbVersion=5.0.21 -- v5-encrypted.db secret
 //   dotnet run --project tools/DeepDocumentFixture -p:LiteDbVersion=4.1.4 -- v4.db
+//   dotnet run --project tools/DeepDocumentFixture -p:LiteDbVersion=5.0.21 -- v5-stale-key.db
+//   dotnet run --project tools/DeepDocumentFixture -p:LiteDbVersion=6.0.0-prerelease.114 -- v6-prerelease-vector.db
 // Collection "rows": _id 1..20 are flat except the ones below. Index "name" is a member path, index "upper" is
 // computed. The double key 5.5 makes the index migration read its document.
+// v5-stale-key.db holds one deep row whose Double price became a Decimal: 5.0.21 left the old key in the index, so
+// the migration reads and repairs the document. v6-prerelease-vector.db holds two rows, one deep, with a vector index on
+// a computed expression, which the migration evaluates on each document.
 internal static class Program
 {
     private static void Main(string[] args)
@@ -28,6 +33,28 @@ internal static class Program
         using (var db = new LiteDatabase(new ConnectionString { Filename = filename, Password = password }))
         {
             var rows = db.GetCollection("rows");
+            if (filename.EndsWith("v5-stale-key.db"))
+            {
+                rows.EnsureIndex("price", "$.price", false);
+                var row = new BsonDocument { ["_id"] = 1, ["price"] = 19.99, ["Value"] = Nest(300, _ => false) };
+                rows.Insert(row);
+                row["price"] = 19.99m;
+                rows.Update(row);
+                return;
+            }
+#if VECTOR_INDEX
+            LiteDB.Vector.LiteCollectionVectorExtensions.EnsureIndex(rows, "vec", BsonExpression.Create("IIF($.flip, $.a, $.b)"),
+                new LiteDB.Vector.VectorIndexOptions(2));
+            for (var id = 1; id <= 2; id++)
+            {
+                rows.Insert(new BsonDocument
+                {
+                    ["_id"] = id, ["flip"] = id == 1, ["a"] = new BsonVector(new[] { 1f, 0f }), ["b"] = new BsonVector(new[] { 0f, 1f }),
+                    ["Value"] = id == 2 ? Nest(300, _ => false) : BsonValue.Null
+                });
+            }
+#else
+
             rows.EnsureIndex("name", "$.name", false);
             rows.EnsureIndex("upper", "UPPER($.name)", false);
 
@@ -40,6 +67,7 @@ internal static class Program
                 if (id == 5) row["Value"] = Nest(300, _ => false);
                 rows.Insert(row);
             }
+#endif
         }
 
         Console.WriteLine(filename + " written by LiteDB " + typeof(LiteDatabase).Assembly.GetName().Version);

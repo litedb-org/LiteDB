@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace LiteDB
@@ -7,34 +8,51 @@ namespace LiteDB
     /// Ends recursion over nested documents and arrays with a <see cref="LiteException"/> before the thread's
     /// stack overflows, which would end the process. Released versions stored documents of any depth, and those
     /// are still read. Enter each container, and call <see cref="Exit"/> when <see cref="Enter"/> returned true.
+    /// Code that can continue without recursion asks <see cref="HasStack"/> instead.
     /// </summary>
     internal static class NestingGuard
     {
         /// <summary>
-        /// Containers still allowed once the runtime reports a low stack (128 KB left, 64 KB on 32-bit). A thread
-        /// that starts with less than that must still handle ordinary documents, so the report alone is no reason to refuse.
+        /// Stack still used once the runtime reports a low stack (128 KB left, 64 KB on 32-bit). A thread that starts
+        /// with less than that must still handle ordinary documents, so the report alone is no reason to refuse.
+        /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper.
         /// </summary>
-        internal const int LowStackLevels = 64;
+        private static readonly long LowStackBytes = IntPtr.Size == 8 ? 64 * 1024 : 32 * 1024;
 
+        /// <summary>Where the stack was when it was first reported low, 0 while it is not.</summary>
         [ThreadStatic]
-        private static int _lowStackLevels;
+        private static long _lowStackStart;
 
-        internal static bool Enter()
+        internal static unsafe bool Enter()
         {
-            if (_lowStackLevels == 0 && HasStack()) return false;
+            if (_lowStackStart == 0 && HasStack()) return false;
 
-            if (_lowStackLevels >= LowStackLevels) throw LiteException.DocumentNestingStack();
+            byte here;
+            var position = (long)&here;
 
-            _lowStackLevels++;
+            if (_lowStackStart == 0)
+            {
+                _lowStackStart = position;
+                return true;
+            }
 
-            return true;
+            if (_lowStackStart - position > LowStackBytes) throw LiteException.DocumentNestingStack();
+
+            return false;
         }
 
-        internal static void Exit() => _lowStackLevels--;
+        internal static void Exit() => _lowStackStart = 0;
 
-        private static bool HasStack()
-        {
 #if NETSTANDARD2_0
+        // Missing from the netstandard2.0 contract and from .NET Framework, present in every .NET Core runtime.
+        private static readonly Func<bool> _tryEnsureStack = (Func<bool>)typeof(RuntimeHelpers)
+            .GetMethod("TryEnsureSufficientExecutionStack", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)
+            ?.CreateDelegate(typeof(Func<bool>));
+
+        internal static bool HasStack()
+        {
+            if (_tryEnsureStack != null) return _tryEnsureStack();
+
             try
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -44,9 +62,9 @@ namespace LiteDB
             {
                 return false;
             }
-#else
-            return RuntimeHelpers.TryEnsureSufficientExecutionStack();
-#endif
         }
+#else
+        internal static bool HasStack() => RuntimeHelpers.TryEnsureSufficientExecutionStack();
+#endif
     }
 }

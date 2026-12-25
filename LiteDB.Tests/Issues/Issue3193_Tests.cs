@@ -280,6 +280,13 @@ namespace LiteDB.Tests.Issues
                 reader.ToEnumerable().Select(x => x["v"].AsArray.Count).Should().Equal(count, count, count);
             }
 
+            // Shared mode adds up the sizes of the rows: a huge one after a row of a few KB.
+            parameter["small"] = new string('x', 5_000);
+            using (var reader = db.Execute("SELECT { _id, v: IIF(_id = 1, @small, @value) } FROM rows", parameter))
+            {
+                reader.ToEnumerable().Select(x => x["v"].IsArray).Should().Equal(false, true, true);
+            }
+
             foreach (var sql in new[] { "SELECT $ FROM rows ORDER BY @value", "SELECT $ FROM rows ORDER BY @value LIMIT 2" })
             {
                 Action sort = () => { using var reader = db.Execute(sql, parameter); while (reader.Read()) { } };
@@ -296,6 +303,24 @@ namespace LiteDB.Tests.Issues
             index.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_INDEX_KEY);
             rows.Insert(new BsonDocument { ["_id"] = 10 });
             rows.Count().Should().Be(4);
+        }
+
+        [Fact]
+        public void Long_name_of_a_value_of_more_than_2_GB_does_not_overflow_the_size()
+        {
+            var document = new BsonDocument { [new string('n', 2_000)] = Huge(16_384, false) };
+
+            Action serialize = () => BsonSerializer.Serialize(document);
+
+            serialize.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+        }
+
+        [Fact]
+        public void Serializer_accepts_more_than_an_engine_stores()
+        {
+            var document = new BsonDocument { ["b"] = new byte[20_000_000] };
+
+            BsonSerializer.Serialize(document).Length.Should().BeGreaterThan(Constants.MAX_DOCUMENT_SIZE);
         }
 
         // Holds one vector many times by reference, so it needs little memory.

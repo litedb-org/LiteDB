@@ -82,14 +82,11 @@ namespace LiteDB
         public int ErrorCode { get; private set; }
         public long Position { get; private set; }
 
-        // Mapper member failures: an outer entity extends the path instead of wrapping the exception again.
-        internal string MappingAction { get; set; }
-        internal string[] MappingPath { get; set; }
-        internal string MappingSource { get; set; }
-        internal string MappingMessage { get; set; }
+        // Mapper member failure: an outer entity extends the path instead of wrapping the exception again.
+        internal MappingFailure Mapping { get; set; }
 
         /// <inheritdoc/>
-        public override string Message => MappingMessage ?? base.Message;
+        public override string Message => Mapping?.Describe(this.InnerException) ?? base.Message;
 
         // Refused by NestingGuard: handlers on the way up must not need more stack.
         internal bool StackExhausted { get; private set; }
@@ -102,6 +99,13 @@ namespace LiteDB
             : base(message)
         {
             this.ErrorCode = code;
+        }
+
+        internal LiteException(int code, Exception inner, MappingFailure mapping)
+            : base(null, inner)
+        {
+            this.ErrorCode = code;
+            this.Mapping = mapping;
         }
 
         internal LiteException(int code, string message, params object[] args)

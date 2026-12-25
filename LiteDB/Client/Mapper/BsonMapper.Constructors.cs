@@ -85,7 +85,7 @@ namespace LiteDB
                 // a member deserializer only ever sees a stored field; a missing constructor argument maps from Null
                 return member.Deserialize != null && isStored ? member.Deserialize(value, this) : this.Deserialize(member.DataType, value);
             }
-            catch (Exception error) when (!ExtendMemberFailure(entity, member, error))
+            catch (Exception error) when (!ExtendMemberFailure(DeserializeAction, entity, member, error))
             {
                 throw MemberFailure(DeserializeAction, entity, member, error, value);
             }

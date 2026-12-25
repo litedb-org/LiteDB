@@ -162,30 +162,30 @@ namespace LiteDB
         {
             if (recalc == false && _length > 0) return _length;
 
-            var lowStack = NestingGuard.Enter();
-            try
-            {
-                var length = 5L;
-                var array = this.RawValue;
-            
-                for (var i = 0; i < array.Count; i++)
-                {
-                    var index = i;
-                    var digits = 1;
-                    while (index >= 10)
-                    {
-                        index /= 10;
-                        digits++;
-                    }
-                    length += this.GetBytesCountElement(string.Empty, array[i]) + digits;
-                }
+            if (!NestingGuard.HasStack()) return CountDeepContainer(this);
 
-                return _length = LimitBytesCount(length);
-            }
-            finally
+            var length = 5L;
+            var array = this.RawValue;
+
+            for (var i = 0; i < array.Count; i++)
             {
-                if (lowStack) NestingGuard.Exit();
+                length += this.GetBytesCountElement(string.Empty, array[i]) + CountDigits(i);
             }
+
+            return _length = LimitBytesCount(length);
+        }
+
+        internal override void SetBytesCount(int length) => _length = length;
+
+        internal static int CountDigits(int index)
+        {
+            var digits = 1;
+            while (index >= 10)
+            {
+                index /= 10;
+                digits++;
+            }
+            return digits;
         }
     }
 }

@@ -70,9 +70,14 @@ namespace LiteDB.Client.Coordinated
             stream.Flush();
         }
 
-        /// <summary>Encode one message. A document that cannot be encoded fails here, before a byte is sent.</summary>
+        /// <summary>
+        /// Encode one message. One that cannot be encoded, or that the peer could not decode because it is larger
+        /// than a document may be, fails here before a byte is sent, so both sides stay in step.
+        /// </summary>
         internal static byte[] Frame(BsonDocument message)
         {
+            var limit = Math.Min(MaxMessageBytes, Constants.MAX_DOCUMENT_SIZE);
+            if (message.GetBytesCount(true) > limit) throw LiteException.DocumentSizeExceeded(limit);
             var body = BsonSerializer.Serialize(message);
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);

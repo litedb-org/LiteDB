@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Coordinated;
 using LiteDB.Engine;
 using Xunit;
 
@@ -94,11 +95,11 @@ namespace LiteDB.Tests.Engine
             docs.Count().Should().Be(2);
         }
 
-        // A document just below the limit passes the client's check, but its message is over the limit.
+        // The message around a document counts too: one just below the limit does not fit (-8).
         [Theory]
-        [InlineData(5)]
-        [InlineData(30_000_000)]
         [InlineData(-8)]
+        [InlineData(5)]
+        [InlineData(60_000_000)]
         public void Too_large_document_of_a_client_does_not_stop_the_host(int excess)
         {
             using var file = new TempFile();
@@ -110,11 +111,40 @@ namespace LiteDB.Tests.Engine
             document["b"] = new byte[Constants.MAX_DOCUMENT_SIZE - document.GetBytesCount(true) + excess];
 
             Action insert = () => clientDb.GetCollection("docs").Insert(document);
-            insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(0);
+            insert.Should().Throw<LiteException>().WithMessage("Document size exceed*");
 
             hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
             clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
             hostDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(2, 3);
+        }
+
+        [Fact]
+        public void Too_large_requests_and_replies_keep_client_and_host_in_step()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var hostDb = new LiteDatabase(host, disposeOnClose: false);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            var docs = clientDb.GetCollection("docs");
+            docs.Insert(new BsonDocument { ["_id"] = 1, ["b"] = new byte[9_000_000] });
+            docs.Insert(new BsonDocument { ["_id"] = 2 });
+            docs.Insert(new BsonDocument { ["_id"] = 3 });
+
+            var value = new BsonDocument { ["value"] = new byte[20_000_000] };
+            Action update = () => clientDb.Execute("UPDATE docs SET n = LENGTH(@value) WHERE _id = 2", value).ToList();
+            update.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+
+            // A read in a transaction goes through the coordinator, and this row has twice the size of the document.
+            clientDb.BeginTrans().Should().BeTrue();
+            docs.Insert(new BsonDocument { ["_id"] = 4 });
+            Action read = () => clientDb.Execute("SELECT { a: $, b: $ } FROM docs").ToList();
+            read.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            docs.FindById(3)["_id"].AsInt32.Should().Be(3, "no answer of the failed read is left over");
+            docs.FindById(1)["b"].AsBinary.Length.Should().Be(9_000_000);
+            clientDb.Commit().Should().BeTrue();
+
+            hostDb.GetCollection("docs").Count().Should().Be(4);
         }
 
         // The client refuses the vector while it encodes the message, the host when it checks the document.
@@ -148,6 +178,15 @@ namespace LiteDB.Tests.Engine
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the refused write released the coordinator");
             clientDocs.Insert(new BsonDocument { ["_id"] = 5 });
             clientDocs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
+        [Fact]
+        public void Reply_that_cannot_be_encoded_becomes_an_error_reply()
+        {
+            var frame = CoordinatorHost.FrameReply(CoordinatorProtocol.Ok(NestedDocuments.Create(1, 200_000)));
+            var reply = CoordinatorProtocol.Read(new MemoryStream(frame));
+            reply["ok"].AsBoolean.Should().BeFalse();
+            reply["code"].AsInt32.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
         }
 
         [Fact]
