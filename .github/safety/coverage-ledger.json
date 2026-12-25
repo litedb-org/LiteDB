@@ -2567,6 +2567,22 @@
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
       ]
+    },
+    {
+      "id": "legacy-logs-5-0-6-to-5-0-21",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fixture pinned before keeps its path, bytes and SHA-256; a database left with a 5.x log gets the whole content of that log on its first writable open.",
+      "reason": "Pin artifacts commit daa9ee55db97133f5a534e0d10ec38719673397d, which adds only LegacyLogs_5_0_6_to_5_0_21.zip and its provenance to d2d34f3de6373953644b037248533530bbebb87b, and record the new archive in RegressionFixtures.md. Logs of 5.0.6, 5.0.9, 5.0.12 and 5.0.17 were not covered before, nor log-only indexes, deletes, dropped collections, stored files, a user version or pages of an open transaction. No entry was removed or changed.",
+      "coveredBy": [
+        "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#First_open_brings_the_whole_log_into_the_database",
+        "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#Every_crash_image_of_the_first_open_still_has_the_whole_log",
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs"
+      ]
     }
   ]
 }
