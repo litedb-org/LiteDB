@@ -140,6 +140,7 @@ namespace LiteDB.Tests.Issues
         private static bool IsAbout(FileReaderError error, Row row, string collection, BsonValue id) =>
             error.Message.Contains(" " + row.Entry.Address + " ") || error.Message.Contains(" " + row.Entry.Address + ":") ||
             (string.Equals(error.Collection, collection, StringComparison.OrdinalIgnoreCase) && (error.Message.Contains($"_id {id})") || error.Message.Contains($"_id {id}:"))) ||
+            (error.Message.StartsWith("No data block leads to the extend pages of ") && error.Message.Split(' ', ',').Contains(row.Entry.Extend.ToString())) ||
             error.Message.StartsWith($"Page {row.Entry.Page} cannot") || error.Message.StartsWith($"Data page {row.Entry.Page} ");
 
         private static byte Fill(string name, int number) => (byte)(name[0] * 8 + number);
@@ -170,12 +171,10 @@ namespace LiteDB.Tests.Issues
 
             if (rows.Any(x => x.Collection == name)) return name;
 
-            var message = errors.Select(x => x.Message).FirstOrDefault(x => x.StartsWith("The header names a collection ") && x.ToLowerInvariant().EndsWith($"it was copied as `{name}`"));
-
-            if (message != null) return message.Substring(message.IndexOf("names it `") + 10, 2);
-
-            // the header entry is lost as well, so only the page tells which one it was
-            var page = Enumerable.Range(2, 3).FirstOrDefault(p => errors.Any(x => x.Message.ToLowerInvariant().StartsWith($"collection `{name}` was read, because its page {p} was found")));
+            // the names in the header and on the page can both be damaged, so the page tells which one it was
+            var page = Enumerable.Range(2, 3).FirstOrDefault(p => errors.Select(x => x.Message.ToLowerInvariant()).Any(x =>
+                x.StartsWith($"collection `{name}` was read, because its page {p} was found") ||
+                (x.Contains($"but its page {p} names it ") && x.EndsWith($"it was copied as `{name}`"))));
 
             return page == 0 ? name : new string((char)('a' + page - 2), 2);
         }

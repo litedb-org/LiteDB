@@ -99,7 +99,7 @@ namespace LiteDB.Tests.Issues
 
             result.Lost.Should().Equal(Rows + "/" + Large);
             result.Errors.Should().Contain(x => x.Contains($"(_id {Large})"));
-            result.Errors.Length.Should().BeLessThan(4);
+            result.Errors.Length.Should().BeLessThan(5);
         }
 
         [Theory]

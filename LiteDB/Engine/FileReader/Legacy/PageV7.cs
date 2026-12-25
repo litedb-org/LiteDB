@@ -182,6 +182,8 @@ namespace LiteDB.Engine
             // skip FreeDataPageID
             reader.Skip(4);
 
+            var wrong = 0;
+
             for (var slot = 0; slot < COLLECTION_INDEXES; slot++)
             {
                 var field = reader.ReadString();
@@ -203,10 +205,11 @@ namespace LiteDB.Engine
                 // the _id index is always in the first slot, whatever a damaged name says
                 if (field.Length > 0 || slot == 0) this.Indexes.Add(index);
 
-                // a wrong length can hide indexes behind it, and what follows looks like free slots
-                var isRight = field.Length == 0 ? index.Head.IsEmpty : index.Head.PageID > 1 && field.IndexOf('\0') < 0;
+                // One damaged address hides nothing. A wrong length can hide indexes behind it: it moves all others, so what
+                // follows looks like free slots without the mark of a free slot.
+                if (field.Length == 0 ? index.Head.IsEmpty == false : index.Head.PageID < 2) wrong++;
 
-                if (isRight == false || (slot == 0 && index.Name != "_id")) throw Damaged("an entry in its list of indexes is not valid");
+                if (wrong > 1 || field.IndexOf('\0') >= 0 || (slot == 0 && index.Name != "_id")) throw Damaged("an entry in its list of indexes is not valid");
             }
         }
 

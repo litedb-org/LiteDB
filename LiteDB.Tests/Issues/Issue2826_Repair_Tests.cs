@@ -157,6 +157,22 @@ namespace LiteDB.Tests.Issues
             result.Messages().Should().ContainSingle(x => x.StartsWith($"Data page {lost.Page} is named by index page {lost.NodePage}, whose collection is unknown"));
         }
 
+        [Fact]
+        public void Extend_pages_without_a_data_block_are_reported()
+        {
+            // the link leads to a document with the same _id, and the page that would tell is lost
+            var builder = new V7Builder();
+            var other = builder.Add("aa", Docs("aa", 1, 1, 9000))[0];
+            var row = builder.Add("bb", Docs("bb", 1, 1, 9000))[0];
+            builder.Build().Set(row.Page, row.BlockOffset + 2, other.Extend);
+            Array.Clear(builder[other.Page], 0, V7Image.PageSize);
+
+            var messages = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages();
+
+            messages.Should().ContainSingle(x => x.StartsWith("No data block leads to the extend pages of 1 document(s)") && x.EndsWith($": {row.Extend}"));
+            messages.Should().ContainSingle(x => x.StartsWith("1 document(s) of collection `bb` were read, but nothing but their own index entry confirms it"));
+        }
+
         [Theory]
         [InlineData("00001 ")]
         [InlineData(" 00001")]
@@ -173,6 +189,42 @@ namespace LiteDB.Tests.Issues
             result["_chunks"].Select(x => x["_id"]["n"].AsInt32).Should().Equal(0, 1);
             result.Messages().Should().Contain(x => x.Contains("its _id is not the id of a file chunk"));
             result.Messages().Should().NotContain(x => x.Contains("nothing but their own index entry"));
+        }
+
+        [Fact]
+        public void Chunk_with_a_damaged_key_is_copied()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("_chunks", Enumerable.Range(0, 4).Select(i => new BsonDocument { ["_id"] = $"photo\\{i:00000}", ["data"] = new byte[9] }).ToArray());
+            builder.Build()[rows[1].NodePage][rows[1].LinkOffset - 3] = (byte)' ';
+            builder[rows[2].NodePage][rows[2].LinkOffset - 12] = 9; // type of the key
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["_chunks"].Select(x => x["_id"]["n"].AsInt32).Should().BeEquivalentTo(new[] { 0, 1, 2, 3 });
+        }
+
+        [Theory]
+        [InlineData("head", 0u)]
+        [InlineData("head", 1u)]
+        [InlineData("head", Nowhere)]
+        [InlineData("tail", 0u)]
+        [InlineData("tail", Nowhere)]
+        [InlineData("free", 0u)]
+        public void One_wrong_address_in_the_list_of_indexes_loses_nothing(string place, uint value)
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Docs("rows", 1, 3));
+            builder.Add("other", Docs("other", 1, 3));
+            builder.Build();
+            var head = 25 + 4 + 4 + 8 + 4 + 4 + 3 + 1;
+            builder.Set(builder.CollectionPage(0), place == "head" ? head : place == "tail" ? head + 6 : head + 6 + 6 + 4 + 4 + 1, value);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Equal(1, 2, 3);
+            result.Ids("other").Should().Equal(1, 2, 3);
+            result.Messages().Should().HaveCount(place == "free" ? 0 : 1);
         }
 
         [Fact]

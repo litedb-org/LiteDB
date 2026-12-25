@@ -16,6 +16,10 @@ namespace LiteDB.Engine
         private readonly IndexMapV7 _indexes;
         private readonly bool _hasLostCollection;
         private readonly HashSet<uint> _missingPages = new HashSet<uint>();
+
+        // first extend pages, and those that a data block names
+        private readonly HashSet<uint> _starts = new HashSet<uint>();
+        private readonly HashSet<uint> _named = new HashSet<uint>();
         private readonly HashSet<uint> _damagedPages = new HashSet<uint>();
         private readonly List<Action> _unproven = new List<Action>();
 
@@ -92,7 +96,15 @@ namespace LiteDB.Engine
                 }
 
                 if (page.PageType == PageV7.TYPE_DATA) this.ReportUnreachable(page);
+                if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID == uint.MaxValue && page.IsMisnamed == false) _starts.Add(pageID);
                 if (page.PageType == PageV7.TYPE_INDEX && _hasLostCollection && _indexes.IsUnowned(pageID)) this.ReportMissing(page);
+            }
+
+            // their data blocks are lost, or have a damaged link and lead to another document
+            foreach (var part in LossV7.Split(_starts.Where(x => _named.Contains(x) == false)))
+            {
+                this.HasGaps = true;
+                _report.Add(null, part[0], PageType.Data, $"No data block leads to the extend pages of {part.Count} document(s), so their data blocks are lost or damaged. The first page of each: {string.Join(", ", part)}");
             }
 
             // a document of a lost collection with the right _id looks the same as the right one
@@ -134,6 +146,8 @@ namespace LiteDB.Engine
         {
             this.ReportDamagedPage(null, page);
             this.ReportSharedChains(page);
+
+            foreach (var block in page.Blocks.Where(x => x.IsExtended)) _named.Add(block.ExtendPageID);
 
             foreach (var part in LossV7.Split(page.Blocks.Where(x => this.Blocks.Add(x.Place))))
             {

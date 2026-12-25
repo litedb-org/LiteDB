@@ -118,15 +118,6 @@ namespace LiteDB.Engine
             var key = node.ReadKey();
             var page = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out var error);
 
-            if (state.IsChunks && !(key is null) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
-            {
-                if (page != null) this.AccountFor(page.FindBlocks(address.Index));
-
-                state.Refused++;
-                this.AddLoss(state, node, true, "its _id is not the id of a file chunk");
-                return null;
-            }
-
             if (page == null) return this.ReadUnnamed(state, node, key, error, isPageLoss: true);
 
             _account.ReportDamagedPage(state.Collection, page);
@@ -152,6 +143,15 @@ namespace LiteDB.Engine
                 if (state.Returned.Contains(block.Place) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
 
                 var content = this.ReadContent(state, block, key);
+
+                // key and _id are the same, so v4 has this id as well
+                if (state.IsChunks && ContentReaderV7.IsSameKey(key, content.Id) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
+                {
+                    _account.Blocks.Add(block.Place);
+                    state.Refused++;
+                    this.AddLoss(state, node, true, "its _id is not the id of a file chunk");
+                    return null;
+                }
 
                 if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page.IsMisnamed, block, content);
 

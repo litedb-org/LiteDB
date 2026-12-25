@@ -84,7 +84,8 @@ entry, these numbers are the only sign.
   copied and a row says what is doubtful, or it is not copied and a row says so.
 - At the end, all data pages are read once. Each document that no index led to is
   reported with its address, and its `_id` if it can be read. It is not copied,
-  because its collection is not certain. Restore it from the backup.
+  because its collection is not certain. Restore it from the backup. Extend pages
+  that no data block leads to are listed as well.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
   these originals, as v4 does on its next open.

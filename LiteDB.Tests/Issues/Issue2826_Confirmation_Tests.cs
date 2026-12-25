@@ -110,8 +110,11 @@ namespace LiteDB.Tests.Issues
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
-            result.Messages().Should().ContainSingle().Which.Should()
-                .Contain($"The documents at {first[1].Address} and {second[1].Address} (_id 2) have the same extend page");
+            var messages = result.Messages();
+
+            messages.Should().HaveCount(2);
+            messages[0].Should().Contain($"The documents at {first[1].Address} and {second[1].Address} (_id 2) have the same extend page");
+            messages[1].Should().StartWith("No data block leads to the extend pages of 1 document(s)").And.EndWith($": {first[1].Extend}");
         }
 
         [Fact]
