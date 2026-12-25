@@ -1,5 +1,5 @@
 {
-  "revision": "d2d34f3de6373953644b037248533530bbebb87b",
+  "revision": "51d4fb21fd1487849c981142b60b3a02d59f02c6",
   "files": {
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
@@ -42,11 +42,11 @@
       "sha256": "c9ee0261f77fbe996449d52889add9612ead6ed6c27ab13f35fefc6b7d0caa81"
     },
     "litedb-4.1.4-plain.zip": {
-      "path": "compatibility/released/litedb-4.1.4-plain.zip",
+      "path": "compatibility/fixtures/litedb-4.1.4-plain.zip",
       "sha256": "914444730605b999285d10c1c080571712a7729524274d678926db8437616321"
     },
     "litedb-4.1.4-encrypted.zip": {
-      "path": "compatibility/released/litedb-4.1.4-encrypted.zip",
+      "path": "compatibility/fixtures/litedb-4.1.4-encrypted.zip",
       "sha256": "44a4f1ed136060c8b642c14ff3bdb6f57b9f3f0ffd72f2c869b4318cbe95f106"
     }
   }

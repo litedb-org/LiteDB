@@ -96,5 +96,34 @@ namespace LiteDB.Tests.Issues
             result.Errors = errors.Select(x => x.Message).ToArray();
             return result;
         }
+
+        /// <summary>Upgrade any file and get the documents of each collection. The errors are in _rebuild_errors.</summary>
+        public static Dictionary<string, List<BsonDocument>> UpgradeAny(byte[] bytes, string password = null)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "litedb-2826-" + Guid.NewGuid().ToString("n")));
+            try
+            {
+                var path = Path.Combine(directory.FullName, "old.db");
+                File.WriteAllBytes(path, bytes);
+                using (var db = new LiteDatabase(new ConnectionString { Filename = path, Password = password, Upgrade = true }))
+                {
+                    var result = db.GetCollectionNames().ToDictionary(x => x, x => db.GetCollection(x).FindAll().ToList());
+                    if (result.ContainsKey(Errors) == false) result[Errors] = new List<BsonDocument>();
+                    return result;
+                }
+            }
+            finally
+            {
+                directory.Delete(true);
+            }
+        }
+
+        public const string Errors = "_rebuild_errors";
+
+        public static List<string> Messages(this Dictionary<string, List<BsonDocument>> result) =>
+            result[Errors].Select(x => x["message"].AsString).ToList();
+
+        public static IEnumerable<int> Ids(this Dictionary<string, List<BsonDocument>> result, string collection) =>
+            result[collection].Select(x => x["_id"].AsInt32);
     }
 }

@@ -22,6 +22,7 @@ namespace LiteDB.Tests
         internal sealed class Node
         {
             public uint Page;
+            public int Offset;
             public int Index;
             public int Levels;
             public int DataBlockOffset;
@@ -142,7 +143,7 @@ namespace LiteDB.Tests
             var offset = 25;
             for (var i = this.UInt16(page, ItemCount); i > 0; i--)
             {
-                var node = new Node { Page = page, Index = this.UInt16(page, offset), Levels = _pages[page][offset + 2] };
+                var node = new Node { Page = page, Offset = offset, Index = this.UInt16(page, offset), Levels = _pages[page][offset + 2] };
                 node.DataBlockOffset = offset + 16 + 2 + 1 + this.UInt16(page, offset + 16);
                 node.BlockPage = this.UInt32(page, node.DataBlockOffset);
                 node.BlockIndex = this.UInt16(page, node.DataBlockOffset + 4);

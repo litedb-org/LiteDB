@@ -419,7 +419,7 @@
       ],
       "disposition": "strengthened",
       "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
-      "reason": "Adds the released 4.1.4 plain and encrypted corpus files, already stored at the pinned revision, for the damaged-upgrade tests of #2826. The revision and all existing entries are unchanged."
+      "reason": "Adds the released 4.1.4 plain and encrypted corpus files for the damaged-upgrade tests of #2826. CI fetches only compatibility/fixtures, so the pin moves from d2d34f3d to 51d4fb21, which adds copies of these two files there. All existing paths and hashes are unchanged."
     }
   ]
 }
