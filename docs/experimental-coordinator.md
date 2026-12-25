@@ -155,8 +155,11 @@ The earlier negative control remains: removing the lease file makes
   - A write whose reply was lost fails with *"outcome is unknown"*. It may or may not have
     committed, and it is **not** retried automatically. The same goes for the `Commit` of an
     explicit transaction.
-  - An open explicit transaction fails with *"transaction was aborted"*.
+  - An open explicit transaction fails with *"transaction was aborted"*. If a document source hid
+    that error, the next call of the caller reports it again.
   - Reads are retried after re-election.
+- **`Thread.Interrupt` during a call:** the outcome of that call is unknown, and the client gives up its
+  connection. Open explicit transactions of all its threads fail with *"transaction was aborted"*.
 - **Client is killed:** its sessions close, and the coordinator rolls back their transactions.
   Its lease files are released by the OS.
 - **Coordinator hangs without dying** (a deadlocked or suspended process): nothing detects this.

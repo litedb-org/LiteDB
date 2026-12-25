@@ -69,16 +69,39 @@ namespace LiteDB.Client.Coordinated
         {
             var session = this.GetSession(connectTimeout);
             if (session.Streaming > 0) session.HasNestedWrites = true;
+            return Result(this.Receive(session, Frame(request)));
+        }
+
+        /// <summary>Send a frame, if there is one, and read the next message.</summary>
+        private BsonDocument Receive(Session session, byte[] frame)
+        {
+            var received = false;
             try
             {
-                Write(session.Stream, request);
-                return Result(Read(session.Stream));
+                if (frame != null) Write(session.Stream, frame);
+                var message = Read(session.Stream);
+                received = true;
+                return message;
             }
             catch (Exception ex) when (IsPipeFailure(ex))
             {
-                session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
+            finally
+            {
+                // Also when the thread was interrupted: the next call must not read this answer.
+                if (!received) this.GiveUp(session);
+            }
+        }
+
+        /// <summary>
+        /// A new session would run the next call outside the transaction that this one takes along, so the
+        /// whole client is lost.
+        /// </summary>
+        private void GiveUp(Session session)
+        {
+            session.Dispose();
+            this.IsLost = true;
         }
 
         /// <summary>
@@ -156,13 +179,8 @@ namespace LiteDB.Client.Coordinated
             }
             finally
             {
-                if (!answered)
-                {
-                    // The coordinator still waits for the source: the next call must not answer it, and a new
-                    // session would run it outside the transaction that this one takes along.
-                    session.Dispose();
-                    this.IsLost = true;
-                }
+                // The coordinator still waits for the source: the next call must not answer it.
+                if (!answered) this.GiveUp(session);
                 if (--session.Streaming == 0) session.HasNestedWrites = false;
                 if (source != null)
                 {
@@ -180,23 +198,15 @@ namespace LiteDB.Client.Coordinated
             var session = this.GetSession(null);
             if (session.Streaming > 0) session.HasNestedWrites = true;
             var rows = new List<BsonValue>();
+            var frame = Frame(new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
             BsonDocument result;
-            try
+            // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
+            do
             {
-                Write(session.Stream, new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
-                // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
-                while (true)
-                {
-                    result = Result(Read(session.Stream)).AsDocument;
-                    rows.AddRange(RowsOf(result));
-                    if (!result["more"].AsBoolean) break;
-                }
-            }
-            catch (Exception ex) when (IsPipeFailure(ex))
-            {
-                session.Dispose();
-                throw new CoordinatorLostException(ex);
-            }
+                result = Result(this.Receive(session, frame)).AsDocument;
+                rows.AddRange(RowsOf(result));
+                frame = null;
+            } while (result["more"].AsBoolean);
             var reader = new BufferedDataReader(rows, result["c"].IsNull ? null : result["c"].AsString);
             // Of an INTO only the count arrives here, which is no document to transform.
             return _settings.ReadTransform == null || query.SkipReadTransform || query.Into != null

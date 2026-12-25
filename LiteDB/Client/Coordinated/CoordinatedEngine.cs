@@ -30,6 +30,8 @@ namespace LiteDB.Engine
         private readonly string _mutexName;
         private readonly object _roleLock = new object();
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
+        // The error that told a document source of this thread that the transaction is lost.
+        private readonly ThreadLocal<LiteException> _aborted = new ThreadLocal<LiteException>();
         // Generation of the coordinator that runs an operation reading this thread's document source, else 0.
         private readonly ThreadLocal<int> _streaming = new ThreadLocal<int>();
         private CoordinatorHost _host;
@@ -155,9 +157,7 @@ namespace LiteDB.Engine
                 var (host, client, generation) = this.Role();
                 if (_transaction.Value != 0 && _transaction.Value != generation)
                 {
-                    _transaction.Value = 0;
-                    Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-                    throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+                    throw this.TransactionAborted();
                 }
                 if (_streaming.Value != 0 && _streaming.Value != generation) throw SourceOperationAborted();
                 runsOn?.Invoke(generation);
@@ -173,9 +173,7 @@ namespace LiteDB.Engine
                     // A Commit can have been stored before the coordinator exited.
                     if (_transaction.Value != 0 && !commits)
                     {
-                        _transaction.Value = 0;
-                        Reachability.Sometimes("refusal:coordinator-transaction-aborted");
-                        throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
+                        throw this.TransactionAborted();
                     }
                     if (_streaming.Value != 0) throw SourceOperationAborted();
                     if (retrySafe) continue;
@@ -183,6 +181,18 @@ namespace LiteDB.Engine
                     throw new LiteException(0, "The coordinator exited during this operation; its outcome is unknown.");
                 }
             }
+        }
+
+        /// <summary>
+        /// The coordinator is gone and the explicit transaction of this thread with it. A document source can hide
+        /// this error from the caller, so inside one the thread keeps the lost transaction: the next call of the
+        /// caller is refused as well, instead of being stored by itself.
+        /// </summary>
+        private LiteException TransactionAborted()
+        {
+            if (_streaming.Value == 0) _transaction.Value = 0;
+            Reachability.Sometimes("refusal:coordinator-transaction-aborted");
+            return _aborted.Value = new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
         }
 
         private int Stream(string op, string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId,
@@ -195,7 +205,17 @@ namespace LiteDB.Engine
                 var outer = _streaming.Value;
                 lock (_roleLock) _streaming.Value = _client == client ? _generation : -1;
                 try { return client.Stream(header, docs, ended: () => _streaming.Value = -1); }
-                finally { _streaming.Value = outer; }
+                catch (LiteException ex) when (outer == 0 && ex == _aborted.Value)
+                {
+                    // The source passed the error on: the caller knows.
+                    _transaction.Value = 0;
+                    throw;
+                }
+                finally
+                {
+                    _streaming.Value = outer;
+                    if (outer == 0) _aborted.Value = null;
+                }
             }, retrySafe: false);
         }
 
@@ -231,8 +251,9 @@ namespace LiteDB.Engine
         {
             var ended = true;
             try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false, commits: op == "commit"); }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE || _streaming.Value != 0)
             {
+                // A document source can hide the error; see TransactionAborted.
                 ended = false;
                 throw;
             }
