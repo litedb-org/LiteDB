@@ -94,13 +94,17 @@ namespace LiteDB.Engine
 
                 if (GetBracket(tokens, start - 1) != Bracket.Filter) continue;
 
-                var filter = tokens.GetRange(start, i - start);
+                var filter = Enumerable.Range(start, i - start).ToList();
 
-                if (filter.Exists(x => x.Type == TokenType.Dollar) && filter.TrueForAll(x => _comparisons.Contains(x.Type)) == false) return true;
+                if (filter.Exists(x => tokens[x].Type == TokenType.Dollar) && filter.TrueForAll(x => IsComparison(tokens, x)) == false) return true;
             }
 
             return false;
         }
+
+        // .["first-name"] and [0] are steps of a path
+        private static bool IsComparison(List<Token> tokens, int position) => _comparisons.Contains(tokens[position].Type) ||
+            tokens[position].Type == TokenType.CloseBracket || (tokens[position].Type == TokenType.OpenBracket && GetBracket(tokens, position) == Bracket.Other);
 
         /// <summary>
         /// Count the levels of loops inside loops: each one multiplies the time by the length of its array. Count the

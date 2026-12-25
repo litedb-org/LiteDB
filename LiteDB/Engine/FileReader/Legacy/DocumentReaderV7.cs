@@ -413,7 +413,7 @@ namespace LiteDB.Engine
 
             if (state.Returned.Contains(block.Place)) return null;
 
-            var content = _account.ReadContent(state, block, late.Key);
+            var content = _account.ReadLate(state, late);
 
             if (content.Error != null)
             {

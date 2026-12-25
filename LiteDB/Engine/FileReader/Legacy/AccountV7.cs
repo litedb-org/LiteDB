@@ -88,6 +88,16 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Read a late document, unless it is known that it is not a chunk: many entries can lead to the same large one
+        /// </summary>
+        public ContentV7 ReadLate(CollectionStateV7 state, LateDocumentV7 late)
+        {
+            var known = _contents.GetKnown(late.Block);
+
+            return state.IsChunks && known?.Id is object && ContentReaderV7.TryConvertChunkId(known.Id, out _) == false ? known : this.ReadContent(state, late.Block, late.Key);
+        }
+
+        /// <summary>
         /// Documents that only their own index entry confirms. That is a doubt only if the file has gaps.
         /// </summary>
         public void AddUnproven(string collection, int count, string first)
