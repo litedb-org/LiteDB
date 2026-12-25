@@ -78,6 +78,7 @@ namespace LiteDB.Engine
                 ["positionID"] = (long)x.Position,
                 ["origin"] = x.Origin.ToString(),
                 ["pageType"] = x.PageType.ToString(),
+                ["collection"] = x.Collection,
                 ["message"] = x.Message,
                 ["exception"] = new BsonDocument
                 {

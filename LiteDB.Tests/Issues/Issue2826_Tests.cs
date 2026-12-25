@@ -114,7 +114,10 @@ namespace LiteDB.Tests.Issues
             image.Set(chain[0], V7Image.PrevPage, 3u);
             image.Set(chain[2], V7Image.PrevPage, chain[0]);
 
-            Issue2826_Fixture.Upgrade(image).Lost.Should().BeEmpty();
+            var result = Issue2826_Fixture.Upgrade(image);
+
+            result.Errors.Should().HaveCount(2).And.OnlyContain(x => x.Contains("wrong back link"));
+            result.Lost.Should().BeEmpty();
         }
 
         [Fact]
@@ -138,7 +141,7 @@ namespace LiteDB.Tests.Issues
             (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(200_000_000);
 #endif
             result.Lost.Should().HaveCount(4 * 29);
-            result.Errors.Should().HaveCount(4 * 29);
+            result.Errors.Should().HaveCount(4 * 29 + 4, "each document and the count of each collection");
         }
 
         public static IEnumerable<object[]> IndexDamages() => Variants(
@@ -239,7 +242,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().HaveCount(Corpus.Count).And.OnlyContain(x => x.StartsWith(Rows + "/"));
-            foreach (var block in blocks) result.Errors.Should().Contain(x => x.StartsWith($"The document at {block.Address} "));
+            foreach (var block in blocks) result.Errors.Should().Contain(x => x.Contains($" {block.Address} (_id "));
         }
 
         [Theory]

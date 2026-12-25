@@ -6,41 +6,58 @@ namespace LiteDB.Engine
 {
     /// <summary>
     /// Finds the pages of each index in a v7 datafile. An index page does not name its index, so a damaged link
-    /// could lead into another collection. A link is therefore followed only if its target links back, and
-    /// an index whose head and tail do not meet gets only pages that no intact index owns.
+    /// could lead into another collection. Pages are therefore joined only by links that both sides confirm, and a
+    /// group of joined pages belongs to an index only if no other index claims it as well.
     /// </summary>
     internal sealed class IndexMapV7
     {
-        private sealed class IndexPages
+        private sealed class Index
         {
-            public string Collection;
-            public CollectionIndexV7 Index;
+            public int Collection;
+            public string Name;
+            public CollectionIndexV7 Info;
             public bool Intact;
+            public List<Group> Groups = new List<Group>();
+        }
+
+        /// <summary>
+        /// Index pages that are joined by confirmed links
+        /// </summary>
+        private sealed class Group
+        {
             public List<uint> Pages = new List<uint>();
-            public List<uint> Unverified = new List<uint>();
+
+            // pages behind links that the other side does not confirm
+            public HashSet<uint> Unconfirmed = new HashSet<uint>();
+
+            // broken links on level 0: page and message
+            public List<KeyValuePair<uint, string>> Problems = new List<KeyValuePair<uint, string>>();
+
+            public HashSet<Index> Claims = new HashSet<Index>();
+            public Index Owner;
         }
 
         private readonly PageReaderV7 _reader;
-        private readonly Dictionary<string, PageV7> _collections;
-        private readonly Action<string, uint, string> _report;
-        private readonly HashSet<string> _reported = new HashSet<string>();
+        private readonly List<KeyValuePair<string, PageV7>> _collections;
+        private readonly Dictionary<string, int> _ordinals;
         private readonly bool _allCollectionsReadable;
+        private readonly Action<string, uint, string> _report;
 
-        private readonly List<IndexPages> _primary = new List<IndexPages>();
-        private List<IndexPages> _secondary;
+        private readonly Dictionary<uint, Group> _groups = new Dictionary<uint, Group>();
+        private readonly List<Index> _primary = new List<Index>();
+        private List<Index> _secondary;
 
-        private readonly HashSet<uint> _owned = new HashSet<uint>();
-        private readonly BlockSetV7 _referenced = new BlockSetV7();
-        private readonly HashSet<AddressV7> _contested = new HashSet<AddressV7>();
+        private readonly DataOwnersV7 _owners = new DataOwnersV7();
 
         /// <param name="reader">Page source</param>
-        /// <param name="collections">Readable collection pages by collection name</param>
-        /// <param name="allCollectionsReadable">False if the pages of a lost collection may be without owner</param>
-        /// <param name="report">Receives collection, page and message of each broken link in an _id index</param>
-        public IndexMapV7(PageReaderV7 reader, Dictionary<string, PageV7> collections, bool allCollectionsReadable, Action<string, uint, string> report)
+        /// <param name="collections">Readable collection pages with their collection name</param>
+        /// <param name="allCollectionsReadable">False if there can be index pages whose collection is unknown</param>
+        /// <param name="report">Receives collection, page and message of each problem in an _id index</param>
+        public IndexMapV7(PageReaderV7 reader, IEnumerable<KeyValuePair<string, PageV7>> collections, bool allCollectionsReadable, Action<string, uint, string> report)
         {
             _reader = reader;
-            _collections = collections;
+            _collections = collections.ToList();
+            _ordinals = _collections.Select((x, i) => i).ToDictionary(i => _collections[i].Key);
             _allCollectionsReadable = allCollectionsReadable;
             _report = report;
 
@@ -48,10 +65,14 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// All collections and all their _id indexes are free of damage, so every document has its entry
+        /// </summary>
+        public bool IsIntact { get; private set; }
+
+        /// <summary>
         /// Pages of the _id index of a collection
         /// </summary>
-        public IEnumerable<uint> GetPrimaryPages(string collection) =>
-            _primary.Where(x => x.Collection == collection).SelectMany(x => x.Pages);
+        public IEnumerable<uint> GetPrimaryPages(string collection) => GetPages(_primary, collection);
 
         /// <summary>
         /// Pages of all other indexes of a collection. They lead to documents that the _id index lost.
@@ -60,204 +81,254 @@ namespace LiteDB.Engine
         {
             this.LoadSecondary();
 
-            return _secondary.Where(x => x.Collection == collection).SelectMany(x => x.Pages);
+            return GetPages(_secondary, collection);
         }
-
-        /// <summary>
-        /// An _id index has an entry for this data block
-        /// </summary>
-        public bool IsReferenced(AddressV7 block) => _referenced.Contains(block);
 
         /// <summary>
         /// More than one _id index entry names this data block, so at least one of them is wrong
         /// </summary>
-        public bool IsContested(AddressV7 block) => _contested.Contains(block);
+        public bool IsContested(AddressV7 block) => _owners.IsContested(block);
+
+        /// <summary>
+        /// Tell whether a data page belongs to the collection. v4 never puts documents of two collections into one page.
+        /// </summary>
+        /// <param name="collection">Collection name</param>
+        /// <param name="pageID">Data page</param>
+        /// <param name="certain">Read more indexes if the _id indexes give no clear answer</param>
+        public DataOwnerV7 GetOwner(string collection, uint pageID, bool certain)
+        {
+            var ordinal = _ordinals[collection];
+            var owner = _owners.GetOwner(ordinal, pageID);
+
+            if (certain == false || owner == DataOwnerV7.Same || _secondary != null) return owner;
+
+            this.LoadSecondary();
+
+            return _owners.GetOwner(ordinal, pageID);
+        }
+
+        private static IEnumerable<uint> GetPages(List<Index> indexes, string collection) =>
+            indexes.Where(x => x.Name == collection).SelectMany(x => x.Groups).SelectMany(x => x.Pages);
 
         private void LoadPrimary()
         {
-            foreach (var collection in _collections)
+            for (var i = 0; i < _collections.Count; i++)
             {
-                var index = collection.Value.Indexes.FirstOrDefault(x => x.Slot == 0);
+                var info = _collections[i].Value.Indexes.FirstOrDefault(x => x.Slot == 0);
 
-                if (index != null) _primary.Add(this.WalkIntact(collection.Key, index, true));
+                if (info != null) _primary.Add(this.Claim(i, info));
             }
 
-            if (_primary.Any(x => x.Intact == false))
+            this.AssignIntact(_primary);
+
+            this.IsIntact = _allCollectionsReadable && _primary.Count == _collections.Count &&
+                _primary.All(x => x.Intact && x.Groups.All(g => g.Problems.Count == 0));
+
+            if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0)))
             {
-                // know the owner of every page before a damaged index takes pages without owner
+                // know the claims of all other indexes before a damaged index gets a group
                 this.LoadSecondary();
-
-                foreach (var index in _primary.Where(x => x.Intact == false))
-                {
-                    this.Report(index, index.Index.Head.PageID, "The start and the end of the _id index are not connected.");
-                }
-
-                this.WalkDamaged(_primary, true);
-                this.WalkDamaged(_secondary, false);
+                this.AssignDamaged(_primary);
+                this.AddVotes(_secondary, false);
             }
 
-            this.WalkUnverified(_primary);
-
-            foreach (var pageID in _primary.SelectMany(x => x.Pages))
+            foreach (var index in _primary)
             {
-                foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
+                foreach (var problem in index.Groups.SelectMany(x => x.Problems)) _report(index.Name, problem.Key, problem.Value);
+
+                if (index.Intact == false)
                 {
-                    if (node.DataBlock.IsEmpty == false && _referenced.Add(node.DataBlock) == false) _contested.Add(node.DataBlock);
+                    _report(index.Name, index.Info.Head.PageID, $"The start and the end of the _id index of collection `{index.Name}` are not connected, or another index has the same");
                 }
             }
+
+            this.AddVotes(_primary, true);
+
+            if (_owners.HasConflict) this.LoadSecondary();
         }
 
         private void LoadSecondary()
         {
             if (_secondary != null) return;
 
-            _secondary = _collections
-                .SelectMany(c => c.Value.Indexes.Where(x => x.Slot > 0).Select(x => this.WalkIntact(c.Key, x, false)))
-                .ToList();
+            _secondary = new List<Index>();
+
+            for (var i = 0; i < _collections.Count; i++)
+            {
+                foreach (var info in _collections[i].Value.Indexes.Where(x => x.Slot > 0)) _secondary.Add(this.Claim(i, info));
+            }
+
+            this.AssignIntact(_secondary);
+            this.AssignDamaged(_secondary);
+
+            // while the _id indexes are loaded, they need the claims only: the votes follow
+            if (_owners.IsEmpty == false) this.AddVotes(_secondary, false);
         }
 
-        /// <summary>
-        /// Find all pages of an index if its head leads to its tail
-        /// </summary>
-        private IndexPages WalkIntact(string collection, CollectionIndexV7 index, bool report)
+        private Index Claim(int collection, CollectionIndexV7 info)
         {
-            var result = new IndexPages { Collection = collection, Index = index };
-            var head = this.FindNode(index.Head);
-            var tail = this.FindNode(index.Tail);
+            var index = new Index { Collection = collection, Name = _collections[collection].Key, Info = info };
+            var head = this.GetGroup(info.Head.PageID);
+            var tail = this.GetGroup(info.Tail.PageID);
+
+            head?.Claims.Add(index);
+            tail?.Claims.Add(index);
 
             // the first node has nothing before it, the last node has nothing behind it
-            if (head == null || tail == null || head.Prev[0].IsEmpty == false || tail.Next[0].IsEmpty == false) return result;
+            index.Intact = head != null && head == tail &&
+                this.FindNode(info.Head)?.Prev[0].IsEmpty == true &&
+                this.FindNode(info.Tail)?.Next[0].IsEmpty == true;
 
-            var visited = this.Walk(result, index.Head.PageID, report);
+            return index;
+        }
 
-            if (visited.Contains(index.Tail.PageID) == false)
+        private void AssignIntact(List<Index> indexes)
+        {
+            foreach (var index in indexes.Where(x => x.Intact))
             {
-                result.Unverified.Clear();
-                return result;
+                var group = _groups[index.Info.Head.PageID];
+
+                // two indexes with the same start and end: nothing tells which one is right
+                index.Intact = group.Owner == null && group.Claims.Count(x => x.Intact) == 1;
+
+                if (index.Intact) Assign(group, index);
             }
-
-            result.Intact = true;
-            result.Pages.AddRange(visited);
-            _owned.UnionWith(visited);
-
-            return result;
         }
 
         /// <summary>
-        /// Find what is left of damaged indexes, from both ends, among the pages without owner
+        /// Give a damaged index the groups that only its own head, tail or links lead to
         /// </summary>
-        private void WalkDamaged(List<IndexPages> indexes, bool report)
+        private void AssignDamaged(List<Index> indexes)
         {
+            // an unclaimed or wrongly claimed group can belong to a collection that is lost
+            if (_allCollectionsReadable == false) return;
+
             foreach (var index in indexes.Where(x => x.Intact == false))
             {
-                foreach (var pageID in new[] { index.Index.Head.PageID, index.Index.Tail.PageID })
+                foreach (var pageID in new[] { index.Info.Head.PageID, index.Info.Tail.PageID })
                 {
-                    this.WalkUnowned(index, pageID, report);
+                    var group = this.GetGroup(pageID);
+
+                    if (group != null && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
+                }
+            }
+
+            // an assigned group can lead to the next one
+            var pending = new Queue<Index>(indexes);
+
+            while (pending.Count > 0)
+            {
+                var index = pending.Dequeue();
+
+                for (var i = 0; i < index.Groups.Count; i++)
+                {
+                    foreach (var pageID in index.Groups[i].Unconfirmed)
+                    {
+                        var group = this.GetGroup(pageID);
+
+                        if (group != null && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
+                    }
                 }
             }
         }
 
-        /// <summary>
-        /// Follow links that their target does not confirm, but only to pages that belong to no other index
-        /// </summary>
-        private void WalkUnverified(List<IndexPages> indexes)
+        private static void Assign(Group group, Index index)
         {
-            if (indexes.All(x => x.Unverified.Count == 0) || _allCollectionsReadable == false) return;
+            group.Owner = index;
+            index.Groups.Add(group);
+        }
 
-            this.LoadSecondary();
-
+        private void AddVotes(List<Index> indexes, bool primary)
+        {
             foreach (var index in indexes)
             {
-                // a walk can add more links to this list
-                for (var i = 0; i < index.Unverified.Count; i++)
+                foreach (var pageID in index.Groups.SelectMany(x => x.Pages))
                 {
-                    this.WalkUnowned(index, index.Unverified[i], true);
+                    foreach (var node in _reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _).Nodes)
+                    {
+                        if (node.DataBlock.IsEmpty == false) _owners.Add(index.Collection, node.DataBlock, primary);
+                    }
                 }
             }
         }
 
-        private void WalkUnowned(IndexPages index, uint pageID, bool report)
-        {
-            if (pageID == uint.MaxValue || _owned.Contains(pageID)) return;
-            if (_reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _) == null) return;
-
-            var visited = this.Walk(index, pageID, report);
-
-            index.Pages.AddRange(visited);
-            _owned.UnionWith(visited);
-        }
-
         /// <summary>
-        /// Visit all index pages that are connected with the first one
+        /// Get the pages that are joined with this one. Each page is visited once, however many indexes name it.
         /// </summary>
-        private HashSet<uint> Walk(IndexPages index, uint firstPageID, bool report)
+        private Group GetGroup(uint pageID)
         {
-            var visited = new HashSet<uint> { firstPageID };
+            if (_groups.TryGetValue(pageID, out var known)) return known;
+            if (_reader.ReadPage(pageID, PageV7.TYPE_INDEX, out _) == null) return null;
+
+            var group = new Group();
             var pending = new Queue<uint>();
 
-            pending.Enqueue(firstPageID);
+            _groups[pageID] = group;
+            pending.Enqueue(pageID);
 
             while (pending.Count > 0)
             {
                 var page = _reader.ReadPage(pending.Dequeue(), PageV7.TYPE_INDEX, out _);
 
-                if (report && page.Damage != null)
+                group.Pages.Add(page.PageID);
+
+                if (page.Damage != null)
                 {
-                    this.Report(index, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
+                    AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
                 }
 
                 foreach (var node in page.Nodes)
                 {
                     for (var level = 0; level < node.Next.Length; level++)
                     {
-                        this.Follow(index, node, level, true, visited, pending, report);
-                        this.Follow(index, node, level, false, visited, pending, report);
+                        this.Follow(group, node, level, true, pending);
+                        this.Follow(group, node, level, false, pending);
                     }
                 }
             }
 
-            return visited;
+            return group;
         }
 
-        private void Follow(IndexPages index, IndexNodeV7 node, int level, bool next, HashSet<uint> visited, Queue<uint> pending, bool report)
+        private void Follow(Group group, IndexNodeV7 node, int level, bool next, Queue<uint> pending)
         {
             var link = next ? node.Next[level] : node.Prev[level];
 
-            if (link.IsEmpty && level == 0 && report && !node.Position.Equals(next ? index.Index.Tail : index.Index.Head))
+            if (link.IsEmpty)
             {
-                this.Report(index, node.Position.PageID, $"Index entry {node.Position} has no {(next ? "next" : "previous")} entry, but is not at the {(next ? "end" : "start")} of the index");
+                // The first and the last entry have no document. A refused insert leaves an entry with neither link nor document.
+                if (level == 0 && node.DataBlock.IsEmpty == false)
+                {
+                    AddProblem(group, node.Position.PageID, $"Index entry {node.Position} has no {(next ? "next" : "previous")} entry");
+                }
+
+                return;
             }
 
-            if (link.IsEmpty || visited.Contains(link.PageID) || _owned.Contains(link.PageID)) return;
+            if (_groups.TryGetValue(link.PageID, out var known) && known == group) return;
 
             var page = _reader.ReadPage(link.PageID, PageV7.TYPE_INDEX, out var error);
             var target = page?.FindNode(link.Index);
-            var back = target == null || target.Next.Length <= level ? (AddressV7?)null : next ? target.Prev[level] : target.Next[level];
 
-            if (back.HasValue && back.Value.Equals(node.Position))
+            if (target != null && target.Next.Length > level && (next ? target.Prev[level] : target.Next[level]).Equals(node.Position))
             {
-                visited.Add(link.PageID);
+                _groups[link.PageID] = group;
                 pending.Enqueue(link.PageID);
                 return;
             }
 
-            if (page != null) index.Unverified.Add(link.PageID);
+            if (page != null) group.Unconfirmed.Add(link.PageID);
 
             // All entries are linked on level 0. The upper levels are shortcuts, and losing one loses nothing.
-            if (report && level == 0)
+            if (level == 0)
             {
-                this.Report(index, node.Position.PageID,
+                AddProblem(group, node.Position.PageID,
                     $"Index entry {node.Position} has a broken link to {link}: " + (error ?? "the target does not link back"));
             }
         }
 
-        /// <summary>
-        /// A damaged index is walked more than once, but each problem is reported once
-        /// </summary>
-        private void Report(IndexPages index, uint pageID, string message)
-        {
-            if (_reported.Add(index.Collection + "/" + message)) _report(index.Collection, pageID, message);
-        }
+        private static void AddProblem(Group group, uint pageID, string message) =>
+            group.Problems.Add(new KeyValuePair<uint, string>(pageID, message));
 
         private IndexNodeV7 FindNode(AddressV7 address) =>
             address.IsEmpty ? null : _reader.ReadPage(address.PageID, PageV7.TYPE_INDEX, out _)?.FindNode(address.Index);

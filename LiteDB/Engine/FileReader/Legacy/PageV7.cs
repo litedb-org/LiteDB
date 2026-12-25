@@ -51,7 +51,19 @@ namespace LiteDB.Engine
         private const int COLLECTION_INDEXES = 16;
         private const int MAX_NODE_LEVELS = 32;
 
+        /// <summary>
+        /// Position of the page in the file
+        /// </summary>
         public uint PageID { get; }
+
+        /// <summary>
+        /// The id in the page header. v4 never checks it. If it is not the position, one of them is damaged, or
+        /// the page was written to a wrong place: use the content only if something else confirms it.
+        /// </summary>
+        public uint NamedPageID { get; }
+
+        public bool IsMisnamed => this.NamedPageID != this.PageID;
+
         public byte PageType { get; }
         public uint PrevPageID { get; }
         public uint NextPageID { get; }
@@ -67,7 +79,7 @@ namespace LiteDB.Engine
         public ushort UserVersion { get; private set; }
         public byte[] Password { get; private set; }
         public byte[] Salt { get; private set; }
-        public Dictionary<string, uint> Collections { get; private set; }
+        public List<KeyValuePair<string, uint>> Collections { get; private set; }
 
         // collection page
         public string CollectionName { get; private set; }
@@ -83,11 +95,12 @@ namespace LiteDB.Engine
         // extend page
         public byte[] Data { get; private set; }
 
-        public PageV7(byte[] buffer)
+        public PageV7(uint pageID, byte[] buffer)
         {
             var reader = new ByteReader(buffer);
 
-            this.PageID = reader.ReadUInt32();
+            this.PageID = pageID;
+            this.NamedPageID = reader.ReadUInt32();
             this.PageType = reader.ReadByte();
             this.PrevPageID = reader.ReadUInt32();
             this.NextPageID = reader.ReadUInt32();
@@ -102,8 +115,8 @@ namespace LiteDB.Engine
                 {
                     case TYPE_HEADER: this.ReadHeader(reader); break;
                     case TYPE_COLLECTION: this.ReadCollection(reader); break;
-                    case TYPE_INDEX: this.ReadNodes(reader, buffer); break;
-                    case TYPE_DATA: this.ReadBlocks(reader); break;
+                    case TYPE_INDEX: this.ReadNodes(reader, buffer); CheckRest(reader, buffer); break;
+                    case TYPE_DATA: this.ReadBlocks(reader); CheckRest(reader, buffer); break;
                     case TYPE_EXTEND: this.Data = reader.ReadBytes(this.ItemCount); break;
                 }
             }
@@ -116,13 +129,16 @@ namespace LiteDB.Engine
 
         public IndexNodeV7 FindNode(ushort index) => this.Nodes.Find(x => x.Position.Index == index);
 
-        public DataBlockV7 FindBlock(ushort index) => this.Blocks.Find(x => x.Position.Index == index);
+        /// <summary>
+        /// Blocks with this index. There is more than one only if an index is damaged.
+        /// </summary>
+        public List<DataBlockV7> FindBlocks(ushort index) => this.Blocks.FindAll(x => x.Position.Index == index);
 
         public static LiteException Damaged(string message) => new LiteException(LiteException.INVALID_DATABASE, message);
 
         private void ReadHeader(ByteReader reader)
         {
-            this.Collections = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            this.Collections = new List<KeyValuePair<string, uint>>();
 
             var info = reader.ReadString(HeaderPage.HEADER_INFO.Length);
             var version = reader.ReadByte();
@@ -144,7 +160,7 @@ namespace LiteDB.Engine
             {
                 var name = reader.ReadString();
 
-                this.Collections[name] = reader.ReadUInt32();
+                this.Collections.Add(new KeyValuePair<string, uint>(name, reader.ReadUInt32()));
             }
         }
 
@@ -222,9 +238,21 @@ namespace LiteDB.Engine
                 this.Blocks.Add(new DataBlockV7
                 {
                     Position = new AddressV7(this.PageID, reader.ReadUInt16()),
+                    Place = new AddressV7(this.PageID, (ushort)i),
                     ExtendPageID = reader.ReadUInt32(),
                     Data = reader.ReadBytes(reader.ReadUInt16())
                 });
+            }
+        }
+
+        /// <summary>
+        /// v4 writes zeros behind the last item. Anything else there is an item that a damaged count hides.
+        /// </summary>
+        private static void CheckRest(ByteReader reader, byte[] buffer)
+        {
+            for (var i = reader.Position; i < buffer.Length; i++)
+            {
+                if (buffer[i] != 0) throw Damaged("there is more content than its header counts");
             }
         }
 
@@ -277,8 +305,22 @@ namespace LiteDB.Engine
 
     internal sealed class DataBlockV7
     {
+        /// <summary>
+        /// Address for index entries
+        /// </summary>
         public AddressV7 Position { get; set; }
+
+        /// <summary>
+        /// Number of the block in its page. Unlike the index in the address, no damage can give it to two blocks.
+        /// </summary>
+        public AddressV7 Place { get; set; }
+
+        /// <summary>
+        /// First extend page of a document that does not fit into a data page
+        /// </summary>
         public uint ExtendPageID { get; set; }
+
+        public bool IsExtended => this.ExtendPageID != uint.MaxValue;
         public byte[] Data { get; set; }
     }
 }
