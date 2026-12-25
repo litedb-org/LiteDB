@@ -27,8 +27,8 @@ Valid names never change. The same file always gives the same names. Change the 
   nothing stays becomes `index`.
 - **Field with a dash:** v4 reads `$.first-name` as one field. The index is created on `$.["first-name"]`, so it has the
   same keys as in v4. This is not reported. In your queries, write `$.["first-name"]` too. In the same way, `&&` and `||`
-  in a filter become `AND` and `OR`. If one side of them is not a comparison (`@.active && @.shown`), the index is left out,
-  because it would refuse documents without that field.
+  in a filter become `AND` and `OR`. If no side of them is a comparison with a value (`@.active && @.shown`), or the
+  condition of `IIF` is only a field, the index is left out, because it would refuse documents without that field.
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
 - **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if the file
@@ -40,8 +40,9 @@ Valid names never change. The same file always gives the same names. Change the 
   than two levels deep, a separator in `JOIN` that is not a plain text, a length in `LPAD` or `RPAD` that is not a plain number below 1000, or a format in `FORMAT` that is not a plain
   text or has a letter with a number of more than three digits (`D9999`). The report names the reason. Create such an index again if you need it.
 - **Not reported:** v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or
-  `$.a && $.b` is created on `$.a`. The same happens in a filter behind `null`, `AND` or
-  `BETWEEN`, which v4 does not know: here the index is created on the whole expression, so its keys can differ. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators
-  follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`).
+  `$.a && $.b` is created on `$.a`. The same happens in a filter behind a word that v4 does not know, such as `null`,
+  `AND`, `OR`, `IN`, `LIKE` or `BETWEEN`: here the index is created on the whole expression, so its keys can differ. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators
+  follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`), or refuse a later
+  document (`SUBSTRING` with a field as its start or length).
 
 Tests: [Issue2823_Names_Tests](../LiteDB.Tests/Issues/Issue2823_Names_Tests.cs).

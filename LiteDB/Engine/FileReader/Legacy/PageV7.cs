@@ -315,7 +315,7 @@ namespace LiteDB.Engine
             var last = (DateTime.MaxValue.Ticks - BsonValue.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
 
             // the maximum is a value of its own, also in the document
-            return milliseconds > last ? DateTime.MaxValue : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
+            return milliseconds > last ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
         }
     }
 

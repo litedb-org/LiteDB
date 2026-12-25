@@ -64,17 +64,23 @@ namespace LiteDB.Engine
             // the only spelling of these operators in v4
             if (token.Value == "&&" || token.Value == "||")
             {
-                brackets.Peek().EndOperand(isOperator: true);
+                brackets.Peek().EndOperand(expression, token);
 
                 return token.Value == "&&" ? " AND " : " OR ";
             }
 
             if (token.Groups["dot"].Success) throw new LiteException(0, "A dot without a field name is not supported in an expression.");
 
-            if (token.Groups["open"].Success) brackets.Push(new Level { Start = token.Index + 1 });
+            if (token.Groups["open"].Success) brackets.Push(new Level(expression, token.Index + 1));
 
             // a comparison
             if (token.Groups["end"].Success && "=!<>".Contains(token.Value)) brackets.Peek().IsBoolean = true;
+
+            if (token.Value == ",")
+            {
+                brackets.Peek().EndExpression(expression, token);
+                brackets.Peek().NextExpression();
+            }
 
             if (token.Groups["open"].Success || token.Groups["end"].Success) return token.Value;
 
@@ -86,34 +92,83 @@ namespace LiteDB.Engine
             var level = brackets.Pop();
             var isElement = Regex.IsMatch(expression.Substring(level.Start, token.Index - level.Start), @"^\s*-?\d+\s*$");
 
-            level.EndOperand(isOperator: false);
+            level.EndExpression(expression, token);
 
             // (a = 1 || b = 2) and IS_NULL(a) are operands without a comparison of their own
-            if (token.Value == ")" && brackets.Count > 0 && (level.IsBoolean || Regex.IsMatch(expression.Substring(0, level.Start), @"\bIS_\w+\s*\($", RegexOptions.IgnoreCase)))
+            if (token.Value == ")" && brackets.Count > 0 && (level.IsCheck || (level.IsGroup && level.IsBoolean)))
             {
                 brackets.Peek().IsBoolean = true;
+                brackets.Peek().HasValue |= level.IsCheck || level.HasValue;
             }
 
             return token.Groups["close"].Value + (!isElement && fields.StartsWith(".[", StringComparison.Ordinal) ? ".@" : "") + fields;
         }
 
+        /// <summary>
+        /// What stands between two brackets. In the current version AND, OR and IIF fail if an operand is null, so some
+        /// indexes would refuse documents that v4 accepts.
+        /// </summary>
         private sealed class Level
         {
-            private bool _hasOperator;
+            // a comparison with a literal. If a field is missing next to it, && and || fail in v4 too.
+            private static readonly Regex _literal = new Regex(@"(^|[=<>])\s*(-?\.?\d|'|(true|false)\b)", RegexOptions.IgnoreCase);
 
-            public int Start;
-            public bool IsBoolean;
+            private readonly bool _isCondition;
+            private int _operand;
+            private bool _isFirst = true;
+            private bool _hasOperator;
+            private bool _hasField;
+
+            public Level(string expression, int start)
+            {
+                var function = Regex.Match(expression.Substring(0, start), @"\b(\w+)\s*\($");
+
+                _isCondition = string.Equals(function.Groups[1].Value, "IIF", StringComparison.OrdinalIgnoreCase);
+                _operand = this.Start = start;
+
+                this.IsCheck = function.Success && function.Groups[1].Value.StartsWith("IS_", StringComparison.OrdinalIgnoreCase);
+                this.IsGroup = function.Success == false;
+            }
+
+            public int Start { get; }
+            public bool IsCheck { get; }
+            public bool IsGroup { get; }
+
+            // the current operand is a comparison
+            public bool IsBoolean { get; set; }
+
+            // one of the operands can never be null
+            public bool HasValue { get; set; }
+
+            public void EndOperand(string expression, Match token)
+            {
+                var text = expression.Substring(_operand, token.Index - _operand);
+
+                if ((this.IsBoolean || Regex.IsMatch(text, @"^\s*(true|false)\s*$", RegexOptions.IgnoreCase)) && _literal.IsMatch(text)) this.HasValue = true;
+
+                _hasField |= this.IsBoolean == false;
+                _hasOperator |= token.Value != "," && token.Groups["close"].Success == false;
+                _operand = token.Index + token.Length;
+
+                this.IsBoolean = false;
+            }
 
             /// <summary>
-            /// In the current version AND and OR fail if an operand is null, so a field alone would make later inserts fail
+            /// The expression ends at a comma or at the closing bracket
             /// </summary>
-            public void EndOperand(bool isOperator)
+            public void EndExpression(string expression, Match token)
             {
-                _hasOperator |= isOperator;
+                this.EndOperand(expression, token);
 
-                if (_hasOperator && this.IsBoolean == false) throw new LiteException(0, "An operand of `&&` or `||` is not a comparison, and fails without a value.");
+                this.IsBoolean = _hasField == false || this.HasValue;
 
-                if (isOperator) this.IsBoolean = false;
+                if (_hasOperator && this.IsBoolean == false) throw new LiteException(0, "No operand of `&&` or `||` is a comparison with a value, so it would fail for documents without these fields.");
+                if (_isCondition && token.Value == "," && _isFirst && this.IsBoolean == false) throw new LiteException(0, "The condition of IIF is not a comparison, so it would fail for documents without this field.");
+            }
+
+            public void NextExpression()
+            {
+                _isFirst = _hasOperator = _hasField = this.IsBoolean = this.HasValue = false;
             }
         }
 

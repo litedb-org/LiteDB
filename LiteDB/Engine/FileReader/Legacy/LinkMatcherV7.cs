@@ -158,6 +158,9 @@ namespace LiteDB.Engine
 
                 var content = _contents.GetKnown(blocks[0]) ?? _contents.Read(blocks[0], null);
 
+                // many blocks can name the same chain
+                if (blocks[0].IsExtended) _contents.Remember(blocks[0], content);
+
                 if (content.Error == null && content.Id is object && ids.Contains(content.Id)) result.Add(content.Id);
             }
 
@@ -165,10 +168,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Two blocks with the same number make it uncertain which document an entry means. It is not lost if both arrived.
+        /// Decide which losses to report, when all documents were read
         /// </summary>
-        public void WithdrawFoundLosses(CollectionStateV7 state)
+        public void CloseLosses(CollectionStateV7 state)
         {
+            // two blocks with the same number make it uncertain which document an entry means. It is not lost if both arrived.
             foreach (var loss in state.Losses.Where(x => x.Primary == false && x.IsFound == false && x.IsPageLoss == false && x.Error == null))
             {
                 var address = loss.Node.DataBlock;
@@ -176,6 +180,8 @@ namespace LiteDB.Engine
 
                 loss.IsFound = blocks?.Count > 0 && blocks.All(x => state.Returned.Contains(x.Place));
             }
+
+            foreach (var loss in state.Losses.Where(x => x.IsFound == false && x.Block != null)) _account.Blocks.Add(loss.Block.Place);
         }
 
         /// <summary>

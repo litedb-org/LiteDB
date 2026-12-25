@@ -399,16 +399,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("America/Los_Angeles", true)]
         public void Index_is_checked_with_the_dates_that_it_will_read(string name, bool isKept)
         {
-            var zone = Environment.GetEnvironmentVariable("TZ");
-
-            try
+            InZone(name, () =>
             {
-                Environment.SetEnvironmentVariable("TZ", name);
-                TimeZoneInfo.ClearCachedData();
-
-                // Windows ignores the variable
-                if (TimeZoneInfo.Local.Id != name) return;
-
                 // one more day is too late in Tokyo and in UTC, but not in Los Angeles
                 var date = new DateTime(9999, 12, 31, isKept ? 4 : 0, 0, 0, DateTimeKind.Utc).AddHours(isKept ? 0 : -4);
                 var reader = new FakeReader();
@@ -420,12 +412,63 @@ namespace LiteDB.Tests.Issues
                     db.GetCollection("rows").Count().Should().Be(1);
                     db.GetCollection("$indexes").Find("name = 'next'").Any().Should().Be(isKept);
                 });
+            });
+        }
+
+        [Theory]
+        [InlineData("Asia/Tokyo")]
+        [InlineData("America/Los_Angeles")]
+        [InlineData("UTC")]
+        public void First_and_last_date_are_equal_to_themselves_in_each_time_zone(string name)
+        {
+            InZone(name, () =>
+            {
+                foreach (var date in new[] { DateTime.MinValue, DateTime.MaxValue })
+                foreach (var id in new BsonValue[] { date, new BsonDocument { ["d"] = new BsonArray { date } } })
+                {
+                    var builder = new V7Builder();
+                    var docs = new[] { "first", "second" }.Select(x => new BsonDocument { ["_id"] = id, ["name"] = x }).ToArray();
+                    builder.Add("rows", docs);
+
+                    var result = Issue2826_Fixture.UpgradeAny(builder.Build().ToArray());
+
+                    result["rows"].Should().ContainSingle().Which["name"].AsString.Should().Be("first");
+                    result.Messages().Should().ContainSingle().Which.Should().StartWith("Duplicate _id");
+                }
+            });
+        }
+
+        private static void InZone(string name, Action action)
+        {
+            var zone = Environment.GetEnvironmentVariable("TZ");
+
+            try
+            {
+                Environment.SetEnvironmentVariable("TZ", name);
+                TimeZoneInfo.ClearCachedData();
+
+                // Windows ignores the variable
+                if (TimeZoneInfo.Local.Id == name) action();
             }
             finally
             {
                 Environment.SetEnvironmentVariable("TZ", zone);
                 TimeZoneInfo.ClearCachedData();
             }
+        }
+
+        [Fact]
+        public void Index_on_the_whole_document_does_not_stop_the_upgrade()
+        {
+            var reader = new FakeReader();
+            reader.Collections["rows"] = new[] { new BsonDocument { ["_id"] = 1, ["a"] = "x" } };
+            reader.Indexes["rows"] = new[] { new IndexInfo { Name = "first", Expression = "LOWER(FIRST(KEYS($)))" }, new IndexInfo { Name = "a", Expression = "$.a" } };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("rows").Find("a = 'x'").Should().ContainSingle();
+                db.GetCollection("$indexes").Find("name = 'a'").Should().ContainSingle();
+            });
         }
 
         internal sealed class FakeReader : IFileReader

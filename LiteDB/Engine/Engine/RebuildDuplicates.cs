@@ -140,11 +140,14 @@ namespace LiteDB.Engine
             if (_indexes.Count == 0) return;
 
             // the index will read the stored document, which gives dates in local time
-            doc = BsonSerializer.Deserialize(BsonSerializer.Serialize(doc));
+            var bytes = BsonSerializer.Serialize(doc);
+            var stored = BsonSerializer.Deserialize(bytes);
 
             for (var i = _indexes.Count - 1; i >= 0; i--)
             {
-                var error = this.FindReasonAgainstIndex(_indexes[i].Value, doc);
+                // it reads the fields of the expression only, and none for the whole document
+                var fields = _indexes[i].Value.Fields;
+                var error = this.FindReasonAgainstIndex(_indexes[i].Value, fields.Contains("$") ? BsonSerializer.Deserialize(bytes, fields: fields) : stored);
 
                 if (error == null) continue;
 
@@ -196,13 +199,15 @@ namespace LiteDB.Engine
             }
 
             // documents mostly come in the order of their _id, so most of them need no search
-            if (id.CompareTo(_highestId, _collation) > 0)
+            var key = GetKey(id);
+
+            if (key.CompareTo(_highestId, _collation) > 0)
             {
-                _highestId = id;
+                _highestId = key;
                 return true;
             }
 
-            var node = _indexer.Find(_snapshot.CollectionPage.PK, id, false, Query.Ascending);
+            var node = _indexer.Find(_snapshot.CollectionPage.PK, key, false, Query.Ascending);
 
             if (node == null) return true;
 
@@ -221,6 +226,13 @@ namespace LiteDB.Engine
 
             return false;
         }
+
+        /// <summary>
+        /// An index returns the first and the last date without a kind. In a time zone other than UTC they are equal only
+        /// to the same value without a kind.
+        /// </summary>
+        private static BsonValue GetKey(BsonValue id) =>
+            id.IsDateTime && (id.AsDateTime == DateTime.MinValue || id.AsDateTime == DateTime.MaxValue) ? DateTime.SpecifyKind(id.AsDateTime, DateTimeKind.Unspecified) : id;
 
         /// <summary>
         /// Make an index unique that was created as an ordinary one. If the documents do not allow it the index stays

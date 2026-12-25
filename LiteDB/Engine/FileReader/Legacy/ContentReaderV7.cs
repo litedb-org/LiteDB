@@ -65,6 +65,9 @@ namespace LiteDB.Engine
 
                 if (length > MAX_INDEX_KEY_LENGTH) throw PageV7.Damaged($"its _id has {length} bytes, more than an index key can have");
 
+                // the first and the last date come without a kind: the new index would shift them by the time zone
+                if (id.IsDateTime) content.Document["_id"] = id = DateTime.SpecifyKind(id.AsDateTime, DateTimeKind.Utc);
+
                 content.Id = id;
 
                 // v5 writes the numbers of array elements, which the old bytes may not have

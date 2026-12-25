@@ -27,6 +27,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("1 2 3 4 4", 20, "3>2 4>0", "1 r0, 2 r1, 3 r2, 4 r3, 4 r4", ":4 (_id 4) was read at r3", ":5 (_id 4) was read at r4")]
         [InlineData("1 2 3 4", 900, "0>x 1>0 2>1 3>2", "4 r3, 1 r0, 2 r1, 3 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "(_id 3) was read at r2", "(_id 4) was read at r3")]
         [InlineData("1 2 2 2 3", 20, "key1=2 id3=2 1>3 0>1 3>0 2>4 4>2", "2 r3, 1 r0, 2 r1, 2 r2, 3 r4", ":1 (_id 1) was read at r0", ":3 (_id 2) was read at r1", ":4 (_id 2) was read at r2", ":5 (_id 3) was read at r4")]
+        [InlineData("1 1 1 2", 9000, "extend0=2 1>0 3>2", "1 r2, 2 r3, 1 r1", "(_id 2) was read at r3", "(_id 1) was read at r1", "their collection is unknown: r2 (_id 1)", "v4 counted 4 documents")]
         [InlineData("1 1 3", 9000, "extend1=0", "1 r0, 3 r2", "(_id 1) at r1 cannot be read: its extend page", "One of them has the content of the other", "v4 counted 3 documents")]
         public void Documents_arrive_once_and_the_report_names_the_right_entries(string ids, int size, string damages, string documents, params string[] rows)
         {

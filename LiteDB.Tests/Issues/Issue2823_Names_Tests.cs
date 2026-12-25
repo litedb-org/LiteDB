@@ -157,6 +157,11 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.l[@ > 1 && @ < 4]", "$.l[@ > 1  AND  @ < 4]")]
         [InlineData("$.l[@>4||@=1].x", "$.l[@>4 OR @=1].x")]
         [InlineData("$.l[(@.a=1||@.b>2)&&IS_NULL(@.c)].x", "$.l[(@.a=1 OR @.b>2) AND IS_NULL(@.c)].x")]
+        [InlineData("$.l[@.a = 1 || @.b]", "$.l[@.a = 1  OR  @.b]")]
+        [InlineData("$.l[(@.a) && @.b = 'x'].c", "$.l[(@.a)  AND  @.b = 'x'].c")]
+        [InlineData("$.l[@.a = @.b && 1 < @.c]", "$.l[@.a = @.b  AND  1 < @.c]")]
+        [InlineData("IIF($.a = 1, $.b, $.c)", "IIF($.a = 1, $.b, $.c)")]
+        [InlineData("IIF(IS_NULL($.a), $.b, $.c)", "IIF(IS_NULL($.a), $.b, $.c)")]
         [InlineData("$.l[COUNT(@.m[@ != 1])>0&&@.b!=2]", "$.l[COUNT(@.m[@ != 1])>0 AND @.b!=2]")]
         [InlineData("$.l[@ = '&&']", "$.l[@ = '&&']")]
         [InlineData("$.x + .5", "$.x + 0.5")]
@@ -177,10 +182,10 @@ namespace LiteDB.Tests.Issues
             translate.Should().Throw<LiteException>();
 
             // a document without the field could not be inserted any more
-            foreach (var source in new[] { "$.l[@.a && @.b]", "$.l[@.a = 1 || @.b]", "$.l[(@.a) && @.b = 1]", "$.l[@.a && @.b = 1].c" })
+            foreach (var source in new[] { "$.l[@.a && @.b]", "$.l[@.a = @.b || @.c]", "$.l[(@.a) && @.b = @.c]", "[$.a = 1, $.b && $.c, $.d = 7]", "IIF($.a, $.b, 1 = 1)", "$.l[LOWER(@.a) && @.b].c" })
             {
                 translate = () => ExpressionV7.Translate(source);
-                translate.Should().Throw<LiteException>().WithMessage("*is not a comparison*");
+                translate.Should().Throw<LiteException>().WithMessage("*is*a comparison*");
             }
 
             // v4 ends the filter at the dot, the current parser does not
