@@ -455,8 +455,7 @@ namespace LiteDB
         private bool DisposeFirst()
         {
             this.RetireCoordinatedReads();
-            // Any thread can end a pin; its holder closes the engine and releases. Read
-            // under the lock that orders a starting pin's publication with this Dispose.
+            // Any thread can end a pin. Read under the lock that orders a starting pin's publication with this Dispose.
             SharedMutexPin pin;
             using (UninterruptedLock.Enter(_useLock)) pin = _pin;
             this.MarkDisposeOverlaps(pin);
@@ -466,13 +465,14 @@ namespace LiteDB
                 using var waiting = pin.BeginRelease(force: true);
                 if (!pin.CanWaitFrom(Thread.CurrentThread) || this.AdmittedDepth() != 0)
                 {
-                    // The pin's holder still closes its engine; its streams close on return.
+                    // The pin's holder still closes its engine; its streams close when the outermost call returns.
                     this.DeferNativeRelease();
-                    // The outermost call of this thread waits for that close when it returns.
+                    _deferredWait = pin.BeginRelease(force: true);
                     Volatile.Write(ref _deferredPin, pin);
                     Volatile.Write(ref _disposeAfterCall, Thread.CurrentThread);
                     return true;
                 }
+                this.AtOwnershipStage("dispose-waits-for-pin");
                 try { pin.WaitReleased(); }
                 catch
                 {

@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -15,6 +16,54 @@ namespace LiteDB.Tests.Issues
     // One-file Shared: the writer's tenure and the final close, when one of them ends in an unusual way.
     public partial class Issue3047FailedClose_Tests
     {
+        /// <summary>
+        /// The tenure's own thread closes the engine, and is done before Dispose begins to wait for it. The report is still
+        /// raised by the thread of the Dispose, before that or the call around it returns.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Report_never_comes_after_Dispose_returned(bool insideCall)
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            Thread raisedOn = null;
+            events.Raised = () => raisedOn = Thread.CurrentThread;
+            var waits = 0;
+            var engine = OptedOutEngine(file);
+            engine.OwnershipStage = stage =>
+            {
+                if (stage != "dispose-waits-for-pin") return;
+                waits++;
+                Thread.Sleep(500);
+            };
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            using (FailEverySync(file))
+            {
+                if (insideCall) Record.Exception(() => engine.Insert("rows", DisposeInside(), BsonAutoId.Int32));
+                else engine.Dispose();
+            }
+            waits.Should().Be(1);
+            events.All.Should().ContainSingle().Which.Id.Should().Be(7);
+            raisedOn.Should().BeSameAs(Thread.CurrentThread);
+
+            IEnumerable<BsonDocument> DisposeInside()
+            {
+                engine.Dispose();
+                yield return Row(2);
+            }
+        }
+
+        // The writer's tenure ends by Dispose only, however slow the machine is.
+        private static SharedEngine OptedOutEngine(Database file)
+        {
+            var settings = file.Settings();
+            settings.SharedOneFile = true;
+            settings.SharedLinger = 0;
+            settings.DurableCommits = false;
+            return new SharedEngine(settings) { PinIdleLimit = SharedOneFilePublicationFixture.LongIdle };
+        }
+
         /// <summary>The writer thread ended after its call, not inside it: its commit is complete, so the close completes too.</summary>
         [Fact]
         public void Writer_thread_that_exited_after_its_call_does_not_stop_the_final_checkpoint()

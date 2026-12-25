@@ -134,24 +134,6 @@ namespace LiteDB.Tests.Issues
             file.VerifyAtLeast(0);
         }
 
-        /// <summary>Many closes that fail at once: the report is there when Dispose returns, on its thread.</summary>
-        [Fact]
-        public void Report_never_comes_after_Dispose_returned()
-        {
-            for (var round = 0; round < 40; round++)
-            {
-                using var file = new Database(null);
-                using var events = new CloseEvents(file.Filename);
-                Thread raisedOn = null;
-                events.Raised = () => raisedOn = Thread.CurrentThread;
-                var db = OpenOptedOut(file);
-                db.GetCollection("rows").Insert(Row(1));
-                using (FailEverySync(file)) db.Dispose();
-                events.All.Should().ContainSingle("round {0}", round);
-                raisedOn.Should().BeSameAs(Thread.CurrentThread);
-            }
-        }
-
         /// <summary>The finalizer of an abandoned connection closes the files, but never runs the application's listener.</summary>
         [Theory]
         [InlineData(0)]
@@ -211,6 +193,38 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
+        /// A killed process leaves the mutex abandoned, but nothing in the log is waiting for a checkpoint, or it waits by
+        /// choice: also a connection that only read knows that choice.
+        /// </summary>
+        [Theory]
+        [InlineData("shared-legacy", "empty-log")]
+        [InlineData("shared-legacy", "checkpoint-off")]
+#if NET8_0_OR_GREATER
+        [InlineData("shared", "empty-log")]
+        [InlineData("shared", "checkpoint-off")]
+#endif
+        public void Final_close_after_a_killed_process_without_need_for_the_log_reports_nothing(string kind, string log)
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            using (var writer = file.Open(kind))
+            {
+                if (log == "checkpoint-off") writer.CheckpointSize = 0;
+                writer.GetCollection("rows").Insert(Row(1));
+            }
+            (File.Exists(file.Log) && new FileInfo(file.Log).Length > 0).Should().Be(log == "checkpoint-off");
+            var db = file.Open(kind);
+            db.GetCollection("rows").Count().Should().Be(2);
+            using var mutex = SharedMutexFactory.Create(SharedMutexNameFactory.Create(file.Filename, SharedMutexNameStrategy.Default));
+            var killed = new Thread(() => mutex.WaitOne(TimeSpan.FromSeconds(30)));
+            killed.Start();
+            killed.Join();
+            db.Dispose();
+            events.All.Should().BeEmpty();
+            file.VerifyAtLeast(0, 1);
+        }
+
+        /// <summary>
         /// Two threads dispose one connection, and the second holds a lock that the listener wants. The first Dispose lets
         /// the second go before it reports.
         /// </summary>
@@ -237,13 +251,13 @@ namespace LiteDB.Tests.Issues
             using (FailEverySync(file))
             {
                 var first = new Thread(db.Dispose);
+                var second = new Thread(db.Dispose) { IsBackground = true };
                 lock (application)
                 {
                     first.Start();
                     reporting.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    db.Dispose();
-                    clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8), "it would otherwise wait for its limit of 10 seconds");
+                    second.Start();
+                    second.Join(TimeSpan.FromSeconds(8)).Should().BeTrue("it would otherwise wait for its limit of 10 seconds");
                 }
                 first.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
                 LiteDatabase.ReleaseIdle(file.Filename);

@@ -53,14 +53,11 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
-            // run build service
-            var rebuilder = new RebuildService(_settings);
-
             long diff;
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = new RebuildService(_settings).Rebuild(options, collation);
             }
             catch (Exception ex)
             {

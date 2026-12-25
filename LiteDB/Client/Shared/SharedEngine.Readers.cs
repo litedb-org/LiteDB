@@ -194,40 +194,6 @@ namespace LiteDB
             }
         }
 
-        /// <summary>
-        /// Runs on the pin's holder thread while it still owns the mutex. An
-        /// abandoned or forced end closes the engine even under the owner's open
-        /// readers and transactions; nothing else can use it after the release.
-        /// </summary>
-        private void ClosePin(SharedMutexPin pin, bool abandoned)
-        {
-            using (this.OwnershipFrame(HolderRetains))
-            try
-            {
-                this.AtOwnershipStage("before-tenure-close");
-                using (UninterruptedLock.Enter(_useLock))
-                {
-                    // ReadTransform may run in a retained result after Query has
-                    // returned. Its admission must drain before forced/owner-exit
-                    // close, just like operations counted inside the pin itself.
-                    while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
-                    this.ClosePinEngine(pin, abandoned);
-                }
-            }
-            finally
-            {
-                if (Volatile.Read(ref _disposed) != 0 && _releaseNativeAfterPin)
-                {
-                    try { _readers.Dispose(); }
-                    finally
-                    {
-                        try { this.DisposeCoordination(); }
-                        finally { _admission?.Dispose(); }
-                    }
-                }
-            }
-        }
-
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
         {
             if (abandoned) _handleLease?.Dispose();

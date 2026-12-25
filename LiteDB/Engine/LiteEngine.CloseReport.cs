@@ -15,7 +15,7 @@ namespace LiteDB.Engine
         // What stopped the engine before its close, and what its teardown threw then.
         private List<Exception> _stopErrors;
 
-        // The log had content when the engine gave it back.
+        // The log had content when the engine gave it back: commits, or what the next open needs to repair the header.
         private bool _logLeft;
 
         // The teardown after a failure ended, or this engine was disposed from inside it before.
@@ -44,7 +44,7 @@ namespace LiteDB.Engine
         /// <summary>The state a close report needs, taken when nothing but the files is left to close.</summary>
         private void NoteLogBeforeClose()
         {
-            try { _logLeft = _disk != null && _disk.GetFileLength(FileOrigin.Log) > 0; }
+            try { _logLeft = _disk != null && (_disk.LogIsVolatile ? _disk.GetFileLength(FileOrigin.Log) > 0 : _disk.LogHoldsAnything()); }
             catch (Exception) { _logLeft = true; }
         }
 
@@ -72,7 +72,7 @@ namespace LiteDB.Engine
             else if (CloseReports.Flatten(stop).Count > 1 || CloseReports.Flatten(errors).Count != 0 ||
                 (_logLeft && !this.CheckpointOff && !_settings.ReadOnly && !_settings.ReadOnlyStorage))
             {
-                CloseReports.Add(_settings, errors, volatileLogLeft: _logLeft, earlier: stop);
+                CloseReports.Add(_settings, errors, logLeft: _logLeft, earlier: stop);
             }
         }
 

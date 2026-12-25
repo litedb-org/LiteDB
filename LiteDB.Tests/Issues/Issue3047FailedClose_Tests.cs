@@ -9,6 +9,7 @@ using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using LiteDB.Tests.Engine;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -171,6 +172,69 @@ namespace LiteDB.Tests.Issues
             work.Should().Throw<InvalidOperationException>().WithMessage("the application's own error");
             events.All.Should().ContainSingle().Which.Message.Should().Be(Failure);
             file.VerifyRows(0, 1);
+        }
+
+        /// <summary>
+        /// The log holds no commit, but the page that the next open repairs the header with. A failure stopped the engine, so
+        /// that is still needed.
+        /// </summary>
+        [Fact]
+        public void Log_with_only_a_header_journal_is_reported_after_a_failure()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            engine.Checkpoint();
+            var state = (EngineState)typeof(LiteEngine).GetField("_state",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(engine);
+            state.Handle(LiteException.InvalidDatafileState("damaged by the test"));
+            new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
+            engine.Dispose();
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Log.Should().Be("kept");
+            report.Message.Should().Contain("damaged by the test");
+        }
+
+        /// <summary>The checkpoint of a rebuild fails, and then the data file cannot be read: the caller gets only that error.</summary>
+        [UnixFact]
+        public void Failed_close_of_a_rebuild_that_never_started_is_reported()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            engine.CheckpointStage = stage =>
+            {
+                File.Move(file.Filename, file.Filename + ".moved");
+                throw new IOException(Failure);
+            };
+            Record.Exception(() => engine.Rebuild(null)).Should().NotBeNull();
+            engine.Dispose();
+            events.All.Should().ContainSingle().Which.Message.Should().Be(Failure);
+            // The attempt left an empty file there.
+            File.Delete(file.Filename);
+            File.Move(file.Filename + ".moved", file.Filename);
+            file.VerifyRows(0, 1);
+        }
+
+        /// <summary>
+        /// The log was deleted under the open database, so its commit is gone. An empty log would mean that the data file
+        /// has it.
+        /// </summary>
+        [UnixFact]
+        public void Log_that_somebody_deleted_is_not_reported_as_empty()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = file.Open("direct");
+            db.GetCollection("rows").Insert(Row(1));
+            File.Delete(file.Log);
+            db.Dispose();
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Id.Should().Be(7);
+            report.Log.Should().Be("unknown");
+            file.VerifyAtLeast(0);
         }
 
         /// <summary>A step after the checkpoint fails: the report says that the data file alone is complete.</summary>

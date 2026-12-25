@@ -20,7 +20,7 @@ namespace LiteDB.Engine
         /// The log file holds something recovery may need: WAL frames, an outstanding header journal, a
         /// legacy header backup (a conversion's, after its drain emptied the WAL).
         /// </summary>
-        private bool LogHoldsAnything()
+        internal bool LogHoldsAnything()
         {
             var raw = _writer.IsValueCreated ? (_writer.Value as ChecksummedWalStream)?.RawStream ?? _writer.Value : null;
             return this.GetFileLength(FileOrigin.Log) > 0 || _checksums.JournalBytes != 0 || (raw?.Length ?? 0) > 0;

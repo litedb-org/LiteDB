@@ -750,14 +750,15 @@ Every other step of the close still runs. The failure is raised once as the even
 - `kept`: the log file has content. Keep `.db` and `-log` together: the next open recovers the commits.
 - `empty`: no commit is missing from the data file because of the log. Another step failed, for example removing the empty log.
 - `lost`: a stream database without a log stream keeps its log in memory. What the data stream does not have yet is gone.
-- `unknown`: the log could not be read. Treat it as `kept`.
+- `unknown`: the log could not be read, or somebody moved or deleted it while it had content. Look for it, and treat it as `kept`.
 
 The next open cannot recover what never reached the disk: a file that is damaged, or commits with `durable commits=false`
 whose log sync failed.
 
 A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
 checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
-that earlier failure. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
+that earlier failure. If another process still has the database open, that is left to the last process to leave; a
+read-only one reports nothing. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
 either, because only the next open may repair its work: `CloseFailed` says so. The same failure can be reported once in each process
 that met it. With `CHECKPOINT = 0`, as the connection
 last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports

@@ -35,7 +35,7 @@ namespace LiteDB.Tests.Issues
             Thread raisedOn = null;
             events.Raised = () => { lock (application) raisedOn = Thread.CurrentThread; };
             var db = kind == "shared-opted-out"
-                ? new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedLinger = 0, DurableCommits = false })
+                ? OpenThatStaysPinned()
                 : file.Open(kind.Replace("-reader", ""));
             var reader = (IBsonDataReader)null;
             // Too much for a result that is read ahead.
@@ -60,6 +60,15 @@ namespace LiteDB.Tests.Issues
             report.Message.Should().Contain("Device sync of", "it names the cause, not what followed from it");
             raisedOn.Should().BeSameAs(disposer);
             file.VerifyRows(Enumerable.Range(0, rows + 2).ToArray());
+
+            LiteDatabase OpenThatStaysPinned()
+            {
+#if NET8_0_OR_GREATER
+                return new LiteDatabase(OptedOutEngine(file));
+#else
+                throw new NotSupportedException();
+#endif
+            }
         }
 
         /// <summary>An interrupt that arrives during the close neither ends the listener's waits nor gets lost.</summary>
@@ -314,7 +323,7 @@ namespace LiteDB.Tests.Issues
         {
             using var events = new CloseEvents("");
             var settings = new EngineSettings { DataStream = new MemoryStream() };
-            CloseReports.Add(settings, new[] { new IOException(Failure) }, volatileLogLeft: left);
+            CloseReports.Add(settings, new[] { new IOException(Failure) }, logLeft: left);
             events.All.Should().ContainSingle(e => e.Message == Failure).Which.Log.Should().Be(log);
         }
 

@@ -34,18 +34,18 @@ namespace LiteDB.Client.Shared
         /// <param name="errors">What the close steps threw.</param>
         /// <param name="checkpoint">The checkpoint's own failure, if there is one.</param>
         /// <param name="automatic">See the summary.</param>
-        /// <param name="volatileLogLeft">For a log in memory: it had content when it went with the engine.</param>
+        /// <param name="logLeft">The log still had content when the engine gave it back, if the engine knows.</param>
         /// <param name="earlier">What failed before this close and still counts. Its caller got it already.</param>
         /// <returns>True if event 7 reports it.</returns>
         internal static bool Add(EngineSettings settings, IEnumerable<Exception> errors, Exception checkpoint = null,
-            bool automatic = false, bool volatileLogLeft = false, IEnumerable<Exception> earlier = null)
+            bool automatic = false, bool logLeft = false, IEnumerable<Exception> earlier = null)
         {
             var own = Flatten(errors);
             var failures = earlier == null ? own : Flatten(earlier.Concat(own));
             if (failures.Count == 0) return false;
             automatic &= checkpoint != null && failures.All(Flatten(new[] { checkpoint }).Contains);
             // Looked up now: once the locks are given back, another process may already use the log.
-            var report = new Report(settings.Filename, failures, automatic, automatic ? null : LogState(settings, volatileLogLeft), own.Any(IsInterrupt));
+            var report = new Report(settings.Filename, failures, automatic, automatic ? null : LogState(settings, logLeft), own.Any(IsInterrupt));
             Raise(new List<Report> { report });
             return !automatic;
         }
@@ -58,10 +58,11 @@ namespace LiteDB.Client.Shared
             errors.SelectMany(error => error is AggregateException all ? Flatten(all.InnerExceptions) : new List<Exception> { error })
                 .Where(error => !(error is PageCacheInUseException)).Distinct().ToList();
 
-        private static string LogState(EngineSettings settings, bool volatileLogLeft)
+        private static string LogState(EngineSettings settings, bool logLeft)
         {
-            if (settings.LogIsVolatile) return volatileLogLeft ? CloseFailedLog.Lost : CloseFailedLog.Empty;
-            try { return settings.SharedLogIsEmpty() ? CloseFailedLog.Empty : CloseFailedLog.Kept; }
+            if (settings.LogIsVolatile) return logLeft ? CloseFailedLog.Lost : CloseFailedLog.Empty;
+            // Content that is gone from the path: somebody moved or deleted the file.
+            try { return !settings.SharedLogIsEmpty() ? CloseFailedLog.Kept : logLeft ? CloseFailedLog.Unknown : CloseFailedLog.Empty; }
             catch (Exception) { return CloseFailedLog.Unknown; }
         }
 
@@ -177,7 +178,7 @@ namespace LiteDB.Client.Shared
         /// <summary>The log was in memory only (a stream database without a log stream) and still had content:
         /// what the data stream does not have yet is gone.</summary>
         internal const string Lost = "lost";
-        /// <summary>The log could not be read.</summary>
+        /// <summary>The log could not be read, or somebody moved or deleted it while it had content.</summary>
         internal const string Unknown = "unknown";
     }
 }
