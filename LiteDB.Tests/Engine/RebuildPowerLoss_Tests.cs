@@ -357,6 +357,62 @@ namespace LiteDB.Tests.Engine
             Rows(_live, null).Should().Equal(1, 2);
         }
 
+        [OneFileTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void One_file_recovery_with_a_callers_log_is_not_confused_by_its_copy(bool undone)
+        {
+            using var log = new MemoryStream();
+            EngineSettings OneFile() => new EngineSettings { Filename = _live, LogStream = log, SharedOneFile = true };
+            using (var db = new LiteDatabase(new SharedEngine(OneFile())))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                RebuildService.SimulateInstallFailure = stage =>
+                {
+                    if (stage == "before-recovery-marker-delete" || (undone && stage == "after-source-backup")) throw new IOException(stage);
+                };
+                Record.Exception(() => db.Rebuild()).Should().BeOfType<IOException>();
+                RebuildService.SimulateInstallFailure = null;
+                Record.Exception(() => db.Dispose());
+            }
+            LiteDatabase.ReleaseAllIdle();
+            File.Exists(_marker).Should().BeTrue();
+            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false)).Should().BeTrue();
+
+            using (var db = new LiteDatabase(new SharedEngine(OneFile()))) db.GetCollection("rows").Count().Should().Be(1);
+            File.Exists(_marker).Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_second_failed_sync_does_not_hide_the_first()
+        {
+            this.Seed("old");
+            var installing = false;
+            var syncs = 0;
+            RebuildService.SimulateInstallFailure = stage => installing |= stage == "before-recovery-marker";
+            NativeFileSync.SimulateDirectoryErrno = _ => !installing ? 0 : ++syncs == 1 ? EIO : EROFS;
+            Action rebuild = () => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" });
+            rebuild.Should().Throw<FileSyncException>().Which.Errno.Should().Be(EIO);
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+            syncs.Should().Be(2);
+            File.Exists(_marker).Should().BeFalse();
+            Rows(_live, "old").Should().Equal(1, 2);
+        }
+
+        [Fact]
+        public void A_marker_that_cannot_be_looked_up_counts_as_there()
+        {
+            if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) return;
+            var closed = Path.Combine(_directory, "closed");
+            Directory.CreateDirectory(closed);
+            RebuildRecovery.CanBeGuarded(Path.Combine(closed, "data.db")).Should().BeFalse();
+            File.SetUnixFileMode(closed, UnixFileMode.None);
+            try { RebuildRecovery.CanBeGuarded(Path.Combine(closed, "data.db")).Should().BeTrue(); }
+            finally { File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+        }
+
         [Fact]
         public void A_marker_that_cannot_be_discarded_does_not_hide_the_first_error()
         {

@@ -179,7 +179,9 @@ namespace LiteDB.Tests.Engine
             var stray = new byte[] { 1, 2, 3 };
             using (var log = same ? Usual() : (Stream)new MemoryStream())
             {
-                using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, connection);
+                using var scratch = new MemoryStream();
+                scratch.Write(new byte[5], 0, 5);
+                using var db = Over(new EngineSettings { Filename = _live, LogStream = log, TempStream = scratch }, connection);
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(Rows(1, 5));
                 if (empty) db.Checkpoint();
@@ -187,6 +189,7 @@ namespace LiteDB.Tests.Engine
 
                 Action rebuild = () => db.Rebuild(new RebuildOptions { Password = after });
                 rebuild.Should().Throw<InvalidOperationException>().WithMessage("*" + name + "*LogStream*");
+                scratch.Length.Should().Be(5, "nothing is emptied before the refusal");
                 db.GetCollection("rows").Insert(Rows(6, 3));
                 Ids(db).Should().Equal(Enumerable.Range(1, 8));
                 if (same) log.Length.Should().BeGreaterThan(0, "the commits are only in the log");
@@ -510,7 +513,7 @@ namespace LiteDB.Tests.Engine
             Action open = () => new LiteEngine(new EngineSettings { DataStream = source, LogStream = stream, Password = "new" }).Dispose();
             var failure = open.Should().Throw<LiteException>().Which;
             failure.ErrorCode.Should().Be(length == 0 ? LiteException.INVALID_PASSWORD : LiteException.INVALID_DATABASE);
-            failure.Message.Should().Contain("log ").And.Contain(":memory:");
+            failure.Message.Should().Contain("log 'LogStream :memory:'");
             stream.ToArray().Should().Equal(log);
         }
     }

@@ -215,6 +215,7 @@ namespace LiteDB.Engine
         /// </summary>
         private void PrepareCallerStreams(string password)
         {
+            RebuildService.RequireFreeLogName(_settings);
             if (password == _settings.Password) return;
             if (_settings.LogStream != null && !_settings.SharedLogIsEmpty())
                 throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +

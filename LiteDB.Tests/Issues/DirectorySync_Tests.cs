@@ -43,6 +43,16 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_directory_sync_closes_its_descriptor()
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) return;
+            int Open() => Directory.GetFileSystemEntries("/proc/self/fd").Length;
+            var before = Open();
+            for (var i = 0; i < 300; i++) NativeFileSync.SyncDirectory(Path.GetTempPath());
+            Open().Should().BeLessThan(before + 150, "a leak keeps all 300");
+        }
+
+        [Fact]
         public void Without_a_c_library_a_directory_sync_reports_storage_that_cannot_sync()
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;

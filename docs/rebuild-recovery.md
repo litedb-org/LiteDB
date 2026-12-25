@@ -58,7 +58,9 @@ power loss cannot undo the renames. In Direct and two-file Shared mode the datab
 one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`; the old
 password and collation apply then. A sync waits up to 5 s for a free file descriptor before it counts as failed.
 If only the last sync fails, after the marker is gone, `Rebuild` throws as well, but the replacement is live
-(`replacement-published`) and the requested password and collation apply.
+(`replacement-published`) and the requested password and collation apply. In one-file Shared mode a power loss can
+then still bring the marker back, and the next open restores the original without what was committed after the rebuild:
+after such an I/O error, stop and check the disk before you go on.
 
 On storage that cannot sync a directory at all, which the first sync shows, Direct and two-file Shared still rebuild, without this guarantee.
 One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
@@ -91,9 +93,13 @@ Deleting a file does not erase its blocks from the disk.
 A database with a `Filename` and a `LogStream` is not rebuilt while a file is at the usual log name (`data-log.db`):
 `Rebuild` throws `InvalidOperationException` and changes nothing. It has to move a log file away, and if the stream is
 on that file, later commits would go to the moved file and be missing at the next open. LiteDB cannot tell for every
-stream. Open such a database without a `LogStream`, or move a file away that does not belong to it. An open
-with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the same way. A `LogStream` that cannot be
-written makes the database read-only: `Rebuild` then throws `IOException`.
+stream. Only if the stream is on that file, open the database without a `LogStream`: LiteDB then uses the file itself.
+Otherwise move the file away and keep the stream, which can hold commits that a rebuild without it would miss. An open
+with `Upgrade` or `AutoRebuild` that has to rebuild the file is refused in the same way.
+
+A `LogStream` that cannot be written makes the database read-only: `Rebuild` then throws `IOException`. If the stream has
+commits, open the database with a writable copy of the stream and call `Checkpoint()`; then rebuild without a `LogStream`.
+An open with `Upgrade` or `AutoRebuild` does rebuild the file, with the commits of the stream.
 
 ## Databases without a file
 

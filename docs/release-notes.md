@@ -475,7 +475,7 @@ on failing the database can stay guarded (139): see [rebuild recovery](rebuild-r
 With a caller's `LogStream` that still holds commits when the engine closes, a rebuild that changes the password throws
 `InvalidOperationException` and changes nothing: call `Checkpoint()` first. In Shared mode that is
 the normal case. Any other rebuild saves them to `data-log-backup.db`. **Behavior change:** with a `LogStream` and a file at the
-usual log name, `Rebuild` throws `InvalidOperationException`. In 5.0.21 such a rebuild succeeded when the close
+usual log name, `Rebuild` throws `InvalidOperationException`. In 5.0.21 such a rebuild without a password change succeeded when the close
 had emptied the log (the default), but on Unix later commits went to `data-log-backup.db` and were missing after a crash.
 With commits left in the log it threw `ObjectDisposedException` after it had installed the new file. An open that upgrades a v4 file
 or repairs one with `AutoRebuild` rebuilds too and is refused the same way. See
@@ -773,7 +773,7 @@ checksum conversion, e.g. any 5.0.21 file) it opens read-only with `legacy index
 scan` instead, as 5.0.21 read such streams: explicit transactions still work, write
 operations are rejected. Such storage is never checkpointed, promoted to compact
 storage, marked for rebuild or rebuilt (`Checkpoint()` and `Rebuild()` return 0, as
-in 5.x; `Rebuild()` of a database file whose log stream cannot be written throws `IOException`; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
+in 5.x; for a database file whose log stream cannot be written `Rebuild()` throws `IOException`, while `Upgrade` and `AutoRebuild` still rebuild the file; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
 the caller's `EngineSettings` instance is not modified. A non-writable data stream
 without a caller-supplied log stream rejects writes with `IOException` before they
 are acknowledged, including when opening needs no changes. Explicit transactions

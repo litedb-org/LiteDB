@@ -78,7 +78,7 @@ namespace LiteDB.Engine
         public long Rebuild(RebuildOptions options, Collation currentCollation = null)
         {
             using var maintenance = _settings.SharedMaintenance?.Invoke();
-            this.RequireFreeLogName();
+            RequireFreeLogName(_settings);
             var backupFilename = FileHelper.GetSuffixFile(_settings.Filename, "-backup", true);
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetFreeDatabaseFile(_settings.Filename, "-temp");
@@ -101,7 +101,8 @@ namespace LiteDB.Engine
             catch (Exception error) when (callerLog != null && (error.Data[LiveStateDataKey] as string ?? LiveStateOriginal) == LiveStateOriginal)
             {
                 // A marker that stayed names this copy and keeps the engine closed: the stream is not checkpointed any more.
-                if (!RebuildRecovery.CanBeGuarded(_settings.Filename)) RebuildRecovery.Discard(callerLog);
+                // After a failed undo step, such as its last sync, the marker can come back.
+                if (!error.Data.Contains(RollbackErrorsDataKey) && !RebuildRecovery.CanBeGuarded(_settings.Filename)) RebuildRecovery.Discard(callerLog);
                 throw;
             }
         }
@@ -111,13 +112,13 @@ namespace LiteDB.Engine
         /// LogStream is on that file, it follows the moved file on Unix, and the next open misses what is committed to
         /// it from then on. A wrapped stream does not tell its file, so any file at that name refuses the rebuild.
         /// </summary>
-        private void RequireFreeLogName()
+        internal static void RequireFreeLogName(EngineSettings settings)
         {
-            var log = FileHelper.GetLogFile(_settings.Filename);
-            if (_settings.LogStream == null || !FileHelper.ExistsOrThrow(log)) return;
+            var log = FileHelper.GetLogFile(settings.Filename);
+            if (settings.LogStream == null || !FileHelper.ExistsOrThrow(log)) return;
             throw new InvalidOperationException($"Rebuild needs the name '{log}', but a file is there although this database " +
                 "has a LogStream, and no file was changed. If the stream is on that file, open the database without a LogStream " +
-                "to rebuild or upgrade it. Otherwise move the file away.");
+                "to rebuild or upgrade it. Otherwise move the file away, and keep the stream: it can hold commits.");
         }
 
         /// <summary>
