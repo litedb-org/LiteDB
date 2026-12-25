@@ -372,10 +372,10 @@ namespace LiteDB.Tests.Issues
             messages.Should().OnlyHaveUniqueItems().And.Contain(x => x.Contains("unknown type 77"));
         }
 
-        internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int size = 20)
+        internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int third = 3, int size = 20)
         {
             var builder = new V7Builder { SecondIndex = "name=$.from" };
-            rows = builder.Add("rows", Document(1, "ann", size), Document(second, "bob", size), Document(3, "cid", size));
+            rows = builder.Add("rows", Document(1, "ann", size), Document(second, "bob", size), Document(third, "cid", size));
             var temp = builder.Add("temp", Document("ann", "x"), Document("bob", "x"), Document("cid", "x"));
             builder.Build();
 

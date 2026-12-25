@@ -139,15 +139,18 @@ namespace LiteDB.Engine
         private HashSet<BsonValue> GetIdsOfOtherIndexes(CollectionStateV7 state, HashSet<BsonValue> ids)
         {
             var result = new HashSet<BsonValue>();
-            var misled = new BlockSetV7();
+            var done = new BlockSetV7();
 
-            foreach (var document in state.Misled) misled.Add(document.Block.Place);
+            foreach (var document in state.Misled) done.Add(document.Block.Place);
 
             foreach (var node in _nodes.ReadSecondary(state.Collection))
             {
                 var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
 
-                if (blocks?.Count != 1 || misled.Contains(blocks[0].Place) || _account.Blocks.Contains(blocks[0].Place)) continue;
+                if (blocks?.Count != 1 || _account.Blocks.Contains(blocks[0].Place)) continue;
+
+                // an index can have thousands of entries for one document
+                if (done.Add(blocks[0].Place) == false) continue;
 
                 var owner = _indexes.GetOwner(state.Collection, node.DataBlock.PageID, true);
 
@@ -159,6 +162,20 @@ namespace LiteDB.Engine
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Two blocks with the same number make it uncertain which document an entry means. It is not lost if both arrived.
+        /// </summary>
+        public void WithdrawFoundLosses(CollectionStateV7 state)
+        {
+            foreach (var loss in state.Losses.Where(x => x.Primary == false && x.IsFound == false && x.IsPageLoss == false && x.Error == null))
+            {
+                var address = loss.Node.DataBlock;
+                var blocks = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(address.Index);
+
+                loss.IsFound = blocks?.Count > 0 && blocks.All(x => state.Returned.Contains(x.Place));
+            }
         }
 
         /// <summary>

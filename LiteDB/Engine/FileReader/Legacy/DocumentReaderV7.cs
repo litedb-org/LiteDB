@@ -80,6 +80,8 @@ namespace LiteDB.Engine
                 if (doc != null) yield return doc;
             }
 
+            _matcher.WithdrawFoundLosses(state);
+
             LossV7.Report(state.Losses, state.Collection, _report);
 
             if (state.Unproven > 0) _account.AddUnproven(collection, state.Unproven, state.FirstUnproven);
@@ -145,7 +147,7 @@ namespace LiteDB.Engine
 
             if (first.Error != null)
             {
-                foreach (var block in candidates.Where(x => _contents.GetKnown(x)?.Id is null)) _account.Blocks.Add(block.Place);
+                foreach (var block in candidates.Where(x => x == candidates[0] || _contents.GetKnown(x)?.Id is null)) _account.Blocks.Add(block.Place);
 
                 return this.ReadUnnamed(state, node, key, first.Error.Message, first.Error);
             }

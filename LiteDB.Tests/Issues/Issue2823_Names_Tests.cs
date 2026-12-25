@@ -156,6 +156,8 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.a[@.b like 'x' and @.c != 1].d", "$.a[@.b like 'x' and @.c != 1].d")]
         [InlineData("$.l[@ > 1 && @ < 4]", "$.l[@ > 1  AND  @ < 4]")]
         [InlineData("$.l[@>4||@=1].x", "$.l[@>4 OR @=1].x")]
+        [InlineData("$.l[(@.a=1||@.b>2)&&IS_NULL(@.c)].x", "$.l[(@.a=1 OR @.b>2) AND IS_NULL(@.c)].x")]
+        [InlineData("$.l[COUNT(@.m[@ != 1])>0&&@.b!=2]", "$.l[COUNT(@.m[@ != 1])>0 AND @.b!=2]")]
         [InlineData("$.l[@ = '&&']", "$.l[@ = '&&']")]
         [InlineData("$.x + .5", "$.x + 0.5")]
         [InlineData("$.x+.5-1.5", "$.x+0.5-1.5")]
@@ -173,6 +175,13 @@ namespace LiteDB.Tests.Issues
         {
             Action translate = () => ExpressionV7.Translate("$.a.$");
             translate.Should().Throw<LiteException>();
+
+            // a document without the field could not be inserted any more
+            foreach (var source in new[] { "$.l[@.a && @.b]", "$.l[@.a = 1 || @.b]", "$.l[(@.a) && @.b = 1]", "$.l[@.a && @.b = 1].c" })
+            {
+                translate = () => ExpressionV7.Translate(source);
+                translate.Should().Throw<LiteException>().WithMessage("*is not a comparison*");
+            }
 
             // v4 ends the filter at the dot, the current parser does not
             translate = () => ExpressionV7.Translate("$.l[@. a = 1]");
@@ -294,6 +303,9 @@ namespace LiteDB.Tests.Issues
         [InlineData("format($.a, 'D8')", false)]
         [InlineData("LENGTH(FORMAT($.n,'D900000000'))", true)]
         [InlineData("FORMAT($.a, '}{0,900')", true)]
+        [InlineData("FORMAT($.a, '00000')", false)]
+        [InlineData("COUNT($.a[COUNT($.b[@.items > 2])>0])", false)]
+        [InlineData("COUNT($.a[COUNT($.b[@.items > (2)])>0])", false)]
         [InlineData("FORMAT($.a, 'D9' + '00000')", true)]
         [InlineData("FIRST(MAP(ITEMS($.a) => @ + @))", true)]
         [InlineData("COUNT($.a[@.b[0].c[*] > 5 AND (@.d[@ > 1]) = 1])", false)]

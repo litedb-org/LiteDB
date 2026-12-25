@@ -25,6 +25,9 @@ namespace LiteDB.Tests.Issues
         [InlineData("1 2 3 3", 20, "size2 index2=1", "1 r0, 3 r3, 3 r2", ":3 (_id 3) was read at r1 (number 3", "(_id 2) at r1 cannot be read", "v4 counted 4 documents")]
         [InlineData("1 2 2 2 2 3", 20, "index1=3", "1 r0, 2 r2, 2 r1, 2 r4, 3 r5, 2 r3", ":2 (_id 2) was read at r3 (number 4")]
         [InlineData("1 2 3 4 4", 20, "3>2 4>0", "1 r0, 2 r1, 3 r2, 4 r3, 4 r4", ":4 (_id 4) was read at r3", ":5 (_id 4) was read at r4")]
+        [InlineData("1 2 3 4", 900, "0>x 1>0 2>1 3>2", "4 r3, 1 r0, 2 r1, 3 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "(_id 3) was read at r2", "(_id 4) was read at r3")]
+        [InlineData("1 2 2 2 3", 20, "key1=2 id3=2 1>3 0>1 3>0 2>4 4>2", "2 r3, 1 r0, 2 r1, 2 r2, 3 r4", ":1 (_id 1) was read at r0", ":3 (_id 2) was read at r1", ":4 (_id 2) was read at r2", ":5 (_id 3) was read at r4")]
+        [InlineData("1 1 3", 9000, "extend1=0", "1 r0, 3 r2", "(_id 1) at r1 cannot be read: its extend page", "One of them has the content of the other", "v4 counted 3 documents")]
         public void Documents_arrive_once_and_the_report_names_the_right_entries(string ids, int size, string damages, string documents, params string[] rows)
         {
             var builder = new V7Builder();
@@ -69,6 +72,19 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Entry_of_two_blocks_is_not_reported_as_lost_if_both_arrive()
+        {
+            var builder = Issue2823_Damage_Tests.BuildWithSecondIndex(out var rows, second: 1, third: 1);
+            Damage(builder, rows, null, "index1=0");
+            Damage(builder, rows, null, "0>2");
+
+            var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo("1 ann", "1 bob", "1 cid");
+            errors.Should().NotContain(x => x.Contains("(key \"ann\")"));
+        }
+
+        [Fact]
         public void Intact_chunk_with_the_number_of_a_damaged_one_is_not_lost()
         {
             var builder = new V7Builder();
@@ -93,6 +109,7 @@ namespace LiteDB.Tests.Issues
             else if (damage.StartsWith("key")) builder.Set(entry.NodePage, entry.LinkOffset - 4, uint.Parse(target));
             else if (damage.StartsWith("size")) builder.Set(entries[entries.IndexOf(entry) - 1].Page, entries[entries.IndexOf(entry) - 1].BlockOffset + 8, 2147483647u);
             else if (damage.StartsWith("index")) builder.Set(entry.Page, entry.BlockOffset, ushort.Parse(target));
+            else if (damage.StartsWith("extend")) builder.Set(entry.Page, entry.BlockOffset + 2, entries[int.Parse(target)].Extend);
             else if (target == "x") builder.Set(entry.NodePage, entry.LinkOffset + 4, (ushort)99);
             else if (target == "temp") builder.Relink(entry, other);
             else if (target.StartsWith("page")) builder.Set(entry.NodePage, entry.LinkOffset, uint.Parse(target.Substring(4)));

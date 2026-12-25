@@ -394,6 +394,40 @@ namespace LiteDB.Tests.Issues
             assert(db);
         }
 
+        [Theory]
+        [InlineData("Asia/Tokyo", false)]
+        [InlineData("America/Los_Angeles", true)]
+        public void Index_is_checked_with_the_dates_that_it_will_read(string name, bool isKept)
+        {
+            var zone = Environment.GetEnvironmentVariable("TZ");
+
+            try
+            {
+                Environment.SetEnvironmentVariable("TZ", name);
+                TimeZoneInfo.ClearCachedData();
+
+                // Windows ignores the variable
+                if (TimeZoneInfo.Local.Id != name) return;
+
+                // one more day is too late in Tokyo and in UTC, but not in Los Angeles
+                var date = new DateTime(9999, 12, 31, isKept ? 4 : 0, 0, 0, DateTimeKind.Utc).AddHours(isKept ? 0 : -4);
+                var reader = new FakeReader();
+                reader.Collections["rows"] = new[] { new BsonDocument { ["_id"] = 1, ["d"] = date } };
+                reader.Indexes["rows"] = new[] { new IndexInfo { Name = "next", Expression = "DATEADD('day',1,$.d)" } };
+
+                Rebuild(reader, db =>
+                {
+                    db.GetCollection("rows").Count().Should().Be(1);
+                    db.GetCollection("$indexes").Find("name = 'next'").Any().Should().Be(isKept);
+                });
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TZ", zone);
+                TimeZoneInfo.ClearCachedData();
+            }
+        }
+
         internal sealed class FakeReader : IFileReader
         {
             public Dictionary<string, IEnumerable<BsonDocument>> Collections { get; } = new Dictionary<string, IEnumerable<BsonDocument>>();

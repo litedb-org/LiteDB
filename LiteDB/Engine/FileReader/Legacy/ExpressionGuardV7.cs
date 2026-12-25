@@ -58,7 +58,7 @@ namespace LiteDB.Engine
 
                 if (name == "FORMAT" && IsPlainFormat(GetSecondArgument(tokens, i + 2)) == false)
                 {
-                    return "the format in FORMAT is not a plain text, or has a number of more than three digits";
+                    return "the format in FORMAT is not a plain text, or has a letter with a number of more than three digits";
                 }
             }
 
@@ -82,7 +82,7 @@ namespace LiteDB.Engine
                 if (bracket != Bracket.None) brackets.Push(bracket);
 
                 // [*] and ITEMS are loops that nothing can be nested in
-                var isLoop = bracket == Bracket.All || (tokens[i].Type == TokenType.Word && string.Equals(tokens[i].Value, "ITEMS", StringComparison.OrdinalIgnoreCase));
+                var isLoop = bracket == Bracket.All || (bracket == Bracket.Other && IsCall(tokens, i, "ITEMS"));
 
                 loops = Math.Max(loops, brackets.Count(x => x == Bracket.Filter) + (isLoop ? 1 : 0));
                 values = Math.Max(values, brackets.Count(x => x == Bracket.Value));
@@ -93,6 +93,10 @@ namespace LiteDB.Engine
                 }
             }
         }
+
+        // the name of a function stands before its parenthesis
+        private static bool IsCall(List<Token> tokens, int position, string name) => tokens[position].Type == TokenType.OpenParenthesis &&
+            position > 0 && tokens[position - 1].Type == TokenType.Word && string.Equals(tokens[position - 1].Value, name, StringComparison.OrdinalIgnoreCase);
 
         private enum Bracket { None, Other, All, Filter, Value }
 
@@ -106,7 +110,7 @@ namespace LiteDB.Engine
                     return Bracket.Value;
 
                 case TokenType.OpenParenthesis:
-                    return previous?.Type == TokenType.Word && string.Equals(previous.Value, "ARRAY", StringComparison.OrdinalIgnoreCase) ? Bracket.Value : Bracket.Other;
+                    return IsCall(tokens, position, "ARRAY") ? Bracket.Value : Bracket.Other;
 
                 case TokenType.OpenBracket:
                     // .["name"]
@@ -157,6 +161,6 @@ namespace LiteDB.Engine
             (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length < MAX_LENGTH);
 
         private static bool IsPlainFormat(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.String &&
-            Regex.IsMatch(argument[0].Value, @"[{}]|\d{4}") == false;
+            Regex.IsMatch(argument[0].Value, @"[{}]|[A-Za-z]\d{4}") == false;
     }
 }

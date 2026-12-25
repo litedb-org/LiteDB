@@ -137,6 +137,11 @@ namespace LiteDB.Engine
         /// </summary>
         public void CheckIndexes(BsonDocument doc)
         {
+            if (_indexes.Count == 0) return;
+
+            // the index will read the stored document, which gives dates in local time
+            doc = BsonSerializer.Deserialize(BsonSerializer.Serialize(doc));
+
             for (var i = _indexes.Count - 1; i >= 0; i--)
             {
                 var error = this.FindReasonAgainstIndex(_indexes[i].Value, doc);
