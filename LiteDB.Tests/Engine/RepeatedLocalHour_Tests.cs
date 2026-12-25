@@ -27,7 +27,7 @@ namespace LiteDB.Tests.Engine
         /// <summary>Every 30 minutes around the changes of the zones above, and close to both ends of the range. In order, no value twice.</summary>
         private static readonly DateTime[] _instants = new[]
             {
-                new DateTime(1, 1, 1, 0, 30, 0),
+                new DateTime(1, 1, 1, 0, 20, 0),     // no full hours: 05:00 is DateTime.MinValue as a local time of New York on Windows
                 new DateTime(2014, 10, 25, 20, 0, 0), // Moscow moves from UTC+4 to UTC+3
                 new DateTime(2020, 3, 8, 5, 0, 0),    // New York, spring
                 new DateTime(2020, 3, 28, 23, 0, 0),  // Vienna, spring
