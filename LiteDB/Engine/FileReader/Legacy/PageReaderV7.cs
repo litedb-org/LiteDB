@@ -99,10 +99,10 @@ namespace LiteDB.Engine
 
             try
             {
-                var journal = new JournalV7(this.Header, _filePages, this.ReadBuffer);
+                var journal = new JournalV7(this.Header, _filePages, this.ReadBuffer, this.ReadContent);
 
                 this.IsInterrupted = journal.IsInterrupted;
-                this.JournalDamage = journal.Damage;
+                this.JournalProblems = journal.Problems;
                 _journal = journal.Pages;
 
                 if (_journal.TryGetValue(0, out var header)) this.Header = ReadHeader(this.ReadBuffer(header));
@@ -127,9 +127,9 @@ namespace LiteDB.Engine
         public bool IsInterrupted { get; }
 
         /// <summary>
-        /// What is wrong with the copies of these original pages, or null
+        /// What makes the copies of these original pages doubtful
         /// </summary>
-        public string JournalDamage { get; }
+        public List<string> JournalProblems { get; }
 
         /// <summary>
         /// Number of pages that belong to the database and exist in the file
@@ -244,6 +244,41 @@ namespace LiteDB.Engine
 
             error = _places.IsLost(pageID) ? $"the content of page {pageID} is lost" : $"page {pageID} has type {page.PageType} instead of {pageType}";
             return null;
+        }
+
+        /// <summary>
+        /// Read an extend page. If only its type is damaged, everything else follows from the page before it and from the number of
+        /// bytes that are missing.
+        /// </summary>
+        /// <param name="pageID">Page to read</param>
+        /// <param name="previous">Page that leads to it</param>
+        /// <param name="missing">Bytes from this page to the end of the document, or -1 for its first page, which has this number</param>
+        /// <param name="error">Reason if the result is null</param>
+        public PageV7 ReadExtendPage(uint pageID, uint previous, long missing, out string error)
+        {
+            var page = this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);
+
+            if (page != null || pageID < 2 || pageID >= this.UsedPages) return page;
+
+            var buffer = this.ReadContent(pageID);
+            var type = buffer[4];
+
+            buffer[4] = PageV7.TYPE_EXTEND;
+
+            if (BitConverter.ToUInt32(buffer, 0) != pageID || PageRepairV7.IsIntact(buffer, this.MaxPages) == false) return null;
+
+            page = new PageV7(pageID, buffer);
+
+            if (missing < 0) missing = BitConverter.ToInt32(page.Data, 0);
+
+            if (page.PrevPageID != previous || page.ItemCount != Math.Min(missing, PageV7.EXTEND_DATA_SIZE)) return null;
+            if ((page.NextPageID == uint.MaxValue) != (missing <= PageV7.EXTEND_DATA_SIZE)) return null;
+
+            _repairs[pageID] = PageRepairV7.Type(type, PageV7.TYPE_EXTEND);
+            _last = null;
+            this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {_repairs[pageID].Message}");
+
+            return this.ReadPage(pageID, PageV7.TYPE_EXTEND, out error);
         }
 
         private PageV7 ReadHeader(byte[] buffer)

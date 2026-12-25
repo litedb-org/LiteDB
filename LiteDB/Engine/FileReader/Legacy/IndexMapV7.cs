@@ -30,7 +30,10 @@ namespace LiteDB.Engine
             // pages behind links that the other side does not confirm
             public HashSet<uint> Unconfirmed = new HashSet<uint>();
 
-            // the same on level 0: page of the entry and page of the link => number of links
+            // pages behind links that are no index pages: their content is lost
+            public HashSet<uint> LostPages = new HashSet<uint>();
+
+            // unconfirmed links on level 0: page of the entry and page of the link => number of links
             public Dictionary<(uint From, uint To), int> ForeignLinks = new Dictionary<(uint, uint), int>();
 
             // broken links on level 0: page and message
@@ -52,6 +55,9 @@ namespace LiteDB.Engine
         private readonly Dictionary<uint, Group> _groups = new Dictionary<uint, Group>();
         private readonly List<Index> _primary = new List<Index>();
         private List<Index> _secondary;
+
+        // page whose content is lost => groups with a link to it
+        private ILookup<uint, Group> _lostPages;
 
         private readonly DataOwnersV7 _owners = new DataOwnersV7();
 
@@ -150,7 +156,7 @@ namespace LiteDB.Engine
             this.IsIntact = _allCollectionsReadable && _primary.Count == _collections.Count &&
                 _primary.All(x => x.Intact && x.Groups.All(g => g.Problems.Count == 0));
 
-            if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0)))
+            if (_primary.Any(x => x.Intact == false || x.Groups.Any(g => g.Unconfirmed.Count > 0 || g.LostPages.Count > 0)))
             {
                 // know the claims of all other indexes before a damaged index gets a group
                 this.LoadSecondary();
@@ -251,7 +257,8 @@ namespace LiteDB.Engine
                 {
                     var group = this.GetGroup(pageID);
 
-                    if (group != null && group.IsMisplaced == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
+                    if (group == null) this.AssignBehind(pageID, index);
+                    else if (group.IsMisplaced == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
                 }
             }
 
@@ -270,7 +277,39 @@ namespace LiteDB.Engine
 
                         if (group != null && group.IsMisplaced == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
                     }
+
+                    foreach (var pageID in index.Groups[i].LostPages) this.AssignBehind(pageID, index);
                 }
+            }
+        }
+
+        /// <summary>
+        /// The content of an index page is lost. Its neighbours still have links to it, and each page is part of one index only.
+        /// </summary>
+        private void AssignBehind(uint pageID, Index index)
+        {
+            if (pageID < 2 || pageID >= _reader.UsedPages) return;
+
+            if (_lostPages == null)
+            {
+                // read the other index pages, because no link leads to them
+                for (uint i = 2; i < _reader.UsedPages; i++)
+                {
+                    if (_reader.ReadPage(i, out _).PageType == PageV7.TYPE_INDEX) this.GetGroup(i);
+                }
+
+                _lostPages = _groups.Values.Distinct().SelectMany(x => x.LostPages.Select(p => (Page: p, Group: x))).ToLookup(x => x.Page, x => x.Group);
+            }
+
+            var groups = _lostPages[pageID].ToList();
+
+            // another index has a link to it, or starts or ends there
+            if (groups.Any(x => (x.Owner != null && x.Owner != index) || x.Claims.Any(c => c != index))) return;
+            if (_collections.Where((x, i) => x.Value.Indexes.Any(y => (i != index.Collection || y.Slot != index.Info.Slot) && (y.Head.PageID == pageID || y.Tail.PageID == pageID))).Any()) return;
+
+            foreach (var group in groups.Where(x => x.Owner == null && x.IsMisplaced == false && _reader.ReadPage(x.Pages[0], out _).Nodes.All(n => n.Slot == index.Info.Slot)))
+            {
+                Assign(group, index);
             }
         }
 
@@ -377,6 +416,8 @@ namespace LiteDB.Engine
                 pending.Enqueue(link.PageID);
                 return;
             }
+
+            if (page == null && link.PageID > 1 && link.PageID < _reader.UsedPages) group.LostPages.Add(link.PageID);
 
             if (page != null)
             {

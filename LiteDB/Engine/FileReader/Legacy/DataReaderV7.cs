@@ -183,7 +183,7 @@ namespace LiteDB.Engine
                 {
                     if (visited.Add(pageID) == false) throw PageV7.Damaged($"extend page {previous} links back to page {pageID}");
 
-                    var page = _reader.ReadPage(pageID, PageV7.TYPE_EXTEND, out var error) ?? throw PageV7.Damaged(error);
+                    var page = _reader.ReadExtendPage(pageID, previous, previous == uint.MaxValue ? -1 : result.Length - read, out var error) ?? throw PageV7.Damaged(error);
 
                     if (page.Damage != null) throw PageV7.Damaged($"extend page {pageID} is damaged: {page.Damage}");
                     if (page.PrevPageID != previous) this.CheckBackLink(page, previous, result);
@@ -360,6 +360,11 @@ namespace LiteDB.Engine
 
             return _shared.Contains(block.ExtendPageID) || (certain && _allBlocksRead == false);
         }
+
+        /// <summary>
+        /// The page was read as part of a document, although it does not name the page before it
+        /// </summary>
+        public bool IsJoined(uint pageID) => _joined.ContainsKey(pageID);
 
         /// <summary>
         /// Get the first extend pages that no data block names. Returns nothing if a damaged page can have such a block.

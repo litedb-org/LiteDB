@@ -19,8 +19,16 @@ namespace LiteDB.Engine
         // the copy has no valid page id
         private const long NOT_VALID = -1;
 
-        private readonly long _filePages;
+        private const string UNFINISHED = "A write of v4 did not finish. The pages behind the last page are copies of the pages before it, ";
+        private const string DOUBT = ". Documents can have the content of the unfinished write, or be damaged";
+
+        // each finished write of v4 raises this number in the header by one
+        private const int CHANGE_ID_POSITION = 53;
+
+        private const int LAST_PAGE_POSITION = 59;
+
         private readonly Func<long, byte[]> _read;
+        private readonly Func<uint, byte[]> _readPage;
 
         /// <summary>
         /// A write did not finish
@@ -33,56 +41,183 @@ namespace LiteDB.Engine
         public Dictionary<uint, long> Pages { get; } = new Dictionary<uint, long>();
 
         /// <summary>
-        /// What is wrong with the copies, or null
+        /// What makes it doubtful that all pages have their right content
         /// </summary>
-        public string Damage { get; }
+        public List<string> Problems { get; } = new List<string>();
 
-        public JournalV7(PageV7 header, long filePages, Func<long, byte[]> read)
+        /// <param name="header">Header page</param>
+        /// <param name="filePages">Number of pages in the file</param>
+        /// <param name="read">Reads a place of the file as it is. The copies and the header are never encrypted.</param>
+        /// <param name="readPage">Reads and decrypts a page at its own place</param>
+        public JournalV7(PageV7 header, long filePages, Func<long, byte[]> read, Func<uint, byte[]> readPage)
         {
-            _filePages = filePages;
             _read = read;
+            _readPage = readPage;
 
             var first = (long)header.LastPageID + 1;
-            var current = read(0);
-            var hasFlag = current[RECOVERY_FLAG_POSITION] != 0;
+            var hasFlag = read(0)[RECOVERY_FLAG_POSITION] != 0;
+            var isCopyDamaged = false;
 
-            // v4 can overwrite other pages before the header, and then nothing sets the flag. It does not undo that. The copy of
-            // the header proves it: each finished write changes the header.
-            if (hasFlag == false && (first >= filePages || current.SequenceEqual(read(filePages - 1)) == false)) return;
+            // the number of the last page can be damaged, but the copies are in order up to the end of the file
+            if (first >= filePages)
+            {
+                first = this.FindStart(filePages, 0);
 
-            this.IsInterrupted = true;
+                if (first < filePages && hasFlag) this.Problems.Add($"The header names {header.LastPageID} as the last page, but the file has {filePages} pages. The copies that v4 makes before it writes were found from page {first} on");
+            }
+
+            // before the header is written, it is equal to its copy. If the last pages differ, the wrong one is too low, or that page
+            // names another place.
+            if (hasFlag == false && first < filePages && this.GetChange(filePages - 1) == 0)
+            {
+                var copy = BitConverter.ToUInt32(read(filePages - 1), LAST_PAGE_POSITION);
+
+                isCopyDamaged = this.IsLastPage(copy, filePages) == false || (this.IsLastPage(header.LastPageID, filePages) && copy < header.LastPageID);
+
+                if (isCopyDamaged == false) first = (long)copy + 1;
+            }
 
             var ids = new List<long>();
 
             for (var position = first; position < filePages; position++) ids.Add(this.ReadID(position, hasFlag ? position : first));
 
-            // the header that names the new last page was not written, so pages of the new end and older copies come first
             if (hasFlag == false)
             {
-                var start = ids.Count - 1;
+                if (ids.All(x => x == NOT_VALID)) return;
 
-                for (var i = start - 1; i >= 0 && ids[i] != 0; i--)
+                var change = this.GetChange(filePages - 1);
+
+                // the write is finished, and v4 did not get to cut the copies off
+                if (change == 1) return;
+
+                // v4 can overwrite other pages before the header, and then nothing sets the flag. It does not undo that.
+                if (change != 0)
                 {
-                    if (ids[i] != NOT_VALID) start = i;
+                    this.ReportUnclear(ids, first);
+                    return;
                 }
 
-                ids.RemoveRange(0, start);
-                first += start;
+                first += RemoveOlder(ids);
             }
 
-            foreach (var i in FindSorted(ids)) this.Pages[(uint)ids[i]] = first + i;
+            this.IsInterrupted = true;
 
-            var damaged = Enumerable.Range(0, ids.Count).Where(x => ids[x] == NOT_VALID || this.Pages.TryGetValue((uint)ids[x], out var place) == false || place != first + x).Select(x => first + x).ToList();
+            var damaged = this.Load(ids, first);
+
+            if (isCopyDamaged) this.Pages.Remove(0);
 
             if (damaged.Count > 0)
             {
-                this.Damage = $"{damaged.Count} of them cannot be used, at {string.Join(", ", damaged.Take(MAX_PLACES))}{(damaged.Count > MAX_PLACES ? " and others" : "")}";
+                this.Problems.Add(UNFINISHED + $"but {damaged.Count} of them cannot be used, at {Join(damaged)}" + DOUBT);
             }
             else if (ids.Count == 0 || ids[ids.Count - 1] != 0)
             {
-                this.Damage = "the last ones are missing";
+                this.Problems.Add(UNFINISHED + "but the last ones are missing" + DOUBT);
             }
+
+            if (hasFlag == false)
+            {
+                var changed = this.Pages.Where(x => this.IsChanged(x.Key, x.Value)).Select(x => x.Key).ToList();
+
+                if (changed.Count > 0) this.Problems.Add($"A write of v4 did not finish, and v4 itself does not notice this one. It was undone: the original content of {changed.Count} page(s) was read from the copies at the end of the file. If an earlier write was interrupted as well, one of these copies can be too old. The pages are {Join(changed)}");
+            }
+            else if (ids.Count > 0 && ids[0] != NOT_VALID)
+            {
+                // copies in front of the first one: they are older, or the number of the last page is damaged
+                var start = this.FindStart(first, Math.Max(ids[0], 1));
+                var skipped = Enumerable.Range(0, (int)(first - start)).Select(x => start + x).Where(x => this.IsChanged((uint)this.ReadID(x, x), x)).ToList();
+
+                if (skipped.Count > 0) this.Problems.Add($"The header names {header.LastPageID} as the last page, but in front of it are {skipped.Count} page(s) that look like copies as well. If this number is damaged, these pages have the content of an unfinished write. They are at {Join(skipped)}");
+            }
+
+            var foreign = this.Pages.Keys.Where(x => x > 0 && this.IsForeign(x)).ToList();
+
+            if (foreign.Count > 0) this.Problems.Add($"{foreign.Count} page(s) were read from the copies of an unfinished write, but another page is at their place. That page can have the content of the unfinished write, or be lost: {Join(foreign)}");
         }
+
+        /// <summary>
+        /// Without a usable copy of the header nothing tells if the write finished. Then the pages are read as they are.
+        /// </summary>
+        private void ReportUnclear(List<long> ids, long first)
+        {
+            this.Load(ids, first);
+
+            var changed = this.Pages.Where(x => x.Key > 0 && this.IsForeign(x.Key) == false && this.IsChanged(x.Key, x.Value)).Select(x => x.Key).ToList();
+
+            this.Pages.Clear();
+
+            if (changed.Count > 0) this.Problems.Add($"Behind the last page are copies that v4 makes before it writes, and nothing tells if that write finished. If not, these pages have the content of an unfinished write: {Join(changed)}");
+        }
+
+        /// <summary>
+        /// The header that names the new last page was not written, so pages of the new end and older copies can come first. Older
+        /// copies end with a header, or with pages that were never written. Returns the number of removed ids.
+        /// </summary>
+        private static int RemoveOlder(List<long> ids)
+        {
+            var start = ids.Count - 1;
+
+            for (var i = start - 1; i >= 0 && ids[i] != 0 && (ids[i] != NOT_VALID || i == 0 || ids[i - 1] != NOT_VALID); i--)
+            {
+                if (ids[i] != NOT_VALID) start = i;
+            }
+
+            ids.RemoveRange(0, start);
+
+            return start;
+        }
+
+        /// <summary>
+        /// Take the copies that are in order. Returns the places of all others.
+        /// </summary>
+        private List<long> Load(List<long> ids, long first)
+        {
+            var sorted = new HashSet<int>(FindSorted(ids));
+
+            foreach (var i in sorted) this.Pages[(uint)ids[i]] = first + i;
+
+            return Enumerable.Range(0, ids.Count).Where(x => sorted.Contains(x) == false).Select(x => first + x).ToList();
+        }
+
+        /// <summary>
+        /// Go back from a place while the pages in front of it are copies in order
+        /// </summary>
+        private long FindStart(long place, long id)
+        {
+            for (; place > 2; place--)
+            {
+                var previous = this.ReadID(place - 1, place - 1);
+
+                if (previous < id || (previous == id && id > 0)) break;
+
+                id = Math.Max(previous, 1);
+            }
+
+            return place;
+        }
+
+        /// <summary>
+        /// Get the difference between the number of writes in the header and in its copy, or -1 if there is no copy
+        /// </summary>
+        private int GetChange(long position)
+        {
+            if (this.ReadID(position, position) != 0) return -1;
+
+            return unchecked((ushort)(BitConverter.ToUInt16(_read(0), CHANGE_ID_POSITION) - BitConverter.ToUInt16(_read(position), CHANGE_ID_POSITION)));
+        }
+
+        private bool IsChanged(uint pageID, long place) => _readPage(pageID).SequenceEqual(_read(place)) == false;
+
+        private bool IsLastPage(uint pageID, long filePages) => pageID > 1 && pageID < filePages && this.IsForeign(pageID) == false;
+
+        private bool IsForeign(uint pageID)
+        {
+            var content = _readPage(pageID);
+
+            return BitConverter.ToUInt32(content, 0) != pageID && content.IsFullZero() == false;
+        }
+
+        private static string Join<T>(List<T> places) => string.Join(", ", places.Take(MAX_PLACES)) + (places.Count > MAX_PLACES ? " and others" : "");
 
         /// <summary>
         /// Find the longest row of descending ids. A copy that is not part of it has a wrong id. Returns the positions in the list.

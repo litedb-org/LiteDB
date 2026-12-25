@@ -50,7 +50,7 @@ namespace LiteDB.Engine
             if (state.Count != documentCount || state.Losses.Count > 0)
             {
                 // entries of the _id index whose document can still arrive through another index
-                var missing = new Dictionary<BsonValue, LossV7>();
+                var missing = new Dictionary<BsonValue, LossV7>(IdComparerV7.Instance);
 
                 foreach (var loss in state.Losses)
                 {
@@ -76,10 +76,7 @@ namespace LiteDB.Engine
 
             LossV7.Report(state, _report);
 
-            if (state.LostFields > 0)
-            {
-                _report.Add(collection, 0, PageType.Data, $"{state.LostFields} document(s) of collection `{collection}` have fields whose names differ only in case. This version keeps one of them. The first is {state.FirstLostField}");
-            }
+            state.Report(_report);
 
             if (state.Unproven > 0) _account.AddUnproven(collection, state.Unproven, state.FirstUnproven);
 
@@ -142,6 +139,12 @@ namespace LiteDB.Engine
                 // two entries with the same key and the same block
                 if (state.Returned.Contains(block.Place) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
 
+                // the document would be refused below, so do not decode it once for each collection that leads to it
+                if (owner != DataOwnerV7.Same && _indexes.IsIntact == false && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id) && state.Recovery.FindUnnamed(key) != null)
+                {
+                    return this.ReadUnnamed(state, node, key, "that document can belong to another collection");
+                }
+
                 var content = this.ReadContent(state, block, key);
 
                 // key and _id are the same, so v4 has this id as well
@@ -168,7 +171,7 @@ namespace LiteDB.Engine
                 return this.ReadUnnamed(state, node, key, first.Error.Message, first.Error);
             }
 
-            if (first.Bytes.Data == null && first.Id is null) throw TooLarge(state, node, true, first);
+            if (first.Bytes.Data == null && first.Id is null) throw LossV7.TooLarge(state.Collection, node, true, first.Bytes.Length);
 
             // the entry of another document can have the _id as its key, because that key was cut as well
             if (candidates.Count == 1 && ContentReaderV7.IsCutDate(key, first.Id) && this.IsLinkRight(state, page, candidates[0], first, true))
@@ -365,7 +368,11 @@ namespace LiteDB.Engine
                 _report.Add(state.Collection, loss.Node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(loss.Node, true)} was read through another index, because it was not found at {loss.Node.DataBlock}: {loss.Reason}");
             }
 
-            return this.Return(state, node, false, block, content);
+            var doc = this.Return(state, node, false, block, content);
+
+            if (loss == null && doc != null) state.AddUnlisted(block, content);
+
+            return doc;
         }
 
         /// <summary>
@@ -402,7 +409,7 @@ namespace LiteDB.Engine
 
             if (content.Bytes.Data == null)
             {
-                throw TooLarge(state, node, primary, content);
+                throw LossV7.TooLarge(state.Collection, node, primary, content.Bytes.Length);
             }
 
             // two collections can explain one damaged link. More copies would only multiply the size of a hostile file.
@@ -460,12 +467,6 @@ namespace LiteDB.Engine
 
             return doc;
         }
-
-        /// <summary>
-        /// Nothing is damaged: the user can shorten the document in v4, but not after an upgrade without it
-        /// </summary>
-        private static LiteException TooLarge(CollectionStateV7 state, IndexNodeV7 node, bool primary, ContentV7 content) =>
-            new LiteException(0, $"The document of {LossV7.Describe(node, primary)} in collection `{ReportV7.Shorten(state.Collection)}` has {content.Bytes.Length} bytes, and the limit of this version is {MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
 
         private ContentV7 ReadContent(CollectionStateV7 state, DataBlockV7 block, BsonValue wanted)
         {

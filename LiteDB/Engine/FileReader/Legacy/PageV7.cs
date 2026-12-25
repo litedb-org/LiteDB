@@ -101,6 +101,11 @@ namespace LiteDB.Engine
         public List<DataBlockV7> Blocks { get; } = new List<DataBlockV7>();
 
         /// <summary>
+        /// The header and the first documents of this data page are lost
+        /// </summary>
+        public bool IsStartLost { get; }
+
+        /// <summary>
         /// Number of blocks that were found behind the damaged part of the page
         /// </summary>
         public int LastBlocks { get; private set; }
@@ -115,6 +120,7 @@ namespace LiteDB.Engine
         public PageV7(uint pageID, byte[] buffer, PageRepairV7 repair = null, bool isAmbiguous = false, Func<uint, bool> isExtendStart = null)
         {
             this.IsAmbiguous = isAmbiguous;
+            this.IsStartLost = repair?.IsStart == true;
 
             var reader = new ByteReader(buffer);
 
@@ -142,16 +148,16 @@ namespace LiteDB.Engine
                     case TYPE_EXTEND: this.Data = reader.ReadBytes(EXTEND_DATA_SIZE); break;
                 }
 
-                if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
             }
             catch (Exception ex)
             {
                 // only memory is read here, so any failure is caused by the content of the page
                 this.Damage = ex is LiteException ? ex.Message : "a number in it is out of range";
 
-                if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
                 if (this.PageType == TYPE_DATA && isExtendStart != null) this.ReadLastBlocks(buffer, isExtendStart);
             }
+
+            if (repair != null && repair.Items >= 0) this.Damage = repair.Message;
         }
 
         public IndexNodeV7 FindNode(ushort index) => this.Nodes.Find(x => x.Position.Index == index);

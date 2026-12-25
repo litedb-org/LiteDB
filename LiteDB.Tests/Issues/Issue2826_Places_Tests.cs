@@ -55,6 +55,15 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Added_copy_of_a_later_page_loses_nothing()
+        {
+            var pages = Split(Three());
+            pages.Insert(5, pages[9]);
+
+            ShouldHaveAll(Issue2826_Fixture.UpgradeAny(Join(pages)));
+        }
+
+        [Fact]
         public void Pages_that_changed_their_places_in_a_circle_lose_nothing()
         {
             var pages = Split(Three());

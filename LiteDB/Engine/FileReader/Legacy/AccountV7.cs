@@ -121,10 +121,10 @@ namespace LiteDB.Engine
             }
 
             // their data blocks are lost, or have a damaged link and lead to another document
-            foreach (var part in LossV7.Split(_starts.Where(x => _named.Contains(x) == false)))
+            foreach (var part in LossV7.Split(_starts.Where(x => _named.Contains(x) == false && _contents.IsJoined(x) == false)))
             {
                 this.HasGaps = true;
-                _report.Add(null, part[0], PageType.Data, $"No data block leads to the extend pages of {part.Count} document(s), so their data blocks are lost or damaged. The first page of each: {string.Join(", ", part)}");
+                _report.Add(null, part[0], PageType.Data, $"No data block leads to the extend pages of {part.Count} document(s), so their data blocks are lost or damaged. The first page of each: {string.Join(", ", part.Select(DescribeStart))}");
             }
 
             // a document of a lost collection with the right _id looks the same as the right one
@@ -137,6 +137,13 @@ namespace LiteDB.Engine
             {
                 _report.Add(null, 0, PageType.Header, $"The header names {_reader.Header.LastPageID} as the last page, but the pages up to {last} are in use. This can also be the rest of an interrupted write");
             }
+        }
+
+        private string DescribeStart(uint pageID)
+        {
+            var id = _contents.ReadStart(pageID);
+
+            return id is null ? pageID.ToString() : $"{pageID} (_id {ReportV7.Shorten(id)})";
         }
 
         /// <summary>
@@ -209,6 +216,12 @@ namespace LiteDB.Engine
         public void ReportDamagedPage(string collection, PageV7 page)
         {
             if (page.Damage == null || _damagedPages.Add(page.PageID) == false) return;
+
+            if (page.IsStartLost)
+            {
+                _report.Add(collection, page.PageID, PageType.Data, $"The start of data page {page.PageID} is lost. {page.LastBlocks} document(s) were found behind the lost part");
+                return;
+            }
 
             _report.Add(collection, page.PageID, PageType.Data, $"Data page {page.PageID} is damaged behind document {page.Blocks.Count - page.LastBlocks} of {page.ItemCount}: {page.Damage}" +
                 (page.LastBlocks > 0 ? $". The last {page.LastBlocks} document(s) of the page start behind the damage" : ""));

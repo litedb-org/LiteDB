@@ -23,6 +23,9 @@ namespace LiteDB.Engine
         // higher than all limits
         private const int NOT_CONSTANT = 1000000;
 
+        // arrays and documents that an expression makes inside each other
+        private const int MAX_VALUE_DEPTH = 3;
+
         // each path can lead to a value as large as the document
         private const int MAX_PATHS = 10;
 
@@ -33,8 +36,11 @@ namespace LiteDB.Engine
             "IS_ARRAY IS_BINARY IS_OBJECTID IS_GUID IS_BOOLEAN IS_DATETIME IS_MAXVALUE INT LONG DATE IS_INT IS_LONG IS_BOOL IS_DATE " +
             "YEAR MONTH DAY HOUR MINUTE SECOND DATEADD DATEDIFF KEYS IIF LENGTH LOWER UPPER SUBSTRING LPAD RPAD FORMAT").Split(' '), StringComparer.OrdinalIgnoreCase);
 
-        // functions that keep all values of a list in memory
-        private static readonly HashSet<string> _collectors = new HashSet<string>(new[] { "JOIN", "ARRAY" }, StringComparer.OrdinalIgnoreCase);
+        // functions that read a list without keeping its values
+        private static readonly HashSet<string> _aggregates = new HashSet<string>("COUNT MIN MAX FIRST LAST AVG SUM ALL".Split(' '), StringComparer.OrdinalIgnoreCase);
+
+        // functions that make an array or a document
+        private static readonly HashSet<string> _builders = new HashSet<string>(new[] { "ARRAY", "EXTEND" }, StringComparer.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> _constants = new HashSet<string>(new[] { "true", "false", "null" }, StringComparer.OrdinalIgnoreCase);
 
@@ -68,6 +74,11 @@ namespace LiteDB.Engine
 
             if (Enumerable.Range(0, tokens.Count).Count(x => IsPathStart(tokens, x)) > MAX_PATHS) return $"it reads more than {MAX_PATHS} values of the document";
 
+            if (HasDeepValues(tokens)) return $"it has more than {MAX_VALUE_DEPTH} arrays or documents inside each other";
+
+            // `*` is the whole document in v5, and v4 has it only in `[*]` and for a multiplication
+            if (Enumerable.Range(0, tokens.Count).Any(x => tokens[x].Type == TokenType.Asterisk && IsAllowedAsterisk(tokens, x) == false)) return "v4 does not have its value *";
+
             var separators = 0;
             var width = 0;
 
@@ -80,8 +91,11 @@ namespace LiteDB.Engine
                 if (name == "JSON") return "its function JSON has no limit for nested values";
                 if (_functions.Contains(name) == false) return "v4 does not have its function " + ReportV7.Shorten(name);
 
-                // this makes a value of each byte
-                if (name == "ITEMS" && tokens.Any(x => x.Type == TokenType.Word && _collectors.Contains(x.Value))) return "ITEMS together with JOIN or ARRAY can fill the memory";
+                // this makes a value of each byte, and v5 collects them in an array where it needs a single value
+                if (name == "ITEMS" && i > 0 && (i < 2 || tokens[i - 1].Type != TokenType.OpenParenthesis || _aggregates.Contains(tokens[i - 2].Value) == false))
+                {
+                    return "ITEMS can fill the memory if it is not the whole expression, or inside a function such as COUNT or MAX";
+                }
 
                 if (name == "LPAD" || name == "RPAD")
                 {
@@ -98,6 +112,44 @@ namespace LiteDB.Engine
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// v5 turns an array or a document into JSON where it needs a text. That doubles all quotes, for each one around it.
+        /// </summary>
+        private static bool HasDeepValues(List<Token> tokens)
+        {
+            // open brackets of all kinds: does it make an array or a document?
+            var brackets = new Stack<bool>();
+
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                switch (tokens[i].Type)
+                {
+                    case TokenType.OpenBrace: brackets.Push(true); break;
+                    case TokenType.OpenBracket: brackets.Push(i == 0 || _pathEnds.Contains(tokens[i - 1].Type) == false); break;
+                    case TokenType.OpenParenthesis: brackets.Push(i > 0 && _builders.Contains(tokens[i - 1].Value ?? "")); break;
+                    case TokenType.CloseBrace: case TokenType.CloseBracket: case TokenType.CloseParenthesis:
+                        if (brackets.Count > 0) brackets.Pop();
+                        break;
+                }
+
+                if (brackets.Count(x => x) > MAX_VALUE_DEPTH) return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsAllowedAsterisk(List<Token> tokens, int position)
+        {
+            if (position == 0 || position == tokens.Count - 1) return false;
+
+            var before = tokens[position - 1].Type;
+
+            // the asterisk of a path is between its brackets
+            if (before == TokenType.OpenBracket) return position > 1 && _pathEnds.Contains(tokens[position - 2].Type) && tokens[position + 1].Type == TokenType.CloseBracket;
+
+            return _pathEnds.Contains(before) || before == TokenType.CloseBrace || before == TokenType.String || before == TokenType.Int || before == TokenType.Double;
         }
 
         /// <summary>

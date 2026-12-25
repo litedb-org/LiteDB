@@ -217,10 +217,7 @@ namespace LiteDB.Engine
                 _report.Add(null, 0, PageType.Header, $"Page 0 was repaired: its type is {_reader.HeaderType}, but its content is that of type {PageV7.TYPE_HEADER}");
             }
 
-            if (_reader.JournalDamage != null)
-            {
-                _report.Add(null, 0, PageType.Header, $"A write of v4 did not finish. The pages behind the last page are copies of the pages before it, but {_reader.JournalDamage}. Documents can have the content of the unfinished write, or be damaged");
-            }
+            foreach (var problem in _reader.JournalProblems) _report.Add(null, 0, PageType.Header, problem);
 
             if (_reader.IsSaltDamaged)
             {

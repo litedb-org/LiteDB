@@ -60,7 +60,7 @@ namespace LiteDB.Engine
             var isCopy = isInPlace && other.SequenceEqual(buffer);
 
             // the content at this place belongs to the page that it names
-            if (isCopy || (isInPlace == false && this.GetPlace(named) == pageID && this.IsPage(buffer, pageID)))
+            if (isCopy || (isInPlace == false && this.IsPlace(named, pageID, buffer) && this.IsPage(buffer, pageID)))
             {
                 var found = this.FindMissing(pageID, named);
 
@@ -136,7 +136,18 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get the only place with a page of this name, which is not its own place. Returns 0 if there is none.
+        /// This is the place that has a page, or one of several places with the same content
+        /// </summary>
+        private bool IsPlace(uint pageID, uint place, byte[] buffer)
+        {
+            var found = this.GetPlace(pageID);
+
+            return found == place || (found > 1 && _reader.ReadContent((uint)found).SequenceEqual(buffer));
+        }
+
+        /// <summary>
+        /// Get the place with a page of this name, which is not its own place. Returns 0 if there is none, and SEVERAL if there are
+        /// several with different contents.
         /// </summary>
         private long GetPlace(uint pageID)
         {
@@ -167,7 +178,9 @@ namespace LiteDB.Engine
 
             if (named < 2 || named == position) return;
 
-            _places[named] = _places.ContainsKey(named) ? SEVERAL : position;
+            // an added page can be a copy of the right one
+            if (_places.TryGetValue(named, out var other) == false) _places[named] = position;
+            else if (other != SEVERAL && _reader.ReadContent((uint)other).SequenceEqual(_reader.ReadContent((uint)position)) == false) _places[named] = SEVERAL;
         }
     }
 }

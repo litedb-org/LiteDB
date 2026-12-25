@@ -38,6 +38,11 @@ namespace LiteDB.Engine
         /// </summary>
         public int Items { get; private set; } = -1;
 
+        /// <summary>
+        /// The whole page header is lost
+        /// </summary>
+        public bool IsStart => _position == 0;
+
         public PageRepairV7(int position, long value, int size, string message)
         {
             _position = position;
@@ -53,13 +58,16 @@ namespace LiteDB.Engine
             return new PageRepairV7(COUNT_POSITION, count, 2, "only zeros follow") { Items = found };
         }
 
+        public static PageRepairV7 Type(byte type, byte expected) =>
+            new PageRepairV7(TYPE_POSITION, expected, 1, $"its type is {type}, but its content is that of type {expected}");
+
         /// <summary>
         /// Write the repaired value into a copy of the page
         /// </summary>
         public void Apply(byte[] buffer)
         {
             // the page id is in front of all others, so nothing in the header is right
-            if (_position == 0) Array.Clear(buffer, 0, PageV7.PAGE_HEADER_SIZE);
+            if (this.IsStart) Array.Clear(buffer, 0, PageV7.PAGE_HEADER_SIZE);
 
             for (var i = 0; i < _size; i++) buffer[_position + i] = (byte)(_value >> (8 * i));
         }
@@ -93,7 +101,7 @@ namespace LiteDB.Engine
                 if (other != PageV7.TYPE_EXTEND && (count == 0 || end == PageV7.PAGE_HEADER_SIZE)) continue;
                 if (IsIntact(buffer, other, count, end, pages) == false) continue;
 
-                return new PageRepairV7(TYPE_POSITION, other, 1, $"its type is {type}, but its content is that of type {other}");
+                return Type(type, other);
             }
 
             return null;

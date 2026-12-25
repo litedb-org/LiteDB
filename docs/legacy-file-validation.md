@@ -86,7 +86,9 @@ entry, these numbers are the only sign.
   `_id` among those that no data block leads to. A row says so in both cases.
 - If the `_id` index does not lead to all documents that the collection page
   counts, the other indexes of the collection are read too, and then the documents
-  without an entry on data pages that certainly belong to the collection.
+  without an entry on data pages that certainly belong to the collection. A row names
+  the documents that only another index has, because v4 can have stopped while it
+  deleted them.
 - A collection whose header entry is damaged is found by its page. If two parts
   of the file disagree and nothing decides which one is right, the document is
   copied and a row says what is doubtful, or it is not copied and a row says so.
@@ -97,8 +99,11 @@ entry, these numbers are the only sign.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
   these originals, as v4 does on its next open. It also uses them if the write stopped
-  before it got to the header, which v4 does not notice. A row says if some of the
-  originals are damaged or missing.
+  before it got to the header, which v4 does not notice. In this case a row names the
+  pages, because an original can be too old if an earlier write was interrupted as well.
+  A row also says if some of the originals are damaged or missing. If the copy of the
+  header is damaged, nothing tells whether the write is complete. Then the pages are read
+  as they are, and a row names those that differ from their originals.
 
 Some losses cannot be avoided:
 
@@ -107,15 +112,19 @@ Some losses cannot be avoided:
   spelling is always kept.
 - If a page of the `_id` index is destroyed, and the collection has no other index,
   its documents are copied only if their data page has another document of the
-  collection. The others are listed with their address.
+  collection whose index entry is still readable. The others are listed with their
+  address.
 - An index on an expression that v4 did not have, or that could take unlimited time
   or memory, is not created, and a row names it. This includes `JSON`, `JOIN` with
-  separators that are not short texts, `ITEMS` together with `JOIN` or `ARRAY`, widths
-  in `LPAD`, `RPAD` or `FORMAT` that are not numbers or give 1000 or more together,
-  filters with a path from the root (`$`), more than 10 paths, and the operators `&&` and
-  `||`. Create such an index again in the syntax of this version.
+  separators that are not short texts, `ITEMS` unless it is the whole expression or
+  directly inside a function such as `MAX`, widths in `LPAD`, `RPAD` or `FORMAT` that are
+  not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
+  as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
+  the operators `&&` and `||`. Create such an index again in the syntax of this version.
 - If the header is an old copy, the collections created later are not read, because an
   interrupted write looks the same. A row names each of them.
+- One changed bit in the number of writes in the header, together with a write that
+  stopped before it got to the header, can look like a complete write.
 - v7 has no checksums. Changed bytes inside a document that is still valid, or in the
   name, the field or the unique mark of an index, cannot be found, and neither can two
   exchanged links of the same kind. A unique index with a changed field can get the same

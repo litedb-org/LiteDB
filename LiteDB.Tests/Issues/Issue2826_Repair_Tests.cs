@@ -170,7 +170,7 @@ namespace LiteDB.Tests.Issues
 
             var messages = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages();
 
-            messages.Should().ContainSingle(x => x.StartsWith("No data block leads to the extend pages of 1 document(s)") && x.EndsWith($": {row.Extend}"));
+            messages.Should().ContainSingle(x => x.StartsWith("No data block leads to the extend pages of 1 document(s)") && x.EndsWith($": {row.Extend} (_id 1)"));
             messages.Should().ContainSingle(x => x.StartsWith("1 document(s) of collection `bb` were read, but nothing but their own index entry confirms it"));
         }
 

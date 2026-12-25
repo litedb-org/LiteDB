@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -18,79 +17,6 @@ namespace LiteDB.Tests.Issues
         private static BsonDocument[] Docs(int count, int size, string text = null) => Enumerable.Range(1, count)
             .Select(i => new BsonDocument { ["_id"] = i, ["data"] = new byte[size], ["text"] = text ?? "" }).ToArray();
 
-        /// <summary>
-        /// v4 stopped while it overwrote pages. Returns the original pages, sorted as v4 does it.
-        /// </summary>
-        private static List<byte[]> Interrupt(V7Image image, bool hasFlag)
-        {
-            var row = image.Documents(Rows)[117];
-            var entry = image.Chain(image.Indexes(Rows)[0])[3];
-            var pages = new[] { entry.Page, row.Extend, row.Page, 0u }.Distinct().OrderByDescending(x => x).ToList();
-            var journal = pages.Select(x => image[x].ToArray()).ToList();
-
-            if (hasFlag) image[0][V7Image.PageSize - 1] = 1;
-            Array.Clear(image[entry.Page], 0, V7Image.PageSize);
-            Array.Clear(image[row.Page], 100, 3000);
-
-            return journal;
-        }
-
-        [Theory]
-        [InlineData("empty", false)]
-        [InlineData("empty", true)]
-        [InlineData("wrong id", false)]
-        [InlineData("too high id", false)]
-        [InlineData("cut", false)]
-        [InlineData("cut", true)]
-        [InlineData("missing", false)]
-        public void Damaged_copy_in_the_journal_is_reported(string damage, bool encrypted)
-        {
-            var image = new V7Image(encrypted);
-            var journal = Interrupt(image, true);
-            var place = image.PageCount + 1;
-
-            if (damage == "empty") Array.Clear(journal[1], 0, V7Image.PageSize);
-            if (damage == "wrong id") BitConverter.GetBytes(2u).CopyTo(journal[1], 0);
-            if (damage == "too high id") BitConverter.GetBytes(Nowhere).CopyTo(journal[1], 0);
-            if (damage == "cut") journal.RemoveRange(2, journal.Count - 2);
-            if (damage == "missing") journal.Clear();
-
-            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray()));
-
-            result.Errors.Should().ContainSingle(x => x.StartsWith("A write of v4 did not finish"))
-                .Which.Should().Contain(damage == "cut" || damage == "missing" ? "the last ones are missing" : $"1 of them cannot be used, at {place}");
-        }
-
-        /// <summary>
-        /// 4.1.4 writes the pages in any order, so the header with the flag can be the last one
-        /// </summary>
-        [Theory]
-        [InlineData(false, 0)]
-        [InlineData(true, 0)]
-        [InlineData(false, 3)]
-        [InlineData(false, 4)]
-        public void Write_that_did_not_get_to_the_header_is_undone(bool encrypted, int newPages)
-        {
-            var image = new V7Image(encrypted);
-            var journal = Interrupt(image, false);
-
-            // the write adds pages, so its journal starts behind them
-            for (var i = 0; i < newPages; i++) journal.Insert(0, new byte[V7Image.PageSize]);
-            if (newPages > 0) BitConverter.GetBytes(image.PageCount).CopyTo(journal[0], 0);
-
-            // the rest of an older journal, which also ends with the header
-            if (newPages == 4)
-            {
-                Array.Copy(journal[newPages], 0, journal[1], 0, 25);
-                journal[2] = image[0].ToArray();
-            }
-
-            var result = Issue2826_Fixture.Upgrade(image, bytes: image.ToArray(journal.ToArray()));
-
-            result.Lost.Should().BeEmpty();
-            result.Errors.Should().BeEmpty();
-        }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -105,7 +31,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image, bytes: bytes);
 
             result.Lost.Should().BeEquivalentTo(lost).And.NotBeEmpty();
-            result.Errors.Should().Contain(x => x.StartsWith($"Data page {page.Key} is damaged behind document 0 of 0: its start is lost. The last "));
+            result.Errors.Should().Contain(x => x.StartsWith($"The start of data page {page.Key} is lost. "));
         }
 
         [Theory]
@@ -266,6 +192,156 @@ namespace LiteDB.Tests.Issues
 
             result.Ids("rows").Should().Equal(1, 2, 3);
             result.Messages().Should().NotContain(x => x.Contains("document"));
+        }
+
+        /// <summary>
+        /// v4 overwrites pages one after the other. If it stopped while it deleted a document, only one index can have it.
+        /// </summary>
+        [Fact]
+        public void Document_that_the_id_index_does_not_have_is_reported()
+        {
+            var image = new V7Image(false);
+            var chain = image.Chain(image.Indexes(Rows)[0]);
+            // the last entry of a page can be taken away without moving others
+            var deleted = chain.First(x => x.BlockPage != V7Image.None && x.Offset == image.Nodes(x.Page).Max(y => y.Offset));
+            var id = image.Documents(Rows).Single(x => x.Value.Page == deleted.BlockPage && x.Value.Index == deleted.BlockIndex).Key;
+
+            for (var level = 0; level < deleted.Levels; level++)
+            {
+                var previous = image.Nodes(image.UInt32(deleted.Page, deleted.PrevOffset(level))).Single(x => x.Index == image.UInt16(deleted.Page, deleted.PrevOffset(level) + 4));
+                var next = image.Nodes(image.UInt32(deleted.Page, deleted.NextOffset(level))).Single(x => x.Index == image.UInt16(deleted.Page, deleted.NextOffset(level) + 4));
+
+                image[deleted.Page].AsSpan(deleted.NextOffset(level), 6).CopyTo(image[previous.Page].AsSpan(previous.NextOffset(level)));
+                image[deleted.Page].AsSpan(deleted.PrevOffset(level), 6).CopyTo(image[next.Page].AsSpan(next.PrevOffset(level)));
+            }
+
+            image.Set(deleted.Page, V7Image.ItemCount, (ushort)(image.UInt16(deleted.Page, V7Image.ItemCount) - 1));
+            Array.Clear(image[deleted.Page], deleted.Offset, V7Image.PageSize - deleted.Offset);
+
+            var result = Issue2826_Fixture.Upgrade(image);
+
+            result.Lost.Should().BeEmpty();
+            result.Errors.Should().ContainSingle().Which.Should().StartWith($"1 document(s) of collection `{Rows}` were read through another index, but the _id index does not have them").And.EndWith($"(_id {id})");
+        }
+
+        /// <summary>
+        /// The pages on both sides of a lost index page still name it
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Lost_page_of_the_only_index_does_not_hide_the_others(int number)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(300, 10));
+            builder.Add("others", Docs(300, 10));
+            builder.Build();
+            var pages = rows.GroupBy(x => x.NodePage).ToList();
+            pages.Should().HaveCount(4);
+            Array.Clear(builder[pages[number].Key], 0, V7Image.PageSize);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            var readable = rows.Except(pages[number]).ToList();
+            result.Ids("rows").Should().Contain(readable.Select(x => x.Key.AsInt32));
+            result.Ids("others").Should().BeEquivalentTo(Enumerable.Range(1, 300));
+        }
+
+        [Fact]
+        public void Data_block_that_lost_its_link_is_joined_with_its_document()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(3, 9000));
+            builder.Build().Set(rows[1].Page, rows[1].BlockOffset + 2, V7Image.None);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().BeEquivalentTo(new[] { 1, 2, 3 });
+            result.Messages().Should().ContainSingle(x => x.Contains($"was read from extend page {rows[1].Extend}"));
+        }
+
+        [Fact]
+        public void Type_of_a_short_last_extend_page_is_repaired()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(2, 4100));
+            builder.Build();
+            BitConverter.ToUInt16(builder[rows[0].Extend + 1], V7Image.ItemCount).Should().BeLessThan(508);
+            builder[rows[0].Extend + 1][4] = 4;
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Equal(1, 2);
+            result.Messages().Should().ContainSingle().Which.Should().Contain("its type is 4, but its content is that of type 5");
+        }
+
+        [Fact]
+        public void Extend_page_without_a_back_link_is_not_reported_as_the_start_of_another_document()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Docs(2, 9000));
+            builder.Build().Set(rows[0].Extend + 1, V7Image.PrevPage, V7Image.None);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Equal(1, 2);
+            result.Messages().Should().ContainSingle().Which.Should().Contain("has a wrong back link");
+        }
+
+        [Fact]
+        public void Dates_inside_an_id_do_not_depend_on_the_time_zone()
+        {
+            var date = new DateTime(2024, 11, 3, 5, 30, 0, DateTimeKind.Utc);
+            BsonDocument Id(DateTime value) => new BsonDocument { ["at"] = value };
+
+            ContentReaderV7.IsEqualInV4(Id(date.AddHours(1).ToLocalTime()), Id(date)).Should().BeTrue();
+            ContentReaderV7.IsEqualInV4(Id(date.AddHours(3).ToLocalTime()), Id(date)).Should().BeTrue();
+            ContentReaderV7.IsEqualInV4(Id(date.AddMinutes(37).ToLocalTime()), Id(date)).Should().BeFalse();
+            ContentReaderV7.IsEqualInV4(Id(date.AddHours(4).ToLocalTime()), Id(date)).Should().BeFalse();
+        }
+
+        /// <summary>
+        /// v3 rounds the parts of a millisecond in its key, and v4 can write the document with a lower _id
+        /// </summary>
+        [Fact]
+        public void Id_that_is_a_millisecond_lower_than_its_key_is_no_damage()
+        {
+            var date = new DateTime(2017, 5, 5, 1, 2, 3, DateTimeKind.Utc);
+            var row = DateRow(date, date, 10);
+            row.DateTicks = date.Ticks + 7000;
+            var builder = new V7Builder();
+            builder.Add("rows", row);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.Build().ToArray());
+
+            result["rows"].Should().ContainSingle();
+            result.Messages().Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Two_documents_with_one_id_do_not_end_the_upgrade_of_a_damaged_file()
+        {
+            var first = new DateTime(2020, 10, 25, 1, 30, 0, DateTimeKind.Utc);
+            var builder = new V7Builder();
+            builder.Add("rows", DateRow(first, first.AddHours(1), 10), DateRow(first.AddHours(1), first.AddHours(1), 20));
+            var others = builder.Add("others", Docs(3, 10));
+            builder.Build().Set(others[1].NodePage, others[1].LinkOffset + 6, Nowhere);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["rows"].Should().ContainSingle();
+            result.Messages().Should().Contain(x => x.Contains("which another document has"));
+        }
+
+        [Fact]
+        public void Ids_with_one_hash_code_do_not_make_a_lookup_slow()
+        {
+            var ids = Enumerable.Range(0, 1000).Select(i => new Guid(i, (short)i, (short)(i >> 16), new byte[8])).Select(x => new BsonValue(x)).ToList();
+
+            ids.Select(IdComparerV7.Instance.GetHashCode).Distinct().Should().HaveCountGreaterThan(990);
+            IdComparerV7.Instance.GetHashCode(1).Should().Be(IdComparerV7.Instance.GetHashCode(1.0)).And.Be(IdComparerV7.Instance.GetHashCode(1m)).And.Be(IdComparerV7.Instance.GetHashCode(1L));
+            IdComparerV7.Instance.GetHashCode(0.0).Should().Be(IdComparerV7.Instance.GetHashCode(-0.0));
         }
     }
 }

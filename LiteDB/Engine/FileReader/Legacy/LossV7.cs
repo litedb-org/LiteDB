@@ -20,6 +20,12 @@ namespace LiteDB.Engine
         // the reason is the same for all entries that lead to the data page
         public bool IsPageLoss;
 
+        /// <summary>
+        /// Nothing is damaged: the user can shorten the document in v4, but not after an upgrade without it
+        /// </summary>
+        public static LiteException TooLarge(string collection, IndexNodeV7 node, bool primary, int length) =>
+            new LiteException(0, $"The document of {Describe(node, primary)} in collection `{ReportV7.Shorten(collection)}` has {length} bytes, and the limit of this version is {Constants.MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
+
         private const int ITEMS_PER_REPORT = 100;
 
         // the key of another index does not tell which document it was
