@@ -59,6 +59,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3192_SharedExpressionText",
                           "Issue_3198_NestedOrAndOverflow", "Issue_3198_RebuiltFilterText",
                           "Issue_3202_SystemCollectionStopsEngine",
+                          "Issue_3230_LogFileRights",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
                           "SharedSymlinkedTmpfsCoordination",
