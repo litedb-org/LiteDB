@@ -7,6 +7,9 @@ namespace LiteDB
         private const string SerializeAction = MappingFailure.Serializing;
         private const string DeserializeAction = "deserializing";
 
+        // Up to this depth a user callback that keeps the exception never sees it change.
+        private const int CopiedMembers = 32;
+
         /// <summary>
         /// Describe a member failure as one sentence: the member path from the outermost entity, then the original error.
         /// A failure that already carries a path (it happened in a nested entity) is extended, not wrapped again, so the
@@ -24,16 +27,17 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Exception filter: where the stack runs low, add the member to the exception itself and let it pass. Catching it
-        /// and throwing an extended copy in every entity holds the stack of each throw until the last one, which ended the
-        /// process below about 150 nested entities. The filter runs on top of the whole failed call, so it builds no text.
-        /// A refusal for lack of stack passes as it is.
+        /// Exception filter: below many entities, or where the stack runs low, add the member to the exception itself and
+        /// let it pass. Catching it and throwing an extended copy in every entity holds the stack of each throw until the
+        /// last one, which ended the process below about 150 nested entities, and takes quadratic time. The filter runs on
+        /// top of the whole failed call, so it builds no text. A refusal for lack of stack passes as it is.
         /// </summary>
         private static bool ExtendMemberFailure(string action, Type entity, MemberMapper member, Exception error)
         {
             if (!(error is LiteException lite)) return false;
             if (lite.StackExhausted) return true;
-            if (lite.Mapping == null || lite.Mapping.Action != action || NestingGuard.HasStack()) return false;
+            if (lite.Mapping == null || lite.Mapping.Action != action) return false;
+            if (lite.Mapping.Depth < CopiedMembers && NestingGuard.HasStack()) return false;
 
             lite.Mapping.AddOuter(entity.Name + "." + member.MemberName);
             return true;
