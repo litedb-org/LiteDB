@@ -9,7 +9,7 @@ namespace LiteDB.Tests.Engine
     {
         private static IBsonDataReader Wrap(IBsonDataReader inner) => (IBsonDataReader)Activator.CreateInstance(
             typeof(UnboundEngine).GetNestedType("Reader", BindingFlags.NonPublic),
-            BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { inner }, null);
+            BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { inner, new LiteDB.Client.Shared.SharedCallFailure() }, null);
 
         [Theory]
         [InlineData(false)]
