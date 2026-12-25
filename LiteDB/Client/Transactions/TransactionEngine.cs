@@ -6,10 +6,11 @@ using LiteDB.Engine;
 namespace LiteDB
 {
     /// <summary>The engine seen by a handle's collections: every call runs inside that handle.</summary>
-    internal sealed class TransactionEngine : EngineFacade
+    internal sealed class TransactionEngine : EngineFacade, ICallReports
     {
         private readonly LiteTransaction _owner;
         internal TransactionEngine(LiteTransaction owner) : base(null) { _owner = owner; }
+        public void Failed(Exception error) => _owner.Failed(error);
         protected override ILiteEngine Inner => _owner.Storage;
         protected override T Invoke<T>(Func<T> action) => _owner.Dispatch(action);
         public override int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => base.Insert(collection, _owner.Calls.Input(docs), autoId);
@@ -28,7 +29,7 @@ namespace LiteDB
     }
 
     /// <summary>A reader owned by its handle; the handle closes it on completion.</summary>
-    internal sealed class TransactionReader : IBsonDataReader, IEndedReader
+    internal sealed class TransactionReader : IBsonDataReader, IEndedReader, ICallReports
     {
         // Cached delegates: a streamed row allocates no closure (AS2-PERF-03).
         private static readonly Func<TransactionReader, BsonValue> CurrentOf = reader => reader.Reader.Current;
@@ -53,6 +54,7 @@ namespace LiteDB
             _closed = inner;
             inner?.Dispose();
         }
+        public void Failed(Exception error) => _owner.Failed(error);
         public void StopOnDamage(Exception cleanup) => (_closed as IEndedReader)?.StopOnDamage(cleanup);
     }
 }

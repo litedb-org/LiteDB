@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -20,6 +21,12 @@ namespace LiteDB.Client.Coordinated
     {
         /// <summary>Largest message a peer accepts. Settable only by tests.</summary>
         internal static int MaxMessageBytes { get; set; } = 64 * 1024 * 1024;
+
+        /// <summary>
+        /// Containers of a message around a document of the caller, with room to spare: the deepest document that a database
+        /// can hold passes, and the engine refuses a deeper one, as without a coordinator.
+        /// </summary>
+        private const int EnvelopeDepth = 8;
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -105,7 +112,11 @@ namespace LiteDB.Client.Coordinated
             var body = new byte[length];
             ReadExactly(stream, body, token);
             // As a lost connection: it is out of step, and the code of this error could stop the coordinator's engine.
-            try { return BsonSerializer.Deserialize(body); }
+            try
+            {
+                using var reader = new BufferReader(body);
+                return reader.ReadDocument(containerDepth: 1 - EnvelopeDepth).GetValue();
+            }
             catch (Exception ex) { throw new IOException("A message to or from the coordinator could not be read: " + ex.Message, ex); }
         }
 

@@ -319,9 +319,9 @@ namespace LiteDB
 
             var tokenizer = new Tokenizer(commandReader);
             var sql = new SqlParser(_context.Engine, tokenizer, parameters);
-            var reader = sql.Execute();
-
-            return reader;
+            try { return sql.Execute(); }
+            // Also one that cannot be parsed (#2803).
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>
@@ -331,7 +331,8 @@ namespace LiteDB
         {
             if (command == null) throw new ArgumentNullException(nameof(command));
 
-            return this.ExecuteSql(command, parameters);
+            try { return this.ExecuteSql(command, parameters); }
+            catch (Exception error) { _context.Engine.Report(error); throw; }
         }
 
         /// <summary>

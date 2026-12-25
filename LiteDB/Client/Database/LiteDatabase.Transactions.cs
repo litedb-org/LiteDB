@@ -49,11 +49,12 @@ namespace LiteDB
                     catch (Exception cleanup) { closed.Attach("LiteDB.TransactionCleanupError", cleanup); }
                     throw closed;
                 }
+                (_engine as LiteEngine)?.CallFailure.Succeeded();
                 return transaction;
             }
             catch (Exception error)
             {
-                _transactionHandles.Failures.Failed(error);
+                _engine.Report(error);
                 _transactionHandles.Abandon();
                 throw;
             }

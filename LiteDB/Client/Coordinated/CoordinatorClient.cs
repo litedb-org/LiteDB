@@ -12,6 +12,13 @@ using static LiteDB.Client.Coordinated.CoordinatorProtocol;
 
 namespace LiteDB.Client.Coordinated
 {
+    /// <summary>The documents of a statement, which make calls of their own.</summary>
+    internal interface IStatementDocuments
+    {
+        /// <summary>The statement failed: refuse the calls that the end of its documents makes.</summary>
+        void Refuse();
+    }
+
     /// <summary>
     /// A process that is not the coordinator. Each thread uses its own pipe session,
     /// matching the engine's thread-bound transactions. Reads outside a transaction
@@ -89,6 +96,7 @@ namespace LiteDB.Client.Coordinated
             catch (Exception error) { failure = (error as CoordinatorLostException)?.Statement ?? error; throw; }
             finally
             {
+                if (failure != null) (e as IStatementDocuments)?.Refuse();
                 try { e.Dispose(); }
                 catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.InputRelease, cleanup); }
             }

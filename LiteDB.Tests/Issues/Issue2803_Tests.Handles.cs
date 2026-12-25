@@ -94,6 +94,114 @@ namespace LiteDB.Tests.Issues
             file.Verify();
         }
 
+        private class Unfit { public int Id { get; set; } public int payload { get; set; } }
+
+        private class Throws { public int Id { get; set; } public int Value => throw new InvalidOperationException("injected getter failure"); }
+
+        /// <summary>The call fails in the client, before the engine sees it or behind it, or while a result is read on.</summary>
+        [Theory]
+        [InlineData("map", null)]
+        [InlineData("map one", null)]
+        [InlineData("insert", null)]
+        [InlineData("insert id", null)]
+        [InlineData("update", null)]
+        [InlineData("update id", null)]
+        [InlineData("upsert id", null)]
+        [InlineData("sql", null)]
+        [InlineData("later row", null)]
+        [InlineData("begin", null)]
+        [InlineData("rollback", null)]
+        [InlineData("other database", null)]
+        [InlineData("handle map", null)]
+        [InlineData("handle insert", null)]
+        [SharedLayouts("insert")]
+        [SharedLayouts("sql")]
+        [SharedLayouts("handle map")]
+        [SharedLayouts("handle insert")]
+        public void Failed_rollback_of_a_handle_does_not_hide_a_failure_in_the_client(string how, bool? oneFile)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var fault = new Fault(new IOException("injected rollback failure"));
+            Exception first = null;
+
+            var failure = Record.Exception(() =>
+            {
+                using var engine = oneFile == null ? (ILiteEngine)new LiteEngine(file.Settings()) : new SharedEngine(Sharing(file, oneFile.Value));
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                using var other = new LiteDatabase(engine, disposeOnClose: false);
+                using var transaction = db.BeginTransaction();
+                transaction.GetCollection("rows").Insert(Row(10, 20000));
+                // A failure of the handle's own code rolls it back at once.
+                if (how.StartsWith("handle")) ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
+                first = Record.Exception(() => Fail(how, db, other, transaction));
+                if (fault.Hits == 0) ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
+                if (first != null) throw first;
+            });
+
+            fault.Hits.Should().Be(1);
+            first.Should().NotBeNull();
+            failure.Should().BeSameAs(first);
+            Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
+            file.Verify();
+        }
+
+        private static void Fail(string how, LiteDatabase db, LiteDatabase other, ILiteTransaction transaction)
+        {
+            const string bad = "SELECT { x: SUBSTRING('abc', 0, 99) } FROM $indexes";
+            var throws = db.GetCollection<Throws>("rows");
+            switch (how)
+            {
+                case "map": db.GetCollection<Unfit>("rows").FindAll().ToList(); break;
+                case "map one": db.GetCollection<Unfit>("rows").FindById(1); break;
+                case "insert": throws.Insert(new Throws()); break;
+                case "insert id": throws.Insert(1, new Throws()); break;
+                case "update": throws.Update(new Throws()); break;
+                case "update id": throws.Update(1, new Throws()); break;
+                case "upsert id": throws.Upsert(1, new Throws()); break;
+                case "sql": db.Execute("SELECT $ FROM rows WHERE ("); break;
+                case "later row": db.Execute("SELECT { x: SUBSTRING('ab', 0, _id) } FROM rows ORDER BY _id").ToList(); break;
+                case "begin": while (true) db.BeginTransaction();
+                case "rollback":
+                    try { db.Execute(bad).ToList(); }
+                    catch (Exception) { db.Rollback(); throw; }
+                    break;
+                case "other database": other.Execute(bad).ToList(); break;
+                case "handle map": transaction.GetCollection<Unfit>("rows").FindAll().ToList(); break;
+                case "handle insert": transaction.GetCollection<Throws>("rows").Insert(new Throws()); break;
+            }
+        }
+
+        /// <summary>The caller has handled the first error once something else worked: the rollback's is the next one.</summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("read on")]
+        [InlineData("begin")]
+        public void Failed_rollback_of_a_handle_is_reported_after_a_later_success(string later)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var fault = new Fault(new IOException("injected rollback failure"));
+            Exception handled = null;
+
+            var failure = Record.Exception(() =>
+            {
+                using var db = new LiteDatabase(new LiteEngine(file.Settings()));
+                using var open = db.Execute("SELECT $ FROM rows");
+                using var transaction = db.BeginTransaction();
+                transaction.GetCollection("rows").Insert(Row(10, 20000));
+                handled = Record.Exception(() => db.Execute("SELECT { x: SUBSTRING('abc', 0, 99) } FROM $indexes").ToList());
+                if (later == "insert") db.GetCollection("others").Insert(Row(1));
+                else if (later == "read on") open.Read().Should().BeTrue();
+                else db.BeginTransaction().Dispose();
+                ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
+            });
+
+            handled.Should().NotBeNull();
+            handled.Data.Count.Should().Be(0);
+            failure.Should().BeSameAs(fault.Error);
+        }
+
         /// <summary>Two handles had a refused call: the later error is the one on its way.</summary>
         [Fact]
         public void Failed_rollback_is_attached_to_the_last_refused_call()

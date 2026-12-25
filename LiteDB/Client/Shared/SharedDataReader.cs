@@ -9,7 +9,7 @@ using LiteDB.Utils;
 
 namespace LiteDB
 {
-    public class SharedDataReader : IBsonDataReader
+    public class SharedDataReader : IBsonDataReader, ICallReports
     {
         private readonly IBsonDataReader _reader;
         private readonly Action _dispose;
@@ -82,6 +82,8 @@ namespace LiteDB
                 throw;
             }
         }
+
+        void ICallReports.Failed(Exception error) => _calls?.Failed(error);
 
         private bool ReadNext()
         {

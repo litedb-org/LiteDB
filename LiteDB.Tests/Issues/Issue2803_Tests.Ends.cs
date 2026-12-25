@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -13,6 +14,77 @@ namespace LiteDB.Tests.Issues
     /// <summary>When the failed end of a result is news again, and which of two failed ends is thrown.</summary>
     public partial class Issue2803_Tests
     {
+        /// <summary>A call in a loop over a result of a Direct database fails, and then the end of that result.</summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("map")]
+        [InlineData("handled")]
+        public void Failed_end_of_a_direct_result_does_not_hide_the_error_of_a_call(string call)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var release = new InvalidOperationException("injected end of the source");
+            Exception first = null;
+            using var engine = new LiteEngine(file.Settings());
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            IEnumerable<BsonDocument> Endless()
+            {
+                try { for (var id = 1; ; id++) yield return Row(id); }
+                finally { throw release; }
+            }
+            engine.RegisterSystemCollection("$endless", () => Endless());
+
+            var failure = Record.Exception(() =>
+            {
+                foreach (var row in db.GetCollection("$endless").FindAll())
+                {
+                    if (call == "map") first = Record.Exception(() => db.GetCollection<Unfit>("rows").FindAll().ToList());
+                    else first = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                    if (call != "handled") throw first;
+                    db.GetCollection("rows").Count().Should().Be(Rows);
+                    break;
+                }
+            });
+
+            first.Should().BeOfType<LiteException>();
+            failure.Should().BeSameAs(call == "handled" ? release : first);
+            if (call == "handled") first.Data.Count.Should().Be(0);
+            else Attached(first, release, "LiteDB.QueryRelease");
+        }
+
+        /// <summary>The same on a Shared connection, whose result ends with a failed close, for a document that does not fit.</summary>
+        [Theory]
+        [SharedLayouts]
+        public void Failed_end_of_a_shared_result_does_not_hide_that_a_document_does_not_fit(bool oneFile)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            Fill(file);
+            var release = new IOException("injected close failure");
+            Exception first = null;
+            var closes = 0;
+            using var engine = new SharedEngine(Sharing(file, oneFile));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.BeginTrans().Should().BeTrue();
+
+            var failure = Record.Exception(() =>
+            {
+                foreach (var row in db.GetCollection("large").FindAll())
+                {
+                    first = Record.Exception(() => db.GetCollection<Unfit>("rows").FindAll().ToList());
+                    // An engine that stopped is closed when its result ends.
+                    ((EngineState)Field(Core(engine), "_state")).Stop(new IOException("injected failure of another thread"));
+                    engine.OwnershipStage = stage => { if (stage == "core-closed" && Interlocked.Increment(ref closes) == 1) throw release; };
+                    throw first;
+                }
+            });
+
+            engine.OwnershipStage = null;
+            closes.Should().BeGreaterThan(0);
+            failure.Should().BeSameAs(first);
+            Attached(first, release, ReleaseKey);
+        }
+
         /// <summary>The end of a result that streams from a snapshot fails.</summary>
         private static void FailEnd(IBsonDataReader reader, Exception release)
         {

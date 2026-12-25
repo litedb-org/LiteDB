@@ -33,8 +33,10 @@ namespace LiteDB.Client.Shared
     /// park the connection in its idle participant (Shared linger, design 6.2), where a later lease
     /// with equal settings adopts it; the released lease never reaches it again.
     /// </remarks>
-    internal sealed class SharedConnectionLease : ILiteEngine
+    internal sealed class SharedConnectionLease : ILiteEngine, Utils.ICallReports
     {
+        void Utils.ICallReports.Failed(Exception error) => Utils.CallReports.Report(_engine, error);
+
         private readonly SharedEngine _engine;
         // The settings the connection was constructed from; null: never parked (linger off, a caller
         // delegate or stream, or a connection not opened from a connection string).

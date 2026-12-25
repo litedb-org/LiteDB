@@ -8,7 +8,7 @@ using LiteDB.Utils;
 
 namespace LiteDB
 {
-    public partial class SharedEngine
+    public partial class SharedEngine : ICallReports
     {
         /// <summary>How long Dispose waits for admitted calls of other threads to return.</summary>
         internal static readonly TimeSpan DisposeCallWait = TimeSpan.FromSeconds(10);
@@ -142,6 +142,8 @@ namespace LiteDB
         }
 
         private readonly SharedCallFailure _callFailure = new SharedCallFailure();
+
+        void ICallReports.Failed(Exception error) => _callFailure.Failed(error);
 
         /// <summary>
         /// Run a public call; the admission it made, if any, ends when it returns. <paramref name="recovers"/> is a call

@@ -29,7 +29,7 @@ namespace LiteDB
         {
             _readers = new HandleReaders(_gate);
             _handles = handles;
-            _failures = handles?.Failures ?? new Client.Shared.SharedCallFailure();
+            _failures = engine.CallFailure;
             _transaction = engine.BeginHandleTransaction();
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -43,6 +43,9 @@ namespace LiteDB
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
+
+        /// <summary>A call of this handle failed in the client.</summary>
+        internal void Failed(Exception error) => _failures.Failed(error);
 
         internal HandleCallScope Calls => _calls;
         public LiteTransactionState State => _transaction?.Outcome ?? _outcome;

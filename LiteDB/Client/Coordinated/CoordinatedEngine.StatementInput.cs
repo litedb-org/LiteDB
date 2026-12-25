@@ -25,10 +25,11 @@ namespace LiteDB.Engine
 
             IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
 
-            private sealed class Enumerator : IEnumerator<BsonDocument>
+            private sealed class Enumerator : IEnumerator<BsonDocument>, IStatementDocuments
             {
                 private readonly StatementInput _input;
                 private readonly IEnumerator<BsonDocument> _documents;
+                private bool _refuse;
 
                 internal Enumerator(StatementInput input, IEnumerator<BsonDocument> documents)
                 {
@@ -50,7 +51,16 @@ namespace LiteDB.Engine
 
                 public void Reset() => _documents.Reset();
 
-                public void Dispose() => _documents.Dispose();
+                /// <summary>The statement failed. What the end of its documents would write can no longer be a part of it.</summary>
+                public void Refuse() => _refuse = true;
+
+                public void Dispose()
+                {
+                    var outer = _input._engine._statement.Value;
+                    if (_refuse) _input._engine._statement.Value = _input._client;
+                    try { _documents.Dispose(); }
+                    finally { _input._engine._statement.Value = outer; }
+                }
             }
         }
     }

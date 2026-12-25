@@ -89,6 +89,8 @@ namespace LiteDB.Utils
                     if (_results._attached != null) _results._attached(failure, cleanup);
                     else (reader as IEndedReader)?.StopOnDamage(cleanup);
                 }
+                // The results and transaction handles around this one end next.
+                if (failure != null) (reader as ICallReports)?.Failed(failure);
             }
         }
     }

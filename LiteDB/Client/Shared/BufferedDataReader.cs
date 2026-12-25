@@ -9,7 +9,7 @@ namespace LiteDB.Client.Shared
     /// A completed result held in memory. It owns no engine, lock or lease.
     /// A failure met while producing it is raised after the rows that preceded it.
     /// </summary>
-    internal sealed class BufferedDataReader : IBsonDataReader
+    internal sealed class BufferedDataReader : IBsonDataReader, ICallReports
     {
         private readonly IReadOnlyList<BsonValue> _values;
         private readonly ExceptionDispatchInfo _failure;
@@ -71,6 +71,8 @@ namespace LiteDB.Client.Shared
             _calls?.Succeeded();
             return true;
         }
+
+        void ICallReports.Failed(Exception error) => _calls?.Failed(error);
 
         public void Dispose()
         {

@@ -49,7 +49,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
 
             _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId);
 
@@ -61,7 +61,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            return _engine.Update(_collection, new[] { _map.Serialize(entity, options) }) > 0;
+            return _engine.Update(_collection, new[] { this.ToDocument(entity, options) }) > 0;
         }
 
         public T FindById(BsonValue id)
@@ -98,6 +98,13 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
+        // Before the statement: a failure is still one of this call (#2803).
+        private BsonDocument ToDocument(T entity, GeneratedExecutionOptions options)
+        {
+            try { return _map.Serialize(entity, options); }
+            catch (Exception error) { _engine.Report(error); throw; }
+        }
+
         // These leave the end of the entities to the statement, so that it does not hide why one could not be converted (#2803).
         private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
             new ConvertedInput<T, BsonDocument>(entities, entity =>
@@ -116,7 +123,7 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
 
             return _engine.Upsert(_collection, CollectionOperations.WithGeneratedId(entity, document, _id, _autoId), _autoId) == 1;
         }
@@ -135,7 +142,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Upsert(_collection, new[] { document }, _autoId) > 0;
@@ -147,7 +154,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             return _engine.Update(_collection, new[] { document }) > 0;
@@ -188,7 +195,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var document = _map.Serialize(entity, options);
+            var document = this.ToDocument(entity, options);
             document["_id"] = id;
 
             _engine.Insert(_collection, new[] { document }, _autoId);

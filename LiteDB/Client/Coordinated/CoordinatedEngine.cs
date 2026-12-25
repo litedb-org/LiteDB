@@ -162,9 +162,9 @@ namespace LiteDB.Engine
                     Reachability.Sometimes("refusal:coordinator-transaction-aborted");
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
-                // The documents went on after their statement was cut off: nothing of theirs may be saved without it.
+                // The documents went on after their statement failed or was cut off: nothing of theirs may be saved without it.
                 if (_statement.Value != null && (_statement.Value != client || !client.InStatement))
-                    throw new LiteException(0, "The statement whose documents make this call was cut off.");
+                    throw new LiteException(0, "The statement whose documents make this call failed or was cut off.");
                 if (host != null) return host.Run(local);
                 try { return remote(client); }
                 catch (CoordinatorLostException lost)

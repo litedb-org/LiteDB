@@ -14,7 +14,7 @@ namespace LiteDB
         {
             if (entity == null) throw new ArgumentNullException(nameof(entity));
 
-            var doc = _mapper.ToDocument(entity);
+            var doc = this.ToDocument(entity);
 
             _engine.Insert(_collection, CollectionOperations.WithGeneratedId(entity, doc, _id, _autoId), _autoId);
 
@@ -29,7 +29,7 @@ namespace LiteDB
             if (entity == null) throw new ArgumentNullException(nameof(entity));
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var doc = _mapper.ToDocument(entity);
+            var doc = this.ToDocument(entity);
 
             doc["_id"] = id;
 
@@ -55,6 +55,13 @@ namespace LiteDB
             if (entities == null) throw new ArgumentNullException(nameof(entities));
 
             return _engine.Insert(_collection, this.GetBsonDocs(entities), _autoId);
+        }
+
+        /// <summary>The document of a single entity, made before the statement. A failure is still one of this call (#2803).</summary>
+        private BsonDocument ToDocument(T entity)
+        {
+            try { return _mapper.ToDocument(entity); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
         /// <summary>

@@ -11,7 +11,7 @@ namespace LiteDB
     /// The engine seen by ordinary database objects. A mapper or input callback running inside a
     /// transaction handle's operation must not inherit that handle: each call clears the binding.
     /// </summary>
-    internal sealed class UnboundEngine : ILiteEngine
+    internal sealed class UnboundEngine : ILiteEngine, ICallReports
     {
         private readonly ILiteEngine _inner;
         private readonly TransactionHandles _handles;
@@ -21,8 +21,9 @@ namespace LiteDB
         {
             _inner = inner;
             _handles = handles;
-            _failures = inner is LiteEngine ? handles?.Failures : null;
+            _failures = (inner as LiteEngine)?.CallFailure;
         }
+        public void Failed(Exception error) => _inner.Report(error);
         private T Call<T>(Func<T> action)
         {
             if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
@@ -77,7 +78,7 @@ namespace LiteDB
         { return Call(() => _inner.Pragma(name, value)); }
         public void Dispose() => TransactionContext.Unbound(() => { _inner.Dispose(); return true; });
 
-        private sealed class Reader : IBsonDataReader, IEndedReader
+        private sealed class Reader : IBsonDataReader, IEndedReader, ICallReports
         {
             private readonly IBsonDataReader _inner;
             private readonly SharedCallFailure _failures;
@@ -97,7 +98,24 @@ namespace LiteDB
                     return read;
                 }
             }
-            public void Dispose() { using (TransactionContext.MaskBinding()) _inner.Dispose(); }
+            public void Dispose()
+            {
+                using (TransactionContext.MaskBinding())
+                {
+                    try { _inner.Dispose(); }
+                    // As for a result of a Shared connection: the caller has the error of the call that ended the reading.
+                    catch (Exception cleanup) when (_failures?.Current is Exception failed)
+                    {
+                        failed.Attach(SecondaryFailure.QueryRelease, cleanup);
+                        this.StopOnDamage(cleanup);
+                    }
+                }
+            }
+            public void Failed(Exception error)
+            {
+                if (_failures != null) _failures.Failed(error);
+                else (_inner as ICallReports)?.Failed(error);
+            }
             public void StopOnDamage(Exception cleanup) => (_inner as IEndedReader)?.StopOnDamage(cleanup);
         }
     }

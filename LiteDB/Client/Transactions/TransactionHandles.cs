@@ -37,9 +37,6 @@ namespace LiteDB
 
         internal bool IsClosed => _closed;
 
-        /// <summary>The last failed call of a Direct database, or of a handle of it, on each thread.</summary>
-        internal SharedCallFailure Failures { get; } = new SharedCallFailure();
-
         internal void ThrowIfClosed()
         {
             if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
