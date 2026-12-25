@@ -24,7 +24,7 @@ namespace LiteDB.Engine
         private readonly bool _rationClose;
 
         private readonly Dictionary<uint, List<KeyValuePair<int, long>>> _index = new Dictionary<uint, List<KeyValuePair<int, long>>>();
-        private readonly ReaderWriterLockSlim _indexLock = new ReaderWriterLockSlim();
+        private readonly ReadWriteLock _indexLock = new ReadWriteLock();
 
         private readonly HashSet<uint> _confirmTransactions = new HashSet<uint>();
         private readonly Func<object> _getCommitLock;

@@ -38,6 +38,7 @@ namespace LiteDB.Internals
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
+            SharedReaderCleanup.Reaping = true; // or the first reader of this process starts it again
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
             try
             {
@@ -101,6 +102,7 @@ namespace LiteDB.Internals
             using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
+            SharedReaderCleanup.Reaping = true; // or the first reader of this process starts it again
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
             try
             {

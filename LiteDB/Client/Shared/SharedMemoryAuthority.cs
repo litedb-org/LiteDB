@@ -160,12 +160,13 @@ namespace LiteDB.Client.Shared
                     // Invalidate both old envelopes before changing length. A killed
                     // resizer must not leave old valid length declarations behind.
                     var length = result._file.Length;
+                    // Through the file, not a map: the blocks can be missing (a process that ended before it had
+                    // allocated them), and on a full disk a write into a map would then end this process.
                     if (length != 0)
-                        using (var oldMap = new SharedMemoryMap(result._file, length, view: Math.Min(length, 2 * SharedMemoryLayout.Page)))
-                            oldMap.Zero(0, oldMap.Size);
+                        RandomAccess.Write(result._file.SafeFileHandle, new byte[Math.Min(length, 2 * SharedMemoryLayout.Page)], 0);
                     Stage("invalidated");
                     result._file.SetLength(result.Header.Size);
-                    Allocate(result._file, result.Header.Size);
+                    Allocate(result._file, result.Header.Size, path);
                     Stage("allocated");
                     result.Map = CreateMap(result._file, result.Header.Size, result.Header.Authority);
                     Stage("mapped");
@@ -369,7 +370,7 @@ namespace LiteDB.Client.Shared
             var failure = SharedCoordinationPolicy.VolumeFailure(path);
             if (failure != null) throw new IOException("ABI-2 requires qualified coherent local storage: " + failure);
         }
-        private static void Allocate(FileStream file, long length)
+        private static void Allocate(FileStream file, long length, string path)
         {
             int error;
 #if DEBUG || TESTING
@@ -382,7 +383,16 @@ namespace LiteDB.Client.Shared
 #else
             error = SharedPlatformAllocation.Allocate(file, length);
 #endif
-            if (error != 0) throw new IOException("Shared allocation failed (native error " + error + ").");
+            if (error == 0) return;
+            // Nothing may look allocated that is not.
+            try { file.SetLength(0); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            var full = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? error == 112 || error == 39 // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+                : error == 28 || error == (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 69 : 122); // ENOSPC, EDQUOT
+            throw new IOException("Shared allocation failed (native error " + error + "): " + (full
+                ? "the disk is full. Shared mode needs " + length + " bytes for its coordination file '" + path + "'. Free some space, or open the " +
+                    "database with 'Connection=Direct', or in every process with 'Shared One File=false'."
+                : "no space could be reserved for '" + path + "'."));
         }
         private static SharedMemoryMap CreateMap(FileStream file, long size, Guid authority)
         {

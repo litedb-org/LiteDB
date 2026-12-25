@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -106,7 +107,6 @@ namespace LiteDB.Internals
         [OneFileTheory]
         [InlineData("")]
         [InlineData("-log")]
-        [InlineData("-tmp")]
         [InlineData("-temp")]
         public void Open_waits_past_its_limit_while_the_other_process_works_on_the_files(string suffix)
         {
@@ -132,6 +132,44 @@ namespace LiteDB.Internals
             }
             finally { SharedOpenWait.Looking = null; }
             looks.Should().BeGreaterOrEqualTo(5, "the limit of one second passed several times");
+        }
+
+        // The file of a sort is private to its engine, so the conversion shows its progress on the data file.
+        [OneFileFact]
+        public void A_conversion_that_sorts_changes_the_data_file()
+        {
+            using var file = new TempFile();
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy })))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Insert(Enumerable.Range(1, 3000).Select(i => new BsonDocument { ["_id"] = i, ["key"] = (i * 7919 % 3000).ToString("D5") + new string('k', 900) }));
+                rows.EnsureIndex("key");
+            }
+            LiteDB.Tests.Engine.IndexMigration_Tests.RewriteHeaders(file.Filename, null, header =>
+            {
+                header[HeaderPage.P_FILE_VERSION] = 9;
+                header[EnginePragmas.P_INDEX_ORDER_VERSION] = 0;
+                Array.Clear(header, EnginePragmas.P_COLLATION_STAMP, 4);
+            });
+
+            var old = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var spills = 0;
+            var shown = 0;
+            var previous = EngineState.ObserveSortSpill;
+            EngineState.ObserveSortSpill = _ =>
+            {
+                spills++;
+                if (File.GetLastWriteTimeUtc(file.Filename) != old) shown++;
+                File.SetLastWriteTimeUtc(file.Filename, old);
+            };
+            try
+            {
+                using var db = new LiteDatabase("Filename=" + file.Filename + ";Connection=Shared");
+                db.GetCollection("rows").Count().Should().Be(3000);
+            }
+            finally { EngineState.ObserveSortSpill = previous; }
+            spills.Should().BeGreaterThan(2);
+            shown.Should().Be(spills, "each written part of the sort shows that the work goes on");
         }
 
         [OneFileTheory]

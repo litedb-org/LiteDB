@@ -69,7 +69,17 @@ namespace LiteDB.Tests.Engine
             if (OperatingSystem.IsWindows()) return;
             File.SetUnixFileMode(Filename, Octal("600"));
             using var factory = new EngineSettings { Filename = Filename }.CreateTempFactory();
-            using (factory.GetStream(true, false)) File.GetUnixFileMode(Sidecars().Single()).Should().Be(Octal("600"));
+            var modes = new List<UnixFileMode>();
+            DatabaseFileRights.Created = path => modes.Add(File.GetUnixFileMode(path));
+            try
+            {
+                using var stream = factory.GetStream(true, false);
+                stream.Position = 20 * 1024 * 1024; // the first part of a sort stays in memory
+                stream.Write(new byte[8192], 0, 8192);
+            }
+            finally { DatabaseFileRights.Created = null; }
+            modes.Should().Equal(Octal("600"));
+            Sidecars().Should().BeEmpty("a killed process must leave nothing");
         }
 
         /// <summary>The replacement is a full copy, so it and its log may not be readable for others while it is built either.</summary>
@@ -173,17 +183,20 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>Between the creation and the new rights nobody gets more than the data file grants.</summary>
-        [Fact]
-        public void A_new_file_never_grants_more_than_the_database()
+        [Theory]
+        [InlineData("600")]
+        [InlineData("660")] // the file still belongs to the creator's group, not to that of the database
+        public void A_new_file_never_grants_more_than_the_database(string mode)
         {
             if (OperatingSystem.IsWindows()) return;
-            File.SetUnixFileMode(Filename, Octal("600"));
+            File.SetUnixFileMode(Filename, Octal(mode));
             var path = Path.Combine(_directory, "new");
             var seen = new List<UnixFileMode>();
             DatabaseFileRights.Created = created => seen.Add(File.GetUnixFileMode(created));
             try { DatabaseFileRights.Create(path, Filename); }
             finally { DatabaseFileRights.Created = null; }
             seen.Should().Equal(Octal("600"));
+            File.GetUnixFileMode(path).Should().Be(Octal(mode));
         }
 
         /// <summary>Linux: named entries of the data file's access list count for the files beside it too.</summary>
