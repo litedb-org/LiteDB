@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using LiteDB;
 using LiteDB.ReproRunner.Shared;
@@ -23,9 +24,11 @@ internal static class Program
 
         var host = ReproHostClient.CreateDefault();
         ReproConfigurationReporter.SendConfiguration(host);
+        var directory = Path.Combine(Path.GetTempPath(), "lr3198-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
         try
         {
-            var outcome = Reproduce();
+            var outcome = Reproduce(directory);
             Console.WriteLine(outcome);
             var reproduced = outcome.StartsWith("REPRODUCED", StringComparison.Ordinal);
             host.SendResult(reproduced, outcome);
@@ -37,14 +40,20 @@ internal static class Program
             Console.Error.WriteLine(error);
             return 2;
         }
+        finally
+        {
+            try { Directory.Delete(directory, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
-    private static string Reproduce()
+    private static string Reproduce(string directory)
     {
         var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         start.ArgumentList.Add(Child);
-        // The crash is expected on the known-bad engine: no dump.
+        // The crash is expected on the known-bad engine: no .NET dump, and a core file of the system goes
+        // to a directory that is deleted afterwards.
+        start.WorkingDirectory = directory;
         start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The child did not start.");
         var output = process.StandardOutput.ReadToEndAsync();

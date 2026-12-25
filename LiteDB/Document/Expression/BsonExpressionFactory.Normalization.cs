@@ -5,8 +5,8 @@ namespace LiteDB
         internal static BsonExpression RebuildLogical(BsonExpression original, BsonExpression left, BsonExpression right)
         {
             var context = new ExpressionContext();
-            var lhs = Operand(left, context);
-            var rhs = Operand(right, context);
+            var lhs = Operand(left, context, NeedsGroup(original, original.Left, left));
+            var rhs = Operand(right, context, NeedsGroup(original, original.Right, right));
             var result = Group(Binary(original.Type == BsonExpressionType.And ? "AND" : "OR", lhs, rhs, context, original.Parameters));
             BsonExpression.Compile(result, context);
             return result;
@@ -24,11 +24,16 @@ namespace LiteDB
             return result;
         }
 
+        // Removing a constant can leave an OR without the parentheses around it. Its text inside
+        // an AND would be that of another filter, and the delegate cache would mix up the two.
+        private static bool NeedsGroup(BsonExpression parent, BsonExpression before, BsonExpression after) =>
+            parent.Type == BsonExpressionType.And && after.Type == BsonExpressionType.Or && !ReferenceEquals(before, after);
+
         // An existing expression as part of a new one. The new expression calls the original
         // function, and so does the operand when the planner runs it on its own.
-        private static BsonExpression Operand(BsonExpression original, ExpressionContext context)
+        private static BsonExpression Operand(BsonExpression original, ExpressionContext context, bool group = false)
         {
-            var result = Copy(original);
+            var result = group ? Group(original) : Copy(original);
             result.Expression = original.Invoke(context);
             result.TakeFunction(original);
             return result;

@@ -551,6 +551,16 @@
       ]
     },
     {
+      "repro": "Issue_3198_RebuiltFilterText",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3198_Tests.cs#A_rebuilt_filter_does_not_take_the_text_of_another"
+      ]
+    },
+    {
       "repro": "Issue_3192_SharedExpressionText",
       "knownBad": {
         "kind": "package",

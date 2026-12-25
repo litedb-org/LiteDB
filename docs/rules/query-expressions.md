@@ -59,9 +59,11 @@ key into the parameter document.
 
 The delegate cache is keyed by `ExactSource`. A delegate may only call functions of
 expressions whose `ExactSource` is a part of its own, never one with the same text:
-`AND`/`OR` look their text up again on first execution and would find the caller. An expression copied
-from a compiled one without changing its text therefore takes over its function
-instead of being compiled again.
+`AND`/`OR` look their text up again on first execution and would find the caller. An
+expression copied from a compiled one, with or without parentheses added, therefore takes
+over its function instead of being compiled again. The text of a rebuilt expression must
+parse back to the same meaning and evaluation order: keep the parentheses of an `OR`
+that moves below an `AND`.
 
 `Source` is the public text and does not identify an expression. An operator or function
 that converts a path into a sequence shows it as `path[*]`: `Tags ALL > 1` and
