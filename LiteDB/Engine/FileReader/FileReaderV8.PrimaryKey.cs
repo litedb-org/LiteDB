@@ -25,7 +25,9 @@ namespace LiteDB.Engine
             {
                 foreach (var pageID in pages.Value)
                 {
-                    var result = this.ReadPage(pageID, out _);
+                    var result = this.ReadPage(pageID, out var pageInfo);
+
+                    this.EnsureAnswer(result, pageInfo);
 
                     if (result.Fail) continue; // ReadPrimaryKeys reports it
 
@@ -50,7 +52,9 @@ namespace LiteDB.Engine
 
         private bool HasSharedPrimarySlot(uint colID)
         {
-            var result = this.ReadPage(colID, out _);
+            var result = this.ReadPage(colID, out var pageInfo);
+
+            this.EnsureAnswer(result, pageInfo);
 
             try
             {
