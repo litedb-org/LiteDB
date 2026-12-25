@@ -35,6 +35,8 @@ namespace LiteDB.Tests.Internals
         // succeeds beside it proves nothing.
         [InlineData(true, "log-sync", false)]
         [InlineData(false, "log-sync", false)]
+        // It was still running when the waiting commit's own sync ended.
+        [InlineData(true, "overlapping-log-sync", false)]
         // It failed after the waiting commit's own sync had ended, with nothing running beside that one.
         [InlineData(true, "later-log-sync", true)]
         // The checkpoint found a damaged file: what a sync covered may be unreadable too.
@@ -58,9 +60,11 @@ namespace LiteDB.Tests.Internals
             using (var commit = new ManualResetEventSlim())
             using (var held = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
+            using (var ended = new ManualResetEventSlim())
             {
                 Thread waiter = null;
                 var failed = 0;
+                var holdAt = failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? null : "wal-before-durable-flush";
                 void Hold()
                 {
                     if (Thread.CurrentThread != waiter) return;
@@ -78,12 +82,23 @@ namespace LiteDB.Tests.Internals
                 });
                 open.Wait(Bound).Should().BeTrue();
 
-                engine.SimulateCrashPoint = point => { if (point == (failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? "" : "wal-before-durable-flush")) Hold(); };
+                engine.SimulateCrashPoint = point =>
+                {
+                    if (point == holdAt) Hold();
+                    if (point == "wal-after-durable-flush" && Thread.CurrentThread == waiter) ended.Set();
+                };
                 NativeFileSync.SimulateErrno = path =>
                 {
                     if (path != log) return 0;
-                    if (Thread.CurrentThread == waiter) { if (syncing && failure != "later-log-sync") Hold(); return 0; }
-                    return failure.EndsWith("log-sync") && commit.IsSet && Interlocked.Increment(ref failed) > 0 ? 5 : 0;
+                    if (Thread.CurrentThread == waiter) { if (syncing && holdAt == null) Hold(); return 0; }
+                    if (!failure.EndsWith("log-sync") || !commit.IsSet) return 0;
+                    if (failure == "overlapping-log-sync")
+                    {
+                        release.Set();
+                        ended.Wait(Bound).Should().BeTrue();
+                    }
+                    Interlocked.Increment(ref failed);
+                    return 5;
                 };
                 engine.SimulateDataWriteFail = page =>
                 {
