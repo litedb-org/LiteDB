@@ -96,47 +96,61 @@ namespace LiteDB.Client.Coordinated
 
         private int Stream(BsonDocument header, IEnumerator<BsonDocument> e)
         {
+            var opening = Frame(header);
             var session = this.GetSession(null);
             var stream = session.Stream;
             Exception failure = null;
+            // Until the last answer was read, the coordinator takes the next request for a part of this statement.
+            var answered = false;
+            session.Statements++;
             try
             {
-                Write(stream, header);
+                Write(stream, opening);
                 BsonDocument previous = null;
                 while (true)
                 {
                     var message = Read(stream);
-                    if (!message.ContainsKey("next")) return Result(message).AsInt32;
+                    if (!message.ContainsKey("next"))
+                    {
+                        answered = true;
+                        return Result(message).AsInt32;
+                    }
                     if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
-                    bool more;
-                    try { more = e.MoveNext(); }
+                    byte[] next;
+                    try
+                    {
+                        previous = e.MoveNext() ? e.Current : null;
+                        next = Frame(previous != null ? new BsonDocument { ["doc"] = previous } : new BsonDocument { ["end"] = true });
+                    }
                     catch (Exception ex)
                     {
                         // Let the engine roll the operation back, then report the caller's error.
                         failure = ex;
-                        Write(stream, new BsonDocument { ["abort"] = ex.Message });
+                        // A call from the documents was cut off: the pipe is closed, and the statement ends with it.
+                        if (session.Broken) break;
+                        Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
                         Read(stream);
+                        answered = true;
                         break;
                     }
-                    if (!more)
-                    {
-                        Write(stream, new BsonDocument { ["end"] = true });
-                        return Result(Read(stream)).AsInt32;
-                    }
-                    previous = e.Current;
-                    Write(stream, new BsonDocument { ["doc"] = previous });
+                    Write(stream, next);
                 }
             }
             catch (Exception ex) when (IsPipeFailure(ex))
             {
-                session.Dispose();
                 throw new CoordinatorLostException(ex) { Statement = failure };
             }
-            // The answer still comes: the next request on this session would take it for its own.
-            catch (ThreadInterruptedException) { session.Dispose(); throw; }
+            finally
+            {
+                session.Statements--;
+                if (!answered) session.Dispose();
+            }
             ExceptionDispatchInfo.Capture(failure).Throw();
             return 0;
         }
+
+        /// <summary>Whether this thread is in the documents of a statement, so that its reads belong to that.</summary>
+        internal bool InStatement => _sessions.Value?.Statements > 0;
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
         {
@@ -223,6 +237,9 @@ namespace LiteDB.Client.Coordinated
             internal Session(Stream stream) => this.Stream = stream;
             internal Stream Stream { get; }
             internal bool Broken { get; private set; }
+
+            /// <summary>Statements that wait for the next document of this thread.</summary>
+            internal int Statements { get; set; }
 
             public void Dispose()
             {

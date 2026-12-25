@@ -99,6 +99,101 @@ namespace LiteDB.Tests.Issues
             using var db = new LiteDatabase(client, disposeOnClose: false);
             db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 3);
         }
+
+        /// <summary>
+        /// A document or an error text that is not valid UTF-16 cannot be sent. The statement ends all the same: the next
+        /// writes are not part of it, and are there after a reopen.
+        /// </summary>
+        [Theory]
+        [InlineData("document", false)]
+        [InlineData("document", true)]
+        [InlineData("error", false)]
+        [InlineData("error", true)]
+        public void Text_that_cannot_be_sent_ends_the_statement_of_a_client(string bad, bool transaction)
+        {
+            const string Half = "half an emoji \uD83D";
+            var first = new FormatException(Half);
+            using var file = new TempFile();
+            using (var host = new CoordinatedEngine(file.Filename))
+            using (var client = new CoordinatedEngine(file.Filename))
+            {
+                client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+                if (transaction) client.BeginTrans().Should().BeTrue();
+                IEnumerable<BsonDocument> Input()
+                {
+                    yield return new BsonDocument { ["_id"] = 2 };
+                    if (bad == "error") throw first;
+                    yield return new BsonDocument { ["_id"] = 3, ["text"] = Half };
+                }
+
+                var failure = Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32));
+
+                if (bad == "error") failure.Should().BeSameAs(first);
+                else failure.Should().BeOfType<System.Text.EncoderFallbackException>();
+                if (transaction) client.Commit().Should().BeFalse("the failed statement ended it");
+                client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
+                host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32).Should().Be(1);
+            }
+            using var db = new LiteDatabase(file.Filename);
+            db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
+        /// <summary>A read from the documents sees what the statement has written, as with a local engine.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Reads_from_the_documents_of_a_statement_see_its_writes(bool remote)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(remote ? client : host, disposeOnClose: false);
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var counts = new List<int>();
+            IEnumerable<BsonDocument> Input()
+            {
+                yield return new BsonDocument { ["_id"] = 2 };
+                counts.Add(db.GetCollection("rows").Count());
+                db.GetCollection("others").Insert(new BsonDocument { ["_id"] = 1 });
+                counts.Add(db.GetCollection("others").Count());
+            }
+
+            db.GetCollection("rows").Insert(Input()).Should().Be(1);
+
+            counts.Should().Equal(2, 1);
+            var before = client.DirectReads;
+            db.GetCollection("rows").Count().Should().Be(2);
+            if (remote) client.DirectReads.Should().BeGreaterThan(before, "later reads use a snapshot again");
+        }
+
+        /// <summary>An interrupt cuts off a call from the documents: that ends this thread's statement, not the work of others.</summary>
+        [Fact]
+        public void Interrupted_call_from_the_documents_leaves_other_threads_alone()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            client.BeginTrans().Should().BeTrue();
+            client.Insert("mine", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            IEnumerable<BsonDocument> Input()
+            {
+                yield return new BsonDocument { ["_id"] = 2 };
+                System.Threading.Thread.CurrentThread.Interrupt();
+                client.Insert("others", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            }
+            Exception failure = null;
+            var thread = new System.Threading.Thread(() => failure = Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32)));
+
+            thread.Start();
+            thread.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+
+            client.Commit().Should().BeTrue("the coordinator is healthy");
+            if (failure != null) failure.Should().BeOfType<System.Threading.ThreadInterruptedException>();
+            using var db = new LiteDatabase(host, disposeOnClose: false);
+            db.GetCollection("mine").Count().Should().Be(1);
+            db.GetCollection("rows").Count().Should().Be(failure != null ? 1 : 2);
+        }
     }
 }
 #endif

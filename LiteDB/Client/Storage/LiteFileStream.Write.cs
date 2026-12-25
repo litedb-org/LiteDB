@@ -55,8 +55,8 @@ namespace LiteDB
 
         private void InsertChunks(bool flush)
         {
-            // A stream can be older than the transaction it writes in, which then has no lock yet: the file comes before
-            // the chunks, as everywhere, or this writer and another one wait for each other.
+            // A stream can be older than the transaction that its first chunk is written in, which then has no lock yet:
+            // the file comes before the chunks, as everywhere, or this writer and another one wait for each other.
             if (_file.Chunks == 0) _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
 
             var buffer = new byte[MAX_CHUNK_SIZE];

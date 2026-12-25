@@ -126,10 +126,10 @@ namespace LiteDB
 
         /// <summary>
         /// End a read that may have its own snapshot of the file: as <see cref="EndCall"/>, an error of this cleanup
-        /// is attached when the read failed.
+        /// is attached when the read failed, also when that is only reported behind the rows in <paramref name="partial"/>.
         /// </summary>
         private void EndSnapshotRead(IBsonDataReader reader, LiteEngine snapshot, IDisposable lease, SharedMutexPin use,
-            ReadEnd end, Exception failure)
+            ReadEnd end, Exception failure, BufferedDataReader partial = null)
         {
             try
             {
@@ -144,6 +144,7 @@ namespace LiteDB
                     }
                 }
             }
+            catch (Exception cleanup) when (failure == null && partial?.TakeEnd(cleanup) == true) { }
             catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
         }
 
@@ -173,9 +174,9 @@ namespace LiteDB
                 // the operation, changed nothing, and has given back the mutex and the fence by now.
                 catch (LiteException error) when (IsReaderRefusal(error))
                 {
-                    failure = error;
                     if (!readers.Next())
                     {
+                        failure = error;
                         _callFailure.Failed(error);
                         throw;
                     }

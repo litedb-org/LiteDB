@@ -62,14 +62,22 @@ namespace LiteDB.Client.Coordinated
         internal static string MutexName(string filename) =>
             "coord-" + SharedMutexNameFactory.CreateUsingSha1(filename);
 
-        internal static void Write(Stream stream, BsonDocument message)
+        internal static void Write(Stream stream, BsonDocument message) => Write(stream, Frame(message));
+
+        internal static void Write(Stream stream, byte[] frame)
+        {
+            stream.Write(frame, 0, frame.Length);
+            stream.Flush();
+        }
+
+        /// <summary>The bytes of a message. Fails before anything is sent, for example on text that is not valid UTF-16.</summary>
+        internal static byte[] Frame(BsonDocument message)
         {
             var body = BsonSerializer.Serialize(message);
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
-            stream.Write(frame, 0, frame.Length);
-            stream.Flush();
+            return frame;
         }
 
         /// <summary>Read one message. A closed pipe surfaces as <see cref="EndOfStreamException"/>.</summary>

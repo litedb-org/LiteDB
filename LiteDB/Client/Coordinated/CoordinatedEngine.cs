@@ -228,7 +228,8 @@ namespace LiteDB.Engine
                 client =>
                 {
                     // Inside a transaction only the coordinator sees this thread's uncommitted writes.
-                    if (writes || _transaction.Value != 0) return client.QueryOverIpc(collection, query);
+                    // The same holds for the statement whose documents this thread is enumerating.
+                    if (writes || _transaction.Value != 0 || client.InStatement) return client.QueryOverIpc(collection, query);
                     return client.TryQueryDirect(collection, query) ?? client.QueryOverIpc(collection, query);
                 }, retrySafe: !writes);
         }

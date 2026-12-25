@@ -166,7 +166,8 @@ namespace LiteDB
                 catch (Exception cleanup) when (_failure != null)
                 {
                     _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
-                    // Nobody else hears that the file turned out damaged.
+                    // Nobody else hears that the file turned out damaged. Later calls name the first of two errors.
+                    _state?.Handle(_failure);
                     _state?.Handle(cleanup);
                 }
             }

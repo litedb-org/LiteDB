@@ -234,6 +234,7 @@ namespace LiteDB
             var snapshot = new CachedSharedSnapshot(engine, lease, status) { Readers = 1 };
             var installed = false;
             Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 using (UninterruptedLock.Enter(_snapshotGate))
@@ -250,7 +251,7 @@ namespace LiteDB
                     installed = true;
                 }
                 var result = this.ReadCached(collection, query, snapshot);
-                failure = (result as BufferedDataReader)?.Failure;
+                partial = result as BufferedDataReader;
                 return result;
             }
             catch (Exception error)
@@ -265,7 +266,7 @@ namespace LiteDB
                 }
                 throw;
             }
-            finally { this.EndSnapshotRead(null, null, null, use, ReadEnd.Release, failure); }
+            finally { this.EndSnapshotRead(null, null, null, use, ReadEnd.Release, failure, partial); }
         }
 
         private void RecordCachedWork(long ticks)
@@ -328,8 +329,7 @@ namespace LiteDB
                 }
                 catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 // The rows and what ended them are the result: this is only the end behind it.
-                if (buffered?.Failure == null) throw;
-                buffered.Failure.Attach(SecondaryFailure.SharedRelease, error);
+                if (buffered?.TakeEnd(error) != true) throw;
                 return buffered;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }

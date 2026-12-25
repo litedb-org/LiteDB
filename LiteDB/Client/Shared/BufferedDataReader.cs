@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -15,6 +16,7 @@ namespace LiteDB.Client.Shared
         private int _index = -1;
 
         private readonly SharedCallFailure _calls;
+        private Exception _end;
 
         /// <param name="values">The rows.</param>
         /// <param name="collection">Where they are from.</param>
@@ -29,8 +31,17 @@ namespace LiteDB.Client.Shared
             this.Collection = collection;
         }
 
-        /// <summary>What the caller gets behind the rows, or null: an error of the end of the query is attached to it.</summary>
-        internal Exception Failure => _failure?.SourceException;
+        /// <summary>
+        /// The query behind the rows could not be ended. Takes the error when the rows end with one, which it is attached to
+        /// once the caller gets that; when the caller stops before, Dispose throws it.
+        /// </summary>
+        internal bool TakeEnd(Exception cleanup)
+        {
+            if (_failure == null) return false;
+            if (_end == null) _end = cleanup;
+            else _end.Attach(SecondaryFailure.SharedRelease, cleanup);
+            return true;
+        }
 
         public string Collection { get; }
 
@@ -45,8 +56,15 @@ namespace LiteDB.Client.Shared
         {
             if (_index + 1 >= _values.Count)
             {
-                if (_failure == null) return false;
-                _calls?.Failed(_failure.SourceException);
+                if (_failure == null)
+                {
+                    _calls?.Succeeded();
+                    return false;
+                }
+                var error = _failure.SourceException;
+                if (_end != null) error.Attach(SecondaryFailure.SharedRelease, _end);
+                _end = null;
+                _calls?.Failed(error);
                 _failure.Throw();
             }
             _index++;
@@ -56,6 +74,11 @@ namespace LiteDB.Client.Shared
 
         public void Dispose()
         {
+            var end = _end;
+            _end = null;
+            if (end == null) return;
+            if (_calls?.Current is Exception failed) failed.Attach(SecondaryFailure.SharedRelease, end);
+            else ExceptionDispatchInfo.Capture(end).Throw();
         }
     }
 }

@@ -83,7 +83,9 @@ namespace LiteDB.Client.Coordinated
                 }
                 catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is TimeoutException)
                 {
-                    throw new CoordinatorLostException(ex);
+                    // The client is gone, not the disk: the engine rolls the statement back and serves the others. An
+                    // IOException would stop it. The session ends when the answer cannot be written.
+                    throw new LiteException(0, ex, "The client was lost during the operation.");
                 }
                 if (message.ContainsKey("abort")) throw new LiteException(0, "The client aborted the operation: " + message["abort"].AsString);
                 if (message.ContainsKey("end")) yield break;

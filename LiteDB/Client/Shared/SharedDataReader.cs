@@ -22,6 +22,7 @@ namespace LiteDB
 
         private int _disposed;
         private Exception _failure;
+        private Thread _failedOn;
         private readonly SharedCallFailure _calls;
 
         public SharedDataReader(IBsonDataReader reader, Action dispose)
@@ -76,6 +77,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 _failure = error;
+                _failedOn = Thread.CurrentThread;
                 _calls?.Failed(error);
                 throw;
             }
@@ -114,8 +116,8 @@ namespace LiteDB
                     else using (SharedCallFrames.Enter(_namespace, _connection, _retains)) this.Close();
                 }
                 // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
-                catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
-                // Nor does it replace the error of another call, which is on its way through this block.
+                catch (Exception cleanup) when (_failure != null && (_calls == null || _failedOn != Thread.CurrentThread)) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                // A connection knows whether that was the last thing that happened on this thread, or a later call failed.
                 catch (Exception cleanup) when (_calls?.Current is Exception failed) { failed.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
             else _cleanup?.Abandon();

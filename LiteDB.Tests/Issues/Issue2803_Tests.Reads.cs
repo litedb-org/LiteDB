@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using FluentAssertions;
 using LiteDB.Engine;
 using Xunit;
@@ -57,21 +56,28 @@ namespace LiteDB.Tests.Issues
         /// <summary>The statement fails, and the end of its input finds damage: the first error is thrown, and the engine stops.</summary>
         [Theory]
         [InlineData("insert")]
+        [InlineData("update")]
+        [InlineData("upsert")]
+        [InlineData("delete")]
         [InlineData("export")]
         public void Damage_found_at_the_end_of_the_input_still_stops_the_engine(string statement)
         {
             var export = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("n") + ".json").Replace('\\', '/');
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = new MemoryStream() });
-            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            engine.EnsureIndex("rows", "key", "$.key", true);
+            engine.Insert("rows", new[] { Row(1), Row(2) }, BsonAutoId.Int32);
             var damage = LiteException.InvalidDatafileState("injected damage");
-            IEnumerable<BsonDocument> Input()
+            IEnumerable<T> Input<T>(T item)
             {
-                try { yield return Row(1); }
+                try { yield return item; }
                 finally { throw damage; }
             }
 
             Exception failure;
-            if (statement == "insert") failure = Record.Exception(() => engine.Insert("rows", Input(), BsonAutoId.Int32));
+            if (statement == "insert") failure = Record.Exception(() => engine.Insert("rows", Input(Row(1)), BsonAutoId.Int32));
+            else if (statement == "update") failure = Record.Exception(() => engine.Update("rows", Input(Unique(1, 2))));
+            else if (statement == "upsert") failure = Record.Exception(() => engine.Upsert("rows", Input(Unique(1, 2)), BsonAutoId.Int32));
+            else if (statement == "delete") failure = Record.Exception(() => engine.Delete("rows", Input<BsonValue>(null)));
             else
             {
                 var restore = FailRelease(engine, damage);
@@ -83,40 +89,39 @@ namespace LiteDB.Tests.Issues
             }
 
             failure.Should().NotBeNull().And.NotBeSameAs(damage);
-            Attached(failure, damage, statement == "insert" ? "LiteDB.InputRelease" : "LiteDB.QueryRelease");
-            Record.Exception(() => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32)).Should().NotBeNull("the engine stopped");
+            Attached(failure, damage, statement == "export" ? "LiteDB.QueryRelease" : "LiteDB.InputRelease");
+            Record.Exception(() => engine.Insert("rows", new[] { Row(3) }, BsonAutoId.Int32)).Should().NotBeNull("the engine stopped");
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>The caller has the close error of the stopped engine already, and went on: the end of an old result is quiet.</summary>
-        [Fact]
+        [OneFileFact]
         public void Close_error_that_a_call_reported_is_not_thrown_again()
         {
-            foreach (var oneFile in new SharedLayoutsAttribute { OneFileOnly = true }.GetData(null).Select(x => (bool)x[0]))
+            using var file = new Database(null);
+            file.Seed();
+            Fill(file);
+            var release = new IOException("injected close failure");
+            using (var engine = new SharedEngine(Sharing(file, true)))
             {
-                using var file = new Database(null);
-                file.Seed();
-                Fill(file);
-                var release = new IOException("injected close failure");
-                using (var engine = new SharedEngine(Sharing(file, oneFile)))
-                {
-                    var closes = 0;
-                    var reader = engine.Query("large", new Query { ForUpdate = true });
-                    reader.Read().Should().BeTrue();
-                    Core(engine).SimulateDiskWriteFail = _ => throw new IOException("disk full");
-                    engine.OwnershipStage = stage => { if (stage == "core-closed" && closes++ == 0) throw release; };
+                var closes = 0;
+                var reader = engine.Query("large", new Query { ForUpdate = true });
+                reader.Read().Should().BeTrue();
+                Core(engine).SimulateDiskWriteFail = _ => throw new IOException("disk full");
+                engine.OwnershipStage = stage => { if (stage == "core-closed" && closes++ == 0) throw release; };
 
-                    var failure = Record.Exception(() => engine.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32));
+                var failure = Record.Exception(() => engine.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32));
 
-                    engine.OwnershipStage = null;
-                    failure.Message.Should().Contain("disk full");
-                    Attached(failure, release, ReleaseKey);
-                    engine.Insert("rows", new[] { Row(21) }, BsonAutoId.Int32).Should().Be(1);
-                    Record.Exception(() => reader.Dispose()).Should().BeNull();
-                    engine.DropCollection("large");
-                }
-                file.Verify(21);
+                engine.OwnershipStage = null;
+                failure.Message.Should().Contain("disk full");
+                Attached(failure, release, ReleaseKey);
+                engine.Insert("rows", new[] { Row(21) }, BsonAutoId.Int32).Should().Be(1);
+                Record.Exception(() => reader.Dispose()).Should().BeNull();
+                engine.DropCollection("large");
             }
+            file.Verify(21);
         }
+#endif
 
         /// <summary>Reading an inner result fails, and then the end of the outer one.</summary>
         [Theory]
@@ -161,23 +166,32 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>A small result is read at once: the rows before the bad one and its error are the result, not the end of the query.</summary>
-        [Fact]
-        public void Failed_end_of_a_buffered_query_is_attached_to_the_bad_row()
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        public void Failed_end_of_a_buffered_query_is_attached_to_the_bad_row(bool beside, bool reached)
         {
             using var file = new Database(null);
             file.Seed();
+            Fill(file);
             var release = new IOException("injected release failure");
             using var engine = new SharedEngine(Sharing(file, false));
+            using var other = beside ? engine.Query("large", new Query { ForUpdate = true }) : null;
             var releases = 0;
             engine.OwnershipStage = stage => { if (stage == "ended-transaction-thread" && releases++ == 0) throw release; };
 
-            using var reader = engine.Query("rows", BadRow());
+            var reader = engine.Query("rows", BadRow());
 
             engine.OwnershipStage = null;
             releases.Should().BeGreaterThan(0);
             reader.Read().Should().BeTrue();
             reader.Read().Should().BeTrue();
-            Attached(Record.Exception(() => reader.Read()), release, ReleaseKey);
+            if (reached) Attached(Record.Exception(() => reader.Read()), release, ReleaseKey);
+            // A caller that stops before the bad row hears of the failed end here.
+            Record.Exception(() => reader.Dispose()).Should().BeSameAs(reached ? null : release);
+            Record.Exception(() => reader.Dispose()).Should().BeNull();
         }
 
         /// <summary>A statement of a transaction handle fails, and then the end of a result of its connection.</summary>
@@ -274,10 +288,7 @@ namespace LiteDB.Tests.Issues
                 using var reader = engine.Query("large", new Query());
                 reader.Read().Should().BeTrue();
                 Field(reader, "_retains").Should().BeNull("it does not keep the database");
-                var cleanup = Field(reader, "_cleanup");
-                var end = cleanup.GetType().GetField("_release", BindingFlags.Instance | BindingFlags.NonPublic);
-                var original = (Action)end.GetValue(cleanup);
-                end.SetValue(cleanup, (Action)(() => { original(); throw release; }));
+                FailEnd(reader, release);
                 inner = Record.Exception(() =>
                 {
                     if (by == "call") engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
@@ -343,6 +354,8 @@ namespace LiteDB.Tests.Issues
             engine.OwnershipStage = null;
 
             failure.Should().BeSameAs(first, string.Join(", ", stages));
+            stages.IndexOf("core-closed").Should().BeLessThan(stages.Count - 1, "another step failed");
+            Attached(failure, second, ReleaseKey);
             file.Verify();
         }
     }

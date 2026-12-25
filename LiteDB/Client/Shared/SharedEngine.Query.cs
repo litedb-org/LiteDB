@@ -100,6 +100,7 @@ namespace LiteDB
             IDisposable lease = null;
             var closeDatabase = true;
             Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 // A direct owner must establish protection before executing the query: a
@@ -123,7 +124,7 @@ namespace LiteDB
                     var buffered = this.TryBufferResult(collection, query);
                     if (buffered != null)
                     {
-                        failure = buffered.Failure;
+                        partial = buffered;
                         this.ProbeLeases(_engine.ReadVersion);
                         return buffered;
                     }
@@ -169,7 +170,7 @@ namespace LiteDB
                 return result;
             }
             catch (Exception error) { failure = error; throw; }
-            finally { this.EndSnapshotRead(null, snapshot, lease, use, closeDatabase ? ReadEnd.Close : ReadEnd.Kept, failure); }
+            finally { this.EndSnapshotRead(null, snapshot, lease, use, closeDatabase ? ReadEnd.Close : ReadEnd.Kept, failure, partial); }
         }
 
         /// <summary>
@@ -248,6 +249,7 @@ namespace LiteDB
             IDisposable lease = null;
             var release = true;
             Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 if (_owner.OwnsDirectly || _settings.SharedOneFile)
@@ -275,7 +277,7 @@ namespace LiteDB
                     var buffered = this.TryBuffer(reader, out prefix);
                     if (buffered != null)
                     {
-                        failure = buffered.Failure;
+                        partial = buffered;
                         this.ProbeLeases(snapshot.ReadVersion);
                         // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
                         if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
@@ -324,7 +326,7 @@ namespace LiteDB
                 return result;
             }
             catch (Exception error) { failure = error; throw; }
-            finally { this.EndSnapshotRead(reader, snapshot, lease, use, release ? ReadEnd.ReleaseAndForget : ReadEnd.Kept, failure); }
+            finally { this.EndSnapshotRead(reader, snapshot, lease, use, release ? ReadEnd.ReleaseAndForget : ReadEnd.Kept, failure, partial); }
         }
 
         /// <summary>

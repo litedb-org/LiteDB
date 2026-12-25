@@ -384,6 +384,7 @@ namespace LiteDB
                 }
                 finally { if (_transaction.Outcome != LiteTransactionState.Active) ReleaseResources(failure); }
             }
+            catch (Exception error) { failure = failure ?? error; throw; }
             finally { Exit(failure, true); }
         }
 

@@ -54,7 +54,8 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   under its locks and in its transaction, as with a local engine.
 - **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
   lost before it has answered.
-- **Closed sessions:** a closed session rolls back its transaction on the coordinator.
+- **Closed sessions:** a client that is lost while it sends documents fails that statement only; the coordinator goes
+  on for the others. A closed session rolls back its transaction on the coordinator.
 
 ## Reads
 

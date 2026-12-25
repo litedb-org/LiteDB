@@ -242,6 +242,8 @@ namespace LiteDB.Engine
         /// <summary>The reader sees only the failure of the query: a file that turned out damaged stops the engine here.</summary>
         private void AttachRelease(Exception cleanup)
         {
+            // The first error comes first here, too: later calls name what stopped the engine.
+            _state.Handle(_failure);
             _state.Handle(cleanup);
             _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
         }
