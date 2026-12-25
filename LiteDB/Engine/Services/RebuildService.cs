@@ -43,7 +43,11 @@ namespace LiteDB.Engine
         // A program that inspects a new file (virus scanner, sync client, backup) blocks its rename on Windows when it
         // does not share deletion. The installation gives up after a while; the undo has nothing to fall back on.
         private const int MoveTimeoutSeconds = 5;
+#if DEBUG || TESTING
         internal static int UndoTimeoutSeconds = 30; // tests shorten it
+#else
+        private const int UndoTimeoutSeconds = 30;
+#endif
 
 #if DEBUG || TESTING
         internal static Action<string> SimulateInstallFailure;

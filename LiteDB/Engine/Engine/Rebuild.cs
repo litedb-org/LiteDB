@@ -64,7 +64,7 @@ namespace LiteDB.Engine
             // moved away with it, but in a caller's stream it would refuse every open of the replacement.
             if (_settings.LogStream != null && closeErrors.Count != 0)
                 throw new AggregateException("Rebuild cannot go on: the database with this LogStream did not close cleanly. " +
-                    "No file was changed.", closeErrors);
+                    "The rebuild did not start, and the data file and the stream together still have every commit.", closeErrors);
 
             this.PrepareCallerStreams(password);
 

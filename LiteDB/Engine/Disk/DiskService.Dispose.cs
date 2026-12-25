@@ -60,6 +60,7 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(writer))
             {
                 // An incomplete page that is still there was not looked at: an open that refused this log keeps the file.
+                // One page of an encrypted log is only its salt and password check: that log is empty, whoever wrote it.
                 if (_logTrailingLength != 0 && !_logPool.Writer.IsValueCreated) return false;
                 return _checksums.JournalBytes == 0 && _logFactory.Exists() &&
                     (_logPool.Writer.IsValueCreated ? _logPool.Writer.Value.Length : _logFactory.GetLength()) == 0;

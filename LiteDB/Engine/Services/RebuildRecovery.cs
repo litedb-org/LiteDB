@@ -14,7 +14,11 @@ namespace LiteDB.Engine
     internal static class RebuildRecovery
     {
         private const int MarkerDeleteTimeoutSeconds = 5;
-        internal static TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5);
+#if DEBUG || TESTING
+        internal static TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5); // tests shorten it
+#else
+        private static readonly TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5);
+#endif
 
         internal static string GetMarkerFilename(string filename) => FileHelper.GetSuffixFile(filename, "-rebuild", false);
 

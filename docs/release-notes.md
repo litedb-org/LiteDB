@@ -483,7 +483,8 @@ or repairs one with `AutoRebuild` rebuilds too and is refused the same way. See
 
 A temporary log that a crash left behind no longer fails the next rebuild when the password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
 that an older version left that way (16384 bytes from 5.x, 8192 from a v6 prerelease) opens only with that password:
-delete it to use another. Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
+delete it to use another. Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log and the file
+stays. In two-file Shared mode reads can still work then, while writes are refused.
 
 A rebuild that sets or changes a password keeps the old files as backups, readable without a password or with the old one:
 see [files that stay readable](rebuild-recovery.md#files-that-stay-readable).

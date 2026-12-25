@@ -439,6 +439,24 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void A_failed_close_does_not_stop_the_rebuild_of_a_database_with_its_own_log()
+        {
+            using (var db = new LiteDatabase(new LiteEngine(Settings(null))))
+            {
+                for (var id = 1; id <= 50; id++) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id });
+                db.Checkpoint();
+                for (var id = 51; id <= 100; id++) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = id });
+                var failed = 0;
+                NativeFileSync.SimulateErrno = path => Path.GetFileName(path) == Path.GetFileName(_live) && failed++ == 0 ? EIO : 0;
+                db.Rebuild();
+                NativeFileSync.SimulateErrno = null;
+                failed.Should().BeGreaterThan(0);
+                db.GetCollection("rows").Count().Should().Be(100);
+            }
+            Rows(_live, null).Should().HaveCount(100);
+        }
+
+        [Fact]
         public void A_second_failed_sync_does_not_hide_the_first()
         {
             this.Seed("old");

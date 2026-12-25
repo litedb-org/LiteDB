@@ -132,8 +132,8 @@ and collation apply from then on. In Direct mode every later call says that the 
 not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
-commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen. With a caller's
-`LogStream` the rebuild is refused instead, with an `AggregateException`, and no file is changed.
+commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen. In one-file Shared mode, and with a
+caller's `LogStream`, the rebuild is refused instead, with an `AggregateException`, and no file is changed.
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
@@ -151,6 +151,9 @@ recovery marker is there, that call fails with 139.
    original WAL**, or use the completed replacement with the password and collation
    requested by rebuild. The original data can still be at the live path if its
    retraction failed. Never combine replacement data with the original WAL.
+   If the database had a `LogStream`, the backup WAL is a copy of it: put it at the log name and open the
+   database **without** a `LogStream`, which would hide the file and its commits. Call `Checkpoint()` before you
+   use a stream again.
 3. Open and verify the recovered copy, including acknowledged WAL-only commits.
    Checkpoint and close it before publishing it at the canonical path. Preserve the
    original evidence until recovery has been verified.

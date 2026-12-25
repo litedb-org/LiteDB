@@ -178,7 +178,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile).
         /// A rebuild of a database file saves the commits in this stream to a "-log-backup" file; one that changes the
-        /// password refuses to start while there are any: call Checkpoint before it.
+        /// password refuses when the closed engine leaves any: call Checkpoint before it.
         /// A stream on the usual log file beside the database refuses every rebuild: leave this null to use that file.
         /// </summary>
         public Stream LogStream { get; set; } = null;
