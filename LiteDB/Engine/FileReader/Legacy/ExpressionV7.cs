@@ -25,11 +25,6 @@ namespace LiteDB.Engine
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
             @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
 
-        private static readonly Regex _texts = new Regex(@"'(\\.|[^'\\])*'|""(\\.|[^""\\])*""", RegexOptions.Singleline);
-        private static readonly Regex _foreignFunctions = new Regex(@"\b(IS_MATCH|MATCH|SPLIT|REPLACE)\s*\(", RegexOptions.IgnoreCase);
-        private static readonly Regex _padFunctions = new Regex(@"\b[LR]PAD\s*\(", RegexOptions.IgnoreCase);
-        private static readonly Regex _longNumber = new Regex(@"(?<![\w$.])\d{4}");
-
         /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
         {
@@ -55,37 +50,49 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Tell if a translated expression calls a function that v4 does not have, or fills a text up to a length that no
-        /// index key of v4 has (512 bytes)
+        /// Tell if a translated expression calls a function that v4 does not have, or fills a text up to a length that is
+        /// not a small number. No index key of v4 has more than 512 bytes.
         /// </summary>
         public static bool IsForeign(string expression)
         {
-            var code = _texts.Replace(expression, "''");
+            var tokens = new List<Token>();
+            var tokenizer = new Tokenizer(expression);
 
-            return _foreignFunctions.IsMatch(code) || _padFunctions.Matches(code).Cast<Match>().Any(x => _longNumber.IsMatch(GetSecondArgument(code, x.Index + x.Length)));
-        }
+            while (tokenizer.LookAhead().Type != TokenType.EOF) tokens.Add(tokenizer.ReadToken());
 
-        private static string GetSecondArgument(string code, int position)
-        {
-            var depth = 0;
-            var start = -1;
-
-            for (; position < code.Length; position++)
+            for (var i = 0; i < tokens.Count - 1; i++)
             {
-                var c = code[position];
+                if (tokens[i].Type != TokenType.Word || tokens[i + 1].Type != TokenType.OpenParenthesis) continue;
 
-                if (c == ',' && depth == 0)
-                {
-                    if (start >= 0) break;
+                var name = tokens[i].Value.ToUpperInvariant();
 
-                    start = position + 1;
-                }
-
-                if (c == '(' || c == '[' || c == '{') depth++;
-                if ((c == ')' || c == ']' || c == '}') && depth-- == 0) break;
+                if (name == "IS_MATCH" || name == "MATCH" || name == "SPLIT" || name == "REPLACE") return true;
+                if ((name == "LPAD" || name == "RPAD") && HasSmallLength(tokens, i + 2) == false) return true;
             }
 
-            return start < 0 ? "" : code.Substring(start, position - start);
+            return false;
+        }
+
+        /// <summary>
+        /// Tell if the second argument of a function is a number below 1000
+        /// </summary>
+        private static bool HasSmallLength(List<Token> tokens, int position)
+        {
+            for (var depth = 0; position < tokens.Count - 2; position++)
+            {
+                var type = tokens[position].Type;
+
+                if (type == TokenType.Comma && depth == 0)
+                {
+                    return tokens[position + 1].Type == TokenType.Int && tokens[position + 1].Value.Length <= 3 &&
+                        tokens[position + 2].Type == TokenType.Comma;
+                }
+
+                if (type == TokenType.OpenParenthesis || type == TokenType.OpenBracket || type == TokenType.OpenBrace) depth++;
+                if (type == TokenType.CloseParenthesis || type == TokenType.CloseBracket || type == TokenType.CloseBrace) depth--;
+            }
+
+            return false;
         }
 
         private static string Translate(string expression, Match token, Stack<int> brackets)

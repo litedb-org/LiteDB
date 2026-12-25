@@ -33,9 +33,12 @@ namespace LiteDB.Engine
 
             // documents whose _id is damaged, or that another one has as well. They come last, so that the upgrade keeps
             // the other one.
-            public List<LateDocument> Late = new List<LateDocument>();
+            public List<LateDocumentV7> Late = new List<LateDocumentV7>();
 
-            // entries of the _id index whose document can still arrive in another way, by their key
+            // entries of the _id index that do not lead to their document, in the order of the index
+            public List<LossV7> Misses = new List<LossV7>();
+
+            // those of them whose document can still arrive through other indexes or without one, by their key
             public Dictionary<BsonValue, Queue<LossV7>> Missing = new Dictionary<BsonValue, Queue<LossV7>>();
 
             // documents that only their own index entry confirms, although parts of other indexes are lost
@@ -43,18 +46,6 @@ namespace LiteDB.Engine
             public string FirstUnproven;
 
             public bool IsChunks => this.Collection == "_chunks";
-        }
-
-        private sealed class LateDocument
-        {
-            public DataBlockV7 Block;
-
-            // the entry that leads to it, if there is one
-            public IndexNodeV7 Node;
-            public bool Primary;
-
-            // key of the entry, if the document has this _id
-            public BsonValue Key;
         }
 
         private readonly PageReaderV7 _reader;
@@ -92,10 +83,12 @@ namespace LiteDB.Engine
                 if (doc != null) yield return doc;
             }
 
+            foreach (var doc in this.ReadMatches(state)) yield return doc;
+
             // v4 counts the documents of each collection
-            if (state.Count + state.Late.Count != documentCount || state.Losses.Count > 0)
+            if (state.Count + state.Late.Count(x => x.IsMatched == false) != documentCount || state.Losses.Count > 0)
             {
-                foreach (var loss in state.Losses)
+                foreach (var loss in state.Losses.Where(x => x.IsFound == false))
                 {
                     var key = loss.Node.ReadKey();
 
@@ -120,7 +113,7 @@ namespace LiteDB.Engine
                 }
             }
 
-            foreach (var late in state.Late)
+            foreach (var late in state.Late.Where(x => x.IsMatched == false))
             {
                 var doc = this.ReadLate(state, late);
 
@@ -261,7 +254,13 @@ namespace LiteDB.Engine
                 // if the _id is the damaged part, it can be equal to that of another document
                 if (ContentReaderV7.IsEqualInV4(key, first.Id) == false || state.ExtraIds.Contains(first.Id) || state.Recovery.CountEntries(first.Id) > 0)
                 {
-                    this.AddLate(state, node, true, candidates[0]);
+                    var loss = new LossV7 { Node = node, Primary = true, Reason = $"the entry leads to the document with _id {id}" };
+
+                    this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = candidates[0], Id = first.Id, Loss = loss });
+
+                    // if no entry has this _id, the _id is damaged and the link is right
+                    if (state.Recovery.CountEntries(first.Id) > 0) state.Misses.Add(loss);
+
                     return null;
                 }
 
@@ -310,7 +309,70 @@ namespace LiteDB.Engine
             }
 
             this.AddLoss(state, node, true, reason, error, isPageLoss);
+            state.Misses.Add(state.Losses[state.Losses.Count - 1]);
             return null;
+        }
+
+        /// <summary>
+        /// Several damaged links: an entry leads to the document of another one, and that one leads to a third document or
+        /// to nothing. Read each document for the entry with its _id, in the order of the index.
+        /// </summary>
+        private IEnumerable<BsonDocument> ReadMatches(State state)
+        {
+            if (state.Misses.Count == 0) yield break;
+
+            var lates = state.Late.Where(x => x.Loss != null).ToList();
+            var ofLates = new HashSet<LossV7>(lates.Select(x => x.Loss));
+
+            LateDocumentV7.Match(state.Misses.Where(x => ofLates.Contains(x) == false && this.IsLinkWrong(x)), lates);
+
+            foreach (var loss in state.Misses.Where(x => x.IsLinkWrong))
+            {
+                var late = loss.Match;
+                var key = loss.Node.ReadKey();
+
+                if (key is null) continue;
+
+                var block = late?.Block ?? (state.Misled.TryGetValue(key, out var misled) && this.IsMisled(state, misled, true) ? misled : null);
+
+                if (block == null || state.Returned.Contains(block.Place)) continue;
+
+                var content = this.ReadContent(state, block, null);
+
+                if (content.Error != null)
+                {
+                    if (late != null) late.IsMatched = false;
+                    continue;
+                }
+
+                loss.IsFound = true;
+                this.ReportFound(state, loss.Node, block, loss.Reason);
+
+                var doc = this.Return(state, loss.Node, true, block, content);
+
+                if (doc != null) yield return doc;
+            }
+
+            // the document of these entries was not found, and the one they lead to belongs to another entry
+            state.Losses.AddRange(state.Late.Where(x => x.IsMatched && x.Loss.IsFound == false).Select(x => x.Loss));
+        }
+
+        /// <summary>
+        /// Tell if an entry certainly leads to a wrong place. Otherwise its document can be there and be unreadable, and
+        /// another one has its _id only because of damage.
+        /// </summary>
+        private bool IsLinkWrong(LossV7 loss)
+        {
+            if (loss.Error != null) return false;
+            if (loss.IsPageLoss == false) return true;
+
+            var pageID = loss.Node.DataBlock.PageID;
+
+            if (pageID >= Math.Max(_reader.FilePages, _reader.ExpectedPages)) return true;
+
+            var page = _reader.ReadPage(pageID, PageV7.TYPE_DATA, out _);
+
+            return page != null && page.Damage == null;
         }
 
         /// <summary>
@@ -319,14 +381,17 @@ namespace LiteDB.Engine
         /// </summary>
         private IEnumerable<DataBlockV7> GetMisled(State state)
         {
-            foreach (var pair in state.Misled)
-            {
-                if (_contents.GetKnown(pair.Value)?.Bytes.IsDoubtful != false || _data.IsShared(pair.Value, true)) continue;
+            return state.Misled.Where(x => this.IsMisled(state, x.Value, state.Missing.ContainsKey(x.Key))).Select(x => x.Value);
+        }
 
-                var owner = _indexes.GetOwner(state.Collection, pair.Value.Position.PageID, true);
+        private bool IsMisled(State state, DataBlockV7 block, bool isMissing)
+        {
+            if (_account.Blocks.Contains(block.Place)) return false;
+            if (_contents.GetKnown(block)?.Bytes.IsDoubtful != false || _data.IsShared(block, true)) return false;
 
-                if (owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && state.Missing.ContainsKey(pair.Key))) yield return pair.Value;
-            }
+            var owner = _indexes.GetOwner(state.Collection, block.Position.PageID, true);
+
+            return owner == DataOwnerV7.Same || (owner == DataOwnerV7.Likely && isMissing);
         }
 
         /// <summary>
@@ -339,7 +404,7 @@ namespace LiteDB.Engine
             {
                 if (owner == DataOwnerV7.Unknown && state.Recovery.CountEntries(key) > 1)
                 {
-                    this.AddLate(state, node, true, block, key);
+                    this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
                     return null;
                 }
 
@@ -417,7 +482,7 @@ namespace LiteDB.Engine
             // an entry of the _id index leads to another document with this _id
             if (content.Id is object && loss == null && (state.ExtraIds.Contains(content.Id) || state.Recovery.CountEntries(content.Id) > 0))
             {
-                this.AddLate(state, node, false, block);
+                this.AddLate(state, new LateDocumentV7 { Node = node, Block = block });
                 return null;
             }
 
@@ -456,7 +521,7 @@ namespace LiteDB.Engine
 
             if (state.ExtraIds.Contains(content.Id) || state.Recovery.CountEntries(content.Id) > 0)
             {
-                this.AddLate(state, null, true, block);
+                this.AddLate(state, new LateDocumentV7 { Block = block });
                 return null;
             }
 
@@ -470,13 +535,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get an entry of the _id index with this key whose document was not found. It counts as found from now on.
         /// </summary>
-        /// <param name="state">Progress of the collection</param>
-        /// <param name="id">Key of the entry</param>
-        /// <param name="isPageLoss">Accept an entry that leads to no readable document at all</param>
-        private LossV7 TakeLoss(State state, BsonValue id, bool isPageLoss = true)
+        private LossV7 TakeLoss(State state, BsonValue id)
         {
             if (id is null || state.Missing.TryGetValue(id, out var losses) == false) return null;
-            if (isPageLoss == false && losses.Peek().IsPageLoss) return null;
 
             var loss = losses.Dequeue();
 
@@ -490,17 +551,17 @@ namespace LiteDB.Engine
         private void ReportFound(State state, IndexNodeV7 node, DataBlockV7 block, string reason) =>
             _report.Add(state.Collection, node.Position.PageID, PageType.Index, $"The document of {LossV7.Describe(node, true)} was read at {block.Position} (number {block.Place.Index + 1} of the page), because it was not found at {node.DataBlock}: {reason}");
 
-        private void AddLate(State state, IndexNodeV7 node, bool primary, DataBlockV7 block, BsonValue key = null)
+        private void AddLate(State state, LateDocumentV7 late)
         {
             // an entry of another collection must not take it for one that nobody asked for
-            _account.Blocks.Add(block.Place);
-            state.Late.Add(new LateDocument { Node = node, Primary = primary, Block = block, Key = key });
+            _account.Blocks.Add(late.Block.Place);
+            state.Late.Add(late);
         }
 
         /// <summary>
         /// Read a document that can have the _id of another one. Then the upgrade reports it with its content.
         /// </summary>
-        private BsonDocument ReadLate(State state, LateDocument late)
+        private BsonDocument ReadLate(State state, LateDocumentV7 late)
         {
             var node = late.Node;
             var block = late.Block;
@@ -517,15 +578,6 @@ namespace LiteDB.Engine
 
             var id = ReportV7.Shorten(content.Id);
 
-            // the entry with this _id leads to a third document, so the links are damaged and not the _id
-            if (node != null && late.Primary && late.Key is null && this.TakeLoss(state, content.Id, false) is LossV7 loss)
-            {
-                this.AddLoss(state, node, true, $"the entry leads to the document with _id {id}");
-                this.ReportFound(state, loss.Node, block, loss.Reason);
-
-                return this.Return(state, loss.Node, true, block, content);
-            }
-
             if (state.ExtraIds.Contains(content.Id) == false && state.Recovery.CountEntries(content.Id) == 0)
             {
                 state.ExtraIds.Add(content.Id);
@@ -539,7 +591,7 @@ namespace LiteDB.Engine
 
             if (_indexes.GetOwner(state.Collection, block.Position.PageID, true) == DataOwnerV7.Unknown) source += ". Entries of several collections lead to its page, so it can belong to another one";
 
-            _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} was read last: its _id is {id}, which another document has as well, and {source}");
+            _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} was read last: its _id is {id}, which another document or index entry has as well, and {source}");
 
             return this.Return(state, node, late.Primary, block, content);
         }

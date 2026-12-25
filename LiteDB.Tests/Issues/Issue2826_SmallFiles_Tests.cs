@@ -106,7 +106,7 @@ namespace LiteDB.Tests.Issues
 
                 foreach (var id in repeated)
                 {
-                    errors.Should().Contain(x => x.Message.Contains($"_id is {id}, which another document has as well"), context);
+                    errors.Should().Contain(x => x.Message.Contains($"_id is {id}, which another document or index entry has as well"), context);
                 }
 
                 // some reports need the whole file, so they come last

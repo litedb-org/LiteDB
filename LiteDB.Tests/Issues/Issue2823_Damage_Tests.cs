@@ -91,6 +91,122 @@ namespace LiteDB.Tests.Issues
             errors.Should().Contain(x => x.StartsWith($"The document at {rows[2].Address} was read last: its _id is 1, ") && x.EndsWith("(key \"cid\") leads to it"));
         }
 
+        [Theory]
+        [InlineData("1>2 2>1")]
+        [InlineData("1>2 2>3 3>1")]
+        [InlineData("1>2 2>3 3>4")]
+        [InlineData("4>3 3>2 2>1")]
+        [InlineData("2>5 5>x")]
+        public void Several_damaged_links_give_each_document_to_its_entry(string links)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 6).Select(x => Document(x, "doc" + x)).ToArray());
+            builder.Build();
+
+            var damaged = links.Split(' ').Select(x => x.Split('>')).ToList();
+
+            foreach (var link in damaged)
+            {
+                var entry = rows[int.Parse(link[0]) - 1];
+
+                if (link[1] == "x") builder.Set(entry.NodePage, entry.LinkOffset + 4, (ushort)99);
+                else builder.Relink(entry, rows[int.Parse(link[1]) - 1]);
+            }
+
+            var (docs, errors) = Read(builder);
+
+            // no entry leads to the document of a lost one: it is found on the page of the others
+            docs["rows"].Should().BeEquivalentTo(Enumerable.Range(1, 6).Select(x => $"{x} doc{x}"));
+            errors.Should().HaveCount(damaged.Count);
+            foreach (var link in damaged) errors.Should().ContainSingle(x => x.Contains($"(_id {link[0]}) was read at {rows[int.Parse(link[0]) - 1].Address} "));
+        }
+
+        [Fact]
+        public void Copies_behind_damaged_links_keep_the_order_of_the_index()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document("a", "0"), Document("b", "1"), Document("B", "2"), Document("c", "3"));
+            builder.Build();
+            builder.Set(rows[1].NodePage, rows[1].LinkOffset + 4, (ushort)99);
+            builder.Relink(rows[2], rows[1]);
+            builder.Relink(rows[0], rows[2]);
+
+            var (docs, _) = Read(builder);
+
+            docs["rows"].Where(x => x[0] != 'a').Should().Equal("c 3", "b 1", "B 2");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damaged_id_does_not_count_as_the_document_that_is_unreadable(bool isPageDamaged)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 6).Select(x => Document(x, "doc" + x)).ToArray());
+            builder.Build();
+            SetId(builder, rows[1], 3);
+
+            // the length of the document, or that of the block
+            if (isPageDamaged) builder.Set(rows[2].Page, rows[2].BlockOffset + 6, (ushort)60000);
+            else builder.Set(rows[2].Page, rows[2].BlockOffset + 8, 2147483647u);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().Contain("3 doc2").And.NotContain(x => x.EndsWith("doc3"));
+            errors.Should().NotContain(x => x.Contains("(_id 3) was read at")).And.Contain(x => x.Contains("(_id 2) leads to it"));
+        }
+
+        [Fact]
+        public void Damaged_id_and_damaged_key_are_not_taken_for_wrong_links()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 6).Select(x => Document(x, "doc" + x)).ToArray());
+            builder.Build();
+
+            // the _id of document 5 and the key of entry 2 become 6
+            SetId(builder, rows[4], 6);
+            builder.Set(rows[1].NodePage, rows[1].LinkOffset - 4, 6u);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().Equal("1 doc1", "3 doc3", "4 doc4", "6 doc6", "2 doc2", "6 doc5");
+            errors.Should().HaveCount(2)
+                .And.ContainSingle(x => x.Contains("(_id 6) has _id 2: one of them is damaged"))
+                .And.ContainSingle(x => x.StartsWith($"The document at {rows[4].Address} was read last") && x.EndsWith("(_id 5) leads to it"));
+        }
+
+        [Fact]
+        public void Two_copies_that_their_entries_miss_are_both_reported_as_read()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Document(1, "a"), Document(2, "b"), Document(2, "c"), Document(3, "d"), Document(4, "e"));
+            builder.Build();
+            builder.Relink(rows[1], rows[0]);
+            builder.Relink(rows[2], rows[3]);
+            builder.Relink(rows[0], rows[1]);
+            builder.Relink(rows[3], rows[2]);
+
+            var (docs, errors) = Read(builder);
+
+            docs["rows"].Should().BeEquivalentTo("1 a", "2 b", "2 c", "3 d", "4 e");
+            errors.Should().HaveCount(4).And.OnlyContain(x => x.Contains(" was read at "));
+        }
+
+        [Fact]
+        public void Number_that_is_too_large_for_a_comparison_does_not_end_the_upgrade()
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Document(1, "a"), Document(2, "b"));
+            builder.Add("more", new V7Builder.Entry { Key = 1e300, Document = BsonSerializer.Serialize(Document(7, "c")) },
+                new V7Builder.Entry { Key = double.NaN, Document = BsonSerializer.Serialize(Document(8, "d")) });
+            builder.Build();
+
+            var (docs, errors) = Read(builder);
+
+            docs["more"].Should().Equal("7 c", "8 d");
+            errors.Should().HaveCount(2).And.OnlyContain(x => x.Contains("one of them is damaged"));
+        }
+
         [Fact]
         public void Document_of_another_collection_does_not_replace_the_one_with_its_id()
         {

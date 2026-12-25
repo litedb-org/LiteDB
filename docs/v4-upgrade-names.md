@@ -30,8 +30,8 @@ Valid names never change. The same file always gives the same names. Change the 
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
 - **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if the file
-  could not store it as it is. An expression with more than 300 symbols, or with `LPAD` or `RPAD` to a length of 1000
-  or more, is left out too, because a damaged file could make it run for minutes. The same applies if the indexes of a collection need more space than its page has, which
+  could not store it as it is. An expression with more than 300 symbols, or with `LPAD` or `RPAD`
+  whose length is not a plain number below 1000, is left out too, because a damaged file could make it run for minutes. The same applies if the indexes of a collection need more space than its page has, which
   takes many long expressions.
 - **Not reported:** v4 ignores the rest of an expression behind its first complete part, so an index on `$.a = 1` or
   `$.a && $.b` is created on `$.a`. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators

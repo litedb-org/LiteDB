@@ -278,7 +278,13 @@ namespace LiteDB.Tests.Issues
         [InlineData("LPAD($.a, 1000, '0')", true)]
         [InlineData("UPPER(rpad (LPAD($.a, 5, ','), (1 + 90000), '0'))", true)]
         [InlineData("1-SPLIT($.a, 'x')", true)]
-        [InlineData("LPAD($.a", false)]
+        [InlineData("LPAD($.a, 1e6, '0')", true)]
+        [InlineData("LPAD($.a, 1.0000e6, '0')", true)]
+        [InlineData("LPAD($.a, 999*999*2, '0')", true)]
+        [InlineData("RPAD($.a, INT32('2000000'), '0')", true)]
+        [InlineData("RPAD($.a, $.n, '0')", true)]
+        [InlineData("LPAD([$.a, {b:($.c)}][0], 999, '0')", false)]
+        [InlineData("\"\\u\"000\"+STRING(MATCH($.a,\"x\",\"y\"))", true)]
         public void Only_real_calls_of_foreign_functions_are_refused(string expression, bool isForeign)
         {
             ExpressionV7.IsForeign(expression).Should().Be(isForeign);
