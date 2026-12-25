@@ -79,8 +79,11 @@ namespace LiteDB.Client.Coordinated
         }
 
         /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
-        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
+        internal int Stream(BsonDocument header, IEnumerable<BsonDocument> docs)
         {
+            // Before the coordinator hears of it: as on a local engine, an open transaction goes on.
+            if (docs == null) throw new ArgumentNullException(nameof(docs));
+
             var session = this.GetSession(null);
             var stream = session.Stream;
             IEnumerator<BsonDocument> source = null;
@@ -99,7 +102,7 @@ namespace LiteDB.Client.Coordinated
                         byte[] frame = null;
                         try
                         {
-                            source ??= (documents ?? throw new ArgumentNullException(nameof(documents))).GetEnumerator();
+                            source ??= docs.GetEnumerator();
                             if (source.MoveNext())
                             {
                                 previous = source.Current;

@@ -172,11 +172,41 @@ namespace LiteDB.Tests.Engine
             using var host = new CoordinatedEngine(file.Filename);
             using var client = new CoordinatedEngine(file.Filename);
 
+            client.BeginTrans().Should().BeTrue();
+            client.Insert("docs", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.ObjectId);
             Action insert = () => client.Insert("docs", null, BsonAutoId.ObjectId);
             insert.Should().Throw<ArgumentNullException>();
+            client.Commit().Should().BeTrue("a local engine keeps the transaction open too");
 
             var write = System.Threading.Tasks.Task.Run(() => host.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.ObjectId));
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the failed write released the coordinator");
+        }
+
+        [Theory]
+        [InlineData("success")]
+        [InlineData("source fails")]
+        [InlineData("engine refuses")]
+        [InlineData("coordinator lost")]
+        public void Source_of_a_client_is_closed_exactly_once(string outcome)
+        {
+            using var file = new TempFile();
+            using var first = new CoordinatedEngine(file.Filename);
+            using var second = new CoordinatedEngine(file.Filename);
+            second.BeginTrans().Should().BeTrue();
+
+            IEnumerable<BsonDocument> Source()
+            {
+                yield return new BsonDocument { ["_id"] = 1 };
+                if (outcome == "source fails") throw new InvalidOperationException("source");
+                if (outcome == "coordinator lost") first.CrashCoordinator();
+                yield return new BsonDocument { ["_id"] = outcome == "engine refuses" ? 1 : 2 };
+            }
+
+            var source = new CountingSource(Source());
+            var error = Record.Exception(() => second.Insert("docs", source, BsonAutoId.ObjectId));
+
+            (error == null).Should().Be(outcome == "success");
+            source.Disposed.Should().Be(1);
         }
 
         // The statement never reached the coordinator, so it changed nothing there.
@@ -301,6 +331,27 @@ namespace LiteDB.Tests.Engine
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the refused write released the coordinator");
             clientDocs.Insert(new BsonDocument { ["_id"] = 5 });
             clientDocs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
+        private sealed class CountingSource : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            private readonly IEnumerator<BsonDocument> _source;
+
+            public CountingSource(IEnumerable<BsonDocument> source) => _source = source.GetEnumerator();
+
+            public int Disposed { get; private set; }
+            public BsonDocument Current => _source.Current;
+            object System.Collections.IEnumerator.Current => this.Current;
+            public IEnumerator<BsonDocument> GetEnumerator() => this;
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+            public bool MoveNext() => _source.MoveNext();
+            public void Reset() => throw new NotSupportedException();
+
+            public void Dispose()
+            {
+                this.Disposed++;
+                _source.Dispose();
+            }
         }
 
         private sealed class FailingSource : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>

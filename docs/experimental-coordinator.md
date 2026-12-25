@@ -101,7 +101,9 @@ of them together must fit; a value that cannot be stored, such as a vector of mo
 values, cannot be sent either. The client reports an error ("Document size exceed" for the size)
 and stays connected. A statement that could not be sent has changed nothing, and an open
 transaction goes on. A refused document of an insert, update or upsert, or an error of the
-document source, rolls the transaction back, as on the coordinator.
+document source, rolls the transaction back, as on the coordinator. A client refuses such a
+document while encoding it, so also when an update would not find its `_id`, and a very long
+vector may be reported by its size.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the
