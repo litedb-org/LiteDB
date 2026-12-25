@@ -185,13 +185,17 @@ namespace LiteDB.Tests.Issues
         /// as much in doubt as after a failed sync of the log.
         /// </summary>
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Commit_is_in_doubt_when_the_header_of_a_new_database_cannot_be_synced(bool durable)
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        // Commits do not wait for a common sync: on every system, as they never do on .NET Framework.
+        [InlineData(true, true)]
+        public void Commit_is_in_doubt_when_the_header_of_a_new_database_cannot_be_synced(bool durable, bool ungrouped)
         {
             using var file = new SeededFile(null);
             using (var db = file.Open(ConnectionType.Direct)) db.CheckpointSize = 1;
-            using var engine = new LiteEngine(file.Settings(durable));
+            var settings = file.Settings(durable);
+            if (ungrouped) (settings.SharedMode, settings.SharedOneFile) = (true, false);
+            using var engine = new LiteEngine(settings);
             using var other = new LiteDatabase(engine, disposeOnClose: false);
             var hits = 0;
             using (new SyncErrno(path => path == file.Filename && ++hits > 0 ? EIO : 0))
@@ -202,9 +206,27 @@ namespace LiteDB.Tests.Issues
                 Action next = () => other.GetCollection("rows").Count();
                 next.Should().Throw<IOException>().WithMessage("Engine closed after an I/O failure*");
                 var state = (EngineState)typeof(LiteEngine).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
-                // The failed checkpoint after an opted-out commit stops the engine without a record.
-                if (durable) state.WriteFailure.ToString().Should().Contain("data file");
+                state.Failure.InnerException.Data[WriteFailure.FileDataKey].Should().Be("data");
             }
+        }
+
+        /// <summary>
+        /// On Windows, two-file Shared connections keep their handles and lend them to streams that have no name. The
+        /// failure must still say which file it was.
+        /// </summary>
+        [Fact]
+        public void Failed_sync_of_a_leased_handle_names_its_file()
+        {
+            using var file = new SeededFile(null);
+            using var handles = new SharedFileHandles();
+            using var stream = handles.Open(file.Filename, FileMode.OpenOrCreate, FileAccess.ReadWrite, 8192, FileOptions.None);
+            var synced = new List<string>();
+            using (new SyncErrno(path => { synced.Add(path); return EIO; }))
+            {
+                Action sync = () => NativeFileSync.FlushToDisk(stream);
+                sync.Should().Throw<IOException>().WithMessage("Device sync of '" + file.Filename + "' failed*");
+            }
+            synced.Should().Equal(file.Filename);
         }
     }
 }
