@@ -291,6 +291,26 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData("contains itself")]
+        [InlineData("deep")]
+        [InlineData("shared")]
+        public void Parameter_that_the_condition_does_not_use_can_have_any_content(string kind)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 3).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i }));
+            var unused = new BsonArray();
+            if (kind == "contains itself") unused.Add(new BsonDocument { ["a"] = unused });
+            for (var i = 0; kind == "deep" && i < 200000; i++) unused = new BsonArray { unused };
+            for (var i = 0; kind == "shared" && i < 60; i++) unused = new BsonArray { unused, unused };
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            col.Find(BsonExpression.Create("n > @0", new BsonValue[] { 1, unused })).Select(x => x["_id"].AsInt32).Should().Equal(2, 3);
+            db.Commit();
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void Query_reused_inside_its_own_loop_does_not_change_the_open_result(bool indexed)

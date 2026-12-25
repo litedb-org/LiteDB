@@ -1,4 +1,5 @@
-using System.Linq;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace LiteDB.Engine
 {
@@ -24,21 +25,62 @@ namespace LiteDB.Engine
 
             var parameters = new BsonDocument();
 
-            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = this.TestsRowsAgain ? Copy(parameter.Value) : parameter.Value;
+            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = this.TestsRowsAgain ? CopyContent(parameter.Value) : parameter.Value;
 
             return expression.Bind(parameters);
+        }
+
+        /// <summary>
+        /// Copy a value with its content. A condition need not use it, so it may contain itself or be nested to any depth.
+        /// </summary>
+        private static BsonValue CopyContent(BsonValue root)
+        {
+            Dictionary<BsonValue, BsonValue> copies = null;
+            Queue<BsonValue> unfilled = null;
+
+            var result = Copy(root);
+
+            while (unfilled?.Count > 0)
+            {
+                var source = unfilled.Dequeue();
+                var copy = copies[source];
+
+                if (source.IsArray)
+                {
+                    foreach (var item in source.AsArray) copy.AsArray.Add(Copy(item));
+                }
+                else
+                {
+                    foreach (var element in source.AsDocument) copy.AsDocument[element.Key] = Copy(element.Value);
+                }
+            }
+
+            return result;
 
             BsonValue Copy(BsonValue value)
             {
-                if (value.IsArray) return new BsonArray(value.AsArray.Select(Copy));
                 if (value.IsBinary) return new BsonValue((byte[])value.AsBinary.Clone());
                 if (value.IsVector) return new BsonVector((float[])value.AsVector.Clone());
-                if (!value.IsDocument) return value;
+                if (!value.IsArray && !value.IsDocument) return value;
 
-                var document = new BsonDocument();
-                foreach (var element in value.AsDocument) document[element.Key] = Copy(element.Value);
-                return document;
+                copies ??= new Dictionary<BsonValue, BsonValue>(new SameInstance());
+                unfilled ??= new Queue<BsonValue>();
+
+                if (!copies.TryGetValue(value, out var copy))
+                {
+                    copies[value] = copy = value.IsArray ? new BsonArray() : new BsonDocument();
+                    unfilled.Enqueue(value);
+                }
+
+                return copy;
             }
+        }
+
+        private sealed class SameInstance : IEqualityComparer<BsonValue>
+        {
+            public bool Equals(BsonValue x, BsonValue y) => ReferenceEquals(x, y);
+
+            public int GetHashCode(BsonValue value) => RuntimeHelpers.GetHashCode(value);
         }
     }
 }
