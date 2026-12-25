@@ -92,7 +92,7 @@ namespace LiteDB.Engine
         /// confirms no backup is from a checkpoint of a 5.x log and follows real commits.
         /// </summary>
         internal bool IsConversionOf(BufferSlice header, long length) =>
-            (IntentOnly || ConfirmsLegacyBackup) && (IntentOnly || Prepared || Position + Size == length) &&
+            (IntentOnly || (ConfirmsLegacyBackup && (Prepared || Position + Size == length))) &&
             new BufferSlice(Header, 0, PAGE_SIZE).ReadInt64(HeaderPage.P_CREATION_TIME) == header.ReadInt64(HeaderPage.P_CREATION_TIME);
 
         internal static HeaderJournal Read(Stream stream)
@@ -172,6 +172,24 @@ namespace LiteDB.Engine
             if (journal.ConfirmsLegacyBackup && (!journal.Legacy || position < PAGE_SIZE)) return null;
             _ = new HeaderPage(new PageBuffer(header, 0, 0));
             return journal;
+        }
+
+        /// <summary>
+        /// Whether the log ends with a checkpoint's footer of which one half is damaged: the descriptor
+        /// or the copy of the header still identifies itself.
+        /// </summary>
+        internal static bool EndsWithDamagedFooter(Stream stream)
+        {
+            var position = stream.Length - Size;
+            if (position < 0) return false;
+            var bytes = new byte[Size];
+            stream.Position = position;
+            stream.ReadRequired(bytes, 0, bytes.Length);
+            var descriptor = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);
+            if (descriptor.ReadInt64(P_MAGIC) == Magic && descriptor.ReadInt64(P_POSITION) == position) return true;
+            var header = new BufferSlice(bytes, 0, PAGE_SIZE);
+            return header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO &&
+                header.ReadUInt32(BasePage.P_TRANSACTION_ID) == PageChecksum.Compute(header);
         }
 
         /// <summary>

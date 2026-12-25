@@ -570,7 +570,10 @@ intact unconfirmed tails. Shared mode retains the report across internal reopeni
 A log that belongs to another database or another copy of this one is no longer cut
 when it holds commits that the data file does not have: the open is refused with
 `INVALID_DATABASE` and both files stay as they are (#2785). The same holds for a missing
-or empty data file beside such a log. To go on without the log, move it to a safe place.
+or empty data file, or an encrypted one that ends within its first page, beside such a
+log. So deleting or replacing only the `.db` file of a database that was not closed cleanly
+no longer gives an open database: 5.0.21 replayed the leftover log. Move the `-log` file
+together with the `.db` file.
 Checkpointed data pages also have checksums and fail explicitly when damaged.
 Checkpoint uses a temporary header journal to recover torn header writes.
 Automatic conversion keeps verified legacy redo until v10 publication is durable,

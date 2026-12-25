@@ -41,7 +41,7 @@ namespace LiteDB.Engine
                     throw new LiteException(LiteException.INVALID_PASSWORD, "This data file is encrypted and needs a password to open");
 
                 // Validate identity and the complete header before permitting any repair.
-                this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE));
+                this.LoadChecksums(new BufferSlice(bytes, 0, PAGE_SIZE), stream);
                 // Read-only journal recovery retains an immutable redo image for
                 // disk reads. WAL replay may mutate the engine header in place.
                 var opening = ReferenceEquals(bytes, _recoveredHeader) ? (byte[])bytes.Clone() : bytes;

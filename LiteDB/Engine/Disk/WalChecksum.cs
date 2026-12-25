@@ -131,16 +131,16 @@ namespace LiteDB.Engine
             var actual = ~Crc32C.Update(pageCrc, metadata.Array, metadata.Offset, MetadataSize);
             metadata.Write(expected, 4);
             if (expected != actual) throw new PageChecksumException(FileOrigin.Log, position);
-            if (metadata.ReadUInt32(52) != 0 && metadata.ReadUInt32(52) != WalRetirement.Magic)
+            if (metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) != 0 && metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) != WalRetirement.Magic)
                 throw new PageChecksumException(FileOrigin.Log, position);
-            if (metadata.ReadUInt32(52) == WalRetirement.Magic &&
+            if (metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic &&
                 (metadata.ReadUInt32(32) != 0 || metadata.ReadInt64(36) != 0 || metadata.ReadInt64(44) != 0 ||
                  page.ReadUInt32(BasePage.P_PAGE_ID) != 0 || page.ReadUInt32(BasePage.P_TRANSACTION_ID) != 0 ||
                  page[BasePage.P_PAGE_TYPE] != 0 || page[BasePage.P_IS_CONFIRMED] != 0))
                 throw new PageChecksumException(FileOrigin.Log, position);
             return new Frame
             {
-                RetirementRecord = metadata.ReadUInt32(52) == WalRetirement.Magic,
+                RetirementRecord = metadata.ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic,
                 Contribution = Contribution(pageCrc, metadata, position),
                 Count = metadata.ReadUInt32(32), Digest = unchecked((ulong)metadata.ReadInt64(36)), Sequence = metadata.ReadInt64(44)
             };

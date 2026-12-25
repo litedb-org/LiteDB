@@ -166,7 +166,13 @@ namespace LiteDB.Internals
             });
             stale.Length.Should().BeGreaterThan(0);
             if (!Change(() => File.WriteAllBytes(Log, stale))) { Refused(next, table, "1=saved", "2=newer", "3=latest"); return; }
-            Observe(next, table).Should().Equal("1=saved", "2=newer", "3=latest");
+            // Nothing tells this log from one with commits that the data file never had: it is kept (D-44).
+            var data = TempFile.ReadAllBytesShared(Filename);
+            FluentActions.Invoking(() => Observe(next, table)).Should().Throw<LiteException>()
+                .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+            TempFile.ReadAllBytesShared(Log).Should().Equal(stale);
+            TempFile.ReadAllBytesShared(Filename).Should().Equal(data);
+            File.Delete(Log);
             Cold().Should().Equal("1=saved", "2=newer", "3=latest");
         }
 

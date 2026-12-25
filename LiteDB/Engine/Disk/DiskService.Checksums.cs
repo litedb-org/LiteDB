@@ -15,7 +15,7 @@ namespace LiteDB.Engine
         internal uint LegacyLastPageID => _dataChecksums.LegacyLastPageID;
         internal WalRecoveryReport RecoveryReport { get; private set; }
 
-        private void LoadChecksums(BufferSlice header)
+        private void LoadChecksums(BufferSlice header, Stream data)
         {
             FileVersion = header[HeaderPage.P_FILE_VERSION];
             if ((FileVersion < HeaderPage.CHECKSUM_FILE_VERSION || FileVersion > HeaderPage.CURRENT_FILE_VERSION) && header.ReadUInt32(WalChecksum.MarkerPosition) != WalChecksum.HeaderMarker) return;
@@ -25,7 +25,7 @@ namespace LiteDB.Engine
             var salt = WalGeneration.HeaderSalt(header);
             _checksums.Reset(salt);
             this.SelectWalGeneration(header, salt);
-            this.RefuseForeignWal(header);
+            this.RefuseForeignWal(header, data);
             if (FileVersion >= HeaderPage.MVCC_FILE_VERSION && header.ReadInt64(WalRetirement.RootPosition) != 0)
             {
                 var reader = (ChecksummedWalStream)_logPool.Rent();

@@ -98,6 +98,14 @@ namespace LiteDB.Engine
                     }
                 }
 
+                // A plain log of one page is not an empty encrypted one: opening it tells.
+                if (_isLog && length == PAGE_SIZE && _stream.CanRead && _stream.CanSeek)
+                {
+                    var position = _stream.Position;
+                    try { return HeaderJournal.HasEncryptedPreamble(_stream) ? 0 : length; }
+                    finally { _stream.Position = position; }
+                }
+
                 // Encrypted streams reserve the first physical page for their salt.
                 return length >= PAGE_SIZE ? length - PAGE_SIZE : length;
             }

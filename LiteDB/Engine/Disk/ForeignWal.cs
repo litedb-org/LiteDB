@@ -19,77 +19,109 @@ namespace LiteDB.Engine
         private struct Slot
         {
             internal long Position;
-            internal uint PageID, TransactionID, Count;
+            internal uint PageID, TransactionID;
             internal bool Confirmed;
             internal long Sequence;
         }
 
+        /// <summary>The intact frames of one generation, in the order of the log.</summary>
+        private sealed class Generation
+        {
+            internal byte[] Salt;
+            internal readonly List<Slot> Slots = new List<Slot>();
+        }
+
         internal enum Content
         {
-            /// <summary>Frames that this data file accepts, or nothing readable: ordinary recovery decides.</summary>
+            /// <summary>The log starts with frames of this data file, or nothing in it is readable: ordinary recovery decides.</summary>
             Ordinary,
-            /// <summary>Only another generation, and nothing in it is missing from the data file.</summary>
+            /// <summary>Only other generations, and no commit that is known to be missing from the data file.</summary>
             Obsolete,
             /// <summary>Commits that the data file does not have.</summary>
-            MissingCommits
+            MissingCommits,
+            /// <summary>Commits of a format or encryption that cannot be compared.</summary>
+            UnreadableCommits
         }
 
         /// <summary>
-        /// What the log is to this data file.
-        /// <paramref name="header"/> is the valid header in use and <paramref name="footer"/> the
-        /// checkpoint's footer at the end of the log, if there is one.
+        /// What the log is to this data file. <paramref name="header"/> is the valid header in use and
+        /// <paramref name="footer"/> the checkpoint's footer at the end of the log, if there is one.
+        /// <paramref name="missing"/> is the first page found that differs.
         /// </summary>
-        internal static Content Inspect(Stream log, Stream data, BufferSlice header, HeaderJournal footer)
+        internal static Content Inspect(Stream log, Stream data, BufferSlice header, HeaderJournal footer, out uint missing)
         {
-            var length = footer?.Position ?? log.Length;
-            var frames = length / WalChecksum.FrameSize;
+            missing = 0;
+            var frames = (footer?.Position ?? log.Length) / WalChecksum.FrameSize;
             var accepted = AcceptedSalts(header);
-            var slots = new List<Slot>();
-            byte[] salt = null;
-            var foreign = false;
-            var retired = false;
-            var lastIntact = false;
+            var generations = new List<Generation>();
+            var damagedFrames = 0L;
+            var otherFrames = 0L;
+            var tornCheckpoint = false;
             var bytes = new byte[WalChecksum.FrameSize];
             for (var i = 0L; i < frames; i++)
             {
-                lastIntact = ReadFrame(log, i, bytes);
-                if (!lastIntact) continue;
-                var frameSalt = Salt(bytes);
-                // A generation starts at the first frame, so a log this file wrote to since its last
-                // checkpoint holds its frames first. What follows them was checkpointed before.
-                if (accepted.Any(x => WalGeneration.Equal(x, frameSalt))) return Content.Ordinary;
-                salt = salt ?? frameSalt;
-                if (!WalGeneration.Equal(salt, frameSalt)) { lastIntact = false; continue; }
-                foreign = true;
-                var metadata = new BufferSlice(bytes, PAGE_SIZE, WalChecksum.MetadataSize);
-                if (metadata.ReadUInt32(52) == WalRetirement.Magic) { retired = true; continue; }
-                slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
+                Generation current = null;
+                var intact = ReadFrame(log, i, bytes);
+                var salt = Salt(bytes);
+                var own = accepted.Any(x => WalGeneration.Equal(x, salt));
+                if (intact && !own)
+                {
+                    current = generations.FirstOrDefault(x => WalGeneration.Equal(x.Salt, salt));
+                    if (current == null) generations.Add(current = new Generation { Salt = salt });
+                }
+                // A generation starts at the first frame: what follows its frames was checkpointed before.
+                else if (intact && generations.Count == 0) return Content.Ordinary;
+                // Frames of the own generation, or a footer below: the log was obsolete when it was damaged.
+                tornCheckpoint |= own;
+                if (current == null)
+                {
+                    // A slot that was reclaimed and not used again is blank. It held no newest version.
+                    if (intact) otherFrames++;
+                    else if (bytes.Any(x => x != 0)) damagedFrames++;
+                    continue;
+                }
+                if (!IsRetirementRecord(bytes)) current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
-            if (!foreign) return footer == null && HoldsUnreadableCommits(log) ? Content.MissingCommits : Content.Ordinary;
-            if (!slots.Any(x => x.Confirmed)) return Content.Obsolete;
+            if (generations.Count == 0)
+                return footer == null && HoldsUnreadableCommits(log) ? Content.UnreadableCommits : Content.Ordinary;
 
-            var committed = ReadCommitted(log, salt, footer, frames * PAGE_SIZE);
-            if (committed != null)
-                return committed.Any(x => !IsCopied(log, x.Value, data, x.Key, header, bytes)) ? Content.MissingCommits : Content.Obsolete;
-
-            // The chain is damaged. A footer proves that a checkpoint of this log began, so a gap can be
-            // the first, never acknowledged frames of the next generation: only pages that no missing
-            // transaction can have replaced say something. Without a footer keep whatever differs.
-            if (footer != null && (retired || !lastIntact)) return Content.Obsolete;
-            var pages = slots.ToLookup(x => x.TransactionID);
-            var seen = new HashSet<uint>();
-            var expected = long.MaxValue;
-            foreach (var confirmation in slots.Where(x => x.Confirmed).OrderByDescending(x => x.Sequence))
+            tornCheckpoint |= footer == null && HeaderJournal.EndsWithDamagedFooter(log);
+            foreach (var generation in generations)
             {
-                var transaction = pages[confirmation.TransactionID].OrderByDescending(x => x.Position).ToArray();
-                var complete = transaction.Length == confirmation.Count &&
-                    (expected == long.MaxValue || confirmation.Sequence == expected);
-                if (footer != null && !complete) return Content.Obsolete;
-                expected = confirmation.Sequence - 1;
-                foreach (var slot in transaction)
-                    if (seen.Add(slot.PageID) && !IsCopied(log, slot.Position, data, slot.PageID, header, bytes)) return Content.MissingCommits;
+                // The checkpoint of this generation began, so the data file can have moved on from it.
+                var checkpointed = footer != null && AcceptedSalts(new BufferSlice(footer.Header, 0, PAGE_SIZE))
+                    .Any(x => WalGeneration.Equal(x, generation.Salt));
+                var committed = generations.Count == 1 && otherFrames == 0 ? ReadCommitted(log, generation.Salt, checkpointed ? footer : null, frames * PAGE_SIZE) : null;
+                // Damaged by the first, never acknowledged writes of the next generation, which a power loss
+                // tore while the truncation before them was lost. Each frame that they hit can have held the
+                // newest version of one page, so that many pages can differ although all commits were copied.
+                var hidden = committed == null && (checkpointed || (footer == null && tornCheckpoint)) ? damagedFrames + otherFrames : 0;
+                var damaged = hidden > 0;
+                foreach (var page in committed ?? ReadDamaged(generation))
+                {
+                    if (IsCopied(log, page.Value, data, page.Key, header, bytes)) continue;
+                    if (damaged && (generation.Slots.Any(x => x.PageID == page.Key &&
+                        IsCopied(log, x.Position, data, page.Key, header, bytes)) || --hidden >= 0)) continue;
+                    missing = page.Key;
+                    return Content.MissingCommits;
+                }
             }
             return Content.Obsolete;
+        }
+
+        /// <summary>The newest version of every page that a transaction with an intact confirmation left.</summary>
+        private static Dictionary<uint, long> ReadDamaged(Generation generation)
+        {
+            var transactions = generation.Slots.ToLookup(x => x.TransactionID);
+            var visited = new HashSet<uint>();
+            var pages = new Dictionary<uint, long>();
+            foreach (var confirmation in generation.Slots.Where(x => x.Confirmed).OrderByDescending(x => x.Sequence))
+            {
+                if (!visited.Add(confirmation.TransactionID)) continue;
+                foreach (var slot in transactions[confirmation.TransactionID].Reverse())
+                    if (!pages.ContainsKey(slot.PageID)) pages.Add(slot.PageID, slot.Position);
+            }
+            return pages;
         }
 
         /// <summary>Whether a log without its data file holds anything committed.</summary>
@@ -107,6 +139,14 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool HoldsUnreadableCommits(Stream log)
         {
+            // The torn first frame of a converted log: read as 5.x pages, its trailer can pass for a commit.
+            if (log.Length >= WalChecksum.FrameSize)
+            {
+                var frame = new byte[WalChecksum.FrameSize];
+                log.Position = 0;
+                log.ReadRequired(frame, 0, frame.Length);
+                if (WalChecksum.HasFirstFrameTrailer(frame)) return false;
+            }
             var bytes = new byte[PAGE_SIZE];
             for (var position = 0L; position + PAGE_SIZE <= log.Length; position += PAGE_SIZE)
             {
@@ -138,12 +178,11 @@ namespace LiteDB.Engine
                 {
                     var id = page.ReadUInt32(BasePage.P_TRANSACTION_ID);
                     if (!open.TryGetValue(id, out var pages)) open[id] = pages = new List<KeyValuePair<uint, long>>();
-                    pages.Add(new KeyValuePair<uint, long>(page.ReadUInt32(BasePage.P_PAGE_ID), page.WalFrame.Retired ? -1 : page.Position));
+                    // A reclaimed slot held a version that is not the newest, or that was copied before.
+                    if (!page.WalFrame.Retired)
+                        pages.Add(new KeyValuePair<uint, long>(page.ReadUInt32(BasePage.P_PAGE_ID), page.Position));
                     if (!page.ReadBool(BasePage.P_IS_CONFIRMED)) continue;
-                    foreach (var entry in pages)
-                        // The payload of a retired frame was copied before its slot was given away.
-                        if (entry.Value < 0) committed.Remove(entry.Key);
-                        else committed[entry.Key] = entry.Value;
+                    foreach (var entry in pages) committed[entry.Key] = entry.Value;
                     open.Remove(id);
                 }
                 recovery.RequireRetirement(checksums.Retirement);
@@ -167,6 +206,9 @@ namespace LiteDB.Engine
             return WalChecksum.IsFrame(bytes, index * PAGE_SIZE);
         }
 
+        private static bool IsRetirementRecord(byte[] frame) =>
+            new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize).ReadUInt32(WalRetirement.RecordMarkerPosition) == WalRetirement.Magic;
+
         private static byte[] Salt(byte[] frame)
         {
             var salt = new byte[16];
@@ -184,7 +226,6 @@ namespace LiteDB.Engine
                 PageID = page.ReadUInt32(BasePage.P_PAGE_ID),
                 TransactionID = page.ReadUInt32(BasePage.P_TRANSACTION_ID),
                 Confirmed = page.ReadBool(BasePage.P_IS_CONFIRMED),
-                Count = metadata.ReadUInt32(32),
                 Sequence = metadata.ReadInt64(44)
             };
         }
@@ -206,12 +247,25 @@ namespace LiteDB.Engine
             return true;
         }
 
+        /// <summary>Whether a page of the data file fails its own checksum, unlike a legacy page or one beyond the end.</summary>
+        internal static bool IsDamaged(Stream data, uint pageID)
+        {
+            var position = BasePage.GetPagePosition(pageID);
+            if (position + PAGE_SIZE > data.Length) return false;
+            var bytes = new byte[PAGE_SIZE];
+            data.Position = position;
+            data.ReadRequired(bytes, 0, bytes.Length);
+            var page = new BufferSlice(bytes, 0, PAGE_SIZE);
+            return page[BasePage.P_PAGE_FORMAT] == PageChecksum.Checksummed &&
+                page.ReadUInt32(BasePage.P_TRANSACTION_ID) != PageChecksum.Compute(page);
+        }
+
         /// <summary>Bytes that a checkpoint writes itself instead of copying them from the log.</summary>
         private static bool IsStamped(int index, bool header) =>
             (index >= BasePage.P_TRANSACTION_ID && index <= BasePage.P_IS_CONFIRMED) ||
             (header && (index == HeaderPage.P_FILE_VERSION || index == HeaderPage.P_INVALID_DATAFILE_STATE ||
                 (index >= WalChecksum.SaltPosition && index <= WalGeneration.CopyFlagPosition) ||
                 (index >= WalGeneration.RedoSequencePosition && index < EnginePragmas.P_INDEX_ORDER_VERSION) ||
-                (index >= WalRetirement.RootPosition && index < WalRetirement.RootPosition + 20)));
+                (index >= WalRetirement.RootPosition && index < WalRetirement.RootPosition + WalRetirement.RootSize)));
     }
 }

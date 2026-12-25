@@ -26,9 +26,10 @@ splicing files is **out of scope** for v6 (decision D-07,
 identity of the database it belongs to, so a WAL or journal paired with another
 database's data file, pages copied between databases, or an old data file
 restored next to a newer WAL can pass every checksum and recover into a state
-that was never committed. A WAL of another generation is never replayed, and its
-commits are not deleted either ([below](#logs-of-another-generation)); one with the
-same generation, such as two copies of one file that both went on, is not detected. Such a mix comes from changing the files outside
+that was never committed. What v6 does detect is a WAL of another generation: it is
+never replayed, and the open is refused while it holds commits that the data file does
+not have ([below](#logs-of-another-generation)). A WAL of the same generation, as when two
+copies of one file both went on, is not detected. Such a mix comes from changing the files outside
 LiteDB (an operator or an attacker). Binding the data file, WAL and header journal to one
 database identity needs a format change and is planned for v7
 ([3154](https://github.com/litedb-org/LiteDB/issues/3154)).
@@ -131,31 +132,40 @@ are accidental-corruption checks, not cryptographic authentication.
 ### Logs of another generation
 
 Before anything is written, an open whose log does not start with a frame of the
-data file's own generation compares the two files ([#2785](https://github.com/litedb-org/LiteDB/issues/2785)).
-There is no identity to compare (see the threat model), so it compares content:
+data file's own generation compares the two files ([#2785](https://github.com/litedb-org/LiteDB/issues/2785),
+decision D-44 in the [v6 decisions](v6-decisions.md)). There is no identity to compare (see the
+threat model), so it compares content:
 
 - Every page the log committed is in the data file: a crash came between the end
   of a checkpoint and the truncation of the log. The log is obsolete and is cut.
 - A committed page is missing or different: the log belongs to another database, or
   to an older or newer copy of this one, and can be the only copy of its commits. The
   open is refused with `INVALID_DATABASE`, also read-only. Neither file changes, no
-  copy is made, and the next open refuses again.
+  copy is made, and the next open refuses again. If the page is damaged in the data
+  file, the message names that page instead, because the log can hold the good version.
 - The log commits nothing: it is cut like any unconfirmed tail.
 - It is a 5.x log with commits, or an encrypted log beside a data file opened
   without a password: refused, since nothing in it can be compared.
 
 A log that starts with frames of the own generation is recovered by the rules below;
-stale frames after them were checkpointed before. A missing or empty data file beside
-a log with commits is refused too, instead of creating a new database over that log.
-The candidate file of a rebuild is exempt: it is only a copy.
+stale frames after them were checkpointed before. If the data file is missing, empty, or
+encrypted and cut off within its first page, and the log has commits, the open is
+refused too, instead of creating a new database over that log. An interrupted creation
+still opens: it leaves no log with commits. The candidate file of a rebuild is exempt: it
+is only a copy.
 
-A damaged log of another generation is refused when an intact committed page in it
-differs. One case still opens: the log ends with a checkpoint's footer of the same
-database, and a gap in it hides which commit was last. That is what the first,
-unacknowledged frames of the next generation leave after a power loss, so the log is
-cut and `$database` reports it. A foreign log without one intact frame is garbage to
-this check and is cut as well. The check reads one frame when the log is the file's
-own, and the whole log and the pages it names otherwise.
+**Damage.** A damaged log is refused when an intact committed page in it differs, with
+one exception. After a checkpoint, a power loss can undo the truncation of the log and
+still keep some sectors of the next, unacknowledged commit, which then tear an obsolete
+log. Such a log ends with a footer (also a half damaged one) or holds frames of the data
+file's generation. Each torn frame can hide the newest version of one page, so as many
+pages may differ as frames are torn, and `$database` reports the cut log. More
+differences are refused. What this can still delete: a log with such a footer or frames,
+put beside a wrong data file, whose commits changed no more pages than it has torn
+frames; and a log without one intact confirmation, which is garbage to this check.
+
+The check reads one frame when the log is the file's own. Otherwise it reads the whole
+log and the pages it names, through the streams that the open already has.
 
 ### Verification
 

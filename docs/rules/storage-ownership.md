@@ -88,7 +88,7 @@ Read [explicit transactions](../explicit-transactions.md),
   Exercise failures in both restore orders and repeated recovery attempts.
 - Never cut a log because its frames carry another salt. That is also what a log beside the
   wrong data file looks like, and it can be the only copy of its commits: compare first
-  (`ForeignWal`), before journal recovery removes the footer.
+  (`ForeignWal`), before journal recovery removes the footer (D-44).
 - Do not delete backups or replacement candidates until a complete usable state
   has been established. Distinguish corruption from transient I/O failure before
   repairing or discarding pages. Preserve the original failure and recovery data.

@@ -53,6 +53,15 @@ namespace LiteDB.Engine
             RefusePrimary();
         }
 
+        /// <summary>Whether a raw file of at least one page starts with an encryption preamble.</summary>
+        internal static bool HasEncryptedPreamble(Stream raw)
+        {
+            var page = new byte[PAGE_SIZE];
+            raw.Position = 0;
+            raw.ReadRequired(page, 0, page.Length);
+            return HasEncryptedPreamble(page);
+        }
+
         internal static bool HasEncryptedPreamble(byte[] header)
         {
             if (header[0] != 1) return false;

@@ -209,6 +209,14 @@ namespace LiteDB.Engine
                 }
             }
 
+            // A plain log of one page is not an empty encrypted one: opening it tells.
+            if (_isLog && length == PAGE_SIZE)
+            {
+                using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
+                    return HeaderJournal.HasEncryptedPreamble(stream) ? 0 : length;
+            }
+
             // Encrypted files reserve the first physical page for their salt.
             return length - PAGE_SIZE;
         }

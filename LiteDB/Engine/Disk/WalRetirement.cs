@@ -14,6 +14,8 @@ namespace LiteDB.Engine
     {
         internal const uint Magic = 0x31544552; // RET1
         internal const int RootPosition = 168;
+        internal const int RootSize = 20;
+        internal const int RecordMarkerPosition = 52; // In the frame's trailer.
         internal const int EntrySize = 56;
         internal const int EntriesPosition = 64;
         internal const int Capacity = (PAGE_SIZE - EntriesPosition) / EntrySize;

@@ -60,7 +60,8 @@ namespace LiteDB.Tests.Regressions
             {
                 files.Install(empty ? new byte[0] : null, wal);
                 if (connection == "read-only")
-                    files.Open(connection).Should().BeAssignableTo<Exception>();
+                    files.Open(connection).Should().BeAssignableTo<LiteException>().Which.ErrorCode.Should().Be(
+                        empty ? LiteException.INVALID_DATABASE : LiteException.FILE_NOT_FOUND);
                 else files.RefusesTwice(connection);
                 files.AssertUnchanged();
             }
@@ -76,7 +77,8 @@ namespace LiteDB.Tests.Regressions
             using var files = new Pair(null);
             files.Install(orphan ? null : Crash(null, 2, checkpoint: true).Data, Crash(null, 1).Wal);
             files.Open("direct").Should().BeOfType<LiteException>().Which.Message.Should()
-                .Contain("committed transactions").And.Contain("hanged").And.Contain("move the log");
+                .Contain("committed transactions").And.Contain("'test-log.db'").And.Contain("The log was not changed")
+                .And.Contain("deleted, replaced or restored without its log, put back").And.Contain("move the log to a safe place");
         }
 
         [Theory]
