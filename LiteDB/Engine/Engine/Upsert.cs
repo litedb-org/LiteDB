@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -28,7 +29,7 @@ namespace LiteDB.Engine
 
                 LOG($"upsert `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                docs.Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
@@ -42,7 +43,7 @@ namespace LiteDB.Engine
                         this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
                         count++;
                     }
-                }
+                });
                 
                 // returns how many document was inserted
                 return count;

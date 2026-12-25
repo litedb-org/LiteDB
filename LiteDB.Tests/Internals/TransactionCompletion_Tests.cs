@@ -61,7 +61,7 @@ namespace LiteDB.Tests.Internals
                     // The statement's own error is thrown and carries the rollback's (#2803).
                     var duplicate = complete.Should().Throw<LiteException>().Which;
                     duplicate.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
-                    duplicate.Data["LiteDB.StatementRollback"].Should().NotBeNull();
+                    duplicate.Data["LiteDB.StatementRollback"].Should().BeSameAs(injected);
                 }
                 else complete.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(injected);
                 engine.GetMonitor().Transactions.Should().BeEmpty();

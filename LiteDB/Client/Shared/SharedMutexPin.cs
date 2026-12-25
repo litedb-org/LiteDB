@@ -63,7 +63,7 @@ namespace LiteDB.Client.Shared
         private volatile bool _coreStopped;
         internal void RetainCore(object core) => _retainedCore = core;
         /// <summary>The core of this tenure stopped after a failure, also when its holder has closed it by now.</summary>
-        internal bool CoreStopped => _coreStopped || (_retainedCore as LiteEngine)?.StorageUncertain == true;
+        internal bool CoreStopped => (_retainedCore as LiteEngine)?.StorageUncertain == true || _coreStopped;
         private readonly CancellationToken _beginCancellation = TransactionBeginScope.Token;
         private readonly TimeSpan _waitTimeout = TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
         private TimeSpan _lastUse;

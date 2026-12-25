@@ -760,7 +760,10 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   after such a statement: log the entries of `Data` too.
 - `db.Rollback()` in your `catch` block is a next call: on a Direct database it throws the rollback's error, which then
   replaces the first one, unless you guard it. A Shared connection and a transaction handle do not throw there.
-- When a query fails and its end fails too, that error is in `Exception.Data["LiteDB.QueryRelease"]`, and for the file of
+- When a query fails, or a document of it cannot be mapped to your class, and its end fails too, that error is in
+  `Exception.Data["LiteDB.QueryRelease"]`. The end of the sequence that you passed to a failed `Insert`, `Update`,
+  `Upsert` or `Delete` is in `Exception.Data["LiteDB.InputRelease"]`, the end of a failed checkpoint in
+  `Exception.Data["LiteDB.CheckpointRelease"]`, and for the file of
   a `SELECT ... INTO $file` in `Exception.Data["LiteDB.OutputFile"]`, for example on a full disk.
 - A failed `Checkpoint()` of a Shared connection throws the failure itself, as a Direct one does, not a later "Engine
   closed after ..." around it.
@@ -772,9 +775,14 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   the first error inside, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error
   replaced the first one, or it saved a file with a missing chunk.
 - `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
-  disposed, and after a write that failed, the file keeps its record and metadata, but `OpenRead` throws; before, the old
-  record could describe a mix of old and new chunks. Write the file again from the start, or delete it. What an earlier
-  `Flush` saved stays readable up to there. `Upload` keeps the old file when it fails.
+  disposed, and after a write that failed, a file that had content keeps its old name and metadata, but `OpenRead`
+  throws; before, the old record could describe a mix of old and new chunks. Write the file again from the start, or
+  delete it. What an earlier `Flush` saved stays readable up to there. In a transaction, a failed write rolls back and
+  brings the old file back. `Upload` keeps the old file when it fails.
+- The stream does not see that another statement in its `using` block failed: its `Dispose` still saves what was
+  written, as before. When that statement stopped the engine, the `Dispose` throws the "Engine closed after ..." error in
+  its place; when it rolled your transaction back, chunks written before the rollback are missing. Do not mix other
+  statements into the block, or use `Upload`.
 - The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
   Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
 - An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it

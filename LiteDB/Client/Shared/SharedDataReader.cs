@@ -22,6 +22,7 @@ namespace LiteDB
 
         private int _disposed;
         private Exception _failure;
+        private readonly Func<Exception> _stopped;
 
         public SharedDataReader(IBsonDataReader reader, Action dispose)
         {
@@ -38,15 +39,17 @@ namespace LiteDB
         /// <summary>
         /// A reader that keeps its connection's native ownership until disposed. Each read, and
         /// the disposal, runs in a frame of that connection, so a callback it invokes cannot wait
-        /// for the ownership through another connection.
+        /// for the ownership through another connection. <paramref name="stopped"/> is the failure that stopped the
+        /// engine it reads from, or null.
         /// </summary>
-        internal SharedDataReader(IBsonDataReader reader, Action dispose, string ns, object connection, Func<bool> retains, Func<bool> read = null)
+        internal SharedDataReader(IBsonDataReader reader, Action dispose, string ns, object connection, Func<bool> retains, Func<bool> read = null, Func<Exception> stopped = null)
             : this(reader, dispose)
         {
             _read = read;
             _namespace = ns;
             _connection = connection;
             _retains = retains;
+            _stopped = stopped;
             _cleanup = new SharedReaderCleanup(reader, dispose, ns, connection, retains);
         }
 
@@ -64,7 +67,7 @@ namespace LiteDB
             {
                 var read = this.ReadNext();
                 // Reading went on after a failed row: that error is history when the result is disposed.
-                if (read) _failure = null;
+                _failure = null;
                 return read;
             }
             catch (Exception error)
@@ -108,6 +111,12 @@ namespace LiteDB
                 }
                 // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
                 catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                // Nor does it replace the error of another call, which stopped the engine and is on its way through this block.
+                catch (Exception cleanup) when (_stopped?.Invoke() is Exception stopped)
+                {
+                    stopped.Attach(SecondaryFailure.SharedRelease, cleanup);
+                    stopped.InnerException?.Attach(SecondaryFailure.SharedRelease, cleanup);
+                }
             }
             else _cleanup?.Abandon();
         }

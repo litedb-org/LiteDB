@@ -329,9 +329,8 @@ namespace LiteDB.Engine
                 }
                 return pages.Count;
             }
-            catch (Exception error) when (writer.Taken)
+            catch (Exception error) when ((failure = error) != null && writer.Taken)
             {
-                failure = error;
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
                 stopBegun = _disk.BeginCheckpointStop(error, closing, out stopOwned);
                 throw;

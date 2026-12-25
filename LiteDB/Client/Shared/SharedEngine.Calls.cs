@@ -216,7 +216,7 @@ namespace LiteDB
         /// A reader streaming under the ownership of <paramref name="use"/>, or else of the
         /// connection's ownership <paramref name="generation"/>, which it keeps until disposed.
         /// </summary>
-        private SharedDataReader RetainingReader(IBsonDataReader reader, Action dispose, SharedMutexPin use, int generation)
+        private SharedDataReader RetainingReader(IBsonDataReader reader, Action dispose, SharedMutexPin use, int generation, LiteEngine core)
         {
             Func<bool> retains = use != null
                 ? () => ReferenceEquals(_pin, use)
@@ -230,7 +230,7 @@ namespace LiteDB
                     dispose();
                 }
             }, _mutexName, this, retains,
-                () => this.ReadRetained(reader, use, generation));
+                () => this.ReadRetained(reader, use, generation), () => core.StopFailure);
         }
 
         /// <summary>

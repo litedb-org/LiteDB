@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -71,8 +72,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            using var reader = _engine.Query(_collection, query);
-            return reader.Read() ? _map.Deserialize(reader.Current.AsDocument, options) : default;
+            return SecondaryFailure.ReadAll(() => _engine.Query(_collection, query), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
         }
 
         public bool Delete(BsonValue id)

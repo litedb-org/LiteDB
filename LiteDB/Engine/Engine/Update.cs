@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -28,7 +29,7 @@ namespace LiteDB.Engine
 
                 LOG($"update `{collection}`", "COMMAND");
 
-                foreach (var doc in docs)
+                docs.Consume(SecondaryFailure.InputRelease, doc =>
                 {
                     _state.Validate();
 
@@ -38,7 +39,7 @@ namespace LiteDB.Engine
                     {
                         count++;
                     }
-                }
+                });
 
                 return count;
             });
@@ -66,31 +67,32 @@ namespace LiteDB.Engine
                 }
 
                 using (TransactionContext.Dispatch(this))
-                using (var reader = this.Query(collection, q))
                 {
-                    while (reader.Read())
+                    foreach (var result in SecondaryFailure.ReadAll(() => this.Query(collection, q), extended)) yield return result;
+                }
+
+                BsonDocument extended(BsonValue current)
+                {
+                    var doc = current.AsDocument;
+
+                    var id = doc["_id"];
+                    var value = transform.ExecuteScalar(doc, _header.Pragmas.Collation);
+
+                    if (!value.IsDocument) throw new ArgumentException("Extend expression must return a document", nameof(transform));
+
+                    var result = BsonExpressionMethods.EXTEND(doc, value.AsDocument).AsDocument;
+
+                    // be sure result document will contain same _id as current doc
+                    if (result.TryGetValue("_id", out var newId))
                     {
-                        var doc = reader.Current.AsDocument;
-
-                        var id = doc["_id"];
-                        var value = transform.ExecuteScalar(doc, _header.Pragmas.Collation);
-
-                        if (!value.IsDocument) throw new ArgumentException("Extend expression must return a document", nameof(transform));
-
-                        var result = BsonExpressionMethods.EXTEND(doc, value.AsDocument).AsDocument;
-
-                        // be sure result document will contain same _id as current doc
-                        if (result.TryGetValue("_id", out var newId))
-                        {
-                            if (newId != id) throw LiteException.InvalidUpdateField("_id");
-                        }
-                        else
-                        {
-                            result["_id"] = id;
-                        }
-
-                        yield return result;
+                        if (newId != id) throw LiteException.InvalidUpdateField("_id");
                     }
+                    else
+                    {
+                        result["_id"] = id;
+                    }
+
+                    return result;
                 }
             }
         }

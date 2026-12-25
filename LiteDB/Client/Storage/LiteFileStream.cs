@@ -51,17 +51,18 @@ namespace LiteDB
                 if (preserveExisting) _chunks.Update(Enumerable.Empty<BsonDocument>());
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 
+                // The stored record, not this object: that can be older, or changed by an attempt that was rolled back.
+                var old = _staged ? null : _files.FindById(_fileId);
+
                 // Replacement also repairs missing or orphaned chunks. Metadata may
                 // describe an interrupted upload, so its count is not an oracle.
                 if (!_staged) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
                 // The old content is gone. When the new one is never completed, the record must not describe the
                 // chunks that did arrive: a length without chunks makes every read refuse the file. Its metadata
                 // stays for the next attempt. An empty file has no content to lose, and its record stays true.
-                if (!_staged && _file.Length > 0)
-                {
-                    _file.Chunks = 0;
-                    _files.Update(_file);
-                }
+                // Not the record of another writer that completed the file after the delete.
+                if (old?.Length > 0)
+                    _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND uploadDate = @1", _fileId, old.UploadDate));
                 _file.Length = 0;
                 _file.Chunks = 0;
             }

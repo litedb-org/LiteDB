@@ -113,6 +113,9 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
+        /// The content of an existing file is removed at once, and the new one is complete when the stream is disposed.
+        /// If a write fails outside a transaction, a file that had content cannot be read beyond the last Flush, and
+        /// not at all without one, until it is written again. Upload keeps the old file then.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {

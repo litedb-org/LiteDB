@@ -143,7 +143,7 @@ namespace LiteDB.Engine
                         call.Resume(transaction);
                         enumerator.Dispose();
                     }
-                    catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.QueryRelease, cleanup); }
+                    catch (Exception cleanup) when (_failure != null) { this.AttachRelease(cleanup); }
                     finally
                     {
                         _cursor.Elapsed.Stop();
@@ -164,7 +164,7 @@ namespace LiteDB.Engine
                     {
                         if (entered && isNew) _monitor.ReleaseTransaction(transaction);
                     }
-                    catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.QueryRelease, cleanup); }
+                    catch (Exception cleanup) when (_failure != null) { this.AttachRelease(cleanup); }
                     finally
                     {
                         call.Pause(transaction, _failure);
@@ -238,6 +238,13 @@ namespace LiteDB.Engine
 
         /// <summary>The failure that ended the query: what its release fails with is attached to it (#2803).</summary>
         private Exception _failure;
+
+        /// <summary>The reader sees only the failure of the query: a file that turned out damaged stops the engine here.</summary>
+        private void AttachRelease(Exception cleanup)
+        {
+            _state.Handle(cleanup);
+            _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
+        }
 
         private bool MoveNext(IEnumerator<BsonDocument> enumerator)
         {

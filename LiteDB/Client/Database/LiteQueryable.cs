@@ -1,4 +1,5 @@
 ﻿using LiteDB.Engine;
+using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -367,24 +368,15 @@ namespace LiteDB
         {
             // The projection marker is for typed materialization only. A document handed to the
             // caller must map like any other document (BsonMapper.ToObject is public).
-            foreach (var doc in this.ReadDocuments())
-            {
-                doc.IsProjectionValue = false;
-
-                yield return doc;
-            }
+            return this.ReadDocuments(doc => doc);
         }
 
-        private IEnumerable<BsonDocument> ReadDocuments()
+        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map) => SecondaryFailure.ReadAll(this.ExecuteReader, value =>
         {
-            using (var reader = this.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    yield return reader.Current as BsonDocument;
-                }
-            }
-        }
+            var doc = value as BsonDocument;
+            doc.IsProjectionValue = false;
+            return map(doc);
+        });
 
         /// <summary>
         /// Execute query and return resultset as IEnumerable of T. If T is a ValueType or String, return values only (not documents)
@@ -393,27 +385,23 @@ namespace LiteDB
         {
             if (_deserialize != null)
             {
-                return this.ToDocuments().Select(_deserialize);
+                return this.ReadDocuments(_deserialize);
             }
 
             this.EnsureRuntimeMappingAllowed();
 
             if (_isSimpleType)
             {
-                return this.ToDocuments()
-                    .Select(x => x[x.Keys.First()])
-                    .Select(x => (T)_mapper.Deserialize(typeof(T), x));
+                return this.ReadDocuments(x => (T)_mapper.Deserialize(typeof(T), x[x.Keys.First()]));
             }
             else if (typeof(T) == typeof(BsonDocument))
             {
                 // Raw reads still need deserialization callbacks; ToObject returns documents unchanged.
-                return this.ToDocuments()
-                    .Select(x => (T)_mapper.Deserialize(typeof(T), x));
+                return this.ReadDocuments(x => (T)_mapper.Deserialize(typeof(T), x));
             }
             else
             {
-                return this.ReadDocuments()
-                    .Select(x => _mapper.ToObject<T>(x));
+                return SecondaryFailure.ReadAll(this.ExecuteReader, x => _mapper.ToObject<T>(x as BsonDocument));
             }
         }
 

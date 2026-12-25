@@ -69,6 +69,7 @@ namespace LiteDB.Tests.Issues
                 db.FileStorage.Exists("b").Should().Be(replaces);
                 if (replaces)
                 {
+                    db.FileStorage.FindById("b").Filename.Should().Be("old.bin", "the new name comes with the new content");
                     Record.Exception(() => db.FileStorage.Download("b", new MemoryStream()))
                         .Should().BeOfType<LiteException>("a part of the new content must not pass as the old file").Which.ErrorCode.Should().Be(LiteException.INVALID_FORMAT);
                     // The documented way on, without naming the metadata again.

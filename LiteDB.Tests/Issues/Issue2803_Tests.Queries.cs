@@ -10,7 +10,7 @@ namespace LiteDB.Tests.Issues
     /// <summary>The end of a failed query or export fails as well.</summary>
     public partial class Issue2803_Tests
     {
-        /// <summary>The export writes its buffered rows when it closes the file, which fails again on a full disk.</summary>
+        /// <summary>The export writes its buffered rows when it closes the file, which fails again on a full disk. Only Linux has one: see the next tests for the others.</summary>
         [Theory]
         [InlineData("json")]
         [InlineData("csv")]

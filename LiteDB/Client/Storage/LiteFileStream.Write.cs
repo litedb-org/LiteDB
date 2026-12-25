@@ -10,9 +10,8 @@ namespace LiteDB
         public override void Write(byte[] buffer, int offset, int count)
         {
             this.ThrowIfClosed();
-            _streamPosition += count;
-
             _buffer.Write(buffer, offset, count);
+            _streamPosition += count;
 
             if (_buffer.Length >= MAX_CHUNK_SIZE)
             {

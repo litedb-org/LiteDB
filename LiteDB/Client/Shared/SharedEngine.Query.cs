@@ -183,7 +183,7 @@ namespace LiteDB
                 use?.ToHold();
                 // Any thread may dispose the reader and so end its mutex ownership.
                 var generation = use == null ? _owner.Generation : -1;
-                return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
+                return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation, _engine);
             }
             catch (Exception error)
             {
@@ -297,7 +297,7 @@ namespace LiteDB
                     {
                         try { this.CloseMutexSnapshot(locked); }
                         finally { _owner.Exit(generation); }
-                    }, null, generation);
+                    }, null, generation, locked);
                 }
 
                 var ownedSnapshot = snapshot;

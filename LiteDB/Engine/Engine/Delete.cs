@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -31,15 +32,15 @@ namespace LiteDB.Engine
                 var count = 0;
                 var pk = collectionPage.PK;
 
-                foreach (var id in ids)
+                ids.Consume(SecondaryFailure.InputRelease, id =>
                 {
                     var pkNode = indexer.Find(pk, id, false, LiteDB.Query.Ascending);
 
-                    // if pk not found, continue
+                    // if pk not found, go on with the next
                     if (pkNode == null)
                     {
                         transaction.Safepoint();
-                        continue;
+                        return;
                     }
 
                     _state.Validate();
@@ -58,7 +59,7 @@ namespace LiteDB.Engine
                     transaction.Safepoint();
 
                     count++;
-                }
+                });
 
                 return count;
             });
@@ -112,12 +113,9 @@ namespace LiteDB.Engine
                 }
 
                 using (TransactionContext.Dispatch(this))
-                using (var reader = this.Query(collection, query))
                 {
-                    while (reader.Read())
+                    foreach (var value in SecondaryFailure.ReadAll(() => this.Query(collection, query), current => current["i"]))
                     {
-                        var value = reader.Current["i"];
-
                         if (value != BsonValue.Null)
                         {
                             yield return value;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -52,7 +53,7 @@ namespace LiteDB.Engine
 
             try
             {
-                foreach (var doc in source)
+                source.Consume(SecondaryFailure.QueryRelease, doc =>
                 {
                     if (index++ == 0)
                     {
@@ -72,7 +73,7 @@ namespace LiteDB.Engine
                     }
 
                     json.Serialize(doc);
-                }
+                });
 
                 if (index > 0)
                 {

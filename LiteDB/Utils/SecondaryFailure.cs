@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 
 namespace LiteDB.Utils
 {
@@ -26,6 +27,66 @@ namespace LiteDB.Utils
 
         /// <summary>The close of the file that a failed SELECT INTO wrote.</summary>
         internal const string OutputFile = "LiteDB.OutputFile";
+
+        /// <summary>The end of the caller's documents, after a statement that failed on one of them.</summary>
+        internal const string InputRelease = "LiteDB.InputRelease";
+
+        /// <summary>
+        /// A foreach whose <paramref name="each"/> is what the caller hears of when it fails: the end of
+        /// <paramref name="source"/>, which can be a query, is attached to it under <paramref name="key"/> then.
+        /// </summary>
+        internal static void Consume<T>(this IEnumerable<T> source, string key, Action<T> each)
+        {
+            var items = source.GetEnumerator();
+            Exception failure = null;
+            try
+            {
+                while (items.MoveNext()) each(items.Current);
+            }
+            catch (Exception error)
+            {
+                failure = error;
+                throw;
+            }
+            finally
+            {
+                try { items.Dispose(); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(key, cleanup); }
+            }
+        }
+
+        /// <summary>
+        /// The results of a query, each through <paramref name="map"/>. The reader does not see that this failed, so
+        /// the failure of its end is attached here.
+        /// </summary>
+        internal static IEnumerable<T> ReadAll<T>(Func<IBsonDataReader> open, Func<BsonValue, T> map)
+        {
+            var reader = open();
+            Exception failure = null;
+            try
+            {
+                while (true)
+                {
+                    T item;
+                    try
+                    {
+                        if (!reader.Read()) break;
+                        item = map(reader.Current);
+                    }
+                    catch (Exception error)
+                    {
+                        failure = error;
+                        throw;
+                    }
+                    yield return item;
+                }
+            }
+            finally
+            {
+                try { reader.Dispose(); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(QueryRelease, cleanup); }
+            }
+        }
 
         /// <summary>
         /// Attach <paramref name="secondary"/> to <paramref name="primary"/>. Never throws: an exception type of

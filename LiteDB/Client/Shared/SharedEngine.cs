@@ -261,7 +261,9 @@ namespace LiteDB
                 if (!hold && this.UsesMappedTenure) this.EndWriterPressure();
                 // The pin keeps the engine; its holder closes it.
                 use.Exit(hold);
-                if (stopped && waitForStopped && use.CanWaitFrom(Thread.CurrentThread)) use.WaitReleased();
+                // The holder itself, in a callback of its close, cannot wait for its own end.
+                var current = Thread.CurrentThread;
+                if (stopped && waitForStopped && !use.IsHolder(current) && use.CanWaitFrom(current)) use.WaitReleased();
                 return;
             }
 

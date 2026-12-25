@@ -14,6 +14,7 @@ namespace LiteDB.Tests.Issues
     public partial class Issue2803_Tests
     {
         private const string ReleaseKey = "LiteDB.SharedRelease";
+        private const int LargeRows = 400;
 
         /// <summary>A Shared read ends in several ways; each keeps the error of the query.</summary>
         [Theory]
@@ -104,8 +105,9 @@ namespace LiteDB.Tests.Issues
 
         /// <summary>The caller handled the error of one row and read on: a failed release is news then.</summary>
         [Theory]
-        [SharedLayouts]
-        public void Dispose_of_a_result_that_was_read_on_reports_its_own_failure(bool oneFile)
+        [SharedLayouts(200)]
+        [SharedLayouts(LargeRows)]
+        public void Dispose_of_a_result_that_was_read_on_reports_its_own_failure(int bad, bool oneFile)
         {
             using var file = new Database(null);
             file.Seed();
@@ -113,7 +115,7 @@ namespace LiteDB.Tests.Issues
             var first = new FormatException("the transform failed");
             var release = new IOException("injected release failure");
             var settings = Sharing(file, oneFile);
-            settings.ReadTransform = (collection, value) => collection == "large" && value["_id"] == 200 ? throw first : value;
+            settings.ReadTransform = (collection, value) => collection == "large" && value["_id"] == bad ? throw first : value;
             using (var engine = new SharedEngine(settings))
             {
                 var failures = 0;
@@ -263,10 +265,11 @@ namespace LiteDB.Tests.Issues
             using (var engine = new SharedEngine(Sharing(file, false)))
             {
                 var releases = 0;
+                var caller = Thread.CurrentThread;
                 engine.SimulateOpenEngine = () => throw first;
                 SharedOwnershipEvents.Releasing = mutex =>
                 {
-                    if (releases++ != 0) return;
+                    if (Thread.CurrentThread != caller || releases++ != 0) return;
                     mutex.ReleaseMutex();
                     throw release;
                 };
@@ -414,7 +417,7 @@ namespace LiteDB.Tests.Issues
         private static void Fill(Database file)
         {
             using var db = new LiteDatabase(new LiteEngine(file.Settings()));
-            db.GetCollection("large").Insert(Enumerable.Range(1, 400).Select(id => Row(id, 5000)));
+            db.GetCollection("large").Insert(Enumerable.Range(1, LargeRows).Select(id => Row(id, 5000)));
         }
     }
 }
