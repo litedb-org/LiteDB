@@ -50,6 +50,7 @@ namespace LiteDB.Tests.Issues
             ["sort-two"] = new Shape { Index = "_id", Query = c => c.Query().OrderBy("n % 3").ThenByDescending("free") },
             ["sort-top"] = new Shape { Index = "n", Query = c => c.Query().Where("n > 2").OrderBy("free"), Matches = x => x["n"] > 2, Limit = 15 },
             ["sort-top-computed"] = new Shape { Index = "_id", Query = c => c.Query().OrderBy("LENGTH(name) * 100 + free"), Limit = 15 },
+            ["sort-computed-filter"] = new Shape { Index = "_id", Query = c => c.Query().Where("free < 80").OrderBy("LENGTH(name) * 100 + free"), Matches = x => x["free"] < 80 },
             ["include"] = new Shape { Index = "n", Query = c => c.Query().Include("$.other").Where("n > 2"), Matches = x => x["n"] > 2 },
             ["include-filter"] = new Shape { Index = "_id", Query = c => c.Query().Include("$.other").Where("$.other.v < 3"), Matches = x => x["other"]["$id"] < 3 },
             ["include-sort"] = new Shape { Index = "_id", Query = c => c.Query().Include("$.other").OrderBy("$.other.v") },

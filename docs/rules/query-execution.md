@@ -50,19 +50,19 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   Look no further than the end of the scan, or a query that seeks many values gets
   quadratic. A loop guard on such a scan must use the current page count and allow
   for both the old and the new entries of the changed documents.
-- Any other change under an open query goes through `OpenRows`. Before a write call changes,
-  deletes or inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete`
-  or `BeforeInsertOrDropIndex`. Unless only the returned row changes, each open query of that write
-  snapshot then reads the rest of its result as data-block addresses, after its filters, offset and
-  limit (a sorted one has them already). Errors of the query wait for the loop; storage failures
-  prevent the change. Exception types do not tell them apart: code that reads or decodes a file marks
-  what it throws with `ReadFailure`. So membership, order and window are those of the start; a deleted row is left out
-  (its address may belong to a new row), and an updated one is tested again with
-  `QueryPlan.Where`: the conditions of the index, then the filters, with a copy of the parameters and
-  the same view of included collections. A sorted query also tests its rows again when an included
-  collection has a write snapshot, on a read snapshot of its own too. Groups and aggregates are computed to the end instead. A new way to change rows or
-  indexes needs this call, before it holds a page; a new query stage that keeps addresses or
-  loads rows late needs `OpenRows`. See `Issue3195_Model_Tests`.
+- Any other change under an open query goes through `OpenRows`. Before a write call changes, deletes or
+  inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete` or
+  `BeforeInsertOrDropIndex`, before it holds a page. Unless only the returned row changes, each open query
+  of that write snapshot then reads the rest of its result as data-block addresses, after its filters,
+  offset and limit (a sorted one has them already). So membership, order and window are those of the start.
+  Groups and aggregates are computed to the end instead. A new way to change rows or indexes needs this
+  call; a new query stage that keeps addresses or loads rows late needs `OpenRows`.
+- A row read ahead is left out if it was deleted (its address may belong to a new row) and tested again with
+  `QueryPlan.Where` if it was updated: the conditions of the index, then the filters, with a copy of the
+  parameters. If an included collection changed, every later row is tested again, for a sorted query
+  also when its own collection is on a read snapshot. See `Issue3195_Model_Tests`.
+- Errors of the query wait for the loop; storage failures prevent the change. Exception types do not tell
+  them apart: code that reads or decodes a file marks what it throws with `ReadFailure`.
 - Deduplication and range rewinding must agree with the active collation.
   Distinct source values can still seek the same collation-equivalent key.
 

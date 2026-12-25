@@ -5,6 +5,11 @@ namespace LiteDB.Engine
     internal partial class QueryOptimization
     {
         /// <summary>
+        /// Rows can change while the query is open. Included documents can do so without a write snapshot of this collection.
+        /// </summary>
+        private bool TestsRowsAgain => _snapshot.Mode == LockMode.Write || _query.Includes.Count > 0;
+
+        /// <summary>
         /// Bind an expression to its own copy of its parameters
         /// </summary>
         private static BsonExpression IsolateParameters(BsonExpression expression)
@@ -20,6 +25,8 @@ namespace LiteDB.Engine
             BsonValue Copy(BsonValue value)
             {
                 if (value.IsArray) return new BsonArray(value.AsArray.Select(Copy));
+                if (value.IsBinary) return new BsonValue((byte[])value.AsBinary.Clone());
+                if (value.IsVector) return new BsonVector((float[])value.AsVector.Clone());
                 if (!value.IsDocument) return value;
 
                 var document = new BsonDocument();

@@ -8,7 +8,8 @@ namespace LiteDB.Engine
     {
         protected QueryPlan _plan;
 
-        private Dictionary<string, Snapshot> _included;
+        // included collections, with their count of changes when the query first read them
+        private Dictionary<string, (Snapshot Snapshot, int Changes)> _included;
 
         /// <summary>
         /// Set when the query reads a write snapshot and returns its rows one by one
@@ -20,17 +21,15 @@ namespace LiteDB.Engine
         /// </summary>
         protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
         {
-            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.TestsIncluded());
+            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.IncludedChanged);
 
             return Load();
 
             IEnumerable<BsonDocument> Load()
             {
-                var matchAll = this.TestsIncluded();
-
                 foreach (var address in addresses)
                 {
-                    if (!matchAll || this.StillMatches(address)) yield return _lookup.Load(address);
+                    if (!this.IncludedChanged() || this.StillMatches(address)) yield return _lookup.Load(address);
                     _transaction.Safepoint();
                 }
             }
@@ -38,18 +37,30 @@ namespace LiteDB.Engine
 
         protected IEnumerable<BsonDocument> FollowNodes(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             this.LoadDocument(nodes) :
-            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, _lookup.Load, this.StillMatches, this.TestsIncluded);
+            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, _lookup.Load, this.StillMatches, this.IncludedChanged);
 
         protected IEnumerable<PageAddress> FollowAddresses(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             nodes.Select(x => x.DataBlock) :
-            this.OpenRows.Follow(nodes, GetAddress, GetAddress, x => x, this.StillMatches, this.TestsIncluded);
+            this.OpenRows.Follow(nodes, GetAddress, GetAddress, x => x, this.StillMatches, this.IncludedChanged);
 
         protected IEnumerable<BsonDocument> FollowDocuments(IEnumerable<BsonDocument> documents) => this.OpenRows == null ?
             documents :
-            this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.TestsIncluded);
+            this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.IncludedChanged);
 
-        // an included document can change without a change of the row, but only in a write snapshot
-        private bool TestsIncluded() => _included != null && _plan.Where.Count > 0 && _included.Values.Any(x => x.Mode == LockMode.Write);
+        /// <summary>
+        /// True once an included document may differ from the one the conditions saw, without a change of the row itself
+        /// </summary>
+        private bool IncludedChanged()
+        {
+            if (_included == null) return false;
+
+            foreach (var included in _included.Values)
+            {
+                if (included.Snapshot.Changes != included.Changes) return true;
+            }
+
+            return false;
+        }
 
         // the node of a vector search is no index node: its key is the document
         private static PageAddress GetAddress(IndexNode node) => node.DataBlock.IsEmpty ? node.Key.AsDocument.RawId : node.DataBlock;
@@ -63,14 +74,16 @@ namespace LiteDB.Engine
         {
             if (_plan.IncludeBefore.Count == 0) return _transaction.CreateSnapshot(LockMode.Read, collection, false);
 
-            _included ??= new Dictionary<string, Snapshot>(StringComparer.OrdinalIgnoreCase);
+            _included ??= new Dictionary<string, (Snapshot, int)>(StringComparer.OrdinalIgnoreCase);
 
-            if (!_included.TryGetValue(collection, out var snapshot))
+            if (!_included.TryGetValue(collection, out var included))
             {
-                _included[collection] = snapshot = _transaction.CreateSnapshot(LockMode.Read, collection, false);
+                var snapshot = _transaction.CreateSnapshot(LockMode.Read, collection, false);
+
+                _included[collection] = included = (snapshot, snapshot.Changes);
             }
 
-            return snapshot;
+            return included.Snapshot;
         }
 
         private IEnumerable<BsonDocument> LoadIncluded(PageAddress address)

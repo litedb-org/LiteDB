@@ -69,7 +69,7 @@ namespace LiteDB.Engine
         /// <param name="load">Result of a source row</param>
         /// <param name="reload">Result of a document address, once the source was read to its end</param>
         /// <param name="matches">Tests a changed document against the query's conditions</param>
-        /// <param name="matchAll">True to test every row that was read ahead, not only changed ones. Asked after reading.</param>
+        /// <param name="matchAll">True if every row that was read ahead must be tested, not only changed ones. Asked for each row.</param>
         public IEnumerable<TResult> Follow<TSource, TResult>(IEnumerable<TSource> source, Func<TSource, PageAddress> getAddress,
             Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches, Func<bool> matchAll)
         {
@@ -95,7 +95,7 @@ namespace LiteDB.Engine
 
             if (rest == null) yield break;
 
-            foreach (var row in this.FollowAddresses(rest, reload, matches, matchAll())) yield return row;
+            foreach (var row in this.FollowAddresses(rest, reload, matches, matchAll)) yield return row;
 
             error?.Throw();
         }
@@ -104,7 +104,7 @@ namespace LiteDB.Engine
         /// Return the rows of a result whose addresses are all known, such as a sorted one
         /// </summary>
         public IEnumerable<TResult> FollowAddresses<TResult>(IEnumerable<PageAddress> addresses,
-            Func<PageAddress, TResult> load, Func<PageAddress, bool> matches, bool matchAll)
+            Func<PageAddress, TResult> load, Func<PageAddress, bool> matches, Func<bool> matchAll)
         {
             _followsChanges = true;
 
@@ -113,7 +113,7 @@ namespace LiteDB.Engine
                 var deleted = false;
                 var changed = _changed != null && _changed.TryGetValue(address, out deleted);
 
-                if (deleted || ((changed || matchAll) && !matches(address)))
+                if (deleted || ((changed || matchAll()) && !matches(address)))
                 {
                     _transaction.Safepoint();
                     continue;

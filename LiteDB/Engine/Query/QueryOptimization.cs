@@ -121,9 +121,9 @@ namespace LiteDB.Engine
             // check all where predicate for AND operators
             foreach(var condition in _query.Where)
             {
-                // a loop over a write snapshot tests rows until its end, while the caller can change the parameters.
+                // rows can be tested until the end of a loop, while the caller can change the parameters.
                 // The vector filter is found again by its reference, and only the query itself knows it.
-                var original = _snapshot.Mode == LockMode.Write && !ReferenceEquals(condition, _query.VectorFilter) ?
+                var original = this.TestsRowsAgain && !ReferenceEquals(condition, _query.VectorFilter) ?
                     IsolateParameters(condition) : condition;
                 if (original.UseSource) { add(original); continue; }
                 var predicate = this.SimplifyPredicate(original, out var constant);
@@ -255,8 +255,7 @@ namespace LiteDB.Engine
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
             // rows changed while the query is open are tested again, first with the conditions the index answered: a
             // filter can fail for rows that these exclude. The vector index tests rows itself, with its own metric.
-            // Included documents can change without a write snapshot of this collection.
-            if (_snapshot.Mode == LockMode.Write || _query.Includes.Count > 0)
+            if (this.TestsRowsAgain)
             {
                 _queryPlan.Where = (_queryPlan.Index is VectorIndexQuery ? Enumerable.Empty<BsonExpression>() : _terms.Except(_queryPlan.Filters))
                     .Concat(_queryPlan.Filters)

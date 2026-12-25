@@ -9,6 +9,11 @@ namespace LiteDB.Engine
         // The owner thread creates it with the first such query and is the only one to add queries or change rows.
         private List<OpenRows> _openRows;
 
+        /// <summary>
+        /// Moves when a document of this snapshot is going to change
+        /// </summary>
+        internal int Changes { get; private set; }
+
 #if DEBUG || TESTING
         internal int OpenRowsCount => _openRows?.Count ?? 0;
 #endif
@@ -42,6 +47,8 @@ namespace LiteDB.Engine
 
         private void BeforeChange(PageAddress dataBlock, bool deleted)
         {
+            unchecked { this.Changes++; }
+
             if (_openRows == null) return;
 
             lock (_openRows)

@@ -68,7 +68,8 @@ namespace LiteDB.Tests.Issues
                 col.Delete(5000);
                 engine.SimulateDiskReadFail = null;
                 reads.Should().BeGreaterThan(40, "the primary key alone fills more pages");
-                most.Should().BeLessThan(20);
+                // finding the row to delete can hold more pages than the limit. Without a limit the read-ahead adds 60.
+                most.Should().BeLessThan(40);
             }
             db.Rollback();
         }
@@ -160,12 +161,13 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, 200));
         }
 
-        public enum Damage { Document, FilteredDocument, IndexNode }
+        public enum Damage { Document, FilteredDocument, IndexNode, IndexKey }
 
         [Theory]
         [InlineData(Damage.Document)]
         [InlineData(Damage.FilteredDocument)]
         [InlineData(Damage.IndexNode)]
+        [InlineData(Damage.IndexKey)]
         public void Damage_met_while_reading_ahead_prevents_the_change(Damage damage)
         {
             using var data = new MemoryStream();
@@ -186,12 +188,17 @@ namespace LiteDB.Tests.Issues
             engine.SimulateDiskReadFail = buffer =>
             {
                 var type = (PageType)buffer[BasePage.P_PAGE_TYPE];
-                if (damaged > 0 || type != (damage == Damage.IndexNode ? PageType.Index : PageType.Data)) return;
+                if (damaged > 0 || type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data)) return;
                 // bytes that a file without checksums, or a fault in memory, would show only while decoding
-                if (damage == Damage.IndexNode)
+                if (damage >= Damage.IndexNode)
                 {
                     var page = new IndexPage(buffer);
-                    foreach (var index in page.GetUsedIndexs()) page.Get(index)[1] = 0; // the levels of the node
+                    foreach (var index in page.GetUsedIndexs())
+                    {
+                        var node = page.Get(index);
+                        if (damage == Damage.IndexNode) node[1] = 0; // its levels
+                        else node[12 + node[1] * 10] = 0x3E; // the type of its key, after two addresses per level
+                    }
                 }
                 else
                 {
@@ -215,6 +222,35 @@ namespace LiteDB.Tests.Issues
 
             public override int Read(byte[] buffer, int offset, int count) =>
                 Fail ? throw new UnauthorizedAccessException("injected") : base.Read(buffer, offset, count);
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (Fail) throw new UnauthorizedAccessException("injected");
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        [Fact]
+        public void Failed_write_of_the_transaction_while_reading_ahead_prevents_the_change()
+        {
+            using var log = new FailingStream();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = log, TransactionPageLimit = 8 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var col = Fill(db, 600, 1000);
+
+            db.BeginTrans();
+            col.UpdateMany("{ n: 0 }", "_id > 590");
+            using var rows = col.FindAll().GetEnumerator();
+            rows.MoveNext().Should().BeTrue();
+
+            log.Fail = true;
+            Action delete = () => col.Delete(150);
+            delete.Should().Throw<UnauthorizedAccessException>();
+            log.Fail = false;
+
+            Action next = () => rows.MoveNext();
+            next.Should().Throw<Exception>();
+            col.Count("n > 0").Should().Be(600, "the transaction was rolled back");
         }
 
         [Fact]

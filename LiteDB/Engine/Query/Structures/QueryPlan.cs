@@ -86,8 +86,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// All conditions of a query on a write snapshot or with included documents, in the order the plan applies them:
-        /// those the index answers, then the filters. On a write snapshot their parameters are a copy, because the caller
-        /// can change them while the result is open.
+        /// those the index answers, then the filters. Their parameters are a copy, because the caller can change them while
+        /// the result is open.
         /// </summary>
         internal IReadOnlyList<BsonExpression> Where { get; set; }
 

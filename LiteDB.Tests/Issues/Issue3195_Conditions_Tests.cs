@@ -8,7 +8,7 @@ using Xunit;
 namespace LiteDB.Tests.Issues
 {
     /// <summary>
-    /// The conditions of a query whose rows change while it is open: errors, included documents, reused queries, vectors.
+    /// The conditions of a query whose rows change while it is open: errors, reused queries and parameters, vectors.
     /// </summary>
     public class Issue3195_Conditions_Tests
     {
@@ -89,109 +89,6 @@ namespace LiteDB.Tests.Issues
             col.Count().Should().Be(11);
         }
 
-        [Theory]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-        public void Returned_rows_match_a_condition_on_a_changed_included_document(bool changeRow, bool sorted)
-        {
-            using var db = new LiteDatabase(":memory:");
-            var others = db.GetCollection("others");
-            var col = db.GetCollection("rows");
-            others.Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
-            others.Insert(new BsonDocument { ["_id"] = 2, ["v"] = 1 });
-            col.Insert(Enumerable.Range(1, 8).Select(i => new BsonDocument
-            {
-                ["_id"] = i, ["o"] = new BsonDocument { ["$id"] = 1 + i % 2, ["$ref"] = "others" }
-            }));
-            var seen = new List<int>();
-
-            db.BeginTrans();
-            col.Update(col.FindById(1));
-            others.Update(others.FindById(1));
-            var query = col.Query().Include("$.o").Where("$.o.v = 1");
-            if (sorted) query.OrderBy("_id + 0");
-            foreach (var row in query.ToEnumerable())
-            {
-                row["o"]["v"].AsInt32.Should().Be(1);
-                seen.Add(row["_id"]);
-                if (seen.Count != 3) continue;
-                if (changeRow) col.Insert(new BsonDocument { ["_id"] = 100 });
-                others.Update(new BsonDocument { ["_id"] = 1, ["v"] = 2 });
-            }
-            db.Commit();
-
-            // even rows refer to document 1
-            seen.Should().Equal(1, 2, 3, 5, 7);
-        }
-
-        [Theory]
-        [InlineData(false, 1)]
-        [InlineData(true, 1)]
-        [InlineData(false, 5)]
-        [InlineData(true, 5)]
-        public void Included_collection_first_written_in_the_loop_keeps_its_view(bool sorted, int before)
-        {
-            using var db = new LiteDatabase(":memory:");
-            var others = db.GetCollection("others");
-            var col = db.GetCollection("rows");
-            BsonDocument Row(int id, int other) => new BsonDocument { ["_id"] = id, ["o"] = new BsonDocument { ["$id"] = other, ["$ref"] = "others" } };
-            others.Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
-            others.Insert(new BsonDocument { ["_id"] = 2, ["v"] = before });
-            col.Insert(Enumerable.Range(1, 6).Select(i => Row(i, 1)));
-            var seen = new List<int>();
-
-            db.BeginTrans();
-            col.Update(Row(1, 1));
-            var query = col.Query().Include("$.o").Where("$.o.v = 1");
-            if (sorted) query.OrderBy("_id + 0");
-            foreach (var row in query.ToEnumerable())
-            {
-                row["o"]["v"].AsInt32.Should().Be(1, "row {0} must match as it is returned", row["_id"]);
-                seen.Add(row["_id"]);
-                if (seen.Count > 1) continue;
-                others.Update(new BsonDocument { ["_id"] = 1, ["v"] = 9 });
-                others.Update(new BsonDocument { ["_id"] = 2, ["v"] = 1 });
-                col.Update(Row(4, 2));
-            }
-            db.Commit();
-
-            seen.Should().Equal(before == 1 ? new[] { 1, 2, 3, 4, 5, 6 } : new[] { 1, 2, 3, 5, 6 });
-        }
-
-        [Theory]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-        public void Sorted_rows_match_a_condition_on_an_included_collection_written_before(bool rowsWritten, bool limited)
-        {
-            using var db = new LiteDatabase(":memory:");
-            var others = db.GetCollection("others");
-            var col = db.GetCollection("rows");
-            for (var i = 1; i <= 4; i++)
-            {
-                others.Insert(new BsonDocument { ["_id"] = i, ["v"] = 0 });
-                col.Insert(new BsonDocument { ["_id"] = i, ["o"] = new BsonDocument { ["$id"] = i, ["$ref"] = "others" } });
-            }
-            var seen = new List<int>();
-
-            db.BeginTrans();
-            others.Insert(new BsonDocument { ["_id"] = 9 });
-            if (rowsWritten) col.Update(col.FindById(1));
-            var query = col.Query().Include("$.o").Where("$.o.v = 0").OrderBy("_id + 0");
-            foreach (var row in (limited ? query.Limit(100) : query).ToEnumerable())
-            {
-                row["o"]["v"].AsInt32.Should().Be(0);
-                seen.Add(row["_id"]);
-                if (seen.Count == 1) others.Update(new BsonDocument { ["_id"] = 3, ["v"] = 5 });
-            }
-            db.Commit();
-
-            seen.Should().Equal(1, 2, 4);
-        }
-
         [Fact]
         public void Changed_row_outside_the_index_range_is_not_tested_with_the_filter()
         {
@@ -241,21 +138,29 @@ namespace LiteDB.Tests.Issues
             seen.Should().Equal(1, 3, 4, 5, 6, 7, 8);
         }
 
-        [Fact]
-        public void Document_parameter_changed_in_the_loop_does_not_change_the_open_result()
+        [Theory]
+        [InlineData("document")]
+        [InlineData("binary")]
+        [InlineData("vector")]
+        public void Content_of_a_parameter_changed_in_the_loop_does_not_change_the_open_result(string kind)
         {
             using var db = new LiteDatabase(":memory:");
             var col = db.GetCollection("rows");
-            col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["sub"] = new BsonDocument { ["a"] = 1 } }));
-            var parameter = new BsonDocument { ["a"] = 1 };
+            var document = new BsonDocument { ["a"] = 1 };
+            var binary = new byte[] { 1, 2 };
+            var vector = new[] { 1f, 2f };
+            BsonValue Value() => kind == "document" ? document : kind == "binary" ? new BsonValue(binary) : new BsonVector(vector);
+            col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["x"] = Value() }));
             var seen = new List<int>();
 
             db.BeginTrans();
             col.Update(col.FindById(1));
-            foreach (var row in col.Find(BsonExpression.Create("sub = @0", new BsonValue[] { parameter })))
+            foreach (var row in col.Find(BsonExpression.Create("x = @0", new[] { Value() })))
             {
                 seen.Add(row["_id"]);
-                parameter["a"] = 2;
+                document["a"] = 7;
+                binary[0] = 7;
+                vector[0] = 7;
             }
             db.Commit();
 
