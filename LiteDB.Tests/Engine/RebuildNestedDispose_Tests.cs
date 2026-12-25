@@ -333,7 +333,7 @@ namespace LiteDB.Tests.Engine
         {
             // On Linux an exclusive open does not notice the handles of LiteDB, which share everything.
             if (Directory.Exists("/proc/self/fd"))
-                Directory.GetFiles("/proc/self/fd").Select(Target).Where(x => x.StartsWith(_directory)).Should().BeEmpty(because);
+                Directory.GetFiles("/proc/self/fd").Select(Target).Where(x => x.StartsWith(DatabaseFileIdentity.CanonicalPath(_directory))).Should().BeEmpty(because);
             Action open = () => WindowsFileRelease.Retry(() => new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
             open.Should().NotThrow(because);
         }

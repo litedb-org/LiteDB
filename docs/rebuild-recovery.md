@@ -93,7 +93,8 @@ A rebuild that is refused before the engine closes changes nothing: an open tran
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
 open transaction goes on. An engine that a storage
 failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
-final. A Shared connection opens the live file at its next call, as it does after every operation. `Rebuild` on
+final. A callback inside the rebuild, for example of your own log stream, may dispose the connection, but must not
+wait for a Dispose on another thread: that one waits for the rebuild. A Shared connection opens the live file at its next call, as it does after every operation. `Rebuild` on
 a database without a file (`:memory:`, `:temp:`, a stream) does nothing and returns 0.
 
 ## Recovering a guarded database

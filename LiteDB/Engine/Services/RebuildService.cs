@@ -109,6 +109,8 @@ namespace LiteDB.Engine
         private void BuildReplacement(string tempFilename, RebuildOptions options, Collation currentCollation)
         {
             // open file reader
+            // The caller can retry a failed rebuild with the same options.
+            options.Errors.Clear();
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
             using (var reader = _fileVersion == 7 ?

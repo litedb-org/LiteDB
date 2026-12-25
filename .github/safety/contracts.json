@@ -423,7 +423,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction",
           "model": "exception",
-          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, or after the rebuild returned, for a rebuild that fails and one that succeeds: eight kinds of calls are refused, except that Commit answers false in an engine that is open again and that a checkpoint or pragma which had already passed its check runs there (a checkpoint is not tried at the second moment); no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
+          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, or after the rebuild returned, for a rebuild that fails and one that succeeds: eight kinds of calls are refused, except that Commit answers false in an engine that is open again and that, after the rebuild returned, a checkpoint or pragma which had already passed its check runs there (at the second moment a pragma is refused and a checkpoint is not tried); no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_refused_rebuild_keeps_the_open_transaction",

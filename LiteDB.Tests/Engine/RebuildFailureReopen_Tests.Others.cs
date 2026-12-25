@@ -59,6 +59,32 @@ namespace LiteDB.Tests.Engine
             from during in new[] { false, true }
             select new object[] { damage, during };
 
+        /// <summary>The caller retries with the same options: the read errors of the first attempt are not reported again.</summary>
+        [Theory]
+        [InlineData(Direct)]
+        [InlineData(Shared)]
+        public void A_retry_with_the_same_options_reports_each_read_error_once(string mode)
+        {
+            using (var db = Open(null, Direct))
+            {
+                db.GetCollection("rows").Insert(Enumerable.Range(1, 50).Select(x => new BsonDocument { ["_id"] = x, ["payload"] = new byte[1000] }));
+            }
+            var bytes = File.ReadAllBytes(Filename);
+            var page = Enumerable.Range(1, bytes.Length / 8192 - 1).Select(x => x * 8192).First(x => bytes[x + 4] == 4); // a data page
+            for (var i = 100; i < 3000; i++) bytes[page + i] ^= 0x5a;
+            File.WriteAllBytes(Filename, bytes);
+            using (var db = Open(null, mode))
+            {
+                var options = new RebuildOptions();
+                Fail("after-temp-install");
+                Action rebuild = () => db.Rebuild(options);
+                rebuild.Should().Throw<IOException>();
+                RebuildService.SimulateInstallFailure = null;
+                db.Rebuild(options);
+                db.GetCollection("_rebuild_errors").Count().Should().Be(1);
+            }
+        }
+
         /// <summary>
         /// The rebuild must neither create an empty database at the path nor go on in the file of somebody else:
         /// this process holds no lock on either, so a second process could write there as well.
