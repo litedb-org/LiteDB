@@ -59,7 +59,12 @@ namespace LiteDB.Client.Shared
                     catch (UnqualifiedStorageException) { return new Replacement(path, null, null); }
                     using var identity = probe;
                     if (!Entries.TryGetValue(KeyOf(identity), out var entry))
+                    {
+                        // Never install beside an entry of this path: its locks would stay with the old file.
+                        if (FindByPath(settings.Filename, KeyOf(identity)) != null)
+                            throw new IOException("The database file was replaced while this process had it open. Close all local connections before rebuilding.");
                         return new Replacement(path, null, null);
+                    }
                     // Read-only Direct processes share admission (D-24): replacing the file under one
                     // leaves it on the old inode (AS2-XPROC-1). Windows converts it like a Shared one.
                     var readOnlyDirect = entry.ReadOnly;
@@ -179,6 +184,13 @@ namespace LiteDB.Client.Shared
                                     _replacement.Downgrade(DatabaseFileLock.Admission);
                                 }
                                 return;
+                            }
+                            // The original went to its backup name and back: that can change the file ID on FAT.
+                            if (!this.Installed && live.Identity != _entry.Key && live.Identity == _entry.File.CurrentIdentity)
+                            {
+                                Entries.Remove(_entry.Key);
+                                _entry.Key = live.Identity;
+                                Entries.Add(_entry.Key, _entry);
                             }
                         }
                         _replacement.Dispose();

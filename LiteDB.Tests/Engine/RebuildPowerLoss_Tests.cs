@@ -40,6 +40,7 @@ namespace LiteDB.Tests.Engine
             RebuildService.SimulateInstallFailure = null;
             MappedRebuildRecovery.MappedRebuildStage = null;
             NativeFileSync.SimulateDirectoryErrno = null;
+            NativeFileSync.SimulateErrno = null;
             WindowsFileRelease.DeleteDirectory(_directory);
         }
 
@@ -280,6 +281,71 @@ namespace LiteDB.Tests.Engine
                 db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
             }
             Rows(_live, "new").Should().Equal(1, 2);
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("old", false)]
+        [InlineData(null, true)]
+        [InlineData("old", true)]
+        public void The_copy_of_a_callers_log_stays_when_the_original_is_not_live(string password, bool incomplete)
+        {
+            var copy = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+            var settings = Settings(password);
+            using var log = new MemoryStream();
+            settings.LogStream = log;
+            var db = new LiteDatabase(new LiteEngine(settings));
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var bytes = log.ToArray();
+            var guarded = false;
+            string marker = null;
+            RebuildService.SimulateInstallFailure = stage =>
+            {
+                if (stage == "after-source-backup") marker = File.ReadAllText(_marker);
+                if (incomplete && (stage == "after-temp-install" || stage == "before-source-rollback" ||
+                    stage == "before-candidate-republish")) throw new IOException(stage);
+            };
+            NativeFileSync.SimulateDirectoryErrno = _ =>
+            {
+                guarded |= File.Exists(_marker);
+                return !incomplete && guarded && !File.Exists(_marker) ? EIO : 0;
+            };
+            var failure = Record.Exception(() => db.Rebuild());
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            failure.Should().NotBeNull();
+            failure.Data[RebuildService.LiveStateDataKey].Should().Be(incomplete ? RebuildService.LiveStateIncomplete : RebuildService.LiveStateReplacement);
+            File.ReadAllBytes(copy).Should().Equal(bytes);
+            marker.Should().Contain("Backup WAL: " + copy + "\n", "whoever recovers by hand needs the file that exists");
+            if (incomplete) Record.Exception(() => db.Dispose());
+            else using (db) db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void The_copy_of_a_callers_log_is_synced_before_anything_moves()
+        {
+            var copy = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+            var settings = Settings(null);
+            using var log = new MemoryStream();
+            settings.LogStream = log;
+            using var db = new LiteDatabase(new LiteEngine(settings));
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var syncs = 0;
+            NativeFileSync.SimulateErrno = path =>
+            {
+                if (Path.GetFileName(path) != Path.GetFileName(copy)) return 0;
+                syncs++;
+                return EIO;
+            };
+            Action rebuild = () => db.Rebuild();
+            rebuild.Should().Throw<FileSyncException>();
+            NativeFileSync.SimulateErrno = null;
+            syncs.Should().Be(1);
+            Directory.GetFiles(_directory, "*-*").Should().BeEmpty("neither a copy nor a replacement stays");
+            db.GetCollection("rows").Count().Should().Be(1);
         }
 
         [Fact]

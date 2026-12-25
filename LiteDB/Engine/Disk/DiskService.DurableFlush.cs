@@ -181,29 +181,6 @@ namespace LiteDB.Engine
         /// </summary>
         private void SyncLogBarrier(Stream log)
         {
-            try { this.SyncLogOrDegrade(log); }
-            catch (Exception ex) when (!IsDiskFull(ex)) { this.LogSyncFailure = ex; throw; }
-        }
-
-        /// <summary>
-        /// The log sync that failed, or null. Frames written before it may exist only in the OS cache, where a
-        /// later sync that succeeds does not prove them saved. A full disk is not one: there the write itself
-        /// was refused, and what was synced earlier is still saved.
-        /// </summary>
-        internal Exception LogSyncFailure { get; private set; }
-
-        // A sync also writes out the stream's buffer. The device's own answer to the sync is a FileSyncException.
-        private static bool IsDiskFull(Exception ex)
-        {
-            if (!(ex is IOException) || ex is FileSyncException) return false;
-            var code = ex.HResult & 0xFFFF;
-            return RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-                ? code == 0x27 || code == 0x70 || code == 0x50F // ERROR_HANDLE_DISK_FULL, _DISK_FULL, _DISK_QUOTA_EXCEEDED
-                : code == 28 || code == (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 69 : 122); // ENOSPC, EDQUOT
-        }
-
-        private void SyncLogOrDegrade(Stream log)
-        {
             try
             {
                 log.FlushToDisk();

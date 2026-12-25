@@ -77,16 +77,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Publish the marker. Returns whether every later sync has to succeed (see <see cref="Sync"/>).
+        /// Publish the marker. <paramref name="callerLog"/> is the copy of a caller's log stream, if any: with the backup of
+        /// the data file it is the original. Returns whether every later sync has to succeed (see <see cref="Sync"/>).
         /// </summary>
-        internal static bool Begin(EngineSettings settings, string backup, string backupLog, string candidate)
+        internal static bool Begin(EngineSettings settings, string backup, string backupLog, string candidate, string callerLog = null)
         {
             if (settings.SharedOneFile)
             {
                 MappedRebuildRecovery.Begin(settings, backup, backupLog, candidate);
                 return true;
             }
-            return Begin(settings.Filename, backup, backupLog, candidate);
+            return Begin(settings.Filename, backup, callerLog ?? backupLog, candidate);
         }
 
         private static bool Begin(string filename, string backup, string backupLog, string candidate)
@@ -156,7 +157,7 @@ namespace LiteDB.Engine
             }
         }
 
-        internal static void Complete(string filename, bool required)
+        internal static void Complete(string filename, bool required, int timeoutSeconds = MarkerDeleteTimeoutSeconds)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("before-recovery-marker-delete");
@@ -167,7 +168,7 @@ namespace LiteDB.Engine
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
-            FileHelper.Exec(MarkerDeleteTimeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
+            FileHelper.Exec(timeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
             try { Sync(filename, required); }
             catch (Exception error)
             {

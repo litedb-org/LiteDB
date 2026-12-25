@@ -44,7 +44,9 @@ reports `original-restored`, `replacement-published` or `incomplete`. Additional
 recovery errors are in its `Data["LiteDB.Rebuild.RollbackErrors"]` aggregate. A failure to remove the marker
 also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
-and sync clients briefly open a newly written file on Windows.
+and sync clients briefly open a newly written file on Windows. Every rename of the
+installation waits as long. The undo of a failed installation and the removal of its
+marker share a limit of about 30 seconds, because access stays blocked when it fails too.
 
 On Unix every rename, the marker and its removal are followed by a sync of the directory, in every
 connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So a power loss at any moment leaves
@@ -70,18 +72,27 @@ A rebuild that sets, changes or removes a password does not touch other copies o
 - **Backup files.** `data-backup.db` and `data-log-backup.db` (with a number after more rebuilds) are the original
   files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
   old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
-  If the closed engine leaves commits in a caller's `LogStream`, for example with `CHECKPOINT` 0, the rebuild copies
-  them to `data-log-backup.db`; one that changes the password throws `InvalidOperationException` instead and changes
-  nothing. Call `Checkpoint()` first.
+  If the closed engine leaves commits in a caller's `LogStream`, which is normal in Shared mode and happens in Direct
+  mode with `CHECKPOINT` 0, the rebuild copies them to `data-log-backup.db`; one that changes the password throws
+  `InvalidOperationException` instead and changes nothing. Call `Checkpoint()` first.
 - **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
   database. If it removes a password, they are readable. When the process dies before the recovery marker exists, they
   stay, and LiteDB neither removes nor reports them: it cannot know whether a file with this name is its own, or
   whether somebody has used the copy since. The next attempt takes another name (`data-temp-1.db` and so on), so a
-  service that is killed during every upgrade leaves one more copy each time. Delete them when no process has the
+  service that is killed during every upgrade leaves one more copy each time. A copy of a caller's `LogStream` (`data-log-backup.db` without a
+  `data-backup.db` of the same time) can stay as well. Delete them when no process has the
   database open and there is no recovery marker (`data-rebuild.db`). A marker names its replacement; a one-file
   Shared open that recovers the database deletes that one.
 
 Deleting a file does not erase its blocks from the disk.
+
+## A caller's log stream
+
+A database with a `Filename` and a `LogStream` is not rebuilt while a file is at the usual log name (`data-log.db`):
+`Rebuild` throws `InvalidOperationException` and changes nothing. It has to move a log file away, and if the stream is
+on that file, later commits would go to the moved file and be missing at the next open. LiteDB cannot tell for every
+stream. Open such a database without a `LogStream`, or move a file away that does not belong to it. A `LogStream` that
+cannot be written makes the database read-only while the stream has commits: `Rebuild` then throws `IOException`.
 
 ## Databases without a file
 
@@ -99,7 +110,7 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
   opened again with the password and collation it had.
 - The replacement is live: it is opened with the requested password and collation.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
-  empty or not the one this process holds its locks on, the device reported a failed sync of the log when the
+  empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
   engine closed, or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.

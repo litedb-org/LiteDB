@@ -15,6 +15,7 @@ namespace LiteDB.Engine
     internal static class MappedRebuildRecovery
     {
         internal const string RemovedMarkerKey = "LiteDB.MappedRebuild.MarkerRemoved";
+        private const int MoveTimeoutSeconds = 5;
         private const string Magic = "LiteDB mapped rebuild 1";
         internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)
         {
@@ -50,7 +51,7 @@ namespace LiteDB.Engine
             // A failed sync here finds every database file where it was: do not leave an intact database guarded.
             try { RebuildRecovery.Sync(settings.Filename, required: true); }
             catch { RebuildRecovery.Discard(pending); throw; }
-            File.Move(pending, markerName);
+            Move(pending, markerName);
             Stage("marker-published");
             try { RebuildRecovery.Sync(settings.Filename, required: true); }
             catch { RebuildRecovery.Discard(markerName); throw; }
@@ -164,20 +165,20 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery identities disagree. Preserve the guarded data/WAL, backups and replacement for inspection.");
             if (liveIdentity == replacement)
             {
-                File.Move(data, candidate);
+                Move(data, candidate);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-candidate-retracted");
                 liveIdentity = null;
             }
             if (liveIdentity == null)
             {
-                File.Move(backup, data);
+                Move(backup, data);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-source-restored");
             }
             if (liveLog == null && savedLog != null)
             {
-                File.Move(backupLog, log);
+                Move(backupLog, log);
                 NativeFileSync.SyncDirectory(Path.GetDirectoryName(data));
                 Stage("recovery-log-restored");
             }
@@ -185,9 +186,12 @@ namespace LiteDB.Engine
                 throw new IOException("Mapped rebuild recovery could not establish the original data/WAL pair.");
             // Keep the unpublished replacement as evidence until the original pair
             // is confirmed. Recovery can die during cleanup and repeat safely.
-            if (FileHelper.ExistsOrThrow(candidate)) File.Delete(candidate);
+            if (FileHelper.ExistsOrThrow(candidate)) FileHelper.Exec(MoveTimeoutSeconds, () => File.Delete(candidate));
             Stage("recovery-candidate-cleaned");
         }
+
+        // Waits out a program that inspects the file, as RebuildService does.
+        private static void Move(string source, string target) => FileHelper.Exec(MoveTimeoutSeconds, () => File.Move(source, target));
 
         private static string ExistingIdentity(string path) => FileHelper.ExistsOrThrow(path) ? Identity(path) : null;
         private static string Identity(string path)

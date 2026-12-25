@@ -473,8 +473,12 @@ On Unix a rebuild now syncs the directory after every rename. A failed sync fail
 on failing the database can stay guarded (139): see [rebuild recovery](rebuild-recovery.md).
 
 With a caller's `LogStream` that still holds commits when the engine closes, a rebuild that changes the password throws
-`InvalidOperationException` and changes nothing: call `Checkpoint()` first. Any other rebuild saves them to
-`data-log-backup.db`.
+`InvalidOperationException` and changes nothing: call `Checkpoint()` first. In Shared mode that is
+the normal case. Any other rebuild saves them to `data-log-backup.db`. **Behavior change:** with a `LogStream` and a file at the
+usual log name, `Rebuild` throws `InvalidOperationException`. If the stream is on that file, a rebuild would move
+it away on Unix, and later commits would be missing at the next open. 5.0.21 closed the stream and failed every such rebuild
+after it had installed the new file. See
+[a caller's log stream](rebuild-recovery.md#a-callers-log-stream).
 
 A temporary log that a crash left behind no longer fails the next rebuild when the password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
 that an older version left that way (16384 bytes from 5.x, 8192 from a v6 prerelease) opens only with that password:
@@ -768,7 +772,7 @@ checksum conversion, e.g. any 5.0.21 file) it opens read-only with `legacy index
 scan` instead, as 5.0.21 read such streams: explicit transactions still work, write
 operations are rejected. Such storage is never checkpointed, promoted to compact
 storage, marked for rebuild or rebuilt (`Checkpoint()` and `Rebuild()` return 0, as
-in 5.x; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
+in 5.x; `Rebuild()` of a database file whose log stream cannot be written throws `IOException`; a checkpoint of a non-empty caller log throws `NotSupportedException`), and
 the caller's `EngineSettings` instance is not modified. A non-writable data stream
 without a caller-supplied log stream rejects writes with `IOException` before they
 are acknowledged, including when opening needs no changes. Explicit transactions

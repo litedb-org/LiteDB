@@ -423,7 +423,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction",
           "model": "exception",
-          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, for a rebuild that fails and one that succeeds: eight kinds of calls report 137, no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
+          "proves": "A call paused after it read the engine state resumes while the rebuild has the core closed, or after the new services are published and before the new state is, or after the rebuild returned, for a rebuild that fails and one that succeeds: eight kinds of calls are refused, except that Commit answers false in an engine that is open again and that a checkpoint or pragma which had already passed its check runs there; no transaction stays registered, the same thread's next insert is saved, the next rebuild works and a cold open shows every row."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_refused_rebuild_keeps_the_open_transaction",
@@ -431,9 +431,34 @@
           "proves": "Direct, lease-file and one-file Shared, after a transaction handle: a rebuild refused for the open transaction or for conflicting options leaves that transaction whole; Commit returns true and a cold open shows the rows written before and after the refusal."
         },
         {
-          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#Only_a_failed_device_sync_of_the_log_keeps_the_engine_closed",
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_failed_device_sync_in_the_close_keeps_the_engine_closed",
           "model": "exception",
-          "proves": "An injected EIO from the log sync of the close checkpoint, followed by a failed build, keeps the Direct engine closed with that reason; the same failure on the data file does not. A cold open shows the confirmed rows. Which frames a real device lost is not modelled."
+          "proves": "An injected EIO or ENOSPC from a sync of the log or of the data file in the close checkpoint, followed by a failed build, keeps the Direct engine closed with that reason. A cold open shows the confirmed rows. Which frames a real device lost is not modelled here; see FailedHeaderSync_Tests."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_dispose_that_waits_for_the_rebuild_already_refuses_other_calls",
+          "model": "exception",
+          "proves": "A Dispose that waits for the running rebuild has already refused calls: another thread that writes through the rebuilt engine before it is handed back gets 137, and a cold open shows only the first row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
+          "model": "exception",
+          "proves": "Each rename of the installation and of the undo is refused three times with a sharing violation: the rebuild succeeds or restores a complete pair, no marker stays, the same connection writes, and a cold open shows every row."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#Windows_files_held_by_another_program",
+          "model": "exception",
+          "proves": "On Windows a real handle without delete sharing on the backup and the replacement delays the rebuild for one second, or makes it fail after five and be undone once the handle is gone; the same connection goes on and a cold open shows every row. Other platforms return without a check."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_file_whose_identity_changed_in_the_undo_keeps_its_admission",
+          "model": "exception",
+          "proves": "With a simulated change of the original's file ID by the rename back, a second connection joins, the next rebuild succeeds and a separate descriptor still finds the live file locked."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss",
+          "model": "exception",
+          "proves": "In a device model that loses blocks whose sync failed, a failed first, second or last data sync of the close checkpoint does not cost commits of the next open, plain or encrypted (the last sync). The model tracks 4 KiB blocks of regular files, not directory entries."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_rebuild_that_waits_in_an_engine_which_a_failure_stops_reports_that_failure",

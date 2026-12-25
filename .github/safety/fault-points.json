@@ -2159,6 +2159,17 @@
       ]
     },
     {
+      "name": "SimulateMoveFailure",
+      "protocol": "rebuild install",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Engine/RebuildHeldFiles_Tests.cs#A_rename_refused_for_a_moment_does_not_break_the_rebuild_or_its_undo",
+          "model": "exception",
+          "proves": "Each rename of the installation and of the undo is refused three times with a sharing violation, one rename at a time: the rebuild succeeds or restores the original pair, no marker or replacement stays, the same LiteDatabase reads and writes, and a cold open shows every row. Windows_files_held_by_another_program does it with real handles on Windows."
+        }
+      ]
+    },
+    {
       "name": "SimulateDirectoryErrno",
       "protocol": "WAL directory entry sync",
       "evidence": [
@@ -2765,7 +2776,7 @@
           ]
         }
       ],
-      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close (unhookedTransitions). The mapped whole path has no modelled power-loss claim."
+      "gap": "Process death and exceptions only. No new write or sync ordering: the step is the engine's explicit checkpoint (modelled power-loss cuts: fuzz target power-loss, WalPowerLoss_Tests) followed by the ordinary core close, which only unlinks the already truncated, zero-length -log; that directory-entry step is unmodelled for every engine close. The mapped whole path has no modelled power-loss claim."
     },
     {
       "name": "SweepStage",
@@ -2947,6 +2958,9 @@
     }
   ],
   "observers": {
+    "AfterStateRead": "Interleaving observer: a call has read its Direct facade's state and none of its services; it injects no fault and changes no persistent state. RebuildReopenState_Tests.A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction holds a call there until the rebuild closed the engine, reopened it or returned.",
+    "BeforeStatePublished": "Interleaving observer: the new services of a rebuilt Direct facade are set and its new state is not; it changes no persistent state. RebuildReopenState_Tests wakes a sleeping call there, and throws there to prove that the engine which was not handed over is closed again.",
+    "ChangedIdentity": "Replaces the identity read from a file, as a rename can change it on FAT and exFAT. No fault is injected and no persistent transition is added. RebuildHeldFiles_Tests.A_file_whose_identity_changed_in_the_undo_keeps_its_admission rebuilds again after such an undo.",
     "BeforeHostRegistry": "Pauses a Direct open between its native admission and the host registry; DirectHostAdmissionStrength_Tests forces the last close, or a failed replacement, of the host it found and checks from other processes that the new host holds an admission of its own strength.",
     "BeforeHostConstruction": "Pauses a reserved Direct cold open outside the registry; DirectProcessHostLifecycle_Tests.Cold_open_releases_registry_and_wakes_same_file_waiters_after_success_or_failure proves unrelated progress and same-file cleanup on success/failure.",
     "BeforeHostWait": "Observes a same-file opener queued behind cold construction; the lifecycle cold-open test proves wakeup after success or failure with file-backed sentinel preservation.",

@@ -33,9 +33,7 @@ namespace LiteDB.Tests.Engine
         {
             foreach (var mode in new[] { Direct, Shared, SharedOneFile })
             {
-#if !NET8_0_OR_GREATER
-                if (mode == SharedOneFile) continue;
-#endif
+                if (mode == SharedOneFile && !RebuildReopenState_Tests.OneFileAvailable) continue;
                 foreach (var password in new[] { null, "secret" })
                     foreach (var wal in new[] { false, true }) yield return new object[] { mode, password, wal };
             }
@@ -263,21 +261,23 @@ namespace LiteDB.Tests.Engine
             var rebuild = Task.Factory.StartNew(() => Record.Exception(() => db.Rebuild()), TaskCreationOptions.LongRunning);
             building.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
             using var disposing = new ManualResetEventSlim();
-            var dispose = Task.Factory.StartNew(() => { disposing.Set(); db.Dispose(); }, TaskCreationOptions.LongRunning);
+            var dispose = new Thread(() => { disposing.Set(); db.Dispose(); }) { IsBackground = true };
+            dispose.Start();
             disposing.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
-            dispose.Wait(200).Should().BeFalse("the rebuild still owns the files");
+            SpinWait.SpinUntil(() => (dispose.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30)).Should().BeTrue();
+            dispose.Join(100).Should().BeFalse("the rebuild still owns the files");
             go.Set();
 
             var error = rebuild.GetAwaiter().GetResult().Should().BeOfType<IOException>().Which;
             error.Message.Should().Be("injected after-temp-install");
             error.Data.Contains(RebuildService.ReopenErrorDataKey).Should().BeFalse("the core was open again before the Dispose closed it");
-            dispose.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            dispose.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
             RebuildService.SimulateInstallFailure = null;
 
             Action use = () => db.GetCollection("rows").Count();
             use.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
             // Nothing of the reopened core is left: no handle, no lock.
-            using (new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            WindowsFileRelease.Retry(() => new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
             AssertCold(null, 2);
         }
 
@@ -355,9 +355,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(SharedOneFile)]
         public void Another_shared_connection_goes_on_after_the_failure(string mode)
         {
-#if !NET8_0_OR_GREATER
-            if (mode == SharedOneFile) return;
-#endif
+            if (mode == SharedOneFile && !RebuildReopenState_Tests.OneFileAvailable) return;
             using (var db = Open(null, mode))
             using (var peer = Open(null, mode))
             {
@@ -546,7 +544,7 @@ namespace LiteDB.Tests.Engine
             ReopenError(error).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
             Action use = () => db.GetCollection("rows").Count();
             use.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
-            using (new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            WindowsFileRelease.Retry(() => new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
             AssertCold(null, 2);
         }
 
@@ -556,9 +554,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(SharedOneFile)]
         public void A_failure_right_after_a_transaction_handle_leaves_the_database_usable(string mode)
         {
-#if !NET8_0_OR_GREATER
-            if (mode == SharedOneFile) return;
-#endif
+            if (mode == SharedOneFile && !RebuildReopenState_Tests.OneFileAvailable) return;
             using (var db = Open(null, mode))
             {
                 Seed(db, wal: true);

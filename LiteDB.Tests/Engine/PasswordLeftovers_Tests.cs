@@ -26,6 +26,8 @@ namespace LiteDB.Tests.Engine
 
         public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
 
+        private string LogBackup => FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+
         private string Beside(string suffix) => FileHelper.GetSuffixFile(_live, suffix, false);
 
         private static LiteDatabase Open(string file, string password, ConnectionType connection = ConnectionType.Direct) =>
@@ -95,17 +97,23 @@ namespace LiteDB.Tests.Engine
             }
         }
 
-        [Fact]
-        public void A_callers_log_stream_that_cannot_be_emptied_refuses_the_password_change()
+        [Theory]
+        [InlineData(nameof(EngineSettings.LogStream))]
+        [InlineData(nameof(EngineSettings.TempStream))]
+        public void A_callers_stream_that_cannot_be_emptied_refuses_the_password_change(string name)
         {
-            using var log = new FixedStream();
-            using var db = Over(new EngineSettings { Filename = _live, Password = "old", LogStream = log }, ConnectionType.Direct);
+            using var stream = new FixedStream();
+            var settings = new EngineSettings { Filename = _live, Password = "old" };
+            if (name == nameof(EngineSettings.LogStream)) settings.LogStream = stream;
+            else settings.TempStream = stream;
+            using var db = Over(settings, ConnectionType.Direct);
             db.GetCollection("rows").Insert(Rows(1, 5));
             db.Checkpoint();
-            log.Refuse = true;
+            if (stream.Length == 0) stream.SetLength(1);
+            stream.Refuse = true;
             Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
-            rebuild.Should().Throw<UnauthorizedAccessException>();
-            log.Refuse = false;
+            rebuild.Should().Throw<IOException>().WithMessage("*" + name + "*No file was changed*").WithInnerException<UnauthorizedAccessException>();
+            stream.Refuse = false;
             db.GetCollection("rows").Insert(Rows(6, 1));
             Ids(db).Should().Equal(1, 2, 3, 4, 5, 6);
             File.Exists(Beside("-backup")).Should().BeFalse();
@@ -123,23 +131,22 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData(null, false, false)]
-        [InlineData("old", false, false)]
-        [InlineData(null, true, false)]
-        [InlineData("old", true, false)]
-        [InlineData("old", false, true)] // a log file of nobody is moved away as well
-        public void A_rebuild_keeps_a_backup_of_a_callers_log(string password, bool damaged, bool stray)
+        [InlineData(null, false, ConnectionType.Direct)]
+        [InlineData("old", false, ConnectionType.Direct)]
+        [InlineData(null, true, ConnectionType.Direct)]
+        [InlineData("old", true, ConnectionType.Direct)]
+        [InlineData("old", false, ConnectionType.Shared)]
+        public void A_rebuild_keeps_a_backup_of_a_callers_log(string password, bool damaged, ConnectionType connection)
         {
             using var log = new MemoryStream();
             byte[] bytes;
-            using (var db = Over(new EngineSettings { Filename = _live, Password = password, LogStream = log }, ConnectionType.Direct))
+            using (var db = Over(new EngineSettings { Filename = _live, Password = password, LogStream = log }, connection))
             {
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(Rows(1, 1));
                 db.Checkpoint();
                 for (var id = 2; id < 100; id++) db.GetCollection("rows").Insert(Rows(id, 1));
                 if (damaged) log.GetBuffer()[log.Length / 2] ^= 0x55;
-                if (stray) File.WriteAllBytes(FileHelper.GetLogFile(_live), new byte[] { 1, 2, 3 });
                 bytes = log.ToArray();
 
                 db.Rebuild();
@@ -148,9 +155,8 @@ namespace LiteDB.Tests.Engine
             }
 
             var backup = Beside("-backup");
-            var logBackup = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+            var logBackup = LogBackup;
             File.ReadAllBytes(logBackup).Should().Equal(bytes);
-            if (stray) File.ReadAllBytes(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup-1", false)).Should().Equal(1, 2, 3);
             if (damaged) return;
             var restored = Path.Combine(_directory, "restored.db");
             File.Copy(backup, restored);
@@ -158,14 +164,141 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(restored, password)) Ids(db).Should().Equal(Enumerable.Range(1, 99));
         }
 
+        [Theory]
+        [InlineData(ConnectionType.Direct, true, false, null)]
+        [InlineData(ConnectionType.Direct, true, true, null)]
+        [InlineData(ConnectionType.Direct, true, true, "new")]
+        [InlineData(ConnectionType.Direct, false, false, null)]
+        [InlineData(ConnectionType.Shared, true, false, null)]
+        [InlineData(ConnectionType.Shared, true, true, "new")]
+        public void A_callers_log_stream_on_the_usual_log_file_refuses_a_rebuild(ConnectionType connection, bool same, bool empty, string after)
+        {
+            // The rebuild moved the file away, the stream followed it, and the next open missed the later commits.
+            var name = FileHelper.GetLogFile(_live);
+            FileStream Usual() => new FileStream(name, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            var stray = new byte[] { 1, 2, 3 };
+            using (var log = same ? Usual() : (Stream)new MemoryStream())
+            {
+                using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, connection);
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Rows(1, 5));
+                if (empty) db.Checkpoint();
+                if (!same) File.WriteAllBytes(name, stray);
+
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = after });
+                rebuild.Should().Throw<InvalidOperationException>().WithMessage("*" + name + "*LogStream*");
+                db.GetCollection("rows").Insert(Rows(6, 3));
+                Ids(db).Should().Equal(Enumerable.Range(1, 8));
+                if (same) log.Length.Should().BeGreaterThan(0, "the commits are only in the log");
+                Directory.GetFiles(_directory, "*-backup*").Should().BeEmpty();
+                Directory.GetFiles(_directory, "*-temp*").Should().BeEmpty();
+            }
+            LiteDatabase.ReleaseAllIdle();
+            if (!same)
+            {
+                File.ReadAllBytes(name).Should().Equal(stray);
+                return;
+            }
+            using (var log = Usual())
+            using (var db = Over(new EngineSettings { Filename = _live, LogStream = log }, connection))
+                Ids(db).Should().Equal(Enumerable.Range(1, 8));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("new")]
+        public void A_callers_log_stream_that_cannot_be_written_refuses_a_rebuild(string after)
+        {
+            byte[] data, log;
+            using (var stream = new MemoryStream())
+            using (var db = Over(new EngineSettings { Filename = _live, LogStream = stream }, ConnectionType.Direct))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Rows(1, 5));
+                data = TempFile.ReadAllBytesShared(_live);
+                log = stream.ToArray();
+            }
+            File.WriteAllBytes(_live, data);
+            using (var stream = new MemoryStream(log, writable: false))
+            using (var db = Over(new EngineSettings { Filename = _live, LogStream = stream }, ConnectionType.Direct))
+            {
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = after });
+                rebuild.Should().Throw<IOException>().WithMessage("*read-only*");
+                Ids(db).Should().Equal(Enumerable.Range(1, 5));
+            }
+            File.ReadAllBytes(_live).Should().Equal(data);
+            Directory.GetFiles(_directory, "*-backup*").Should().BeEmpty();
+        }
+
         [Fact]
-        public void A_failed_rebuild_keeps_the_callers_log_and_no_copy_of_it()
+        public void An_empty_log_of_the_caller_is_not_copied()
+        {
+            using var log = new MemoryStream();
+            using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, ConnectionType.Direct);
+            db.GetCollection("rows").Insert(Rows(1, 5));
+            db.Checkpoint();
+            db.Rebuild();
+            File.Exists(Beside("-backup")).Should().BeTrue();
+            File.Exists(LogBackup).Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_callers_log_that_cannot_be_read_leaves_no_copy()
+        {
+            using var log = new UnreadableStream();
+            using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, ConnectionType.Direct);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Rows(1, 9));
+            // Only the copy fails: the rebuild has read the log before it.
+            log.Refuse = () => File.Exists(LogBackup);
+            Action rebuild = () => db.Rebuild();
+            rebuild.Should().Throw<IOException>().WithMessage("unreadable");
+            log.Refuse = null;
+            log.Refused.Should().BeTrue();
+            File.Exists(LogBackup).Should().BeFalse();
+            File.Exists(Beside("-temp")).Should().BeFalse();
+            Ids(db).Should().Equal(Enumerable.Range(1, 9));
+        }
+
+        private sealed class UnreadableStream : MemoryStream
+        {
+            public Func<bool> Refuse;
+            public bool Refused;
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (Refuse?.Invoke() != true) return base.Read(buffer, offset, count);
+                Refused = true;
+                throw new IOException("unreadable");
+            }
+        }
+
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void The_copy_of_a_callers_log_has_the_rights_of_the_database()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            using var log = new MemoryStream();
+            using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, ConnectionType.Direct);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Rows(1, 9));
+            const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            File.SetUnixFileMode(_live, mode);
+            db.Rebuild();
+            File.GetUnixFileMode(LogBackup).Should().Be(mode);
+        }
+#endif
+
+        [Theory]
+        [InlineData("before-recovery-marker")]
+        [InlineData("after-source-backup")]
+        public void A_failed_rebuild_keeps_the_callers_log_and_no_copy_of_it(string failing)
         {
             using var log = new MemoryStream();
             using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, ConnectionType.Direct);
             db.CheckpointSize = 0;
             db.GetCollection("rows").Insert(Rows(1, 9));
-            RebuildService.SimulateInstallFailure = stage => { if (stage == "after-source-backup") throw new IOException("stop"); };
+            RebuildService.SimulateInstallFailure = stage => { if (stage == failing) throw new IOException("stop"); };
             try
             {
                 Action rebuild = () => db.Rebuild();
@@ -173,7 +306,8 @@ namespace LiteDB.Tests.Engine
             }
             finally { RebuildService.SimulateInstallFailure = null; }
             Ids(db).Should().Equal(Enumerable.Range(1, 9));
-            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false)).Should().BeFalse();
+            File.Exists(LogBackup).Should().BeFalse();
+            File.Exists(Beside("-temp")).Should().BeFalse();
         }
 
         [Theory]
@@ -199,7 +333,7 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(null, "new")]
         [InlineData("old", "new")]
-        [InlineData("old", null)]
+        [InlineData("old", null)] // a control: plain sort pages ignore what the stream held
         public void A_callers_sort_stream_works_after_the_password_changed(string before, string after)
         {
             using var scratch = new MemoryStream();

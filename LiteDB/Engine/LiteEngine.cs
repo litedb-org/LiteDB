@@ -379,12 +379,13 @@ namespace LiteDB.Engine
         /// </summary>
         internal List<Exception> Close(Exception ex, EngineState origin = null)
         {
-            if (origin != null && !ReferenceEquals(origin, _state)) return new List<Exception>();
+            var state = _state; // once: a rebuild may open the engine again meanwhile
+            if (origin != null && !ReferenceEquals(origin, state)) return new List<Exception>();
 
             // Never waits for a close in progress: that close's checkpoint may wait for locks the
             // failing caller still holds. The disposing caller waits for this one instead.
             // Without a state the open failed at its first step: the caller must see that error, not one of this close.
-            return _state == null ? this.CloseOwned(ex) : _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
+            return state == null ? this.CloseOwned(ex) : state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
         }
 
         private List<Exception> CloseOwned(Exception ex)
@@ -487,10 +488,13 @@ namespace LiteDB.Engine
             GC.SuppressFinalize(this);
         }
 
+        private int _disposing;
         private readonly DisposeElection _disposeElection = new DisposeElection();
 
         protected virtual void Dispose(bool disposing)
         {
+            // Before the monitor is read: see CopyHostServices.
+            System.Threading.Interlocked.Exchange(ref _disposing, 1);
             if (disposing) _monitor?.DrainHandleCalls();
             if (_host == null) this.Close();
             else _lifetime?.Dispose();

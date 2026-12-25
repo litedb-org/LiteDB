@@ -8,6 +8,7 @@ using FluentAssertions;
 using LiteDB.Client.Direct;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -24,6 +25,11 @@ namespace LiteDB.Tests.Engine
 
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-1958-state-" + Guid.NewGuid().ToString("N"));
         private string Filename => Path.Combine(_directory, "data.db");
+#if NET8_0_OR_GREATER
+        internal static bool OneFileAvailable => SharedMemoryAuthority.IsPlatformQualified;
+#else
+        internal static bool OneFileAvailable => false;
+#endif
         private string Obstacle => FileHelper.GetLogFile(FileHelper.GetSuffixFile(Filename, "-temp", false));
 
         public RebuildReopenState_Tests() => Directory.CreateDirectory(_directory);
@@ -45,9 +51,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(SharedOneFile, true)]
         public void A_refused_rebuild_keeps_the_open_transaction(string mode, bool conflictingOptions)
         {
-#if !NET8_0_OR_GREATER
-            if (mode == SharedOneFile) return;
-#endif
+            if (mode == SharedOneFile && !OneFileAvailable) return;
             using (var db = Open(mode))
             {
                 using (var handle = db.BeginTransaction())
@@ -94,27 +98,31 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        /// <summary>
+        /// The close checkpoint syncs the data file twice: its pages, then the header with the salt of the next log.
+        /// Commits that follow a lost header would be ignored by the next recovery.
+        /// </summary>
         [Theory]
-        [InlineData("data-log.db", true)]
-        [InlineData("data.db", false)]
-        public void Only_a_failed_device_sync_of_the_log_keeps_the_engine_closed(string file, bool closed)
+        [InlineData("data-log.db", 1, 5)]
+        [InlineData("data-log.db", 1, 28)]
+        [InlineData("data.db", 1, 5)]
+        [InlineData("data.db", 2, 5)]
+        public void A_failed_device_sync_in_the_close_keeps_the_engine_closed(string file, int which, int errno)
         {
             using (var db = Open(Direct))
             {
                 db.GetCollection("rows").Insert(Row(1));
                 Directory.CreateDirectory(Obstacle);
-                var failures = 0;
-                NativeFileSync.SimulateErrno = path => Path.GetFileName(path) == file && Interlocked.Increment(ref failures) == 1 ? 5 : 0;
+                var syncs = 0;
+                NativeFileSync.SimulateErrno = path => Path.GetFileName(path) == file && Interlocked.Increment(ref syncs) == which ? errno : 0;
                 try { Record.Exception(() => db.Rebuild()).Should().NotBeNull(); }
                 finally { NativeFileSync.SimulateErrno = null; }
-                failures.Should().BeGreaterThan(0);
+                syncs.Should().BeGreaterOrEqualTo(which);
                 Directory.Delete(Obstacle);
                 Action use = () => db.GetCollection("rows").Insert(Row(2));
-                if (closed) use.Should().Throw<LiteException>().WithMessage("*log could not be synced*");
-                else use.Should().NotThrow();
+                use.Should().Throw<LiteException>().WithMessage("*files could not be synced*");
             }
-            if (closed) AssertCold(null, 1);
-            else AssertCold(null, 1, 2);
+            AssertCold(null, 1);
         }
 
         /// <summary>A failed commit of the transaction it waits for, or a failure elsewhere, which ends that transaction.</summary>
@@ -143,33 +151,40 @@ namespace LiteDB.Tests.Engine
                     }
                 });
                 begun.Wait(Limit).Should().BeTrue();
+                using var waits = new ManualResetEventSlim();
+                engine.SimulateBeforeExclusiveAdmission = waits.Set;
                 Exception error = null;
                 var rebuild = Start(() => error = Record.Exception(() => db.Rebuild()));
+                waits.Wait(Limit).Should().BeTrue();
                 SpinWait.SpinUntil(() => (rebuild.ThreadState & ThreadState.WaitSleepJoin) != 0, Limit).Should().BeTrue();
                 end.Set();
                 rebuild.Join(Limit).Should().BeTrue();
                 writer.Join(Limit).Should().BeTrue();
                 error.Should().BeOfType<IOException>().Which.Message.Should().Contain("device failure");
+                Action use = () => db.GetCollection("rows").Insert(Row(3));
+                use.Should().Throw<IOException>().WithMessage("*device failure*");
             }
             AssertCold(null, 1);
         }
 
         public static IEnumerable<object[]> Interleavings() =>
             from call in new[] { "insert", "delete", "query", "begin", "handle", "commit", "checkpoint", "pragma" }
-            from reopened in new[] { false, true }
+            from moment in (Moment[])Enum.GetValues(typeof(Moment))
             // The files belong to the rebuild until it returned: a checkpoint waits for them.
-            where !(call == "checkpoint" && reopened)
+            where !(call == "checkpoint" && moment == Moment.Reopened)
             from fails in new[] { false, true }
-            select new object[] { call, reopened, fails };
+            select new object[] { call, moment, fails };
+
+        public enum Moment { Closed, Reopened, Returned }
 
         /// <summary>
-        /// A call reads the engine's state, sleeps, and goes on when the rebuild has closed the engine or when it has
-        /// opened it again but not published the new state. Either way the call reports a closed engine and leaves
+        /// A call reads the engine's state, sleeps, and goes on when the rebuild has closed the engine, when it has
+        /// opened it again but not published the new state, or when it returned. Each time the call reports a closed engine and leaves
         /// nothing behind: a transaction left in the new engine would swallow this thread's next write.
         /// </summary>
         [Theory]
         [MemberData(nameof(Interleavings))]
-        public void A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction(string call, bool reopened, bool fails)
+        public void A_call_that_slept_through_the_rebuild_is_refused_and_leaves_no_transaction(string call, Moment moment, bool fails)
         {
             using (var engine = new LiteEngine(new EngineSettings { Filename = Filename }))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
@@ -181,6 +196,7 @@ namespace LiteDB.Tests.Engine
                 using var refused = new ManualResetEventSlim();
                 using var again = new ManualResetEventSlim();
                 Exception error = null, next = null;
+                bool? committed = null;
                 Thread caller = null;
                 engine.AfterStateRead = () =>
                 {
@@ -199,7 +215,7 @@ namespace LiteDB.Tests.Engine
                             case "query": rows.FindAll().ToList(); break;
                             case "begin": db.BeginTrans(); break;
                             case "handle": db.BeginTransaction(); break;
-                            case "commit": engine.AfterStateRead(); db.Commit().Should().BeFalse(); throw LiteException.EngineDisposed();
+                            case "commit": committed = db.Commit(); break;
                             case "checkpoint": db.Checkpoint(); break;
                             case "pragma": db.UserVersion = 5; break;
                         }
@@ -213,20 +229,25 @@ namespace LiteDB.Tests.Engine
 
                 var returned = false;
                 void Wake() { wake.Set(); returned = refused.Wait(Limit); }
-                if (reopened) engine.BeforeStatePublished = Wake;
+                if (moment == Moment.Reopened) engine.BeforeStatePublished = Wake;
                 RebuildService.SimulateInstallFailure = phase =>
                 {
                     if (phase != "after-temp-install") return;
-                    if (!reopened) Wake();
+                    if (moment == Moment.Closed) Wake();
                     if (fails) throw new IOException("injected " + phase);
                 };
                 var rebuild = Record.Exception(() => db.Rebuild());
                 RebuildService.SimulateInstallFailure = null;
+                if (moment == Moment.Returned) Wake();
                 engine.BeforeStatePublished = null;
                 engine.AfterStateRead = null;
                 (rebuild != null).Should().Be(fails, "" + rebuild);
                 returned.Should().BeTrue();
-                error.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+                // In an engine that is open again, "this thread has no transaction" is the right answer to a Commit.
+                // A checkpoint and a pragma only look at the thread's transactions there, and then run in the new engine.
+                if (moment != Moment.Closed && call == "commit") committed.Should().BeFalse();
+                else if (moment == Moment.Returned && (call == "checkpoint" || call == "pragma")) error.Should().BeNull();
+                else error.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
                 engine.GetMonitor().Transactions.Should().BeEmpty();
 
                 again.Set();
@@ -237,6 +258,78 @@ namespace LiteDB.Tests.Engine
                 Ids(db).Should().Equal(1, 2, 3);
             }
             AssertCold(null, 1, 2, 3);
+        }
+
+        /// <summary>A Dispose waits for the rebuild. The rebuild's new services must refuse calls as the old ones did.</summary>
+        [Fact]
+        public void A_dispose_that_waits_for_the_rebuild_already_refuses_other_calls()
+        {
+            var engine = new LiteEngine(new EngineSettings { Filename = Filename });
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            Thread dispose = null;
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phase != "after-temp-install") return;
+                dispose = Start(engine.Dispose);
+                SpinWait.SpinUntil(() => (dispose.ThreadState & ThreadState.WaitSleepJoin) != 0, Limit).Should().BeTrue();
+            };
+            Exception write = null, handle = null;
+            DirectProcessHost.BeforeMaintenanceRelease = _ =>
+            {
+                Start(() =>
+                {
+                    write = Record.Exception(() => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32));
+                    handle = Record.Exception(() => { using var db = new LiteDatabase(engine, disposeOnClose: false); db.BeginTransaction().Commit(); });
+                }).Join(Limit).Should().BeTrue();
+            };
+            try { engine.Rebuild(); }
+            finally { DirectProcessHost.BeforeMaintenanceRelease = null; }
+            dispose.Join(Limit).Should().BeTrue();
+            write.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+            handle.Should().NotBeNull();
+            AssertCold(null, 1);
+        }
+
+        /// <summary>The new engine cannot be handed over: it must not stay open behind the closed connection.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void An_engine_that_is_opened_but_not_handed_over_is_closed_again(bool fails)
+        {
+            using (var engine = new LiteEngine(new EngineSettings { Filename = Filename }))
+            {
+                engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+                if (fails) Directory.CreateDirectory(Obstacle);
+                engine.BeforeStatePublished = () => throw new InvalidOperationException("injected publication");
+                Action rebuild = () => engine.Rebuild();
+                rebuild.Should().Throw<Exception>();
+                Action use = () => engine.GetCollectionNames();
+                use.Should().Throw<LiteException>().WithMessage("*injected publication*");
+                using (Handle(Filename)) { }
+            }
+            if (fails) Directory.Delete(Obstacle);
+            AssertCold(null, 1);
+        }
+
+        /// <summary>
+        /// The caller's log stream disposes the connection while its own rebuild runs. The locks are gone then: an
+        /// engine that stayed open would write beside the next owner of the file.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_dispose_inside_the_rebuild_leaves_no_open_engine(bool fails)
+        {
+            var log = new FailingLog();
+            var engine = new LiteEngine(new EngineSettings { Filename = Filename, LogStream = log });
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            if (fails) Directory.CreateDirectory(Obstacle);
+            log.Flushing = () => { log.Flushing = null; engine.Dispose(); };
+            Record.Exception(() => engine.Rebuild()).Should().NotBeNull();
+            log.Flushing.Should().BeNull();
+            Action use = () => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
+            use.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+            using (Handle(Filename)) { }
         }
 
         /// <summary>The second rebuild passed its first checks and waits for the files while the first one ends the engine.</summary>
@@ -278,9 +371,7 @@ namespace LiteDB.Tests.Engine
         [InlineData(SharedOneFile)]
         public void A_result_that_cannot_be_opened_is_reported_as_the_live_file(string mode)
         {
-#if !NET8_0_OR_GREATER
-            if (mode == SharedOneFile) return;
-#endif
+            if (mode == SharedOneFile && !OneFileAvailable) return;
             var header = new byte[64];
             using (var db = Open(mode, "old"))
             {
@@ -365,10 +456,9 @@ namespace LiteDB.Tests.Engine
             during.Should().StartWith(false).And.EndWith(true);
         }
 
-        [Fact]
+        [UnixFact] // Windows keeps a file that Direct has open.
         public void Without_native_admission_a_missing_file_still_refuses_the_rebuild()
         {
-            if (WindowsFileRelease.IsWindows) return; // Windows keeps a file that Direct has open.
             using var storage = AdmissionTestHooks.UnsupportedVolume(DatabaseFileIdentity.CanonicalPath(Filename));
             using var db = new LiteDatabase(new ConnectionString { Filename = Filename, Admission = AdmissionMode.UnsafeSharedStorage });
             db.GetCollection("rows").Insert(Row(1));
@@ -383,12 +473,22 @@ namespace LiteDB.Tests.Engine
         private sealed class FailingLog : MemoryStream
         {
             internal IOException Failure;
+            internal Action Flushing;
 
             public override void Flush()
             {
+                Flushing?.Invoke();
                 var failure = Interlocked.Exchange(ref Failure, null);
                 if (failure != null) throw failure;
             }
+        }
+
+        /// <summary>Nobody else has the file open.</summary>
+        private static FileStream Handle(string path)
+        {
+            FileStream file = null;
+            WindowsFileRelease.Retry(() => file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None));
+            return file;
         }
 
         private static Thread Start(Action action)

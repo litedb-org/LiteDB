@@ -16,7 +16,10 @@ namespace LiteDB.Engine
         /// A backup copy will be created with -backup extention. All data will be readed and re created in another database
         /// After run, will re-open database. Also after a failure, when a complete database is at the live path.
         /// </summary>
-        public long Rebuild(RebuildOptions options)
+        public long Rebuild(RebuildOptions options) => this.Rebuild(options, null);
+
+        /// <summary><paramref name="rebuilt"/> runs when the rebuilt file is live, before it is opened.</summary>
+        private long Rebuild(RebuildOptions options, Action rebuilt)
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
@@ -29,7 +32,8 @@ namespace LiteDB.Engine
                 this.EnsureWriteAllowed();
                 return _host.Maintain(() => this.RebuildHost(options), _lifetime);
             }
-            if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
+            // Also storage that turned out to be read-only when it was opened, such as a LogStream that cannot be written.
+            if (_settings.ReadOnly || _settings.ReadOnlyStorage) throw new IOException("Cannot rebuild a read-only database.");
             this.RequireAdmittedFile();
 
             // Every omitted option keeps its current value; conflicting options fail before the engine closes.
@@ -52,6 +56,7 @@ namespace LiteDB.Engine
             // A failure that stopped the engine ends its transactions, so it can let this call through the wait.
             // The files of an engine that a failure stopped are neither rebuilt nor opened again.
             state.ThrowIfStopped();
+            state.FailedCloseSync = closeErrors.FirstOrDefault(NativeFileSync.IsFailedSync);
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
@@ -83,7 +88,11 @@ namespace LiteDB.Engine
             _settings.Collation = collation;
 
             // re-open engine
-            try { this.OpenExistingFile(); }
+            try
+            {
+                rebuilt?.Invoke();
+                this.OpenExistingFile();
+            }
             catch (Exception ex)
             {
                 // The rebuild is done: whoever opens the file next needs the requested password and collation.
@@ -108,18 +117,25 @@ namespace LiteDB.Engine
             state.Validate();
             // Before the core closes: a rebuild would read, or create, a file this process never admitted.
             _host.RequireAdmittedFile();
-            long result;
+            var rebuilt = false;
+            // A callback of the caller, in a stream, can dispose this connection while its rebuild runs: the host
+            // then gave the locks back, and the core must not stay open without them.
+            void Publish()
+            {
+                _host.RequireOpen();
+                this.CopyHostServices();
+            }
             try
             {
-                result = core.Rebuild(options);
+                var result = core.Rebuild(options, () => { rebuilt = true; _host.RequireAdmittedFile(); });
+                Publish();
+                return result;
             }
             catch (Exception error)
             {
-                core.ReopenAfterFailedRebuild(state, error, _host.RequireAdmittedFile, this.CopyHostServices);
+                core.ReopenAfterFailedRebuild(state, rebuilt, error, _host.RequireAdmittedFile, Publish);
                 throw;
             }
-            this.CopyHostServices();
-            return result;
         }
 
         /// <summary>
@@ -128,16 +144,18 @@ namespace LiteDB.Engine
         /// already matched the settings to the file that is there. An engine that stays closed leaves the facade
         /// the services it has: they carry the failure that later calls report.
         /// </summary>
-        private void ReopenAfterFailedRebuild(EngineState closed, Exception error, Action requireAdmittedFile, Action publish)
+        private void ReopenAfterFailedRebuild(EngineState closed, bool rebuilt, Exception error, Action requireAdmittedFile, Action publish)
         {
             // Refused before the close: the engine is still open. Stopped by a failure of its own: it stays stopped.
             if (!closed.ClosedByDispose) return;
 
             const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
             LiteException failure;
-            if (!ReferenceEquals(_state, closed))
+            if (rebuilt)
             {
                 // The rebuild itself succeeded, and opening its result is what failed.
+                this.Close(error);
+                error.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
                 failure = new LiteException(CodeOf(error), error,
                     "The database was rebuilt, but could not be opened again. " + REOPEN + "{0}", error.Message);
             }
@@ -145,9 +163,10 @@ namespace LiteDB.Engine
             {
                 try
                 {
-                    // A log sync that failed in the close is not repaired by reading the log back from the cache.
-                    if (closed.Disk?.LogSyncFailure is Exception unsynced)
-                        throw new IOException("The log could not be synced before the rebuild. " + unsynced.Message, unsynced);
+                    // The files read back complete from the cache, but nobody knows what the device has. Later commits
+                    // would depend on it.
+                    if (closed.FailedCloseSync is Exception unsynced)
+                        throw new IOException("The files could not be synced before the rebuild. " + unsynced.Message, unsynced);
                     // The marker explains a missing or half-installed file better than the admission does.
                     RebuildRecovery.EnsureAvailable(_settings);
                     requireAdmittedFile();
@@ -189,7 +208,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The files of the log and of the sorts go with the original data file, a caller's streams stay. What they
+        /// The engine's own log file is moved away and its sort file ends with it, but a caller's streams stay. What they
         /// hold was encrypted with the old password, so another one needs them empty. A log that still has commits
         /// is not emptied: until the replacement is live, the original needs them. The engine is closed
         /// here, and nothing is installed yet: after a failure the caller of the rebuild opens the original again.
@@ -200,15 +219,24 @@ namespace LiteDB.Engine
             if (_settings.LogStream != null && !_settings.SharedLogIsEmpty())
                 throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +
                     "is not empty, and nothing was changed. Call Checkpoint() first.");
-            Empty(_settings.LogStream);
-            Empty(_settings.TempStream);
+            Empty(_settings.LogStream, nameof(EngineSettings.LogStream));
+            Empty(_settings.TempStream, nameof(EngineSettings.TempStream));
         }
 
-        private static void Empty(Stream stream)
+        private static void Empty(Stream stream, string name)
         {
-            if (stream == null || stream.Length == 0) return;
-            stream.SetLength(0);
-            stream.FlushToDisk();
+            if (stream == null) return;
+            try
+            {
+                if (stream.Length == 0) return;
+                stream.SetLength(0);
+                stream.FlushToDisk();
+            }
+            catch (Exception error)
+            {
+                throw new IOException($"Rebuild cannot empty the {name} of this database, which a new password needs. " +
+                    $"No file was changed. {error.Message}", error);
+            }
         }
 
         // Callers match on codes such as REBUILD_INCOMPLETE.

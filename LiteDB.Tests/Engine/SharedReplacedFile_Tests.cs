@@ -86,7 +86,7 @@ namespace LiteDB.Tests.Engine
             this.RequireOutcome(change);
         }
 
-        [Theory, MemberData(nameof(Changes))]
+        [OneFileTheory, MemberData(nameof(Changes))]
         public void A_connection_that_rebuilt_the_file_refuses_to_write(string change)
         {
             this.MakeBackup();

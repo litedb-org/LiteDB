@@ -70,7 +70,8 @@ namespace LiteDB
 #endif
             else
             {
-                stream.Flush();
+                try { stream.Flush(); }
+                catch (Exception ex) when (NativeFileSync.MarkFailedSync(ex)) { throw; }
             }
         }
     }
