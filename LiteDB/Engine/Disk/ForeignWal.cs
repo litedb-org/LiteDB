@@ -69,6 +69,8 @@ namespace LiteDB.Engine
             var lastHit = -1L;
             var damagedFrames = 0L;
             var otherFrames = 0L;
+            var blankFrames = 0L;
+            var lastBlank = -1L;
             // A footer, or frames of the own generation: the log was obsolete when it was damaged.
             var tornCheckpoint = end != null;
             // Checkpoints beside a reader freed slots, which later transactions used again. The header names the
@@ -90,8 +92,12 @@ namespace LiteDB.Engine
                 tornCheckpoint |= own;
                 if (current == null)
                 {
-                    // A slot that was reclaimed and not used again is blank. It held no newest version.
-                    if (!intact && bytes.All(x => x == 0)) continue;
+                    if (!intact && bytes.All(x => x == 0))
+                    {
+                        blankFrames++;
+                        lastBlank = i * PAGE_SIZE;
+                        continue;
+                    }
                     if (intact) otherFrames++;
                     else damagedFrames++;
                     lastHit = i * PAGE_SIZE;
@@ -102,6 +108,15 @@ namespace LiteDB.Engine
             }
             if (generations.Count == 0)
                 return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
+
+            // A slot that was reclaimed and not used again is blank: it held no newest version. In a chain that ends before
+            // the sequence which the header copied, and without such slots, a blank frame is a write that a failed sync
+            // lost: the checkpoint of a later open copied the frame from what was still cached.
+            if (previous != null && footer == null && !reclaimed)
+            {
+                damagedFrames += blankFrames;
+                lastHit = Math.Max(lastHit, lastBlank);
+            }
 
             // Damaged by the first, never acknowledged writes of the next generation, which a power loss tore
             // while the truncation before them was lost. Each frame that they hit can have held the newest

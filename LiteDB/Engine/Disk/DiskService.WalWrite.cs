@@ -68,7 +68,12 @@ namespace LiteDB.Engine
                     if (_dataHeaderUnproven)
                     {
                         try { this.SyncCreatedHeader(); }
-                        finally { this.RequireNoLogSyncFailure(); }
+                        catch (Exception ex)
+                        {
+                            this.RecordWriteFailure("A device sync", ex);
+                            uncertain = true;
+                            throw;
+                        }
                     }
                     using (var iterator = pages.GetEnumerator())
                     {
