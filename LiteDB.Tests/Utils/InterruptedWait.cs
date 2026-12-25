@@ -59,7 +59,7 @@ namespace LiteDB.Tests
         {
             var after = Record.Exception(() => Thread.Sleep(1));
 #if !NETFRAMEWORK
-            // .NET Framework may deliver the interrupt later than at the lock.
+            // .NET Framework holds the interrupt back while the thread runs a catch or finally block.
             this.Reached.Should().BeTrue("the call must wait for the lock that the test holds");
 #endif
             after.Should().BeOfType<ThreadInterruptedException>("the caller gets its interrupt back");

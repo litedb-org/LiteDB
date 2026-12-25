@@ -59,6 +59,8 @@ stop unsafe continuation, and make detected corruption visible.
   - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
     lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such
     a file; `WalFileStream` waits in the system instead.
+  - On .NET Framework an interrupt can end the load of an assembly, with an `IOException`. Code of the engine must not be
+    the first to need an assembly in the middle of a commit or checkpoint (`SpanAssemblies`).
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.

@@ -295,12 +295,18 @@ namespace LiteDB.Tests.Engine
             using var goesOn = new ManualResetEventSlim();
             UninterruptedLock.EntryInterrupted = () => { if (Thread.CurrentThread == closer) goesOn.Set(); };
             closer.Start();
-            // Interrupted from here: .NET Framework can lose sight of an interrupt that came before the wait.
+#if NETFRAMEWORK
+            // This close runs in a finally block, where .NET Framework holds an interrupt back by itself.
+            SpinWait.SpinUntil(() => (closer.ThreadState & ThreadState.WaitSleepJoin) != 0, Bound).Should().BeTrue();
+            closer.Interrupt();
+            closer.Join(200);
+#else
             SpinWait.SpinUntil(() =>
             {
                 if ((closer.ThreadState & ThreadState.WaitSleepJoin) != 0) closer.Interrupt();
                 return goesOn.IsSet || !closer.IsAlive;
             }, Bound).Should().BeTrue("the closing thread is in state {0}", closer.ThreadState);
+#endif
             var stillWaiting = closer.IsAlive;
             goOn.Set();
 
