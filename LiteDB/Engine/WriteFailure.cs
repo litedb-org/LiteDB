@@ -66,6 +66,18 @@ namespace LiteDB.Engine
                 : code == 28 || code == 122 || code == 69; // ENOSPC; EDQUOT on Linux and macOS
         }
 
+        /// <summary>The user or the volume does not allow writing here: a refused write, not a failing device.</summary>
+        internal static bool IsNotPermitted(Exception error)
+        {
+            if (error is UnauthorizedAccessException) return true;
+            if (!(error is IOException)) return false;
+            // .NET reports a read-only volume as a plain IOException: ERROR_WRITE_PROTECT, EROFS.
+            return (error.HResult & 0xFFFF) == (Path.DirectorySeparatorChar == '\\' ? 19 : 30);
+        }
+
+        /// <summary>The failed write was the log file's.</summary>
+        internal static bool IsInLog(Exception error) => (error.Data[FileDataKey] as string) == "log";
+
         /// <summary>
         /// The failure names the file whose write or sync failed (<see cref="InFile"/>): it is a write-side
         /// failure, recorded before the stop it causes. A failed read names none.

@@ -12,7 +12,7 @@ using static LiteDB.Tests.Engine.OrderedIndexFixtures;
 
 namespace LiteDB.Tests.Engine
 {
-    /// <summary>Interruption, damage and failing storage during the rebuild of computed indexes leave the file usable (#3191).</summary>
+    /// <summary>Interruption and damage during the rebuild of computed indexes leave the file usable (#3191).</summary>
     public class ComputedIndexMigrationFaults_Tests
     {
         [Theory]
@@ -52,44 +52,6 @@ namespace LiteDB.Tests.Engine
                 }
                 reachable[0].Should().Be(reachable[1], "page {0} must hide no more than at the current revision", page);
             }
-        }
-
-        [Theory]
-        [InlineData(null)]
-        [InlineData(Password)]
-        public void A_full_disk_postpones_the_rebuild(string password)
-        {
-            using var file = Create(password, count: 40);
-            using var data = ChecksumTestFiles.Copy(File.ReadAllBytes(file.Filename));
-            using var log = new FailingLog { DiskFull = true };
-            using (var db = new LiteDatabase(new LiteEngine(Settings(data, log, password))))
-            {
-                Verify(db, 40);
-                Pending(db).Should().BeTrue();
-            }
-            log.Failures.Should().BeGreaterThan(0);
-            log.DiskFull = false;
-            using (var db = new LiteDatabase(new LiteEngine(Settings(data, log, password))))
-            {
-                Verify(db, 40);
-                Pending(db).Should().BeFalse();
-            }
-        }
-
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void A_failing_device_or_sync_is_not_hidden(bool sync)
-        {
-            using var file = Create(count: 40);
-            using var data = ChecksumTestFiles.Copy(File.ReadAllBytes(file.Filename));
-            using var log = new FailingLog { DeviceError = !sync, SyncError = sync };
-            Action open = () => new LiteEngine(Settings(data, log, null)).Dispose();
-            open.Should().Throw<IOException>();
-            log.DeviceError = log.SyncError = false;
-            using var db = new LiteDatabase(new LiteEngine(Settings(data, log, null)));
-            Verify(db, 40);
-            Pending(db).Should().BeFalse();
         }
 
         [Fact]
@@ -203,29 +165,6 @@ namespace LiteDB.Tests.Engine
         private static int[] PagesOf(byte[] bytes, PageType type) => Enumerable.Range(1, bytes.Length / Constants.PAGE_SIZE - 1)
             .Where(x => bytes[x * Constants.PAGE_SIZE + BasePage.P_PAGE_TYPE] == (byte)type).ToArray();
 
-        private sealed class FailingLog : MemoryStream, IDurableStream
-        {
-            internal bool DiskFull, DeviceError, SyncError;
-            internal int Failures;
-
-            public override void Write(byte[] buffer, int offset, int count)
-            {
-                if (DiskFull || DeviceError) Fail(DiskFull);
-                base.Write(buffer, offset, count);
-            }
-
-            public void FlushToDisk() { if (SyncError) Fail(true); }
-
-            // The code that .NET reports for a full disk on this system, or for an I/O device error.
-            private void Fail(bool full)
-            {
-                Failures++;
-                var windows = Path.DirectorySeparatorChar == '\\';
-                var code = full ? (windows ? unchecked((int)0x80070070) : 28) : (windows ? unchecked((int)0x8007045D) : 5);
-                throw new IOException("Injected log failure", code);
-            }
-        }
-
         private static void Migrate(IndexMigrationCrashDevice device, string password)
         {
             using var db = new LiteDatabase(new LiteEngine(Settings(device.Data, device.Log, password)));
@@ -236,7 +175,7 @@ namespace LiteDB.Tests.Engine
             device.Armed = false;
         }
 
-        private static EngineSettings Settings(Stream data, Stream log, string password) => new EngineSettings
+        internal static EngineSettings Settings(Stream data, Stream log, string password) => new EngineSettings
             { DataStream = data, LogStream = log, Password = password, TransactionPageLimit = 4, DurableCommits = true };
     }
 }

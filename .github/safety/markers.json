@@ -448,7 +448,7 @@
       "doc": "docs/collation-runtime-compatibility.md",
       "gate": "advisory",
       "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
-      "reason": "An index migration that would exceed LIMIT_SIZE rejects the open without writing migration changes."
+      "reason": "An index migration that would exceed LIMIT_SIZE is rejected without writing migration changes; a file of index revision 1 still opens."
     },
     {
       "name": "refusal:legacy-tail-after-publication",

@@ -114,6 +114,9 @@ namespace LiteDB.Engine
                                     previous.CompareTo(item.Key, _header.Pragmas.Collation) == 0)
                                 {
                                     Reachability.Sometimes("refusal:index-migration-duplicate-key");
+                                    // The key of a postponed rebuild ends up in the trace log: do not show contents there.
+                                    if (computedOnly) throw new LiteException(LiteException.INDEX_DUPLICATE_KEY,
+                                        "Several keys of the unique index '{0}' of collection '{1}' are now equal.", index.Name, collection.Key);
                                     throw LiteException.IndexDuplicateKey(index.Name, item.Key);
                                 }
                                 maximumNodeBytes += IndexNode.GetNodeLength(MAX_LEVEL_LENGTH, item.Key, out _) + BasePage.SLOT_SIZE;
@@ -134,6 +137,7 @@ namespace LiteDB.Engine
                     if (!computedOnly) this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
+                if (computedOnly && capacity.MayGrow) this.RequireGrowingDataStream();
                 return collections;
             }
             finally { _monitor.ReleaseTransaction(validation); }
@@ -260,7 +264,7 @@ namespace LiteDB.Engine
                             IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)
                         {
                             Reachability.Sometimes("refusal:index-migration-invalid-key");
-                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name);
+                            throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name + " of collection " + snapshot.CollectionName);
                         }
                         yield return new KeyValuePair<BsonValue, PageAddress>(key, position);
                     }

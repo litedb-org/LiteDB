@@ -119,7 +119,6 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception ex) when (WriteFailure.MarkSync(ex)) { throw; }
         }
 
         /// <summary>

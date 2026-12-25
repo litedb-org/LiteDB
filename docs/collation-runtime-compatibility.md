@@ -60,8 +60,10 @@ files, and rehearse large migrations and unique constraints on representative co
 
 ### Files of revision 1 (6.0 prereleases)
 
-6.0 prereleases that write v11 or later write revision 1. Older prereleases write revision
-zero and take the migration above. The indexes of a revision 1 file already follow the
+6.0 prereleases that write v11 or later write revision 1. Older prereleases, like 5.x, write
+revision zero and take the migration above. It still refuses a file whose unique keys collide,
+without changing it, and the changes below can cause such a collision too: drop the index with
+the version that wrote the file, or change the documents. The indexes of a revision 1 file already follow the
 current comparer, but an index expression can compute another key now. `FIRST`, `LAST` and
 `MATCH`, for example, returned a CLR null when they had no value, and `DISTINCT`, `UNION`
 and `EXCEPT` told it apart from a BSON null. An index such as
@@ -80,8 +82,9 @@ member paths or scan documents, so results are correct but can be slower. This a
 
 - a read-only open, which needs no writable open first and no `legacy index scan`;
 - a rebuild that cannot succeed because unique keys collide, a key is invalid,
-  `LIMIT_SIZE` or the disk leaves no room, a page is damaged, or a vector index of the same
-  collection has damaged metadata. Nothing of the rebuild is committed and the file opens
+  `LIMIT_SIZE`, the disk or a caller's stream leaves no room, the log or the volume may not
+  be written, a page is damaged or cannot be read, or a vector index of the same collection
+  has damaged metadata. Nothing of the rebuild is committed and the file opens
   anyway. What was damaged before stays unusable: operations that need a damaged page fail,
   and a collection with damaged vector metadata refuses writes and vector queries.
 
@@ -90,14 +93,18 @@ trace warning with the reason. The next writable open tries again. A Shared conn
 once in its lifetime, because every operation can open the file again. The remedy depends on
 the reason:
 
-- Colliding or invalid keys: change the documents or drop the index. `Rebuild()` is refused
-  with the same error.
-- No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
-- Damaged page or vector metadata: run `Rebuild()`. It salvages what is readable, so
+- Colliding or invalid keys: change the documents or drop the index. `Rebuild()` fails for
+  the same reason. That closes a Direct connection, but the file is unchanged.
+- No room: raise `LIMIT_SIZE`, use `index migration limit size`, free disk space, or
+  pass a stream that can grow.
+- Writing is not permitted: open the file once where its folder and volume can be written.
+- Damaged page or vector metadata: run `Rebuild()`. Make it the first call on a new
+  connection, because the first damaged page that is read stops a Direct one. It salvages what is readable, so
   documents or indexes on a damaged page can be missing afterwards. The original file stays
   as the backup, and the `_rebuild_errors` collection lists what was skipped.
 
-A failing device or a failed sync still fails the open. Until the rebuild has happened, a
+A failed write (other than a full disk or a missing permission) or a failed sync still fails
+the open. Until the rebuild has happened, a
 unique computed index checks new keys against its outdated ones: it can reject a key that is
 free or accept a duplicate, which then makes the rebuild collide.
 

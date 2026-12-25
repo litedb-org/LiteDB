@@ -116,7 +116,9 @@ and computed vector indexes once, on the first writable open. `FIRST`, `LAST` an
 now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
 their results can hold outdated keys (#3191). An index over the whole document, such as
 `KEYS($)`, held the keys of empty documents for everything inserted before the index was
-created; 5.x files get it repaired by the migration above. Files without such an index only get a new
+created; files from 5.x and older prereleases get it repaired by the migration above. That
+migration still refuses a file, unchanged, when unique keys collide, and these changes can cause
+such a collision: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
 revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
 opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
 Earlier prereleases refuse the file afterwards with "Database index ordering/collation

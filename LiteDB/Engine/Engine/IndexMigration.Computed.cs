@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using LiteDB.Utils;
 
 namespace LiteDB.Engine
@@ -36,6 +37,8 @@ namespace LiteDB.Engine
                 this.CommitIndexMigration(limitSize, collections);
                 _committingComputedRebuild = false;
             }
+            // A read that fails here is postponed too, like a damaged page: the operation that needs the data
+            // reads it again and reports the failure.
             catch (Exception ex) when (!(ex is OutOfMemoryException) && !_state.Stopped && !_state.Disposed)
             {
                 _committingComputedRebuild = false;
@@ -56,14 +59,37 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The rebuild itself stopped this engine. Damage and a full disk only prevent the rebuild, so the
-        /// file can be opened again without it. A failed sync or a failing device must not be hidden.
+        /// A caller stream that cannot grow, such as a MemoryStream over an array, would take only the first
+        /// part of the checkpoint after the rebuild. Find that out while nothing is written.
+        /// </summary>
+        private void RequireGrowingDataStream()
+        {
+            var stream = _settings.DataStream;
+            if (stream == null || stream is FileStream) return;
+            lock (stream)
+            {
+                var length = stream.Length;
+                var position = stream.Position;
+                // A MemoryStream over an array longer than its contents can still grow up to its capacity.
+                stream.SetLength((stream is MemoryStream memory ? memory.Capacity : length) + Constants.PAGE_SIZE);
+                stream.SetLength(length);
+                stream.Position = position;
+            }
+        }
+
+        /// <summary>
+        /// The rebuild itself stopped this engine. Damage, a full disk and a log that may not be created or
+        /// cannot grow only prevent the rebuild, so the file can be opened again without it. A failed sync or a failing device must not be hidden.
         /// </summary>
         private bool CanOpenWithoutRebuild(Exception ex)
         {
             if (!_committingComputedRebuild) return false;
             _committingComputedRebuild = false;
-            return ex is LiteException || (WriteFailure.IsDiskFull(ex) && !WriteFailure.IsSync(ex));
+            if (WriteFailure.IsSync(ex)) return false;
+            // The commit is in a log that only this engine had, and its checkpoint may have begun to overwrite.
+            if (_settings.DataStream != null && _settings.LogStream == null && !this.ComputedIndexesOutdated) return false;
+            return ex is LiteException || WriteFailure.IsDiskFull(ex) || WriteFailure.IsNotPermitted(ex) ||
+                (ex is NotSupportedException && WriteFailure.IsInLog(ex));
         }
 
         private void PostponeComputedRebuild(Exception reason)

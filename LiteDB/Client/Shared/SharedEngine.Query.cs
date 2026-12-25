@@ -70,7 +70,7 @@ namespace LiteDB
                     lock (_useLock)
                     {
                         try { this.OpenEngine(recoveredAbandonedOwner); admitted = true; }
-                        catch (UnauthorizedAccessException) when (!_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
+                        catch (Exception ex) when (WriteFailure.IsNotPermitted(ex) && !_settings.ReadOnly && !_settings.ComputedIndexRebuildPostponed)
                         {
                             // Without write access the computed indexes cannot be rebuilt, but reading works.
                             _settings.ComputedIndexRebuildPostponed = true;

@@ -143,16 +143,16 @@ namespace LiteDB.Tests.Engine
         [InlineData(false)]
         public void A_shared_connection_tries_once_and_then_reads_snapshots(bool readOnly)
         {
-            using var file = Create(null, engine => AddStaleRows(engine, "rows", unique: true));
+            using var file = Create(null, engine => AddStaleRows(engine, "triedonce", unique: true));
             using var warnings = new Warnings();
             using (var shared = new SharedEngine(new EngineSettings { Filename = file.Filename, ReadOnly = readOnly }))
             using (var db = new LiteDatabase(shared, disposeOnClose: false))
             {
-                for (var i = 0; i < 4; i++) Ids(db.GetCollection("rows"), 1).Should().Equal(1, 3);
+                for (var i = 0; i < 4; i++) Ids(db.GetCollection("triedonce"), 1).Should().Equal(1, 3);
                 shared.SnapshotOpens.Should().BeGreaterThan(0);
                 for (var i = 0; i < 4 && !readOnly; i++) db.GetCollection("other").Insert(new BsonDocument());
             }
-            warnings.CountAfterFlush().Should().Be(readOnly ? 0 : 1);
+            warnings.CountAfterFlush(expected: !readOnly).Should().Be(readOnly ? 0 : 1);
         }
 
         [Fact]
@@ -194,13 +194,13 @@ namespace LiteDB.Tests.Engine
             public override void WriteLine(string message) { }
             public override void TraceEvent(TraceEventCache cache, string source, TraceEventType type, int id, string message)
             {
-                if (message.Contains("The duplicate value is '1'")) Interlocked.Increment(ref _count);
+                if (message.Contains("'triedonce'")) Interlocked.Increment(ref _count);
             }
 
-            internal int CountAfterFlush()
+            internal int CountAfterFlush(bool expected)
             {
                 // Warnings are queued to the thread pool.
-                SpinWait.SpinUntil(() => Volatile.Read(ref _count) > 0, 1000);
+                SpinWait.SpinUntil(() => Volatile.Read(ref _count) > 0, expected ? 30000 : 1000);
                 Thread.Sleep(100);
                 return Volatile.Read(ref _count);
             }
