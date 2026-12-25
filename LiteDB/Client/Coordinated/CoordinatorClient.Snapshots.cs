@@ -25,12 +25,12 @@ namespace LiteDB.Client.Coordinated
         private Snapshot _current;
         private Timer _idle;
 
-        internal long PageHits;
-        internal long Refreshes;
-        internal long RefreshRejects;
-        internal long HandshakeOpens;
-        internal long HandshakeRejects;
-        internal long GrantOpens;
+        internal int PageHits;
+        internal int Refreshes;
+        internal int RefreshRejects;
+        internal int HandshakeOpens;
+        internal int HandshakeRejects;
+        internal int GrantOpens;
 
 #if DEBUG || TESTING
         /// <summary>Test hook: runs at each handshake step ("page-read", "lease-registered", "engine-opened", "grant-received").</summary>
@@ -45,7 +45,7 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Debug mode: compare every advanced snapshot with a freshly opened one at the same version.</summary>
         internal bool VerifyRefresh;
 
-        internal long VerifiedRefreshes;
+        internal int VerifiedRefreshes;
 #endif
 
         internal bool HasCachedSnapshot
@@ -307,7 +307,7 @@ namespace LiteDB.Client.Coordinated
             return new LiteEngine(settings);
         }
 
-        private Snapshot Install(Snapshot snapshot, ref long counter)
+        private Snapshot Install(Snapshot snapshot, ref int counter)
         {
             Retire(_current);
             _current = snapshot;
