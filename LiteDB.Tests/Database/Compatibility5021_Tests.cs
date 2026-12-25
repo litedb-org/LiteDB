@@ -121,9 +121,12 @@ namespace LiteDB.Tests.Database
             // Without a JIT only the expression interpreter is left, and it cannot call a method with span parameters
             // (docs/AOT.md, limit 9). Since C# 14 the call binds to one.
             var name = line.Split(':')[0];
-            if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported && section == "closed expressions" &&
-                (name == "array SequenceEqual" || name == "array Contains in a call"))
-                return name + ": THROWS NotSupportedException";
+            if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported && section == "closed expressions")
+            {
+                // The value itself is compared: only a document that needs it is refused.
+                if (name == "array SequenceEqual") return name + ": THROWS LiteException";
+                if (name == "array Contains in a call") return name + ": THROWS NotSupportedException";
+            }
 #endif
             foreach (var difference in _differences)
             {

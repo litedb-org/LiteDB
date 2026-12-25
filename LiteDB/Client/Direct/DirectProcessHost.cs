@@ -328,15 +328,16 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
-        /// The Dispose of this facade begins. True when one of its calls has the files to itself: that call can wait
-        /// for the transactions of the facade, and <see cref="Release(DirectFacadeLifetime)"/> waits for that call.
+        /// The Dispose of this facade begins: no maintenance call of it starts any more, and a Rebuild that waits for
+        /// its transactions is refused, because <see cref="Release(DirectFacadeLifetime)"/> waits for that call.
         /// </summary>
-        internal bool BeginDispose(DirectFacadeLifetime facade)
+        internal void BeginDispose(DirectFacadeLifetime facade)
         {
             using (UninterruptedLock.Enter(Gate))
             {
                 if (facade != null) facade.Ending = true;
-                return _maintaining;
+                // Only the last facade maintains, so the call is one of this facade.
+                if (_maintaining) Engine.RefuseExclusiveWait(true);
             }
         }
 
@@ -360,6 +361,7 @@ namespace LiteDB.Client.Direct
                     if (_closed || facade?.Released == true || facade?.Ending == true) throw LiteException.EngineDisposed();
                     if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
                     if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
+                    Engine.RefuseExclusiveWait(false);
                     _maintaining = true;
                 }
                 try

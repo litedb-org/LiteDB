@@ -19,11 +19,14 @@ namespace LiteDB.Engine
             void syncFailed() => DiskService.RewriteQuietly(stream, 0, long.MaxValue);
             try
             {
-                if (stream.Length >= PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
+                if (stream.Length > PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
 
                 var bytes = new byte[(int)stream.Length];
                 stream.Position = 0;
                 stream.ReadRequired(bytes, 0, bytes.Length);
+                // A power loss can keep the length of the first write without its bytes.
+                if (Array.TrueForAll(bytes, x => x == 0)) bytes = Array.Empty<byte>();
+                if (bytes.Length == PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
                 if (bytes.Length != 0 && bytes[0] != 1)
                 {
                     Reachability.Sometimes("refusal:encrypted-wal-foreign-preamble");

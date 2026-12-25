@@ -59,6 +59,7 @@ namespace LiteDB.Engine
             const int checkBufferSize = 32;
             byte[] checkBuffer = null;
             byte[] msBuffer = null;
+            var written = true;
 
             try
             {
@@ -156,13 +157,14 @@ namespace LiteDB.Engine
                         throw LiteException.InvalidPassword();
                     }
 
+                    written = _stream.Length < PAGE_SIZE;
                     AesPreamble.CompletePage(_stream);
                 }
 
                 _stream.Position = PAGE_SIZE;
-                // A reader has written nothing. If its sync got the report of lost writes, the writer's next one would
-                // succeed without them, and a reader could not write them again.
-                try { if (_stream.CanWrite) _stream.FlushToDisk(); }
+                // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
+                // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
+                try { if (written) _stream.FlushToDisk(); }
                 catch (Exception ex)
                 {
                     WriteFailure.MarkSync(ex);

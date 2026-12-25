@@ -37,6 +37,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
         /// <summary>Test hook: a failed sync writes this frame, or everything from it on (true), again.</summary>
         internal Action<long, bool> LogRewritten;
+
+        /// <summary>Observer: a file, and the position and count of bytes that were written to it again.</summary>
+        internal static Action<string, long, int> WrittenAgain;
 #endif
 
         internal void SlotWritten(long position)
@@ -120,10 +123,11 @@ namespace LiteDB.Engine
             this.ConfirmGroupSync();
             try
             {
+                // A grouped sync beside this one can have succeeded only because this one got the error.
+                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
                 var hidden = log is AesStream ? PAGE_SIZE : 0;
                 var frame = ChecksumsEnabled ? WalChecksum.FrameSize : PAGE_SIZE;
-                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 foreach (var position in _unsyncedSlots)
                 {
                     var start = hidden + position / PAGE_SIZE * frame;
@@ -193,7 +197,9 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A header that was written over the old one under its journal. The next open trusts a published header that it
-        /// can read and removes the journal, so after a failed sync the header is written again.
+        /// can read and removes the journal, so after a failed sync the header is written again. The other pages of a
+        /// checkpoint are still in the log, and the next checkpoint writes them. RecoverHeaderJournal does the same for a
+        /// process that was killed before it could.
         /// </summary>
         private static void SyncPublishedHeader(Stream data)
         {
@@ -252,6 +258,9 @@ namespace LiteDB.Engine
                     if (count == 0) break;
                     stored.Position = start;
                     stored.Write(buffer, 0, count);
+#if DEBUG || TESTING
+                    if (stored is FileStream file) WrittenAgain?.Invoke(file.Name, start, count);
+#endif
                     start += count;
                 }
             }

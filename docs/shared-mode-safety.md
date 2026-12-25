@@ -230,6 +230,12 @@ Deployment requirements on Unix:
     everybody, so the owner of the data file can lose access. Let all accounts,
     the owner included, share the group of the data file, or use a directory with the
     setgid bit, and rebuild with the account that owns the database.
+  - In a **sticky** directory (mode `1777`, such as `/tmp`) an account can delete only its
+    own files. One-file Shared deletes none. Two-file Shared removes what a closed or killed
+    process left: `-readers` and its leases, and `-shared-state`. The files of another
+    account stay, so the log is not emptied, and the default Shared mode refuses to open
+    until the account that owns them, or root, has opened the database once. Do not use
+    two-file Shared with several accounts there.
   - A log that is already there, for example from 5.x, only loses rights: a writable
     open, Direct or Shared, takes away what the log grants beyond the data file. If the
     log has another group than the data file, it gets the group of the data file, with
