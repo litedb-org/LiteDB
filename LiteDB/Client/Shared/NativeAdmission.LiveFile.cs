@@ -76,6 +76,7 @@ namespace LiteDB.Client.Shared
                 Entries.Remove(entry.Key);
                 entry.Key = key;
                 Entries.Add(key, entry);
+                _replacements++;
             }
             finally { file?.Dispose(); }
         }
@@ -89,6 +90,7 @@ namespace LiteDB.Client.Shared
         {
             var old = FindByPath(path, key);
             if (old == null) return;
+            if (old.Replacing) throw PathBusy(); // a rebuild of this process: the new file is about to get the entry
             if (old.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
             throw new LocalConflictException("The file at this path was replaced, moved or deleted while it was open: first close the " +
                 "connections that still use the old file. Two databases must not write to one log file.")

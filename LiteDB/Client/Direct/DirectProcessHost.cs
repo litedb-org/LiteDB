@@ -96,7 +96,10 @@ namespace LiteDB.Client.Direct
                     path = NativeAdmission.EnterPath(settings.Filename);
                 }
             }
-            using (path) return Attach(settings, platform, create: path != null);
+            DirectProcessHost host;
+            using (path) host = Attach(settings, platform, create: path != null);
+            NativeAdmission.ReportUnsafeStorage(host._registryKey);
+            return host;
         }
 
         private static DirectProcessHost Attach(EngineSettings settings, string platform, bool create)

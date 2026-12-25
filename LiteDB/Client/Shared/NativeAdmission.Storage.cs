@@ -20,8 +20,12 @@ namespace LiteDB.Client.Shared
             // and exFAT, D-33) or unavailable (unlocked entries).
             internal string Key;
             internal string Path;
+            // Between LockReplacement and the end of the installation: the file at the path may be the new one already.
+            internal bool Replacing;
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
             internal string OffReason;
+            // The storage the opt-in opened, for the warning (ReportUnsafeStorage).
+            internal UnqualifiedStorageException Storage;
             internal bool Shared, OneFile;
             // The strength of a Direct admission: true holds the locks of a read-only opener, which coexists with
             // other read-only processes (D-24), false the exclusive ones of a writer. The entry keeps it when a
@@ -140,16 +144,30 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The opt-in (Admission=unsafe-shared-storage) on storage that cannot hold native admission. Called
-        /// with <see cref="Gate"/> held. Both opens get an unlocked entry: Direct facades of this process still share
-        /// one host, and Direct and Shared still exclude each other in it. Shared keeps the legacy protocol.
+        /// The opt-in (Admission=unsafe-shared-storage) on storage that cannot hold native admission. Both opens get an
+        /// unlocked entry: Direct facades of this process still share one host, and Direct and Shared still exclude each
+        /// other in it. Shared keeps the legacy protocol.
         /// </summary>
         private static NativeAdmission OpenUnqualified(EngineSettings settings, bool shared, UnqualifiedStorageException storage)
         {
             var reason = UnsafeSharedStorage + ": " + storage.Volume + ", " + storage.Reason;
-            if (!settings.RebuildCandidate) AdmissionDiagnostics.UnsafeStorage(settings.Filename, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
             settings.NativeAdmissionOff = reason;
-            return OpenUnlocked(settings, reason, shared);
+            using (UninterruptedLock.Enter(Gate))
+            {
+                var admission = OpenUnlocked(settings, reason, shared);
+                if (!settings.RebuildCandidate) admission._entry.Storage = storage;
+                return admission;
+            }
+        }
+
+        /// <summary>
+        /// The warning of the opt-in, once per file. It runs trace and event listeners, which are the application's
+        /// code and may open a database themselves: call it without a lock, never where the admission is taken.
+        /// </summary>
+        internal static void ReportUnsafeStorage(Entry entry)
+        {
+            var storage = entry.Storage;
+            if (storage != null) AdmissionDiagnostics.UnsafeStorage(entry.Path, storage.Volume.ClassName, storage.Volume.FileSystem, storage.Reason);
         }
 
         /// <summary>An open on a platform without the native lock ABI: an unlocked entry, no native call.</summary>

@@ -171,6 +171,9 @@ than one process, host or VM writes the file:
     source, for `dotnet-trace`, `EventListener` and other EventSource
     consumers. Native AOT turns EventSource off by default; set
     `<EventSourceSupport>true</EventSourceSupport>` to keep it.
+
+  Listeners run on the opening thread, outside every admission lock: they may
+  open and close databases themselves.
 - `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` gives the
   reason, for example `unsafe-shared-storage: network storage (nfs4), network`.
 - Legacy Shared keeps its named mutex and `-lock` file; they do not reach other

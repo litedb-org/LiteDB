@@ -24,7 +24,8 @@ namespace LiteDB.Tests
         static AdmissionTestHooks()
         {
             var environment = DatabaseFileIdentity.ForcedVolume;
-            DatabaseFileIdentity.ForcedVolume = path => Volumes.ContainsKey(path) && Classes.TryGetValue(path, out var volume)
+            DatabaseFileIdentity.ForcedVolume = path => Paused.TryRemove(path, out var pause) && Pause(pause) ? null
+                : Volumes.ContainsKey(path) && Classes.TryGetValue(path, out var volume)
                 ? volume : Under(path) ?? environment?.Invoke(path);
             DatabaseFileIdentity.UnsupportedPlatform = path => Platforms.ContainsKey(path) ||
                 Platforms.Keys.Any(database => SameDirectory(database, path));
@@ -36,6 +37,14 @@ namespace LiteDB.Tests
         /// The default is network storage, the most common unqualified storage.</summary>
         internal static IDisposable UnsupportedVolume(string canonicalPath, StorageClass storageClass = StorageClass.Network, string fileSystem = "nfs4") =>
             Volume(canonicalPath, storageClass, fileSystem);
+
+        private static readonly ConcurrentDictionary<string, Action> Paused = new ConcurrentDictionary<string, Action>(StringComparer.Ordinal);
+
+        /// <summary>Runs <paramref name="pause"/> once, when the opened file's storage is classified: a share whose server
+        /// does not answer hangs there. The path keeps its real class.</summary>
+        internal static void PauseNextClassification(string canonicalPath, Action pause) => Paused[canonicalPath] = pause;
+
+        private static bool Pause(Action pause) { pause(); return true; }
 
         /// <summary>Forces any class, also <see cref="StorageClass.Native"/> for storage that is not.</summary>
         internal static IDisposable Volume(string canonicalPath, StorageClass storageClass, string fileSystem)

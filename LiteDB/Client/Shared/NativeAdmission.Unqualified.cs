@@ -135,6 +135,7 @@ namespace LiteDB.Client.Shared
                 : Open(settings, shared: true, readOnlyFallback: readOnlyFallback, allowUnqualified: !explicitOneFile);
             settings.NativeAdmitted = !admission.Unlocked;
             if (admission.Unlocked) settings.SharedOneFile = false;
+            ReportUnsafeStorage(admission._entry);
             return admission;
         }
     }

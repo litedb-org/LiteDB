@@ -81,6 +81,7 @@ namespace LiteDB.Client.Shared
                     replacement = null;
                     upgraded = null;
                     fenced = null;
+                    entry.Replacing = true;
                     return result;
                 }
             }
@@ -116,6 +117,8 @@ namespace LiteDB.Client.Shared
                     if (_entry == null) return;
                     using (UninterruptedLock.Enter(Gate))
                     {
+                        _entry.Replacing = false;
+                        _replacements++;
                         if (_entry.Folder != null)
                         {
                             // D-33: the directory's lock file keeps every lock and the key (the path); a published
