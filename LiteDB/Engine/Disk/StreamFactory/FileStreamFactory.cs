@@ -158,7 +158,7 @@ namespace LiteDB.Engine
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
             return _isLog ? EncryptedLogPreamble.Open(_password, reader) :
-                new AesStream(_password, reader, allowRecovery: false);
+                DiskService.OpenEncryptedData(_password, reader);
         }
 
         /// <summary>

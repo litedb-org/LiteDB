@@ -16,9 +16,10 @@ namespace LiteDB.Engine
 
         internal static Stream Open(string password, Stream stream)
         {
+            void syncFailed() => DiskService.RewriteQuietly(stream, 0, long.MaxValue);
             try
             {
-                if (stream.Length >= PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false);
+                if (stream.Length >= PAGE_SIZE) return new AesStream(password, stream, allowRecovery: false, syncFailed);
 
                 var bytes = new byte[(int)stream.Length];
                 stream.Position = 0;
@@ -85,7 +86,7 @@ namespace LiteDB.Engine
                 stream.Position = PAGE_SIZE - 1;
                 stream.WriteByte(0);
                 stream.FlushToDisk();
-                return new AesStream(password, stream, allowRecovery: false);
+                return new AesStream(password, stream, allowRecovery: false, syncFailed);
             }
             catch (Exception ex)
             {

@@ -33,7 +33,7 @@ namespace LiteDB.Tests.Internals
                 else _frames.Add(position);
             };
             this.Commit(1);
-            this.Locked(_disk.LogSynced);
+            this.Locked(() => _disk.LogSynced());
         }
 
         public void Dispose()
@@ -111,7 +111,7 @@ namespace LiteDB.Tests.Internals
         public void A_group_sync_that_has_not_begun_takes_nothing_from_a_sync_of_the_writer()
         {
             this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
-            this.Locked(_disk.LogSynced);
+            this.Locked(() => _disk.LogSynced());
             this.FailedSync();
             _frames.Should().BeEmpty();
             _rest.Should().Be(this.End);
@@ -125,6 +125,12 @@ namespace LiteDB.Tests.Internals
             this.Locked(() => _disk.GroupSyncEnded(synced: true));
             this.FailedSync();
             _frames.Should().BeEmpty("the next one covered it");
+            this.Locked(() => { _disk.SlotWritten(PAGE_SIZE); _disk.GroupSyncStarts(); });
+            this.Locked(_disk.GroupSyncStarts);
+            this.FailedSync();
+            _frames.Should().Equal(PAGE_SIZE);
+            this.Locked(() => _disk.LogSynced());
+            _frames.Clear();
             this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); _disk.GroupSyncEnded(synced: false); });
             _frames.Should().BeEmpty("no sync failed");
             this.FailedSync();
@@ -132,10 +138,34 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
+        public void A_sync_of_the_writer_stands_alone_unless_a_group_sync_runs()
+        {
+            var alone = false;
+            this.Locked(() => { this.GroupSyncBegins(); alone = _disk.LogSynced(); });
+            alone.Should().BeFalse();
+            this.Set("_groupSyncStoodAlone", true); // its thread waits for the writer lock
+            this.Locked(() => alone = _disk.LogSynced());
+            alone.Should().BeTrue();
+            this.Locked(() => { this.GroupSyncBegins(); _disk.GroupSyncEnded(synced: true); alone = _disk.LogSynced(); });
+            alone.Should().BeTrue();
+        }
+
+        [Fact]
+        public void No_sync_is_tried_as_a_proof_after_one_failed()
+        {
+            this.Set("_logSyncProven", false);
+            this.Set("_logSyncFailure", new System.IO.IOException("lost"));
+            var prove = typeof(DiskService).GetMethod("ProveLogSync", BindingFlags.Instance | BindingFlags.NonPublic);
+            Action sync = () => this.Locked(() => prove.Invoke(_disk, null));
+            sync.Should().Throw<TargetInvocationException>().WithInnerException<System.IO.IOException>();
+            typeof(DiskService).GetField("_logSyncProven", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_disk).Should().Be(false);
+        }
+
+        [Fact]
         public void Storage_that_cannot_sync_confirms_nothing()
         {
             this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
-            typeof(DiskService).GetField("_logFlushDegraded", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, true);
+            this.Set("_logFlushDegraded", true);
             this.Locked(() => _disk.GroupSyncEnded(synced: true));
             this.FailedSync();
             _frames.Should().Equal(0);
@@ -148,14 +178,17 @@ namespace LiteDB.Tests.Internals
         private void GroupSyncBegins()
         {
             _disk.GroupSyncStarts();
-            typeof(DiskService).GetField("_groupSyncBegan", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, true);
+            this.Set("_groupSyncBegan", true);
         }
 
         private void GroupSyncFails()
         {
-            typeof(DiskService).GetField("_logSyncFailure", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, new System.IO.IOException());
+            this.Set("_logSyncFailure", new System.IO.IOException());
             this.Locked(() => _disk.GroupSyncEnded(synced: false));
         }
+
+        private void Set(string field, object value) =>
+            typeof(DiskService).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, value);
 
         private void Locked(Action action)
         {

@@ -47,11 +47,18 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("rows").Insert(Row(1));
             var end = Disk(engine).GetFileLength(FileOrigin.Log);
             var rewritten = new Rewritten(engine);
-            using (new SyncErrno(path => path == file.Log ? EIO : 0))
+            var length = 0L;
+            using (new SyncErrno(path =>
+            {
+                if (path != file.Log) return 0;
+                length = Disk(engine).GetFileLength(FileOrigin.Log);
+                return EIO;
+            }))
             {
                 Action insert = () => db.GetCollection("rows").Insert(Row(2));
                 insert.Should().Throw<IOException>();
             }
+            length.Should().BeGreaterThan(end, "the second commit was in the log");
             rewritten.Rest.Should().Be(end);
         }
 
@@ -102,36 +109,74 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// Opening a reader of an encrypted log syncs it, on a thread that does not own the log's writer: what that
-        /// sync lost is written again when the engine closes.
+        /// The log of a killed process holds a row that it never synced. A reader must not take the report of lost
+        /// writes from the writer, which alone can write them again: it syncs nothing.
         /// </summary>
-        [Fact]
-        public void Failed_sync_of_a_new_reader_is_made_up_for_at_the_close()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void Readers_sync_nothing(string password)
         {
-            using var file = new SeededFile("secret");
-            file.Seed();
-            var fromReader = false;
-            using (var engine = new LiteEngine(file.Settings(durable: false)))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using var file = Killed(password);
+            var syncs = 0;
+            using (new SyncErrno(path => { syncs++; return 0; }))
             {
-                db.CheckpointSize = 0;
-                db.GetCollection("rows").Insert(Row(1));
-                var rewritten = new Rewritten(engine);
-                using (new SyncErrno(path =>
+                var settings = file.Settings(durable: true);
+                settings.ReadOnly = true;
+                using (var engine = new LiteEngine(settings))
+                using (var db = new LiteDatabase(engine, disposeOnClose: false)) db.GetCollection("rows").Count().Should().Be(2);
+                syncs.Should().Be(0);
+#if NET8_0_OR_GREATER
+                using (var db = file.Open(ConnectionType.Shared))
+                using (var writer = file.Open(ConnectionType.Shared))
                 {
-                    if (path != file.Log) return 0;
-                    fromReader |= Environment.StackTrace.Contains("AesStream..ctor");
-                    return EIO;
-                }))
-                {
-                    Action checkpoint = () => engine.Checkpoint();
-                    checkpoint.Should().Throw<IOException>();
+                    writer.CheckpointSize.Should().Be(0);
+                    syncs = 0;
+                    db.GetCollection("rows").Count().Should().Be(2);
+                    syncs.Should().Be(0);
                 }
-                engine.Dispose();
-                fromReader.Should().BeTrue("otherwise this test proves nothing");
-                rewritten.Rest.Should().Be(0);
+#endif
             }
             file.VerifyRows(1);
+        }
+
+        /// <summary>
+        /// Opening an encrypted log for writing syncs it. When that fails, the log is written again before its stream
+        /// is closed: the next engine could sync it without what was lost.
+        /// </summary>
+        [Fact]
+        public void Failed_sync_at_the_open_of_an_encrypted_log_writes_it_again()
+        {
+            using var file = Killed("secret");
+            var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(file.Log, old);
+            using (var engine = new LiteEngine(file.Settings(durable: true)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.GetCollection("rows").Count().Should().Be(2);
+                File.GetLastWriteTimeUtc(file.Log).Should().Be(old, "otherwise this test proves nothing");
+                using (new SyncErrno(path => path == file.Log ? EIO : 0))
+                {
+                    Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                    insert.Should().Throw<IOException>();
+                }
+            }
+            File.GetLastWriteTimeUtc(file.Log).Should().BeAfter(old);
+            file.VerifyRows(1);
+        }
+
+        private static SeededFile Killed(string password)
+        {
+            using var source = new SeededFile(password);
+            using var db = source.Open(ConnectionType.Direct);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Row(0));
+            db.Checkpoint();
+            db.GetCollection("rows").Insert(Row(1));
+            var file = new SeededFile(password);
+            File.WriteAllBytes(file.Filename, TempFile.ReadAllBytesShared(source.Filename));
+            File.WriteAllBytes(file.Log, TempFile.ReadAllBytesShared(source.Log));
+            return file;
         }
 
         /// <summary>

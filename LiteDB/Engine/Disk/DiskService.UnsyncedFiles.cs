@@ -10,7 +10,7 @@ namespace LiteDB.Engine
     /// After a sync failed, the operating system may count the written bytes as clean though they never reached the
     /// device: a reopen still reads them from its cache, recovery accepts them, and a later sync succeeds without
     /// writing them. A power loss then takes every later commit behind them, though each was synced. Only the engine
-    /// whose sync failed knows that it did and what it covered, so it writes those bytes again before it stops: the
+    /// whose sync failed knows that it did and what it covered, so it writes those bytes again before it closes: the
     /// next sync, of whatever engine or process, covers them or fails too. Frames that an earlier sync confirmed are
     /// not touched, because a write that is cut off may damage what it overwrites.
     /// </summary>
@@ -32,9 +32,6 @@ namespace LiteDB.Engine
         private volatile bool _groupSyncBegan;
         private volatile bool _groupSyncStoodAlone;
 
-        // A sync of the log failed, and what it covered was not written again since.
-        private volatile bool _logRewriteDue;
-
         private bool _dataHeaderUnproven;
 
 #if DEBUG || TESTING
@@ -53,11 +50,13 @@ namespace LiteDB.Engine
         /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: while a grouped
         /// sync runs beside it, that one may get the failure, so its end decides about both. One that has not begun,
         /// or that succeeded before this one began, takes nothing away.
+        /// Returns whether this one stands alone.
         /// </summary>
-        internal void LogSynced()
+        internal bool LogSynced()
         {
             this.ConfirmGroupSync();
-            if (_groupSyncBegan && _groupSlots != null)
+            var alone = !_groupSyncBegan || _groupSlots == null;
+            if (!alone)
             {
                 _groupConfirmation = _checksums.LastConfirmedPosition;
                 _groupSlots.UnionWith(_unsyncedSlots);
@@ -68,6 +67,7 @@ namespace LiteDB.Engine
                 _groupSlots?.Clear();
             }
             _unsyncedSlots.Clear();
+            return alone;
         }
 
         /// <summary>
@@ -78,7 +78,6 @@ namespace LiteDB.Engine
             if (!_groupSyncStoodAlone || _groupSlots == null) return;
             _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
             _groupSlots = null;
-            _groupSyncBegan = false;
         }
 
         /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows.</summary>
@@ -110,7 +109,6 @@ namespace LiteDB.Engine
             if (!synced && this.LogSyncFailed) this.RewriteUnsyncedLog();
             if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
             _groupSlots = null;
-            _groupSyncBegan = false;
         }
 
         /// <summary>
@@ -119,7 +117,6 @@ namespace LiteDB.Engine
         /// </summary>
         internal void RewriteUnsyncedLog()
         {
-            _logRewriteDue = false;
             this.ConfirmGroupSync();
             try
             {
@@ -145,16 +142,6 @@ namespace LiteDB.Engine
             {
                 LOG($"writing the log again after a failed sync failed too: {ex.Message}", "ERROR");
             }
-        }
-
-        /// <summary>
-        /// The engine closes, or did not open. A sync that failed while a reader opened an encrypted log could not write anything
-        /// again, because its thread does not own the log's writer.
-        /// </summary>
-        private void RewriteLogBeforeClose()
-        {
-            if (!_logRewriteDue || _readOnly || _readOnlyStorage || _logFactory.GetLength() == 0) return;
-            using (UninterruptedLock.Enter(this.WalWriter)) this.RewriteUnsyncedLog();
         }
 
         /// <summary>
@@ -229,6 +216,13 @@ namespace LiteDB.Engine
         {
             if (data is AesStream && Rewrite(data, 0, PAGE_SIZE)) data.FlushToDisk();
         }
+
+        /// <summary>
+        /// Opening an encrypted data file for writing syncs it. When that fails, its header is written again: one that
+        /// a killed process created or published can be in the cache only. The log restores every other page.
+        /// </summary>
+        internal static Stream OpenEncryptedData(string password, Stream stream) => new AesStream(password, stream,
+            allowRecovery: false, syncFailed: () => RewriteQuietly(stream, 0, 2 * PAGE_SIZE));
 
         internal static void RewriteQuietly(Stream stream, long start, long end)
         {
