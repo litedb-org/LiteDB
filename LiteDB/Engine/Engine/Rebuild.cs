@@ -26,8 +26,7 @@ namespace LiteDB.Engine
             if (_host != null)
             {
                 // A stopped or closed engine says why, before its disposed services do.
-                _state.Validate();
-                _monitor.EnsureWriteAllowed();
+                this.EnsureWriteAllowed();
                 return _host.Maintain(() => this.RebuildHost(options), _lifetime);
             }
             if (_settings.ReadOnly) throw new IOException("Cannot rebuild a read-only database.");
@@ -44,9 +43,15 @@ namespace LiteDB.Engine
             // admitted between that wait and Close(). Close disposes the old lock,
             // so this exclusive lease intentionally is not released here.
             if (_locker.IsInTransaction) throw LiteException.AlreadyExistsTransaction();
-            _locker.EnterExclusive();
+            // A failure or a Dispose can end the engine during that wait: say so.
+            var state = _state;
+            try { _locker.EnterExclusive(); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
 
             var closeErrors = this.Close();
+            // A failure that stopped the engine ends its transactions, so it can let this call through the wait.
+            // The files of an engine that a failure stopped are neither rebuilt nor opened again.
+            state.ThrowIfStopped();
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
@@ -76,7 +81,13 @@ namespace LiteDB.Engine
             _settings.Collation = collation;
 
             // re-open engine
-            this.OpenExistingFile();
+            try { this.OpenExistingFile(); }
+            catch (Exception ex)
+            {
+                // The rebuild is done: whoever opens the file next needs the requested password and collation.
+                ex.Data[RebuildService.LiveStateDataKey] = RebuildService.LiveStateReplacement;
+                throw;
+            }
 
             _state.Disposed = false;
 
@@ -91,6 +102,8 @@ namespace LiteDB.Engine
         {
             var core = _host.Engine;
             var state = core._state;
+            // Another rebuild may have ended this engine while this one waited for the files.
+            state.Validate();
             // Before the core closes: a rebuild would read, or create, a file this process never admitted.
             _host.RequireAdmittedFile();
             long result;
@@ -131,8 +144,8 @@ namespace LiteDB.Engine
                 try
                 {
                     // A log sync that failed in the close is not repaired by reading the log back from the cache.
-                    if (closed.WriteFailure is WriteFailure write && write.File == "log")
-                        throw new IOException("The log could not be written before the rebuild. " + write, write.Cause);
+                    if (closed.Disk?.LogSyncFailure is Exception unsynced)
+                        throw new IOException("The log could not be synced before the rebuild. " + unsynced.Message, unsynced);
                     // The marker explains a missing or half-installed file better than the admission does.
                     RebuildRecovery.EnsureAvailable(_settings);
                     requireAdmittedFile();
@@ -157,11 +170,19 @@ namespace LiteDB.Engine
         /// <summary>
         /// Open the file a rebuild left at the live path. It is never created: a missing or empty file there is a
         /// failure. A virus scanner or sync client that looks at the new file is waited out, as for the marker.
+        /// The close gave back a Shared engine's admission: without one it would not notice a replaced file.
         /// </summary>
         private void OpenExistingFile()
         {
             _settings.ExistingFileOnly = true;
-            try { FileHelper.Exec(5, () => this.Open()); }
+            try
+            {
+                FileHelper.Exec(5, () =>
+                {
+                    _sharedAdmission = _settings.SharedAdmission?.Retain();
+                    this.Open();
+                });
+            }
             finally { _settings.ExistingFileOnly = false; }
         }
 

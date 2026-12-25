@@ -87,6 +87,23 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory, MemberData(nameof(Changes))]
+        public void A_connection_that_rebuilt_the_file_refuses_to_write(string change)
+        {
+            this.MakeBackup();
+            using (var db = this.Shared())
+            {
+                Put(db, 5000, 20);
+                db.Rebuild();
+                Put(db, 5050, 20);
+                db.Checkpoint();
+                this.Change(change);
+                FluentActions.Invoking(() => Put(db, 5100, 30)).Should().Throw<IOException>().WithMessage(Refused);
+                FluentActions.Invoking(() => db.Checkpoint()).Should().Throw<IOException>().WithMessage(Refused);
+            }
+            this.RequireOutcome(change);
+        }
+
+        [Theory, MemberData(nameof(Changes))]
         public void An_open_transaction_does_not_commit(string change)
         {
             this.MakeBackup();

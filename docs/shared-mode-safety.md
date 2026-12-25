@@ -144,7 +144,7 @@ the file for every Shared operation and so went on with the new one.
 | --- | --- |
 | Shared, default (one-file) | Nothing more is written to the old file, and no write is confirmed there. The next commit, checkpoint or rebuild throws `IOException` ("The database file … was replaced, moved or deleted while a Shared connection had it open"); an open transaction is discarded. All further calls throw until every connection of the process to the file is closed. Reads can return the old data for up to the `shared linger` interval (1 second by default, 0.1 seconds without linger), and an open result can be read to its end |
 | Shared with `Shared One File=false` | Goes on with the file now at the path, as 5.0.21 did, together with the other such connections of the process. An open explicit transaction fails |
-| Direct | Keeps the old file until it is closed, as 5.0.21 did |
+| Direct | Keeps the old file until it is closed, as 5.0.21 did. Only `Rebuild` throws the same `IOException`, and changes nothing |
 
 The same process cannot open the new file while a connection still has the old one:
 both would use the same `-log` file. That open throws `IOException` ("this process

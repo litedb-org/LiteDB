@@ -96,16 +96,26 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
   opened again with the password and collation it had.
 - The replacement is live: it is opened with the requested password and collation.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
-  empty or not the one this process holds its locks on, the log could not be synced when the engine closed, or
-  the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  empty or not the one this process holds its locks on, the device reported a failed sync of the log when the
+  engine closed, or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.
+
+Without native admission (`Admission=unsafe-shared-storage`, or a platform without native lock support) the
+process holds no lock on the file, so only a missing or empty file is noticed: a rebuild goes on with whatever
+database was put at the path.
+
+A rebuild can also succeed and then fail to open its result. The exception is then the one of that open, with
+`Data["LiteDB.Rebuild.LiveState"]` set to `replacement-published` and no `ReopenError`; the requested password
+and collation apply from then on. In Direct mode every later call says that the database was rebuilt but could
+not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
 commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
-a second connection, or a Direct connection whose file was moved, deleted or replaced. An engine that a storage
+a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
+open transaction goes on. An engine that a storage
 failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
 final. A Shared connection opens the live file at its next call, as it does after every operation.
 
