@@ -169,12 +169,8 @@ namespace LiteDB.Tests.Regressions
             db.Checkpoint();
             Write(db, 1);
             Write(db, 1);
-            using (var reader = db.GetCollection("docs").FindAll().GetEnumerator())
-            {
-                reader.MoveNext();
-                // The checkpoint beside the reader frees the first slots; the last commit takes them.
-                System.Threading.Tasks.Task.Run(() => { Write(db, 0); db.Checkpoint(); Write(db, 2); }).GetAwaiter().GetResult();
-            }
+            // The checkpoint beside the reader frees the first slots; the last commit takes them.
+            BesideReader(db, () => { Write(db, 0); db.Checkpoint(); Write(db, 2); });
             var wal = Record(data, log, () => db.Checkpoint()).Last(x => x.Wal.Length > Preamble(password) &&
                 HeaderJournal.Read(new MemoryStream(ConvertedWalFiles.Plaintext(x.Wal, password))) != null).Wal;
             var final = data.ToArray();

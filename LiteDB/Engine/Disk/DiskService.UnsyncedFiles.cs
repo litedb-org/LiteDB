@@ -70,6 +70,9 @@ namespace LiteDB.Engine
             return alone;
         }
 
+        /// <summary>Whether a commit of the log may not have reached the device. Caller holds the log writer lock.</summary>
+        private bool HasUnsyncedFrames => _groupSlots != null || _unsyncedSlots.Count != 0 || _syncedConfirmation < _checksums.LastConfirmedPosition;
+
         /// <summary>
         /// The grouped sync succeeded for certain, and its thread still waits for the log writer lock to say so.
         /// </summary>

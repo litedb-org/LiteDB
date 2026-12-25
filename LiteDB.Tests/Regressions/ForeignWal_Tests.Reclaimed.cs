@@ -12,6 +12,13 @@ namespace LiteDB.Tests.Regressions
     // Checkpoints beside a reader use slots of the log again, so the log needs the newest header.
     public partial class ForeignWal_Tests
     {
+        private static void BesideReader(LiteDatabase db, Action work)
+        {
+            using var reader = db.GetCollection("docs").FindAll().GetEnumerator();
+            reader.MoveNext().Should().BeTrue();
+            Task.Run(work).GetAwaiter().GetResult();
+        }
+
         /// <summary>Value 7 beside a log with reclaimed slots, and data files from before the checkpoints.</summary>
         private static (byte[] Empty, byte[] Older, byte[] Data, byte[] Wal) Reclaimed(string password)
         {
@@ -25,12 +32,10 @@ namespace LiteDB.Tests.Regressions
             byte[] older;
             void Checkpoints(int from, int to)
             {
-                using var reader = db.GetCollection("docs").FindAll().GetEnumerator();
-                reader.MoveNext();
-                Task.Run(() =>
+                BesideReader(db, () =>
                 {
                     for (var value = from; value <= to; value++) { Write(db, value); db.Checkpoint(); }
-                }).GetAwaiter().GetResult();
+                });
             }
             Checkpoints(2, 4);
             older = Pair.Read(files.Filename);
@@ -74,12 +79,10 @@ namespace LiteDB.Tests.Regressions
                 older = Pair.Read(files.LogName);
                 db.Checkpoint();
                 Other(1);
-                using var reader = db.GetCollection("docs").FindAll().GetEnumerator();
-                reader.MoveNext();
-                Task.Run(() =>
+                BesideReader(db, () =>
                 {
                     for (var value = 2; value <= 4; value++) { Other(value); db.Checkpoint(); }
-                }).GetAwaiter().GetResult();
+                });
                 data = Pair.Read(files.Filename);
             }
             files.Install(data, older);
@@ -99,16 +102,13 @@ namespace LiteDB.Tests.Regressions
             Write(db, 0);
             db.Checkpoint();
             Write(db, 1);
-            using var reader = db.GetCollection("docs").FindAll().GetEnumerator();
-            reader.MoveNext();
-            var images = Record(data, log, () => Task.Run(() =>
+            var images = Record(data, log, () => BesideReader(db, () =>
             {
                 for (var value = 2; value <= 3; value++) { Write(db, value); db.Checkpoint(); }
-            }).GetAwaiter().GetResult());
+            }));
             using var files = new Pair(password);
-            var step = Math.Max(1, images.Count / 60);
             var last = 1;
-            for (var i = 0; i < images.Count; i += step)
+            for (var i = 0; i < images.Count; i++)
             {
                 files.Install(images[i].Data, images[i].Wal);
                 var values = files.Values("direct").Distinct().ToArray();

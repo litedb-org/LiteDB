@@ -7,7 +7,7 @@ namespace LiteDB.Engine
     {
         /// <summary>
         /// Whether a newer header than this one continued the log: a checkpoint beside a reader wrote a record of
-        /// slots, and they were used again. That happens only after the header that names the record was synced,
+        /// slots, and they were cleared or used again. That happens only after the header that names the record was synced,
         /// so this data file is an older copy. Its chain ends at the first of those slots, and recovery would cut
         /// every commit after it. A record that was never published leaves its slots as they were.
         /// </summary>

@@ -130,14 +130,10 @@ namespace LiteDB.Tests.Regressions
             Write(db, 0);
             db.Checkpoint();
             Write(db, 1);
-            using (var reader = db.GetCollection("docs").FindAll().GetEnumerator())
+            BesideReader(db, () =>
             {
-                reader.MoveNext().Should().BeTrue();
-                Task.Run(() =>
-                {
-                    for (var value = 2; value <= 5; value++) { Write(db, value); db.UserVersion = value; db.Checkpoint(); }
-                }).GetAwaiter().GetResult();
-            }
+                for (var value = 2; value <= 5; value++) { Write(db, value); db.UserVersion = value; db.Checkpoint(); }
+            });
             var state = (data.ToArray(), log.ToArray());
             checkpoint = Record(data, log, () => db.Checkpoint());
             checkpoint.Add((data.ToArray(), log.ToArray()));

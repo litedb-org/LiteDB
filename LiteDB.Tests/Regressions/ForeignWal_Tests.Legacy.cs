@@ -51,7 +51,7 @@ namespace LiteDB.Tests.Regressions
         [InlineData(HeaderPage.P_LAST_PAGE_ID, -1)]
         public void Each_field_alone_shows_that_conversion_records_are_of_another_file(int field, int change)
         {
-            var plain = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db");
+            var records = PlainRecords(out var plain);
             var other = (byte[])plain.Clone();
             var header = new BufferSlice(other, 0, PAGE_SIZE);
             // One page more or less, or another database of the same size.
@@ -61,9 +61,6 @@ namespace LiteDB.Tests.Regressions
                 Array.Resize(ref other, other.Length + change * PAGE_SIZE);
             }
             else header.Write(header.ReadInt64(field) + change, field);
-            var records = LegacyRecords(plain, new byte[0], null, confirmed: true).Select(x => x.Wal)
-                .GroupBy(x => HeaderJournal.Read(new MemoryStream(x)).Prepared).Select(x => x.First()).ToArray();
-            records.Should().HaveCount(2, "a prepared and a confirmed backup");
             using var files = new Pair(null);
             foreach (var wal in records)
             {

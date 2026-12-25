@@ -143,14 +143,10 @@ namespace LiteDB.Tests.Regressions
             Write(db, 0);
             db.Checkpoint();
             Write(db, 1);
-            using (var reader = db.GetCollection("docs").FindAll().GetEnumerator())
+            BesideReader(db, () =>
             {
-                reader.MoveNext().Should().BeTrue();
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    for (var value = 2; value <= 5; value++) { Write(db, value); db.Checkpoint(); }
-                }).GetAwaiter().GetResult();
-            }
+                for (var value = 2; value <= 5; value++) { Write(db, value); db.Checkpoint(); }
+            });
             var images = Record(data, log, () => db.Checkpoint());
             var header = new BufferSlice(ConvertedWalFiles.Plaintext(images[0].Data, password), 0, PAGE_SIZE);
             header.ReadInt64(WalRetirement.RootPosition).Should().NotBe(0, "slots were reclaimed");

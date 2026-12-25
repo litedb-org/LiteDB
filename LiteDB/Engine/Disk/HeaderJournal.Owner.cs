@@ -29,9 +29,7 @@ namespace LiteDB.Engine
             // Only the write of the converted header can have come after these records.
             if (this.HeaderWriteBegan(primary)) return !torn && page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID);
             // Before it, the pages are equal.
-            for (var i = HeaderPage.P_HEADER_INFO; i < PAGE_SIZE; i++)
-                if (primary[i] != Header[i] && !IsChangedByConversion(i)) return true;
-            return false;
+            return this.KnownBytes(primary).Contains(false);
         }
 
         // An AES block that was torn while it was written decrypts to garbage. No clock gives such a creation time.
@@ -55,20 +53,29 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Whether every byte of this header is from the records or from a header in the log, as a write of one over
-        /// another leaves it, also a torn one. A torn write can also leave one AES block of garbage, or blank sectors.
-        /// The first sector has the size of the collection list, so a header with fewer collections is not blank there.
+        /// The bytes that do not show another copy: equal to the records, changed by the conversion, or in a blank sector,
+        /// which a torn write can leave. The first sector has the size of the collection list, so a header with fewer
+        /// collections differs there.
         /// </summary>
-        private bool IsHeaderOfLog(byte[] primary, Stream log, bool torn)
+        private bool[] KnownBytes(byte[] primary)
         {
             var known = new bool[PAGE_SIZE];
-            // The fields before these name no copy.
+            // The fields before the signature name no copy.
             for (var i = 0; i < PAGE_SIZE; i++)
                 known[i] = i < HeaderPage.P_HEADER_INFO || IsChangedByConversion(i) || primary[i] == Header[i];
             for (var sector = SECTOR; sector < PAGE_SIZE; sector += SECTOR)
                 if (new BufferSlice(primary, sector, SECTOR).All(0))
                     for (var i = sector; i < sector + SECTOR; i++) known[i] = true;
+            return known;
+        }
 
+        /// <summary>
+        /// Whether every byte of this header is from the records or from a header in the log, as a write of one over
+        /// another leaves it, also a torn one. A torn write can also leave AES blocks of garbage.
+        /// </summary>
+        private bool IsHeaderOfLog(byte[] primary, Stream log, bool torn)
+        {
+            var known = this.KnownBytes(primary);
             var bytes = new byte[PAGE_SIZE];
             var page = new BufferSlice(bytes, 0, PAGE_SIZE);
             for (var position = 0L; position + PAGE_SIZE <= log.Length && known.Contains(false); position += PAGE_SIZE)
@@ -80,9 +87,23 @@ namespace LiteDB.Engine
             }
 
             var other = Enumerable.Range(0, PAGE_SIZE / AES_BLOCK).Where(x => !known.Skip(x * AES_BLOCK).Take(AES_BLOCK).All(y => y)).ToList();
-            // The block of the creation time is only garbage if that time is.
-            const int created = HeaderPage.P_CREATION_TIME / AES_BLOCK;
-            return other.Count == 0 || (log is AesStream && other.Count == 1 && other[0] == created == torn);
+            return other.Count == 0 || (log is AesStream && other.Contains(HeaderPage.P_CREATION_TIME / AES_BLOCK) == torn &&
+                other.All(x => IsGarbageBlock(primary, Header, x)));
+        }
+
+        // More than one write can tear. Garbage has next to nothing in common with the block before, unlike the names
+        // and numbers of another copy. The block with the end of the signature is intact.
+        private static bool IsGarbageBlock(byte[] primary, byte[] header, int block)
+        {
+            if (block <= HeaderPage.P_FILE_VERSION / AES_BLOCK) return false;
+            var changed = 0;
+            var high = 0;
+            for (var i = block * AES_BLOCK; i < (block + 1) * AES_BLOCK; i++)
+            {
+                if (primary[i] != header[i]) changed++;
+                if (primary[i] >= 0x80) high++;
+            }
+            return changed >= 12 && high >= 3;
         }
     }
 }

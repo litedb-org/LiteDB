@@ -155,14 +155,17 @@ threat model), so it compares content:
   with `INVALID_PASSWORD`. Both messages name the log.
 - It holds the header of a 5.x file, as an interrupted conversion or checkpoint of this
   engine leaves it, and the header in the data file is neither that one nor one that the log
-  commits: the header is of another file or copy, and the open is refused. The header in the
+  commits, also not a converted or torn form of them: the header is of another file or copy, and the open is refused. The header in the
   log never replaces the first page of an encrypted or v4 file.
 
 A log that starts with frames of the own generation is recovered by the rules below;
-stale frames after them were checkpointed before. Two such logs are refused: one whose slots
-were reclaimed by checkpoints beside a reader, when the data file is an older copy without the
-record of it, because the commits after the first reclaimed slot would be cut; and one of
-another generation beside a data file that names such a record. If the data file is missing, empty, or
+stale frames after them were checkpointed before. One such log is refused: its slots
+were reclaimed by checkpoints beside a reader, and the data file is an older copy without the
+record of it, so the commits after the first reclaimed slot would be cut. A data file that names
+such a record needs its own log, and beside a log of another generation the open is refused as
+well. An older log of the own generation is not recognized: put back beside a newer data file it is
+replayed over that file, or stops with a checksum error in the log (140), which a missing or older
+log can thus cause as well as damage. If the data file is missing, empty, or
 encrypted and cut off within its first page, and the log has commits, a writable open is
 refused too, instead of creating a new database over that log. An interrupted creation
 still opens: the header of a new file is synced before the first frame is written to its log. The candidate file of a rebuild is exempt: it

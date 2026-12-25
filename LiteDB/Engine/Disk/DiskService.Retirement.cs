@@ -45,6 +45,9 @@ namespace LiteDB.Engine
                 Root = Retirement.Root, RootCrc = Retirement.RootCrc, Sequence = _checksums.Sequence
             };
             var raw = ((ChecksummedWalStream)this.WalWriter).RawStream;
+            // A power loss must not keep a record without the frames that it names: the next open would take a lost frame
+            // for a slot that was used again (ForeignWal.IsContinued).
+            if (this.HasUnsyncedFrames) SyncLogBarrier(raw);
             for (var start = 0; start < witnesses.Count; start += WalRetirement.Capacity)
             {
                 var bytes = new byte[WalChecksum.FrameSize];

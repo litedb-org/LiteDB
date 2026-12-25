@@ -71,10 +71,13 @@ namespace LiteDB.Engine
                 throw this.KeepLog("its data file is an older copy than its log. Checkpoints have moved commits of the log to a " +
                     "newer data file, and this one does not have them.");
             }
-            if (content == ForeignWal.Content.Obsolete && footer == null && ForeignWal.RetirementRoot(header) != 0)
+            if (content == ForeignWal.Content.Obsolete && ForeignWal.RetirementRoot(header) != 0)
+            {
+                Reachability.Sometimes("refusal:foreign-wal");
                 throw this.KeepLog("its data file continues in its own log, and this log is another or an older one.",
-                    "Keep both files, and put the log that belongs to this data file back beside it. A copy of the data file alone, in " +
-                    "another place, can be rebuilt, but without the commits that are only in the missing log.", LiteException.InvalidDatabase());
+                    "Keep both files, and put the log that belongs to this data file back beside it. This data file cannot be " +
+                    "opened without that log.", LiteException.InvalidDatabase());
+            }
             if (content != ForeignWal.Content.MissingCommits) return content;
             Reachability.Sometimes("refusal:foreign-wal");
             if (pageID != 0 && ForeignWal.IsDamaged(data, pageID))
