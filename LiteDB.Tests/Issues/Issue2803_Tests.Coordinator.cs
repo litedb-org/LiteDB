@@ -334,7 +334,55 @@ namespace LiteDB.Tests.Issues
             finally { File.Delete(export); }
         }
 
-        /// <summary>A request that the coordinator refuses to read fails alone.</summary>
+        /// <summary>
+        /// The documents of a statement go on after the coordinator is lost, or after a request of theirs could not be sent.
+        /// What they write is saved with the statement or not at all.
+        /// </summary>
+        [Theory]
+        [InlineData("lost")]
+        [InlineData("lost before a read")]
+        [InlineData("too large")]
+        public void Writes_of_the_documents_are_not_saved_without_their_statement(string how)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            Exception swallowed = null, second = null;
+            IEnumerable<BsonDocument> Input()
+            {
+                yield return new BsonDocument { ["_id"] = 2 };
+                if (how != "too large") host.CrashCoordinator();
+                swallowed = Record.Exception(() =>
+                {
+                    if (how == "too large") client.Delete("rows", new BsonValue[] { new string('x', 17 * 1024 * 1024) });
+                    else if (how == "lost") client.Insert("others", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+                    else db.GetCollection("rows").Count();
+                });
+                second = Record.Exception(() => client.Insert("others", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32));
+                yield return new BsonDocument { ["_id"] = 3 };
+            }
+
+            var failure = Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32));
+
+            swallowed.Should().NotBeNull();
+            if (how == "too large")
+            {
+                second.Should().BeNull();
+                failure.Should().BeNull();
+            }
+            else
+            {
+                second.Should().BeOfType<LiteException>().Which.Message.Should().Contain("cut off");
+                failure.Should().NotBeNull();
+            }
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
+            db.GetCollection("rows").Count().Should().Be(how == "too large" ? 4 : 2);
+            db.GetCollection("others").Count().Should().Be(how == "too large" ? 1 : 0);
+        }
+
+        /// <summary>A request that is too large to send fails alone.</summary>
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -350,7 +398,7 @@ namespace LiteDB.Tests.Issues
                 ? client.Insert("rows", new[] { new BsonDocument { ["_id"] = 2 }, new BsonDocument { ["_id"] = 3, ["text"] = text } }, BsonAutoId.Int32)
                 : client.Delete("rows", new BsonValue[] { 1, text }));
 
-            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("could not be read");
+            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("more than the limit");
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
             host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32).Should().Be(1);
             using var db = new LiteDatabase(host, disposeOnClose: false);

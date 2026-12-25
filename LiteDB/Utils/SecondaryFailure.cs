@@ -83,6 +83,12 @@ namespace LiteDB.Utils
             }
         }
 
+        /// <summary>As <see cref="Attach"/>, in place of what is attached under this key: a list of errors that grew.</summary>
+        internal static void Replace(this Exception primary, string key, Exception secondary)
+        {
+            if (!TrySet(primary, key, () => secondary)) TrySet(primary, key, secondary.ToString);
+        }
+
         /// <summary>
         /// The first error of several cleanups that all run: <paramref name="first"/> with <paramref name="next"/> attached,
         /// or <paramref name="next"/> when nothing had failed.

@@ -77,7 +77,7 @@ namespace LiteDB.Client.Coordinated
                     while (message.ContainsKey("op"))
                     {
                         var reply = this.Dispatch(stream, message);
-                        if (reply != null) Write(stream, reply);
+                        if (reply != null) Reply(stream, reply);
                         message = Read(stream);
                     }
                 }

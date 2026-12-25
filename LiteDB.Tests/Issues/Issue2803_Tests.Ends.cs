@@ -143,6 +143,7 @@ namespace LiteDB.Tests.Issues
             Record.Exception(() => rows.Dispose()).Should().BeSameAs(release);
 
             rows.MoveNext().Should().BeFalse("it does not start again");
+            rows.Current.Should().BeNull();
         }
 
         /// <summary>A transform fails, and then the source of the result finds damage: the engine stops.</summary>

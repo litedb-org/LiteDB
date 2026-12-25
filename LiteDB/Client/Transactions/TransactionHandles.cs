@@ -37,6 +37,9 @@ namespace LiteDB
 
         internal bool IsClosed => _closed;
 
+        /// <summary>The last failed call of a Direct database, or of a handle of it, on each thread.</summary>
+        internal SharedCallFailure Failures { get; } = new SharedCallFailure();
+
         internal void ThrowIfClosed()
         {
             if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
@@ -80,7 +83,7 @@ namespace LiteDB
             using (UninterruptedLock.Enter(_gate)) _active.Remove(transaction);
         }
 
-        /// <summary>The error of a refused call of this thread that left its handle active, or null.</summary>
+        /// <summary>The error of this thread's last call, when that failed and a handle is still active; or null.</summary>
         internal Exception Refused
         {
             get { using (UninterruptedLock.Enter(_gate)) return _active.Select(transaction => transaction.Refused).FirstOrDefault(error => error != null); }

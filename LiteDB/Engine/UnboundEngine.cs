@@ -1,6 +1,7 @@
 using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 using LiteDB.Vector;
 
@@ -14,11 +15,23 @@ namespace LiteDB
     {
         private readonly ILiteEngine _inner;
         private readonly TransactionHandles _handles;
-        internal UnboundEngine(ILiteEngine inner, TransactionHandles handles = null) { _inner = inner; _handles = handles; }
+        // A Shared connection keeps its own.
+        private readonly SharedCallFailure _failures;
+        internal UnboundEngine(ILiteEngine inner, TransactionHandles handles = null)
+        {
+            _inner = inner;
+            _handles = handles;
+            _failures = inner is LiteEngine ? handles?.Failures : null;
+        }
         private T Call<T>(Func<T> action)
         {
             if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
-            return TransactionContext.Unbound(action);
+            // A transaction handle whose end fails has to know whether an error is on its way (#2803).
+            T result;
+            try { result = TransactionContext.Unbound(action); }
+            catch (Exception error) { _failures?.Failed(error); throw; }
+            _failures?.Succeeded();
+            return result;
         }
         public int Checkpoint()
         { return Call(() => _inner.Checkpoint()); }
@@ -29,9 +42,13 @@ namespace LiteDB
         public bool Commit()
         { return Call(() => _inner.Commit()); }
         public bool Rollback()
-        { return Call(() => _inner.Rollback()); }
+        {
+            // A call of a catch block, which often throws again: it leaves the last error as it is.
+            if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
+            return TransactionContext.Unbound(() => _inner.Rollback());
+        }
         public IBsonDataReader Query(string collection, Query query)
-        { return new Reader(Call(() => _inner.Query(collection, query))); }
+        { return new Reader(Call(() => _inner.Query(collection, query)), _failures); }
         public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId)
         { return Call(() => _inner.Insert(collection, docs, autoId)); }
         public int Update(string collection, IEnumerable<BsonDocument> docs)
@@ -63,12 +80,23 @@ namespace LiteDB
         private sealed class Reader : IBsonDataReader, IEndedReader
         {
             private readonly IBsonDataReader _inner;
-            internal Reader(IBsonDataReader inner) { _inner = inner; }
+            private readonly SharedCallFailure _failures;
+            internal Reader(IBsonDataReader inner, SharedCallFailure failures) { _inner = inner; _failures = failures; }
             public BsonValue this[string field] { get { using (TransactionContext.MaskBinding()) return _inner[field]; } }
             public string Collection { get { using (TransactionContext.MaskBinding()) return _inner.Collection; } }
             public BsonValue Current { get { using (TransactionContext.MaskBinding()) return _inner.Current; } }
             public bool HasValues { get { using (TransactionContext.MaskBinding()) return _inner.HasValues; } }
-            public bool Read() { using (TransactionContext.MaskBinding()) return _inner.Read(); }
+            public bool Read()
+            {
+                using (TransactionContext.MaskBinding())
+                {
+                    bool read;
+                    try { read = _inner.Read(); }
+                    catch (Exception error) { _failures?.Failed(error); throw; }
+                    _failures?.Succeeded();
+                    return read;
+                }
+            }
             public void Dispose() { using (TransactionContext.MaskBinding()) _inner.Dispose(); }
             public void StopOnDamage(Exception cleanup) => (_inner as IEndedReader)?.StopOnDamage(cleanup);
         }

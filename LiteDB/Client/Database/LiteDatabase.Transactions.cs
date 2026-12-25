@@ -51,7 +51,12 @@ namespace LiteDB
                 }
                 return transaction;
             }
-            catch { _transactionHandles.Abandon(); throw; }
+            catch (Exception error)
+            {
+                _transactionHandles.Failures.Failed(error);
+                _transactionHandles.Abandon();
+                throw;
+            }
         }
 
         private void ReleaseAfterClose(Exception failure)
@@ -62,15 +67,21 @@ namespace LiteDB
         // The engine is released even when settling the transaction handles threw (Shared linger design
         // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
         // database; the settling failure stays the one reported.
-        private void ReleaseEngine(Exception failure)
+        // Returns whether it was, or throws when nothing had failed before.
+        private bool ReleaseEngine(Exception failure)
         {
-            if (failure == null) { _engine.Dispose(); return; }
+            if (failure == null) { _engine.Dispose(); return true; }
             try
             {
                 if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
                 else _engine.Dispose();
+                return true;
             }
-            catch (Exception cleanup) { failure.Attach("LiteDB.EngineDisposeError", cleanup); }
+            catch (Exception cleanup)
+            {
+                failure.Attach("LiteDB.EngineDisposeError", cleanup);
+                return false;
+            }
         }
     }
 }

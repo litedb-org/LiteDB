@@ -31,7 +31,7 @@ namespace LiteDB
             using (UninterruptedLock.Enter(_gate))
                 if (State != LiteTransactionState.Active) { _disposed = true; return; }
             if (!EnterCleanup()) return;
-            // A refused call leaves the handle active: its error can be on its way out of the using block (#2803).
+            // A refused call, or one beside it, leaves the handle active: its error can be on its way out of the using block (#2803).
             var first = _failures.Current;
             try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
             catch (Exception error)
@@ -45,7 +45,7 @@ namespace LiteDB
             Exit(first);
         }
 
-        /// <summary>The last failure of the handle on this thread, while it left the handle active.</summary>
+        /// <summary>The error of the last call on this thread, of this handle or beside it, that left the handle active.</summary>
         internal Exception Refused => State == LiteTransactionState.Active ? _failures.Current : null;
 
         /// <summary>

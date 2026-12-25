@@ -159,10 +159,9 @@ namespace LiteDB.Client.Coordinated
             {
                 while (true)
                 {
-                    BsonDocument reply;
-                    try { reply = this.Dispatch(stream, Read(stream)); }
-                    catch (LiteException unreadable) { reply = Error(unreadable); }
-                    if (reply != null) Write(stream, reply);
+                    var request = Read(stream);
+                    var reply = this.Dispatch(stream, request);
+                    if (reply != null) Reply(stream, reply);
                 }
             }
             catch (EndOfStreamException) { }

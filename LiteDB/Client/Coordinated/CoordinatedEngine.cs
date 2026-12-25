@@ -21,7 +21,7 @@ namespace LiteDB.Engine
     /// docs/experimental-coordinator.md for the design, limits and failure semantics.
     /// </summary>
     [Experimental(DiagnosticId)]
-    public sealed class CoordinatedEngine : ILiteEngine
+    public sealed partial class CoordinatedEngine : ILiteEngine
     {
         public const string DiagnosticId = "LITEDB_EXPERIMENTAL_COORDINATOR";
 
@@ -31,6 +31,8 @@ namespace LiteDB.Engine
         private readonly string _mutexName;
         private readonly object _roleLock = new object();
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
+        // The client of the statement whose documents this thread is enumerating.
+        private readonly ThreadLocal<CoordinatorClient> _statement = new ThreadLocal<CoordinatorClient>();
         private CoordinatorHost _host;
         private CoordinatorClient _client;
         private int _generation;
@@ -160,6 +162,9 @@ namespace LiteDB.Engine
                     Reachability.Sometimes("refusal:coordinator-transaction-aborted");
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
+                // The documents went on after their statement was cut off: nothing of theirs may be saved without it.
+                if (_statement.Value != null && (_statement.Value != client || !client.InStatement))
+                    throw new LiteException(0, "The statement whose documents make this call was cut off.");
                 if (host != null) return host.Run(local);
                 try { return remote(client); }
                 catch (CoordinatorLostException lost)
@@ -189,7 +194,7 @@ namespace LiteDB.Engine
             Func<LiteEngine, int> local)
         {
             var header = new BsonDocument { ["op"] = op, ["c"] = collection, ["a"] = (int)autoId };
-            return this.Execute(local, c => c.Stream(header, docs), retrySafe: false);
+            return this.Execute(local, c => c.Stream(header, new StatementInput(this, c, docs)), retrySafe: false);
         }
 
         #endregion

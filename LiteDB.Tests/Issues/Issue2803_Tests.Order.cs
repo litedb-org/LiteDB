@@ -206,6 +206,8 @@ namespace LiteDB.Tests.Issues
                 {
                     failure.Should().BeSameAs(first);
                     Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
+                    // The end of a result around it looks there.
+                    if (oneFile != null) ((SharedCallFailure)Field(engine, "_callFailure")).Current.Should().BeSameAs(first);
                 }
             }
             file.Verify();

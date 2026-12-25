@@ -29,7 +29,7 @@ namespace LiteDB
         {
             _readers = new HandleReaders(_gate);
             _handles = handles;
-            _failures = new Client.Shared.SharedCallFailure();
+            _failures = handles?.Failures ?? new Client.Shared.SharedCallFailure();
             _transaction = engine.BeginHandleTransaction();
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -207,8 +207,18 @@ namespace LiteDB
                 _executing = Thread.CurrentThread;
             }
             if (nested) { release(); return; }
-            try { EnterStorageCall(); EnterShared(); } catch (Exception error) { Exit(error); throw; }
-            RunCore(release, HandleCallScope.Invoke);
+            // The refused call that ends the loop over this result stays the error of the caller (#2803).
+            var first = _failures.Current;
+            try
+            {
+                try { EnterStorageCall(); EnterShared(); } catch (Exception error) { Exit(error); throw; }
+                RunCore(release, HandleCallScope.Invoke);
+            }
+            catch (Exception error) when (first != null)
+            {
+                first.Attach("LiteDB.TransactionCleanupError", error);
+                _failures.Failed(first);
+            }
         }
 
         private T RunCore<TState, T>(TState state, Func<TState, T> action, bool statement = false)

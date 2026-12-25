@@ -70,10 +70,22 @@ namespace LiteDB.Client.Coordinated
             stream.Flush();
         }
 
+        /// <summary>Send an answer, or why it cannot be sent: a session never ends its process.</summary>
+        internal static void Reply(Stream stream, BsonDocument reply)
+        {
+            byte[] frame;
+            try { frame = Frame(reply); }
+            catch (Exception ex) { frame = Frame(Error(new LiteException(0, $"The coordinator's answer could not be sent ({ex.GetType().Name})."))); }
+            Write(stream, frame);
+        }
+
         /// <summary>The bytes of a message. Fails before anything is sent, for example on text that is not valid UTF-16.</summary>
         internal static byte[] Frame(BsonDocument message)
         {
             var body = BsonSerializer.Serialize(message);
+            // The other side reads no larger document. What is not sent fails alone.
+            if (body.Length > Constants.MAX_DOCUMENT_SIZE)
+                throw new LiteException(0, $"A message to or from the coordinator has {body.Length} bytes, more than the limit of {Constants.MAX_DOCUMENT_SIZE}.");
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
@@ -92,10 +104,9 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            // One request or document that is too large or damaged on its way: its code could stop the coordinator's engine.
-            // The message was read whole, so the connection stays in step.
+            // As a lost connection: it is out of step, and the code of this error could stop the coordinator's engine.
             try { return BsonSerializer.Deserialize(body); }
-            catch (Exception ex) { throw new LiteException(0, ex, "A message to or from the coordinator could not be read: " + ex.Message); }
+            catch (Exception ex) { throw new IOException("A message to or from the coordinator could not be read: " + ex.Message, ex); }
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)

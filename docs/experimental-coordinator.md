@@ -53,7 +53,8 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
   under its locks and in its transaction, as with a local engine. Queries go the same way, so the coordinator reads
   their whole result before the documents go on. A vector query and `$file` are read by the client itself: they do not see what the
-  statement has written.
+  statement has written. When the statement is cut off, for example because the coordinator is lost, the calls its
+  documents still make are refused.
 - **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
   lost, or the thread interrupted, before it has answered. A null document fails the statement.
 - **Closed sessions:** a client that is lost while it sends documents fails that statement only; the coordinator goes

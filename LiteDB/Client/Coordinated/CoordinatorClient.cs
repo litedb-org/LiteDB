@@ -162,7 +162,7 @@ namespace LiteDB.Client.Coordinated
         }
 
         /// <summary>Whether this thread is in the documents of a statement, so that its reads belong to that.</summary>
-        internal bool InStatement => _sessions.Value?.Statements > 0;
+        internal bool InStatement => _sessions.Value is Session session && !session.Broken && session.Statements > 0;
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
         {

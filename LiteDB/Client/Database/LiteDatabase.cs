@@ -476,11 +476,12 @@ namespace LiteDB
             {
                 failure = error;
                 settled = true;
-                // As the Dispose of the handle: only a rollback failed, and the refused call can be why this using block ends (#2803).
-                if (refused == null) throw;
-                refused.Attach("LiteDB.TransactionCleanupError", error);
             }
-            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
+            var released = !settled || !_disposeOnClose || this.ReleaseEngine(failure);
+            if (failure == null) return;
+            // As the Dispose of the handle: when only a rollback failed, the failed call can be why this using block ends (#2803).
+            if (refused == null || !released) failure.Rethrow();
+            refused.Attach("LiteDB.TransactionCleanupError", failure);
         }
     }
 }

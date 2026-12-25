@@ -796,9 +796,9 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   of a loop around that call. LiteDB cannot see
   whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
   count) does the `Dispose` throw its own error again.
-- The same holds for a transaction handle that a refused call left active, such as a `Commit` with an open reader: when
-  the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
-  first one, unless a later call of the handle succeeded. That is also so when the `Dispose` of the database ends the
+- The same holds for a transaction handle that is still active when a call fails, such as a refused `Commit` with an open
+  reader, or a statement of the database beside the handle: when the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
+  first one, unless a later call succeeded. That is also so when the `Dispose` of the database ends the
   handle. Two errors of a `Dispose` are always thrown, because they say more than the first one: a handle that another
   thread still uses stays open, and a Shared connection could not be closed.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
