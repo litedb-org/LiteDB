@@ -57,7 +57,8 @@ namespace LiteDB.Tests.Issues
 
                     // The engine is stopped: nothing may build on it, and the caller learns why.
                     Action write = () => rows.Insert(Row(2));
-                    write.Should().Throw<Exception>().WithMessage("Engine closed after*" + fault.Message + "*");
+                    write.Should().Throw<Exception>().WithMessage("Engine closed after*" + fault.Message + "*")
+                        .Which.Should().BeOfType(failure == "data-write-denied" ? typeof(LiteException) : typeof(IOException));
                     Action read = () => rows.FindById(1);
                     read.Should().Throw<Exception>().WithMessage("Engine closed after*");
                     Action checkpoint = () => engine.Checkpoint();
