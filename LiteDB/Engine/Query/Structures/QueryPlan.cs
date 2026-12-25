@@ -86,8 +86,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// All conditions of a query on a write snapshot or with included documents, in the order the plan applies them:
-        /// those the index answers, then the filters. Their parameters are a copy, because the caller can change them while
-        /// the result is open.
+        /// those the index answers, then the filters. Without the one of a vector index, which tests rows itself. Their
+        /// parameters are a copy, because the caller can change them while the result is open.
         /// </summary>
         internal IReadOnlyList<BsonExpression> Where { get; set; }
 
@@ -155,7 +155,7 @@ namespace LiteDB.Engine
             {
                 if (this.IsIndexKeyOnly)
                 {
-                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate, snapshot.Mode == LockMode.Write);
+                    lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
                 }
                 else
                 {

@@ -123,7 +123,7 @@ namespace LiteDB.Engine
             {
                 // rows can be tested until the end of a loop, while the caller can change the parameters.
                 // The vector filter is found again by its reference, and only the query itself knows it.
-                var original = this.TestsRowsAgain && !ReferenceEquals(condition, _query.VectorFilter) ?
+                var original = this.TestsRowsAgain && !SelectsOneRow(condition) && !ReferenceEquals(condition, _query.VectorFilter) ?
                     IsolateParameters(condition) : condition;
                 if (original.UseSource) { add(original); continue; }
                 var predicate = this.SimplifyPredicate(original, out var constant);
@@ -322,7 +322,8 @@ namespace LiteDB.Engine
 
             if (_query.Includes.Count > 0) throw new NotSupportedException("GROUP BY expression do not support INCLUDE");
 
-            var expression = _query.GroupBy;
+            // rows are grouped while the loop runs
+            var expression = this.TestsRowsAgain ? IsolateParameters(_query.GroupBy) : _query.GroupBy;
             var select = _queryPlan.Select.Expression;
             // SQL SELECT collects enumerable expressions into one array per group.
             // Match that behavior for fluent SELECT * without changing the caller's query.

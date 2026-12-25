@@ -161,19 +161,25 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, 200));
         }
 
-        public enum Damage { Document, FilteredDocument, IndexNode, IndexKey }
+        public enum Damage { Document, FilteredDocument, IndexNode, IndexKey, IncludedKey }
 
         [Theory]
         [InlineData(Damage.Document)]
         [InlineData(Damage.FilteredDocument)]
         [InlineData(Damage.IndexNode)]
         [InlineData(Damage.IndexKey)]
+        [InlineData(Damage.IncludedKey)]
         public void Damage_met_while_reading_ahead_prevents_the_change(Damage damage)
         {
             using var data = new MemoryStream();
             using var engine = new LiteEngine(new EngineSettings { DataStream = data, TransactionPageLimit = 8 });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             var col = Fill(db, 3000, 100);
+            if (damage == Damage.IncludedKey)
+            {
+                db.GetCollection("others").Insert(Enumerable.Range(1, 3000).Select(i => new BsonDocument { ["_id"] = i, ["v"] = 1 }));
+                col.UpdateMany("{ o: { $id: _id, $ref: 'others' } }", "_id > 0");
+            }
             db.Checkpoint();
 
             db.BeginTrans();
@@ -181,14 +187,19 @@ namespace LiteDB.Tests.Issues
             var query = col.Query();
             if (damage == Damage.Document) query.Where("LENGTH(UPPER(payload) + n) > 0");
             if (damage == Damage.FilteredDocument) query.Where("n > 0");
+            // the test can only damage pages of a write snapshot
+            if (damage == Damage.IncludedKey) db.GetCollection("others").Delete(3000);
+            if (damage == Damage.IncludedKey) query.Include("$.o").Where("$.o.v = 1");
             using var rows = query.ToEnumerable().GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
+            var included = engine.GetMonitor().GetThreadTransaction().Snapshots.FirstOrDefault(x => x.CollectionName == "others")?.CollectionPage.PageID;
             var reads = 0;
             var damaged = 0;
             engine.SimulateDiskReadFail = buffer =>
             {
                 var type = (PageType)buffer[BasePage.P_PAGE_TYPE];
+                if (included != null && buffer.ReadUInt32(BasePage.P_COL_ID) != included) return;
                 if (type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data) || ++reads != 10) return;
                 // bytes that a file without checksums, or a fault in memory, would show only while decoding
                 if (damage >= Damage.IndexNode)
@@ -210,12 +221,94 @@ namespace LiteDB.Tests.Issues
                 damaged++;
             };
             Action delete = () => col.Delete(2);
-            delete.Should().Throw<Exception>();
+            var error = delete.Should().Throw<Exception>().Which;
             engine.SimulateDiskReadFail = null;
-            damaged.Should().Be(1);
+            damaged.Should().Be(1, "{0}", error);
 
             Action next = () => rows.MoveNext();
             next.Should().Throw<Exception>();
+        }
+
+        [Fact]
+        public void Failure_to_open_an_included_collection_while_reading_ahead_prevents_the_change()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            foreach (var name in new[] { "a", "b" }) db.GetCollection(name).Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
+            var col = db.GetCollection("rows");
+            // only the last row refers to the other collection
+            col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["o"] = new BsonDocument { ["$id"] = 1, ["$ref"] = i == 10 ? "b" : "a" } }));
+            db.Checkpoint();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            using var rows = col.Query().Include("$.o").Where("$.o.v = 1").ToEnumerable().GetEnumerator();
+            rows.MoveNext().Should().BeTrue();
+
+            engine.SimulateDiskReadFail = buffer =>
+            {
+                if ((PageType)buffer[BasePage.P_PAGE_TYPE] == PageType.Collection) throw new UnauthorizedAccessException("injected");
+            };
+            Action delete = () => col.Delete(5);
+            delete.Should().Throw<UnauthorizedAccessException>();
+        }
+
+        [Fact]
+        public void Failure_while_a_group_is_read_again_is_not_replaced_by_a_later_query_error()
+        {
+            // the group is loaded again for COUNT, after ANY left it half read; row 55 fails the condition
+            for (var fail = 1; fail <= 60; fail++)
+            {
+                using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), TransactionPageLimit = 8 });
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                var col = db.GetCollection("rows");
+                col.EnsureIndex("g");
+                col.Insert(Enumerable.Range(0, 60).Select(i => new BsonDocument
+                {
+                    ["_id"] = i + 1, ["g"] = i / 30, ["n"] = i % 30, ["t"] = i == 54 ? "zz" : "2020-01", ["payload"] = new string('x', 7000)
+                }));
+                db.Checkpoint();
+
+                db.BeginTrans();
+                col.Update(col.FindById(60));
+                using var rows = col.Query().Where("SUBSTRING(t, 0, 4) = '2020'").GroupBy("g")
+                    .Select("{ k: @key, a: (*.n ANY = 15), c: COUNT(*) }").ToEnumerable().GetEnumerator();
+                rows.MoveNext().Should().BeTrue();
+
+                var reads = 0;
+                engine.SimulateDiskReadFail = page => { if (++reads == fail) throw new UnauthorizedAccessException("injected"); };
+                Exception error = null;
+                try { col.Delete(59); }
+                catch (Exception ex) { error = ex; }
+
+                if (reads < fail) error.Should().BeNull();
+                else error.Should().BeOfType<UnauthorizedAccessException>("read {0} failed", fail);
+            }
+        }
+
+        [Theory]
+        [InlineData("n")]
+        [InlineData("_id")]
+        public void Index_only_sort_loads_no_document_until_another_row_changes(string field)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = Fill(db, 100);
+            col.EnsureIndex("n");
+            var loaded = 0L;
+
+            db.BeginTrans();
+            col.Update(col.FindById(100));
+            BorrowedQueryDiagnostics.Reset();
+            using var rows = col.Query().OrderBy(field + " + 0").Select($"{{ {field} }}").ToEnumerable().GetEnumerator();
+            for (var i = 0; i < 50; i++) rows.MoveNext().Should().BeTrue();
+            loaded = BorrowedQueryDiagnostics.DocumentsMaterialized;
+            col.Delete(60);
+            var rest = 0;
+            while (rows.MoveNext()) rest++;
+            db.Commit();
+
+            loaded.Should().Be(0);
+            rest.Should().Be(49);
         }
 
         private sealed class FailingStream : MemoryStream

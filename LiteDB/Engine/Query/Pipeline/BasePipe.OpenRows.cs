@@ -19,17 +19,24 @@ namespace LiteDB.Engine
         /// <summary>
         /// Load the documents of a result that is known already, but not loaded
         /// </summary>
-        protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
+        protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> rawIds)
         {
-            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.IncludedChanged);
+            // a RawId of an index-only query is an index node, which another change can delete: follow it like a scan
+            if (this.OpenRows != null && !(_lookup is IndexLookup))
+                return this.OpenRows.FollowAddresses(rawIds, _lookup.Load, this.StillMatches, this.IncludedChanged);
+
+            var rows = rawIds.Where(x => !this.IncludedChanged() || this.StillMatches(this.GetDataBlock(x)));
+
+            if (this.OpenRows != null)
+                return this.OpenRows.Follow(rows, this.GetDataBlock, _lookup.Load, this.LoadDataBlock, this.StillMatches, this.IncludedChanged);
 
             return Load();
 
             IEnumerable<BsonDocument> Load()
             {
-                foreach (var address in addresses)
+                foreach (var rawId in rows)
                 {
-                    if (!this.IncludedChanged() || this.StillMatches(address)) yield return _lookup.Load(address);
+                    yield return _lookup.Load(rawId);
                     _transaction.Safepoint();
                 }
             }
@@ -37,7 +44,7 @@ namespace LiteDB.Engine
 
         protected IEnumerable<BsonDocument> FollowNodes(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             this.LoadDocument(nodes) :
-            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, _lookup.Load, this.StillMatches, this.IncludedChanged);
+            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, this.LoadDataBlock, this.StillMatches, this.IncludedChanged);
 
         protected IEnumerable<PageAddress> FollowAddresses(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             nodes.Select(x => x.DataBlock) :
@@ -45,7 +52,7 @@ namespace LiteDB.Engine
 
         protected IEnumerable<BsonDocument> FollowDocuments(IEnumerable<BsonDocument> documents) => this.OpenRows == null ?
             documents :
-            this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.IncludedChanged);
+            this.OpenRows.Follow(documents, x => this.GetDataBlock(x.RawId), x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.IncludedChanged);
 
         /// <summary>
         /// True once an included document may differ from the one the conditions saw, without a change of the row itself
@@ -64,6 +71,10 @@ namespace LiteDB.Engine
 
         // the node of a vector search is no index node: its key is the document
         private static PageAddress GetAddress(IndexNode node) => node.DataBlock.IsEmpty ? node.Key.AsDocument.RawId : node.DataBlock;
+
+        private PageAddress GetDataBlock(PageAddress rawId) => _lookup is IndexLookup keys ? keys.GetDataBlock(rawId) : rawId;
+
+        private BsonDocument LoadDataBlock(PageAddress address) => _lookup is IndexLookup keys ? keys.LoadKey(address) : _lookup.Load(address);
 
         /// <summary>
         /// Get the snapshot of an included collection. A query that tests or sorts by included documents keeps the one it
@@ -88,7 +99,7 @@ namespace LiteDB.Engine
 
         private IEnumerable<BsonDocument> LoadIncluded(PageAddress address)
         {
-            IEnumerable<BsonDocument> source = new[] { _lookup.Load(address) };
+            IEnumerable<BsonDocument> source = new[] { this.LoadDataBlock(address) };
 
             foreach (var path in _plan.IncludeBefore) source = this.Include(source, path);
 

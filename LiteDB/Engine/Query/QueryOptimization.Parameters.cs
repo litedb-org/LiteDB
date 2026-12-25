@@ -10,6 +10,12 @@ namespace LiteDB.Engine
         private bool TestsRowsAgain => _snapshot.Mode == LockMode.Write || _query.Includes.Count > 0;
 
         /// <summary>
+        /// After the only row there is no other one to test. This is the condition of FindById.
+        /// </summary>
+        private static bool SelectsOneRow(BsonExpression condition) => condition.Type == BsonExpressionType.Equal && !condition.IsANY &&
+            condition.Left?.Source == "$._id" && condition.Right?.Type == BsonExpressionType.Parameter;
+
+        /// <summary>
         /// Bind an expression to its own copy of its parameters
         /// </summary>
         private static BsonExpression IsolateParameters(BsonExpression expression)

@@ -13,17 +13,13 @@ namespace LiteDB.Engine
         private readonly string _name;
         private readonly IDocumentLookup _documentLookup;
         private readonly bool _utcDate;
-        private readonly bool _replayDocuments;
 
-        /// <param name="replayDocuments">Set for a write snapshot: an index node can be deleted before its row is loaded
-        /// again, but a document keeps its address. RawId is the document's address then, not the node's.</param>
-        public IndexLookup(IndexService indexer, string name, IDocumentLookup documentLookup, bool utcDate, bool replayDocuments)
+        public IndexLookup(IndexService indexer, string name, IDocumentLookup documentLookup, bool utcDate)
         {
             _indexer = indexer;
             _name = name;
             _documentLookup = documentLookup;
             _utcDate = utcDate;
-            _replayDocuments = replayDocuments;
         }
 
         public BsonDocument Load(IndexNode node)
@@ -36,7 +32,7 @@ namespace LiteDB.Engine
             if (ContainsDate(node.Key))
             {
                 var document = this.LoadDocument(node.DataBlock);
-                document.RawId = this.GetRawId(node);
+                document.RawId = node.Position;
                 return document;
             }
 
@@ -46,7 +42,8 @@ namespace LiteDB.Engine
             };
 
             // Sort and aggregate replay return this address to this same lookup.
-            doc.RawId = this.GetRawId(node);
+            // It loads index nodes, so retain their positions rather than data blocks.
+            doc.RawId = node.Position;
 
             return doc;
         }
@@ -69,14 +66,22 @@ namespace LiteDB.Engine
 
         public BsonDocument Load(PageAddress rawId)
         {
-            if (!_replayDocuments) return this.Load(_indexer.GetNode(rawId));
-
-            // a missing field has the key null
-            var document = this.LoadDocument(rawId);
-            return new BsonDocument { [_name] = document[_name], RawId = rawId };
+            return this.Load(_indexer.GetNode(rawId));
         }
 
-        private PageAddress GetRawId(IndexNode node) => _replayDocuments ? node.DataBlock : node.Position;
+        /// <summary>
+        /// Get the address of the document behind a RawId of this lookup. An index node can go with a change of its row.
+        /// </summary>
+        internal PageAddress GetDataBlock(PageAddress rawId) => _indexer.GetNode(rawId).DataBlock;
+
+        /// <summary>
+        /// Load the same content as from the index, but from the document
+        /// </summary>
+        internal BsonDocument LoadKey(PageAddress dataBlock)
+        {
+            // a missing field has the key null
+            return new BsonDocument { [_name] = this.LoadDocument(dataBlock)[_name] };
+        }
 
         private BsonDocument LoadDocument(PageAddress dataBlock)
         {

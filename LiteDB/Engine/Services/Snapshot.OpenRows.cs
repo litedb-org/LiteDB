@@ -10,7 +10,7 @@ namespace LiteDB.Engine
         private List<OpenRows> _openRows;
 
         /// <summary>
-        /// Moves when a document of this snapshot is going to change
+        /// Moves when a document of this snapshot is going to change, or an index is dropped
         /// </summary>
         internal int Changes { get; private set; }
 

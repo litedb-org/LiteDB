@@ -138,8 +138,32 @@ namespace LiteDB.Tests.Issues
             seen.Should().Equal(1, 3, 4, 5, 6, 7, 8);
         }
 
+        [Fact]
+        public void Parameter_of_a_group_key_changed_in_the_loop_does_not_change_the_groups()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i }));
+            var key = BsonExpression.Create("n % @0", 3);
+            var groups = new List<string>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            foreach (var group in col.Query().GroupBy(key).Select("{ k: @key, c: COUNT(*) }").ToEnumerable())
+            {
+                groups.Add($"{group["k"].AsInt32}:{group["c"].AsInt32}");
+                key.Parameters["0"] = 1;
+                if (groups.Count == 1) col.Delete(4);
+            }
+            db.Commit();
+
+            groups.Should().Equal("0:2", "1:2", "2:2");
+        }
+
         [Theory]
         [InlineData("document")]
+        [InlineData("nested")]
+        [InlineData("array")]
         [InlineData("binary")]
         [InlineData("vector")]
         public void Content_of_a_parameter_changed_in_the_loop_does_not_change_the_open_result(string kind)
@@ -149,7 +173,9 @@ namespace LiteDB.Tests.Issues
             var document = new BsonDocument { ["a"] = 1 };
             var binary = new byte[] { 1, 2 };
             var vector = new[] { 1f, 2f };
-            BsonValue Value() => kind == "document" ? document : kind == "binary" ? new BsonValue(binary) : new BsonVector(vector);
+            BsonValue Value() => kind == "document" ? document :
+                kind == "nested" ? new BsonDocument { ["d"] = document } :
+                kind == "array" ? new BsonArray { document } : kind == "binary" ? new BsonValue(binary) : new BsonVector(vector);
             col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["x"] = Value() }));
             var seen = new List<int>();
 

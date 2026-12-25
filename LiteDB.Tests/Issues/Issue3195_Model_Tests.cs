@@ -138,7 +138,8 @@ namespace LiteDB.Tests.Issues
                 // read before any change; its members are checked with LINQ
                 var start = Query().ToEnumerable().Select(x => x["_id"].AsInt32).ToList();
                 var matching = _model.Values.Where(_shape.Matches).Select(x => x["_id"].AsInt32).ToList();
-                if (_shape.Limit < int.MaxValue) start.Should().OnlyHaveUniqueItems().And.BeSubsetOf(matching, _because);
+                if (_shape.Limit < int.MaxValue) start.Should().OnlyHaveUniqueItems().And.BeSubsetOf(matching, _because)
+                    .And.HaveCount(Math.Min(_shape.Limit, matching.Count - _shape.Offset), _because);
                 else start.Should().BeEquivalentTo(matching, _because);
                 start.Count.Should().BeGreaterThan(0, _because);
                 var keys = _shape.EqualKeys == null ? null : start.ToDictionary(x => x, x => _shape.EqualKeys(_model[x]));

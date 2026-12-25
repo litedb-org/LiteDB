@@ -57,7 +57,7 @@ namespace LiteDB.Tests.Issues
             using var db = new LiteDatabase(":memory:");
             var others = db.GetCollection("others");
             var col = db.GetCollection("rows");
-            BsonDocument Row(int id, int other) => new BsonDocument { ["_id"] = id, ["o"] = new BsonDocument { ["$id"] = other, ["$ref"] = "others" } };
+            BsonDocument Row(int id, int other) => new BsonDocument { ["_id"] = id, ["o"] = new BsonDocument { ["$id"] = other, ["$ref"] = id % 2 == 0 ? "others" : "OTHERS" } };
             others.Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
             others.Insert(new BsonDocument { ["_id"] = 2, ["v"] = before });
             col.Insert(Enumerable.Range(1, 6).Select(i => Row(i, 1)));

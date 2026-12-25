@@ -76,8 +76,8 @@ necessary, so retain the original OR filter if it still reads resolved reference
 Resolve parent references before nested children and preserve these semantics in
 projections, scored queries, and aggregate replay.
 
-Replay addresses are loader-specific: `IndexLookup` uses an index-node position on a read
-snapshot and a data-block address on a write snapshot, where index nodes can go;
+Replay addresses are loader-specific: `IndexLookup` uses an index-node position, which `OpenRows`
+turns into a data-block address before another row changes, because index nodes can go;
 `DatafileLookup` uses a data-block address. Keep `RawId` consistent with the loader
 that receives it during sort/aggregate replay.
 

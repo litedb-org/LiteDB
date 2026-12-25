@@ -47,7 +47,7 @@ included documents can add or leave out rows that it did not change itself. A qu
 sorts by included documents keeps the view of an included collection that it read first: if it has read
 one before the transaction first writes there, it does not see the changes.
 
-Conditions keep the parameter values of the start when the query reads the current rows or uses `INCLUDE`.
+Conditions and group keys keep the parameter values of the start when the query reads the current rows or uses `INCLUDE`.
 Otherwise do not change the parameters of a query while a loop reads it.
 
 A loop that changes only the row it just received streams. The first other change reads
