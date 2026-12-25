@@ -537,6 +537,17 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_3230_LogFileRights",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#The_log_gets_the_rights_of_the_database",
+        "LiteDB.Tests/Engine/DatabaseFileRights_Tests.cs#A_rebuilt_database_keeps_its_rights"
+      ]
     }
   ]
 }
