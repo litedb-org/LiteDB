@@ -40,34 +40,16 @@ namespace LiteDB.Engine
         private readonly ContentReaderV7 _contents;
         private readonly IndexMapV7 _indexes;
         private readonly ReportV7 _report;
-
-        // blocks that were returned as document or reported as lost, by their place in the page
-        private readonly BlockSetV7 _accounted = new BlockSetV7();
-
-        // first extend page => first document that was returned from it
-        private readonly Dictionary<uint, AddressV7> _chains = new Dictionary<uint, AddressV7>();
-
-        // extend pages that are known to belong to several documents
-        private readonly HashSet<uint> _sharedChains = new HashSet<uint>();
-
-        // blocks that lead to the extend pages of a document with another _id
-        private readonly HashSet<AddressV7> _mismatched = new HashSet<AddressV7>();
-
-        // a collection is lost, or has fewer documents than v4 counted
-        private bool _hasGaps;
-
-        private readonly List<State> _unproven = new List<State>();
-
-        private readonly HashSet<uint> _damagedPages = new HashSet<uint>();
+        private readonly AccountV7 _account;
 
         public DocumentReaderV7(PageReaderV7 reader, IndexMapV7 indexes, ReportV7 report, bool hasLostCollection)
         {
             _reader = reader;
             _indexes = indexes;
             _report = report;
-            _hasGaps = hasLostCollection;
             _data = new DataReaderV7(reader);
             _contents = new ContentReaderV7(_data);
+            _account = new AccountV7(reader, _contents, report) { HasGaps = hasLostCollection };
         }
 
         /// <summary>
@@ -117,14 +99,19 @@ namespace LiteDB.Engine
 
             LossV7.Report(state.Losses, state.Collection, _report);
 
-            if (state.Unproven > 0) _unproven.Add(state);
+            if (state.Unproven > 0) _account.AddUnproven(collection, state.Unproven, state.FirstUnproven);
 
             if (state.Count < documentCount)
             {
                 _report.AddCount(collection, documentCount, state.Count);
-                _hasGaps = true;
+                _account.HasGaps = true;
             }
         }
+
+        /// <summary>
+        /// Report what no collection asked for. Call it after all collections were read.
+        /// </summary>
+        public void ReportUnreachable() => _account.ReportUnreachable();
 
         /// <summary>
         /// Read all index entries that have a document (the first and the last entry of an index have none)
@@ -151,7 +138,7 @@ namespace LiteDB.Engine
 
             if (state.IsChunks && !(key is null) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
             {
-                if (page != null) this.Account(page.FindBlocks(address.Index));
+                if (page != null) this.AccountFor(page.FindBlocks(address.Index));
 
                 this.AddLoss(state, node, true, "its _id is not the id of a file chunk");
                 return null;
@@ -159,7 +146,7 @@ namespace LiteDB.Engine
 
             if (page == null) return this.ReadUnnamed(state, node, key, error, isPageLoss: true);
 
-            this.ReportDamagedPage(state.Collection, page);
+            _account.ReportDamagedPage(state.Collection, page);
 
             var owner = _indexes.GetOwner(state.Collection, page.PageID, false);
 
@@ -186,20 +173,20 @@ namespace LiteDB.Engine
 
             if (first.Error != null)
             {
-                foreach (var block in candidates) _accounted.Add(block.Place);
+                foreach (var block in candidates) _account.Blocks.Add(block.Place);
 
                 return this.ReadUnnamed(state, node, key, first.Error.Message, first.Error);
             }
 
             var id = ReportV7.Shorten(first.Id);
 
-            if (candidates[0].IsExtended) _mismatched.Add(candidates[0].Place);
+            if (candidates[0].IsExtended) _account.Mismatched.Add(candidates[0].Place);
 
             if (state.Recovery.FindUnnamed(key) == null && candidates.Count == 1 && this.IsLinkRight(state, page, candidates[0], first))
             {
                 if (state.ExtraIds.Contains(first.Id) || state.Recovery.CountEntries(first.Id) > 0)
                 {
-                    this.Account(candidates);
+                    this.AccountFor(candidates);
                     this.AddLoss(state, node, true, $"its _id is {id}, which another document has. The document is damaged, or its index entry");
                     return null;
                 }
@@ -241,7 +228,7 @@ namespace LiteDB.Engine
         {
             var block = state.Recovery.FindUnnamed(key);
 
-            if (block != null && _accounted.Contains(block.Place) == false)
+            if (block != null && _account.Blocks.Contains(block.Place) == false)
             {
                 var content = this.ReadContent(state, block, key);
 
@@ -305,7 +292,7 @@ namespace LiteDB.Engine
 
             var candidates = page.FindBlocks(address.Index);
 
-            if (candidates.Count > 0 && candidates.All(x => _accounted.Contains(x.Place))) return null;
+            if (candidates.Count > 0 && candidates.All(x => _account.Blocks.Contains(x.Place))) return null;
 
             if (candidates.Count == 0)
             {
@@ -331,7 +318,7 @@ namespace LiteDB.Engine
 
             if (content.Error != null)
             {
-                _accounted.Add(block.Place);
+                _account.Blocks.Add(block.Place);
                 _contents.Remember(block, content);
                 this.AddLoss(state, node, false, content.Error.Message, content.Error);
                 return null;
@@ -344,7 +331,7 @@ namespace LiteDB.Engine
             // an entry of the _id index leads to another document with this _id
             if (content.Id is object && loss == null && (state.ExtraIds.Contains(content.Id) || state.Recovery.CountEntries(content.Id) > 0))
             {
-                _accounted.Add(block.Place);
+                _account.Blocks.Add(block.Place);
                 this.AddLoss(state, node, false, $"its _id is {ReportV7.Shorten(content.Id)}, which another document has");
                 return null;
             }
@@ -367,7 +354,7 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonDocument ReadWithoutEntry(State state, DataBlockV7 block)
         {
-            if (_accounted.Contains(block.Place)) return null;
+            if (_account.Blocks.Contains(block.Place)) return null;
 
             var content = this.ReadContent(state, block, null);
 
@@ -382,17 +369,17 @@ namespace LiteDB.Engine
             return this.Return(state, null, true, block, content);
         }
 
-        private void Account(IEnumerable<DataBlockV7> blocks)
+        private void AccountFor(IEnumerable<DataBlockV7> blocks)
         {
             foreach (var block in blocks)
             {
-                if (_indexes.IsContested(block.Position) == false) _accounted.Add(block.Place);
+                if (_indexes.IsContested(block.Position) == false) _account.Blocks.Add(block.Place);
             }
         }
 
         private BsonDocument Return(State state, IndexNodeV7 node, bool primary, DataBlockV7 block, ContentV7 content)
         {
-            _accounted.Add(block.Place);
+            _account.Blocks.Add(block.Place);
 
             if (content.Bytes.Data == null)
             {
@@ -401,7 +388,7 @@ namespace LiteDB.Engine
             }
 
             // two collections can explain one damaged link. More copies would only multiply the size of a hostile file.
-            if (block.IsExtended && _sharedChains.Contains(block.ExtendPageID))
+            if (block.IsExtended && _account.SharedChains.Contains(block.ExtendPageID))
             {
                 this.AddLoss(state, node, primary, $"its extend page {block.ExtendPageID} belongs to several other documents");
                 return null;
@@ -430,14 +417,14 @@ namespace LiteDB.Engine
             {
                 state.Chains.Add(block.ExtendPageID);
 
-                if (_chains.TryGetValue(block.ExtendPageID, out var other))
+                if (_account.Chains.TryGetValue(block.ExtendPageID, out var other))
                 {
                     _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The documents at {other} and {block.Position} (_id {ReportV7.Shorten(content.Id)}) have the same extend page {block.ExtendPageID}, so one of them has the content of the other");
-                    _sharedChains.Add(block.ExtendPageID);
+                    _account.SharedChains.Add(block.ExtendPageID);
                 }
                 else
                 {
-                    _chains[block.ExtendPageID] = block.Position;
+                    _account.Chains[block.ExtendPageID] = block.Position;
                 }
             }
 
@@ -460,7 +447,7 @@ namespace LiteDB.Engine
             }
             else
             {
-                this.ReportDamagedPage(state.Collection, page);
+                _account.ReportDamagedPage(state.Collection, page);
             }
 
             return page;
@@ -474,7 +461,7 @@ namespace LiteDB.Engine
 
             if (block.IsExtended && state.Chains.Contains(block.ExtendPageID))
             {
-                return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to the document at {_chains[block.ExtendPageID]}"), IsTaken = true };
+                return new ContentV7 { Error = PageV7.Damaged($"its extend page {block.ExtendPageID} belongs to the document at {_account.Chains[block.ExtendPageID]}"), IsTaken = true };
             }
 
             return _contents.Read(block, wanted);
@@ -486,98 +473,6 @@ namespace LiteDB.Engine
             if (state.LostAddresses.Add(node.DataBlock) == false && primary == false) return;
 
             state.Losses.Add(new LossV7 { Node = node, Primary = primary, Reason = reason, Error = error, IsPageLoss = isPageLoss });
-        }
-
-        /// <summary>
-        /// Report each document in the file that was neither returned nor reported. Its collection is unknown,
-        /// because v7 data pages do not name it.
-        /// </summary>
-        public void ReportUnreachable()
-        {
-            // a document of a lost collection with the right _id looks the same as the right one
-            foreach (var state in _unproven.Where(x => _hasGaps))
-            {
-                _report.Add(state.Collection, 0, PageType.Data, $"{state.Unproven} document(s) of collection `{ReportV7.Shorten(state.Collection)}` were read, but only one index entry leads to their pages, and other parts of the file are lost. They can belong to another collection. The first is at {state.FirstUnproven}");
-            }
-
-            // the end of the database is a number in the header, and can be damaged as well
-            var end = _reader.IsInterrupted ? _reader.UsedPages : _reader.FilePages;
-            var last = 0u;
-
-            // v4 reserves page 1 for its file locks and never writes a page there
-            for (uint pageID = 2; pageID < end; pageID++)
-            {
-                var page = _reader.ReadPage(pageID, out _);
-
-                if (page.PageType == 0) continue;
-
-                if (pageID >= _reader.UsedPages)
-                {
-                    // the rest of the file can hold old copies of pages, which name another place
-                    if (page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) continue;
-
-                    last = pageID;
-                }
-
-                // tells about a wrong page id
-                _reader.ReadPage(pageID, page.PageType, out _);
-
-                if (page.PageType == PageV7.TYPE_HEADER || page.PageType > PageV7.TYPE_EXTEND)
-                {
-                    _report.Add(null, pageID, PageType.Empty, $"Page {pageID} cannot be read: it has the unknown type {page.PageType}");
-                }
-
-                if (page.PageType == PageV7.TYPE_DATA) this.ReportUnreachable(page);
-            }
-
-            if (last > 0)
-            {
-                _report.Add(null, 0, PageType.Header, $"The header names {_reader.Header.LastPageID} as the last page, but the pages up to {last} are in use. This can also be the rest of an interrupted write");
-            }
-        }
-
-        private void ReportUnreachable(PageV7 page)
-        {
-            this.ReportDamagedPage(null, page);
-            this.ReportSharedChains(page);
-
-            foreach (var part in LossV7.Split(page.Blocks.Where(x => _accounted.Add(x.Place))))
-            {
-                var names = part.Select(x =>
-                {
-                    var content = _contents.GetKnown(x) ?? _contents.Read(x, null);
-
-                    _contents.Remember(x, content);
-
-                    var id = content.Id;
-
-                    return x.Position + (id == null ? " (unreadable)" : $" (_id {ReportV7.Shorten(id)})");
-                });
-
-                _report.Add(null, page.PageID, PageType.Data, $"{part.Count} document(s) on page {page.PageID} were not copied, because no readable index leads to them, so their collection is unknown: {string.Join(", ", names)}");
-            }
-        }
-
-        /// <summary>
-        /// A returned document has the extend pages of a block that was not returned. Nothing tells which block has the
-        /// damaged link, unless the _id of the document did not fit to the other block.
-        /// </summary>
-        private void ReportSharedChains(PageV7 page)
-        {
-            foreach (var block in page.Blocks.Where(x => x.IsExtended && _mismatched.Contains(x.Place) == false))
-            {
-                if (_chains.TryGetValue(block.ExtendPageID, out var other) == false || other.Equals(block.Position)) continue;
-                if (_sharedChains.Add(block.ExtendPageID) == false) continue;
-
-                _report.Add(null, page.PageID, PageType.Data, $"The document at {other} was read, but the document at {block.Position} has the same extend page {block.ExtendPageID}. One of them has the content of the other");
-            }
-        }
-
-        private void ReportDamagedPage(string collection, PageV7 page)
-        {
-            if (page.Damage == null || _damagedPages.Add(page.PageID) == false) return;
-
-            _report.Add(collection, page.PageID, PageType.Data, $"Data page {page.PageID} is damaged behind document {page.Blocks.Count} of {page.ItemCount}: {page.Damage}");
         }
     }
 }
