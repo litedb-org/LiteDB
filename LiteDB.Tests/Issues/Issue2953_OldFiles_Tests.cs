@@ -144,66 +144,6 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData("name")]
-        [InlineData("group")]
-        [InlineData("upper")]
-        [InlineData("tags")]
-        public void An_index_in_the_slot_of_the_primary_key_gets_its_own(string index)
-        {
-            var source = new DamagedLegacyFile();
-            var info = source.Collection(Rows).GetCollectionIndex(index);
-            // The releases counted from slot 255 on to slot 0
-            foreach (var address in source.Nodes(Rows, index).Select(x => x.Position).Concat(new[] { info.Head, info.Tail }).ToArray()) source.Segment(address)[0] = 0;
-            var page = source.Page(source.CollectionPageID(Rows));
-            page[DamagedLegacyFile.Find(page, (char)info.Slot + "\0" + index + "\0")] = 0;
-            using var file = new TempFile();
-            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
-            source.Save(file.Filename, null);
-
-            var options = new RebuildOptions();
-            new RebuildService(new EngineSettings { Filename = file.Filename }).Rebuild(options, Collation.Default);
-            options.Errors.Select(x => x.Message).Should().BeEmpty("the file is healthy");
-            File.Delete(backup.Name);
-            source.Save(file.Filename, null);
-
-            for (var open = 0; open < 2; open++)
-            {
-                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
-                var rows = db.GetCollection(Rows);
-                rows.FindAll().OrderBy(x => x["_id"].AsInt32).Select(x => x.ToString())
-                    .Should().Equal(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => DamagedLegacyFile.Row(x).ToString()));
-                var row = DamagedLegacyFile.Row(10);
-                rows.Delete(10).Should().BeTrue();
-                Found(rows, row).Should().Equal(0, 0, 0);
-                rows.Insert(row);
-                Found(rows, row).Should().Equal(1, 1, 1);
-                rows.Count("UPPER($.name) >= 'NAME-'").Should().Be(DamagedLegacyFile.RowCount);
-                db.CollectionExists("_rebuild_errors").Should().BeFalse();
-            }
-
-            File.Exists(backup.Name).Should().BeFalse("a healthy file needs no rebuild");
-            var pages = DamagedLegacyFile.ReadPages(file.Filename, null);
-            foreach (var bytes in Enumerable.Range(0, pages.Length / PAGE_SIZE).Select(x => pages.Skip(x * PAGE_SIZE).Take(PAGE_SIZE).ToArray()).Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection))
-            {
-                new CollectionPage(new PageBuffer(bytes, 0, 0)).GetCollectionIndexes().Select(x => x.Slot).Should().OnlyHaveUniqueItems();
-            }
-        }
-
-        [Fact]
-        public void A_collection_uses_free_slots_after_the_last_one()
-        {
-            var page = new CollectionPage(new PageBuffer(new byte[PAGE_SIZE], 0, 0), 1);
-            page.InsertCollectionIndex("_id", "$._id", true);
-
-            for (var i = 1; i <= 600; i++)
-            {
-                page.InsertCollectionIndex("i" + i, "$.i", false).Slot.Should().NotBe(0);
-                if (i > 2) page.DeleteCollectionIndex("i" + (i - 2));
-                page.GetCollectionIndexes().Select(x => x.Slot).Should().OnlyHaveUniqueItems();
-            }
-        }
-
-        [Theory]
         [InlineData(null)]
         [InlineData("secret")]
         public void A_log_with_a_single_page_is_not_read_again_after_the_conversion(string password)
@@ -239,7 +179,7 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        private static int[] Found(ILiteCollection<BsonDocument> rows, BsonDocument row) => new[]
+        internal static int[] Found(ILiteCollection<BsonDocument> rows, BsonDocument row) => new[]
         {
             rows.Find(Query.EQ("name", row["name"])).Count(),
             rows.Find(Query.EQ("group", row["group"])).Count(x => x["_id"] == row["_id"]),

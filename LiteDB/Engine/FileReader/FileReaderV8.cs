@@ -69,6 +69,7 @@ namespace LiteDB.Engine
             // Each part repairs what it can by itself: a damaged list of collections must not cost the documents
             this.Load(this.LoadPragmas);
             this.Load(this.LoadDataPages);
+            this.Load(this.FindNodesInPrimarySlot);
             if (!_checksums.Enabled || _dataChecksums.Mixed) this.Load(this.CorrectOwners);
             this.Load(this.LoadCollections);
             this.Load(this.LoadIndexes);

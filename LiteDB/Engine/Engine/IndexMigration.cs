@@ -234,8 +234,12 @@ namespace LiteDB.Engine
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
             foreach (var node in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {
-                using (var reader = data.OpenReader(node.DataBlock))
-                    index.BsonExpr.ExecuteScalar(reader.ReadDocument().GetValue(), _header.Pragmas.Collation);
+                var dataBlock = node.DataBlock;
+                using (var reader = data.OpenReader(dataBlock))
+                {
+                    var document = reader.ReadDocument().GetValue();
+                    this.EvaluateStored(index, dataBlock, () => index.BsonExpr.ExecuteScalar(document, _header.Pragmas.Collation));
+                }
                 capacity.AddVectorDocument(metadata.Dimensions);
                 snapshot.Safepoint();
             }
@@ -249,13 +253,13 @@ namespace LiteDB.Engine
             {
                 // Capture addresses before any safepoint can release this node.
                 var position = node.Position;
-                using (var reader = data.OpenReader(node.DataBlock))
+                var dataBlock = node.DataBlock;
+                using (var reader = data.OpenReader(dataBlock))
                 {
                     var document = reader.ReadDocument().GetValue();
-                    foreach (var key in index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation))
+                    foreach (var key in this.EvaluateStored(index, dataBlock, () => index.BsonExpr.GetIndexKeys(document, _header.Pragmas.Collation).ToArray()))
                     {
-                        if (key.IsMinValue || key.IsMaxValue ||
-                            IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)
+                        if (!IndexNode.IsValidKey(key))
                         {
                             Reachability.Sometimes("refusal:index-migration-invalid-key");
                             throw LiteException.InvalidIndexKey("Invalid key while migrating index " + index.Name);
@@ -264,6 +268,19 @@ namespace LiteDB.Engine
                     }
                 }
                 snapshot.Safepoint();
+            }
+        }
+
+        /// <summary>No document was stored that its index could not evaluate: a value of it is damaged.</summary>
+        private T EvaluateStored<T>(CollectionIndex index, PageAddress dataBlock, Func<T> evaluate)
+        {
+            try
+            {
+                return evaluate();
+            }
+            catch (Exception ex) when (StorageDamage.IsDecodeFailure(ex))
+            {
+                throw StorageDamage.Report(ex, $"document at {dataBlock}, which index '{index.Name}' cannot evaluate,");
             }
         }
 

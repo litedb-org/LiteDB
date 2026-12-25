@@ -125,6 +125,7 @@ namespace LiteDB.Engine
                 var id = doc["_id"];
 
                 ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
+                ENSURE(IndexNode.IsValidKey(id), "Invalid _id value of {0} bytes", IndexNode.GetKeyLength(id, true));
 
                 var isConfirmed = scan.Keys.TryGetValue(address, out var key) && key == id.GetHashCode() || scan.Rewritten.Contains(address);
 

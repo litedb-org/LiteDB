@@ -46,10 +46,14 @@ namespace LiteDB.Engine
             // Reach the nodes through their indexes, which are complete
             foreach (var index in indexes) indexer.Clear(index);
 
+            var hasSharedSlot = snapshot.CollectionPage.GetIndexesInPrimarySlot().Length > 0;
+
             foreach (var index in snapshot.CollectionPage.GetIndexesInPrimarySlot())
             {
                 indexer.ChangeSlot(index, snapshot.CollectionPage.GetFreeSlot());
             }
+
+            if (hasSharedSlot) snapshot.SortFreeIndexPages();
 
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {

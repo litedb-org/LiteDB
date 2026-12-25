@@ -47,7 +47,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Internal implementation of insert a document
         /// </summary>
-        private void InsertDocument(Snapshot snapshot, BsonDocument doc, BsonAutoId autoId, IndexService indexer, DataService data, VectorIndexService vectorService)
+        private void InsertDocument(Snapshot snapshot, BsonDocument doc, BsonAutoId autoId, IndexService indexer, DataService data, VectorIndexService vectorService, bool isRebuild = false)
         {
             // if no _id, use AutoId
             if (!doc.TryGetValue("_id", out var id))
@@ -57,7 +57,7 @@ namespace LiteDB.Engine
                     autoId == BsonAutoId.Guid ? new BsonValue(Guid.NewGuid()) :
                     this.GetSequence(snapshot, autoId);
             }
-            else if(id.IsNumber)
+            else if (id.IsNumber && !isRebuild)
             {
                 // update memory sequence of numeric _id
                 this.SetSequence(snapshot, id);

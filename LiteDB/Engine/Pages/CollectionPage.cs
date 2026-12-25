@@ -230,8 +230,9 @@ namespace LiteDB.Engine
         }
 
         /// <summary>The indexes that have the slot of the primary key too.</summary>
-        internal CollectionIndex[] GetIndexesInPrimarySlot() =>
-            _indexes.Values.Where(x => x.IndexType == 0 && x.Slot == this.PK.Slot && x != this.PK).ToArray();
+        internal CollectionIndex[] GetIndexesInPrimarySlot() => _indexes.TryGetValue("_id", out var primary) ?
+            _indexes.Values.Where(x => x.IndexType == 0 && x.Slot == primary.Slot && x != primary).ToArray() :
+            Array.Empty<CollectionIndex>();
 
         /// <summary>
         /// Insert new index inside this collection page

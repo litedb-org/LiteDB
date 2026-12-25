@@ -1,0 +1,185 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Internals;
+using LiteDB.Tests.Engine;
+using Xunit;
+using static LiteDB.Constants;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>
+    /// The 5.x releases count the slots of a collection up. After 255 the next index gets slot 0, which the primary key has.
+    /// </summary>
+    public class Issue2953_PrimarySlot_Tests
+    {
+        private const string Rows = DamagedLegacyFile.Rows;
+
+        [Theory]
+        [InlineData("name")]
+        [InlineData("group")]
+        [InlineData("upper")]
+        [InlineData("tags")]
+        public void An_index_in_the_slot_of_the_primary_key_gets_its_own(string index)
+        {
+            var source = new DamagedLegacyFile();
+            MoveToPrimarySlot(source, index);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            source.Save(file.Filename, null);
+
+            var options = new RebuildOptions();
+            new RebuildService(new EngineSettings { Filename = file.Filename }).Rebuild(options, Collation.Default);
+            options.Errors.Select(x => x.Message).Should().BeEmpty("the file is healthy");
+            File.Delete(backup.Name);
+            source.Save(file.Filename, null);
+
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+                var rows = db.GetCollection(Rows);
+                rows.FindAll().OrderBy(x => x["_id"].AsInt32).Select(x => x.ToString())
+                    .Should().Equal(Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => DamagedLegacyFile.Row(x).ToString()));
+                var row = DamagedLegacyFile.Row(10);
+                rows.Delete(10).Should().BeTrue();
+                Issue2953_OldFiles_Tests.Found(rows, row).Should().Equal(0, 0, 0);
+                rows.Insert(row);
+                Issue2953_OldFiles_Tests.Found(rows, row).Should().Equal(1, 1, 1);
+                rows.Count("UPPER($.name) >= 'NAME-'").Should().Be(DamagedLegacyFile.RowCount);
+                db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            }
+
+            File.Exists(backup.Name).Should().BeFalse("a healthy file needs no rebuild");
+            var pages = DamagedLegacyFile.ReadPages(file.Filename, null);
+            foreach (var bytes in Enumerable.Range(0, pages.Length / PAGE_SIZE).Select(x => pages.Skip(x * PAGE_SIZE).Take(PAGE_SIZE).ToArray()).Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection))
+            {
+                new CollectionPage(new PageBuffer(bytes, 0, 0)).GetCollectionIndexes().Select(x => x.Slot).Should().OnlyHaveUniqueItems();
+            }
+        }
+
+        [Fact]
+        public void A_collection_uses_free_slots_after_the_last_one()
+        {
+            var page = new CollectionPage(new PageBuffer(new byte[PAGE_SIZE], 0, 0), 1);
+            page.InsertCollectionIndex("_id", "$._id", true);
+
+            for (var i = 1; i <= 600; i++)
+            {
+                page.InsertCollectionIndex("i" + i, "$.i", false).Slot.Should().NotBe(0);
+                if (i > 2) page.DeleteCollectionIndex("i" + (i - 2));
+                page.GetCollectionIndexes().Select(x => x.Slot).Should().OnlyHaveUniqueItems();
+            }
+        }
+
+        [Theory]
+        [InlineData("name")]
+        [InlineData("group")]
+        public void The_other_index_does_not_make_the_documents_look_changed(string index)
+        {
+            var source = new DamagedLegacyFile();
+            MoveToPrimarySlot(source, index);
+            // Enough to build that index again, but not to write the keys of all documents twice
+            source.Header.Write(source.Bytes.Length + 2L * PAGE_SIZE, EnginePragmas.P_LIMIT_SIZE);
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+
+            using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+
+            db.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+        }
+
+        [Theory]
+        [InlineData(330)]
+        [InlineData(450)]
+        [InlineData(900)]
+        public void Each_index_gets_its_own_free_pages_back(int deleted)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("tags", "$.t[*]");
+                rows.Insert(Enumerable.Range(1, 1000).Select(x => new BsonDocument { ["_id"] = x }));
+                rows.DeleteMany("$._id >= 250 AND $._id < 310");
+            }, Collation.Default);
+            var pages = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).ToArray();
+            var page = pages.Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
+            var primary = DamagedLegacyFile.Find(page, "\0_id\0$._id\0") + 11;
+            var tags = DamagedLegacyFile.Find(page, "\0tags\0");
+            // The slot of a node names the list of its page: the releases put the pages of the primary key into the other list
+            page[tags - 1] = 0;
+            tags = DamagedLegacyFile.Find(page, "]\0") + 2;
+            foreach (var end in new[] { page.ReadPageAddress(tags + 1), page.ReadPageAddress(tags + 6) }) pages[end.PageID][pages[end.PageID].ReadUInt16(BasePage.CalcPositionAddr(end.Index))] = 0;
+            var last = page.ReadUInt32(primary + 12);
+            var moved = 1;
+            for (; pages[last].ReadUInt32(BasePage.P_NEXT_PAGE_ID) != uint.MaxValue; moved++) last = pages[last].ReadUInt32(BasePage.P_NEXT_PAGE_ID);
+            moved.Should().BeGreaterThan(1);
+            pages[last].Write(page.ReadUInt32(tags + 12), BasePage.P_NEXT_PAGE_ID);
+            pages[page.ReadUInt32(tags + 12)].Write(last, BasePage.P_PREV_PAGE_ID);
+            page.Write(page.ReadUInt32(primary + 12), tags + 12);
+            page.Write(uint.MaxValue, primary + 12);
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                var rows = db.GetCollection("a");
+                rows.Count().Should().Be(940);
+                rows.DeleteMany($"$._id <= {deleted}");
+                rows.Insert(new BsonDocument { ["_id"] = 5000, ["t"] = new BsonArray(1, 2) });
+                rows.Insert(Enumerable.Range(6000, 500).Select(x => new BsonDocument { ["_id"] = x }));
+                rows.Find("$.t[*] ANY = 2").Single()["_id"].AsInt32.Should().Be(5000);
+                rows.DropIndex("tags").Should().BeTrue();
+                rows.Count().Should().Be(1501 - deleted);
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+        }
+
+        [Fact]
+        public void A_rebuild_does_not_take_the_keys_of_the_other_index_for_primary_keys()
+        {
+            BsonValue ID(int id) => new string('k', 900) + id;
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                db.GetCollection("a").EnsureIndex("name", "$.name");
+                // The long keys need many pages, which follow the one of the names
+                db.GetCollection("a").Insert(Enumerable.Range(10, 40).Select(x => new BsonDocument { ["_id"] = ID(x), ["name"] = "name-" + x }));
+            }, Collation.Default);
+            for (var at = 0; at < bytes.Length; at += PAGE_SIZE)
+            {
+                var page = new BufferSlice(bytes, at, PAGE_SIZE);
+                if (page[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection) page[DamagedLegacyFile.Find(page, "\0name\0") - 1] = 0;
+                if (page[BasePage.P_PAGE_TYPE] != (byte)PageType.Index && page[BasePage.P_PAGE_TYPE] != (byte)PageType.Data) continue;
+                for (var i = 0; i <= page[BasePage.P_HIGHEST_INDEX]; i++)
+                {
+                    var position = page.ReadUInt16(BasePage.CalcPositionAddr((byte)i));
+                    var segment = page.Slice(position, page.ReadUInt16(BasePage.CalcLengthAddr((byte)i)));
+                    // Only the primary key leads to the documents now
+                    if (page[BasePage.P_PAGE_TYPE] == (byte)PageType.Data) segment[DataBlock.P_EXTEND] = 1;
+                    else segment[0] = 0;
+                }
+            }
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            var options = new RebuildOptions();
+            new RebuildService(new EngineSettings { Filename = file.Filename }).Rebuild(options, Collation.Default);
+
+            options.Errors.Select(x => x.Message).Should().NotContain(x => x.Contains("is lost"));
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            rebuilt.GetCollection("a").Count().Should().Be(40);
+            rebuilt.GetCollection("a").Find("$.name = 'name-23'").Single()["_id"].Should().Be(ID(23));
+        }
+
+        private static void MoveToPrimarySlot(DamagedLegacyFile source, string index)
+        {
+            var info = source.Collection(Rows).GetCollectionIndex(index);
+            foreach (var address in source.Nodes(Rows, index).Select(x => x.Position).Concat(new[] { info.Head, info.Tail }).ToArray()) source.Segment(address)[0] = 0;
+            var page = source.Page(source.CollectionPageID(Rows));
+            page[DamagedLegacyFile.Find(page, (char)info.Slot + "\0" + index + "\0")] = 0;
+        }
+    }
+}

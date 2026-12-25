@@ -62,7 +62,7 @@ namespace LiteDB.Engine
 
                         foreach (var key in keys.SelectMany(x => x.Value))
                         {
-                            if (key.IsMinValue || key.IsMaxValue || IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)
+                            if (!IndexNode.IsValidKey(key))
                             {
                                 Reachability.Sometimes("refusal:index-migration-invalid-key");
                                 throw LiteException.InvalidIndexKey("Invalid key while migrating collection " + snapshot.CollectionName);

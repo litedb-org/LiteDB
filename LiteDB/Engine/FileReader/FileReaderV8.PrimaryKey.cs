@@ -15,6 +15,53 @@ namespace LiteDB.Engine
         // data pages that belong to another collection than they say
         private readonly Dictionary<uint, uint> _correctedOwners = new Dictionary<uint, uint>();
 
+        // nodes of another index that has the slot of the primary key too, see CollectionPage.GetFreeSlot
+        private readonly HashSet<PageAddress> _nodesInPrimarySlot = new HashSet<PageAddress>();
+
+        /// <summary>The list of the nodes of a document starts with its primary key: every node that a list leads to is another one.</summary>
+        private void FindNodesInPrimarySlot()
+        {
+            foreach (var pages in _collectionsIndexPages.Where(x => this.HasSharedPrimarySlot(x.Key)))
+            {
+                foreach (var pageID in pages.Value)
+                {
+                    var result = this.ReadPage(pageID, out _);
+
+                    if (result.Fail) continue; // ReadPrimaryKeys reports it
+
+                    var page = new IndexPage(result.Value.Buffer);
+
+                    for (var i = 0; i <= page.HighestIndex && i < byte.MaxValue; i++)
+                    {
+                        if (page.Buffer.ReadUInt16(BasePage.CalcPositionAddr((byte)i)) == 0) continue;
+
+                        try
+                        {
+                            _nodesInPrimarySlot.Add(page.GetIndexNode((byte)i).NextNode);
+                        }
+                        catch (LiteException)
+                        {
+                            // ReadPrimaryKeys reports it
+                        }
+                    }
+                }
+            }
+        }
+
+        private bool HasSharedPrimarySlot(uint colID)
+        {
+            var result = this.ReadPage(colID, out _);
+
+            try
+            {
+                return result.Ok && new CollectionPage(result.Value.Buffer).GetIndexesInPrimarySlot().Length > 0;
+            }
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
+            {
+                return false; // LoadIndexes reports it
+            }
+        }
+
         private uint GetOwner(BasePage page) => _correctedOwners.TryGetValue(page.PageID, out var colID) ? colID : page.ColID;
 
         /// <summary>
@@ -246,7 +293,7 @@ namespace LiteDB.Engine
                     slots?.Add(node.Slot);
 
                     // head and tail have no document
-                    if (node.Slot != PRIMARY_KEY_SLOT || node.DataBlock.IsEmpty) continue;
+                    if (node.Slot != PRIMARY_KEY_SLOT || node.DataBlock.IsEmpty || _nodesInPrimarySlot.Contains(node.Position)) continue;
 
                     keys.Add(new KeyValuePair<BsonValue, PageAddress>(node.Key, node.DataBlock));
                 }

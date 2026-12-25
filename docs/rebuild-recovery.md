@@ -87,7 +87,8 @@ because nothing tells which entry is right. A document is lost and reported when
 page of its content names another existing collection. Two documents that lead to
 the same content are both kept and both reported: one of them has the wrong
 content. A document whose damaged `_id` equals that of another one never replaces
-it.
+it. An index whose expression fails on a damaged value is reported and left out;
+the documents stay, so create it again after that value is corrected.
 
 A failure that says nothing about the stored bytes (an I/O error, missing rights,
 too little memory) stops the rebuild and leaves the original file. A damaged value

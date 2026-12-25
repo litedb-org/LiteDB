@@ -115,7 +115,7 @@ namespace LiteDB.Engine
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
+                    engine.RebuildContent(reader, _fileVersion == 7 ? null : options.Errors);
 
                     var pragmas = reader.GetPragmas();
                     var limit = pragmas[Pragmas.LIMIT_SIZE].AsInt64;

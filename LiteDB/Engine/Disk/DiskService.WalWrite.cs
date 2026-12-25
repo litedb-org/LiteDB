@@ -209,6 +209,11 @@ namespace LiteDB.Engine
                 }
 #endif
                 _state.CompleteStop(flushFailure, ownsFailure);
+
+                // Another thread stopped the engine and closed the log under this write. Nothing is acknowledged, and only
+                // a confirmed batch can be durable: its caller must hear about that.
+                if (!ownsFailure && !hasConfirmation) _state.ThrowIfStopped();
+
                 throw flushFailure;
             }
 

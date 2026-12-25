@@ -422,11 +422,11 @@ namespace LiteDB.Tests.Issues
             foreach (var id in rows) errors.Should().Contain(x => x.StartsWith($"Document {id} at ") && x.Contains("is lost"));
         }
 
-        private static BufferSlice[] DataPages(byte[] bytes) =>
+        internal static BufferSlice[] DataPages(byte[] bytes) =>
             Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE))
                 .Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data).ToArray();
 
-        private static byte[] Legacy(Action<LiteDatabase> fill, Collation collation)
+        internal static byte[] Legacy(Action<LiteDatabase> fill, Collation collation)
         {
             using var stream = new MemoryStream();
             using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), CompactStorage = CompactStorageMode.Legacy, Collation = collation })))
@@ -439,7 +439,7 @@ namespace LiteDB.Tests.Issues
             return legacy.ToArray();
         }
 
-        private static string[] Rebuild(string filename, Collation collation = null)
+        internal static string[] Rebuild(string filename, Collation collation = null)
         {
             var options = new RebuildOptions();
             new RebuildService(new EngineSettings { Filename = filename }).Rebuild(options, collation ?? Collation.Default);

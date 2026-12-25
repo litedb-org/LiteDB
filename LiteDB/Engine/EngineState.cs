@@ -179,8 +179,8 @@ namespace LiteDB.Engine
             // The thread that found the failure keeps its own error
             if (failure == null || ex == failure || ex == failure.InnerException || CallerItems.Failed(ex)) return;
 
-            // The last one is the file of a sort, which the close deletes
-            if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException ||
+            // The close deletes the file of a sort, and a closed CryptoStream does not support writing
+            if (ex is ObjectDisposedException || ex is AggregateException || ex is FileNotFoundException || ex is NotSupportedException ||
                 (ex is LiteException lite && (lite.ErrorCode == 0 || lite.ErrorCode == LiteException.ENGINE_DISPOSED ||
                     lite.ErrorCode == LiteException.LOCK_TIMEOUT || lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE)))
             {

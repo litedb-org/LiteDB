@@ -262,7 +262,9 @@ namespace LiteDB.Tests.Issues
                             {
                                 while (writes)
                                 {
+                                    db.BeginTrans();
                                     db.GetCollection("new").Insert(new BsonDocument { ["p"] = new string('p', 3000) });
+                                    db.Commit();
                                     db.Checkpoint();
                                 }
                                 db.GetCollection("rows").FindAll().Count();
@@ -299,6 +301,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("begin", true)]
         [InlineData("insert while it reads", false)]
         [InlineData("sort", false)]
+        [InlineData("rollback", false)]
         public void An_operation_gets_the_damage_that_another_thread_finds_meanwhile(string operation, bool admitted)
         {
             using var file = new TempFile();
@@ -307,7 +310,13 @@ namespace LiteDB.Tests.Issues
             var thread = Thread.CurrentThread;
             Exception found = null;
 
-            if (operation == "sort") engine.BeforePageRead = (_, __) => FindDamage();
+            if (operation == "rollback")
+            {
+                engine.BeginTrans();
+                engine.Insert("new", Enumerable.Range(1, 5).Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('p', 7000) }).ToArray(), BsonAutoId.Int32);
+                engine.SimulateDiskWriteFail = _ => FindDamage();
+            }
+            else if (operation == "sort") engine.BeforePageRead = (_, __) => FindDamage();
             else if (operation == "insert while it reads") { }
             else if (admitted) engine.GetMonitor().BeforeTransactionRegistration = FindDamage;
             else engine.SimulateBeforeTransactionAdmission = FindDamage;
@@ -315,6 +324,7 @@ namespace LiteDB.Tests.Issues
             var error = Record.Exception(() =>
             {
                 if (operation == "begin") engine.BeginTrans();
+                else if (operation == "rollback") engine.Rollback();
                 else if (operation.StartsWith("insert")) engine.Insert("new", Documents(), BsonAutoId.Int32);
                 else
                 {
@@ -360,7 +370,7 @@ namespace LiteDB.Tests.Issues
 
             foreach (var error in new Exception[]
             {
-                new ObjectDisposedException("x"), new AggregateException(), new FileNotFoundException(), LiteException.EngineDisposed(),
+                new ObjectDisposedException("x"), new AggregateException(), new NotSupportedException(), new FileNotFoundException(), LiteException.EngineDisposed(),
                 LiteException.LockTimeout("write", TimeSpan.Zero), LiteException.InvalidDatafileState("x"), new LiteException(0, "x")
             })
             {

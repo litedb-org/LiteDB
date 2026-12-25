@@ -80,9 +80,10 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Fill current database with data inside file reader - run inside a transacion
+        /// Fill current database with data inside file reader - run inside a transacion. With a list of errors, an index
+        /// that cannot hold a document is reported and left out: a damaged value must not cost all documents.
         /// </summary>
-        internal void RebuildContent(IFileReader reader)
+        internal void RebuildContent(IFileReader reader, IList<FileReaderError> errors = null)
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
@@ -97,6 +98,8 @@ namespace LiteDB.Engine
                     var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
                     var vectorService = new VectorIndexService(snapshot, _header.Pragmas.Collation);
 
+                    var indexes = reader.GetIndexes(collection).ToList();
+
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);
 
@@ -105,11 +108,13 @@ namespace LiteDB.Engine
                     {
                         transaction.Safepoint();
 
-                        this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
+                        this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService, isRebuild: true);
+
+                        if (errors != null) indexes.RemoveAll(x => !this.CanIndex(x, doc, errors));
                     }
 
                     // first create all user indexes (exclude _id index)
-                    foreach (var index in reader.GetIndexes(collection))
+                    foreach (var index in indexes)
                     {
                         if (index.IndexType == 1)
                         {
@@ -140,6 +145,40 @@ namespace LiteDB.Engine
 
                 throw;
             }
+        }
+
+        private bool CanIndex(IndexInfo index, BsonDocument document, IList<FileReaderError> errors)
+        {
+            Exception failure;
+
+            try
+            {
+                var expression = BsonExpression.Create(index.Expression);
+
+                if (index.IndexType == 1)
+                {
+                    expression.ExecuteScalar(document, _header.Pragmas.Collation);
+                    return true;
+                }
+
+                if (expression.GetIndexKeys(document, _header.Pragmas.Collation).All(IndexNode.IsValidKey)) return true;
+
+                failure = LiteException.InvalidIndexKey("it has no valid key");
+            }
+            catch (Exception ex) when (StorageDamage.IsDamage(ex))
+            {
+                failure = ex;
+            }
+
+            errors.Add(new FileReaderError
+            {
+                PageID = 0,
+                Collection = index.Collection,
+                Message = $"Index '{index.Name}' of collection '{index.Collection}' is not rebuilt, because it cannot hold document {document["_id"]}: {failure.Message}",
+                Exception = failure
+            });
+
+            return false;
         }
     }
 }

@@ -100,6 +100,10 @@ namespace LiteDB.Engine
                 key.GetBytesCount(recalc);
         }
 
+        /// <summary>Whether an index can hold this key.</summary>
+        public static bool IsValidKey(BsonValue key) =>
+            !key.IsMinValue && !key.IsMaxValue && GetKeyLength(key, true) <= MAX_INDEX_KEY_LENGTH;
+
         /// <summary>
         /// Read index node from page segment (lazy-load)
         /// </summary>
