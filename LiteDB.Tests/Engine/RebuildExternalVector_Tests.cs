@@ -24,7 +24,7 @@ namespace LiteDB.Tests.Engine
 
         private string Filename => Path.Combine(_directory.FullName, "vectors.db");
 
-        public void Dispose() => _directory.Delete(true);
+        public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory.FullName);
 
         [Theory]
         [InlineData(1_996, ConnectionType.Direct, null, CompactStorageMode.Legacy)] // the longest vector inside a node
@@ -92,7 +92,7 @@ namespace LiteDB.Tests.Engine
             var documents = Read(out var errors);
 
             documents.Single(x => x["_id"] == 1)["n"].AsInt32.Should().Be(1);
-            documents.Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10).Append(50));
+            documents.Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10).Concat(new[] { 50 }));
             errors.Select(x => x.Message).Should().HaveCount(2)
                 .And.ContainSingle(x => x.Contains("Duplicated _id"))
                 .And.ContainSingle(x => x.StartsWith("1 document(s) of 'rows' were recovered"));
@@ -115,6 +115,116 @@ namespace LiteDB.Tests.Engine
             errors.Should().NotBeEmpty();
             // Without index pages nothing confirms the documents, and the user is told so.
             errors.Any(x => x.Message.StartsWith("10 document(s) of 'rows' were recovered")).Should().Be(pageType == (byte)PageType.Index);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Older_copy_does_not_replace_a_document_when_the_vector_pages_are_damaged(bool collectionToo)
+        {
+            using (var engine = new LiteEngine(Filename))
+            {
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                db.GetCollection("rows").EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                InsertWithoutIndex(engine, "rows", new BsonDocument { ["_id"] = 1, ["n"] = -1 });
+                Fill(db);
+            }
+
+            Damage(PageType.VectorIndex);
+            if (collectionToo) Damage(PageType.Collection);
+
+            Read(out _).Single(x => x["_id"] == 1)["n"].AsInt32.Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void Outdated_vector_pages_lose_no_document(bool outdatedIndex, bool damagedIndex)
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
+            }
+
+            var before = File.ReadAllBytes(Filename);
+
+            // The new rows take the blocks of the deleted vectors.
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Delete(2);
+                rows.Delete(3);
+                for (var i = 100; i < 106; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["text"] = new string('x', 7_000) });
+            }
+
+            Restore(before, x => x == PageType.VectorIndex || outdatedIndex && (x == PageType.Index || x == PageType.Collection));
+            if (damagedIndex) Damage(PageType.Index);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Any().Should().Be(outdatedIndex || damagedIndex);
+        }
+
+        [Fact]
+        public void Vectors_without_an_index_of_their_size_are_left_out_and_reported()
+        {
+            using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").Insert(Enumerable.Range(1, 10).Select(i => Row(i, External)));
+            var before = File.ReadAllBytes(Filename);
+            using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+
+            Restore(before, x => x == PageType.Collection);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10));
+            errors.Should().ContainSingle().Which.Message.Should().StartWith("10 data block(s) of 'rows' were left out as vectors");
+        }
+
+        [Fact]
+        public void Document_of_the_size_of_a_vector_is_kept_and_reported_when_a_vector_node_refers_to_it()
+        {
+            using (var db = new LiteDatabase(Filename)) Fill(db);
+            var node = PagesOf(PageType.VectorIndex).First();
+
+            using (var engine = new LiteEngine(Filename))
+            {
+                var document = new BsonDocument { ["_id"] = 11, ["text"] = "" };
+                document["text"] = new string('x', External * sizeof(float) - BsonSerializer.Serialize(document).Length);
+                BsonSerializer.Serialize(document).Length.Should().Be(External * sizeof(float));
+                engine.Insert("rows", new[] { document }, BsonAutoId.Int32);
+
+                Change(engine, "rows", snapshot =>
+                {
+                    var block = new IndexService(snapshot, Collation.Default, uint.MaxValue).FindAll(snapshot.CollectionPage.PK, Query.Descending).First().DataBlock;
+                    var page = snapshot.GetPage<VectorIndexPage>(node);
+                    var pointer = (int)typeof(VectorIndexNode).GetField("P_VECTOR_POINTER", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+                    page.Get(page.GetNodes().First().Position.Index).Write(block, pointer);
+                    page.IsDirty = true;
+                });
+            }
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().Contain(Enumerable.Range(1, 11));
+            errors.Select(x => x.Message).Should().ContainSingle(x => x.StartsWith("1 document(s) of 'rows' were recovered"));
+        }
+
+        [Fact]
+        public void Damaged_slot_of_an_index_page_is_reported()
+        {
+            using (var db = new LiteDatabase(Filename)) Fill(db);
+            var index = PagesOf(PageType.Index).First();
+
+            using (var engine = new LiteEngine(Filename))
+            {
+                Change(engine, "rows", snapshot =>
+                {
+                    var page = snapshot.GetPage<IndexPage>(index);
+                    page.Buffer.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr(page.HighestIndex));
+                    page.IsDirty = true;
+                });
+            }
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10));
+            errors.Select(x => x.Message).Should().ContainSingle(x => x.Contains("Invalid footer ref position"));
         }
 
         [Fact]
@@ -182,17 +292,39 @@ namespace LiteDB.Tests.Engine
             return reader.GetCollections().SelectMany(x => reader.GetDocuments(x)).ToList();
         }
 
-        private static void InsertWithoutIndex(LiteEngine engine, string collection, BsonDocument document)
+        private static void InsertWithoutIndex(LiteEngine engine, string collection, BsonDocument document) =>
+            Change(engine, collection, x => new DataService(x, uint.MaxValue).Insert(document));
+
+        private static void Change(LiteEngine engine, string collection, Action<Snapshot> change)
         {
             var transaction = typeof(LiteEngine).GetMethod("AutoTransaction", BindingFlags.NonPublic | BindingFlags.Instance);
             transaction.MakeGenericMethod(typeof(bool)).Invoke(engine, new object[]
             {
                 new Func<TransactionService, bool>(x =>
                 {
-                    new DataService(x.CreateSnapshot(LockMode.Write, collection, true), uint.MaxValue).Insert(document);
+                    change(x.CreateSnapshot(LockMode.Write, collection, true));
                     return true;
                 })
             });
+        }
+
+        private IEnumerable<uint> PagesOf(PageType type)
+        {
+            var bytes = File.ReadAllBytes(Filename);
+            return Enumerable.Range(1, bytes.Length / PAGE_SIZE - 1).Where(x => bytes[x * PAGE_SIZE + BasePage.P_PAGE_TYPE] == (byte)type).Select(x => (uint)x);
+        }
+
+        /// <summary>Puts back earlier versions of some pages, as after a checkpoint that wrote only a part of them.</summary>
+        private void Restore(byte[] before, Func<PageType, bool> pages)
+        {
+            var bytes = File.ReadAllBytes(Filename);
+
+            for (var page = PAGE_SIZE; page < before.Length; page += PAGE_SIZE)
+            {
+                if (pages((PageType)before[page + BasePage.P_PAGE_TYPE])) Buffer.BlockCopy(before, page, bytes, page, PAGE_SIZE);
+            }
+
+            File.WriteAllBytes(Filename, bytes);
         }
 
         /// <summary>Breaks the checksum of every page of this type and returns their number.</summary>

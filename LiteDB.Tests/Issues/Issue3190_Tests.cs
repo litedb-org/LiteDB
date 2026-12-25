@@ -1,4 +1,5 @@
 using System;
+using System.IO.Compression;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Vector;
@@ -109,6 +110,56 @@ namespace LiteDB.Tests.Issues
             {
                 wrap(BsonValue.MaxValue).CompareTo(wrap(vector)).Should().Be(-1);
                 wrap(vector).CompareTo(wrap(BsonValue.MaxValue)).Should().Be(1);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Vector_keys_written_by_a_prerelease_stay_usable(bool rebuild)
+        {
+            // Written by 6.0.0-prerelease.355, see tools/VectorKeysFixture.
+            using var file = new TempFile();
+            using (var archive = ZipFile.OpenRead(ArtifactFixtures.Path("VectorKeys_6_0_0_prerelease_355.zip")))
+            {
+                archive.GetEntry("keys.db").ExtractToFile(file.Filename);
+            }
+
+            using var db = new LiteDatabase(file.Filename);
+            if (rebuild) db.Rebuild();
+
+            var ids = db.GetCollection("ids");
+            ids.FindById(Vector(1f, 2f))["n"].AsInt32.Should().Be(6);
+            ids.Insert(new BsonDocument { ["_id"] = Vector(1f, 1f), ["n"] = 7 });
+            ids.Insert(new BsonDocument { ["_id"] = 9, ["n"] = 8 });
+            ids.FindAll().Select(x => x["n"].AsInt32).Should().Equal(1, 2, 3, 4, 5, 8, 7, 6);
+
+            var top = db.GetCollection("top");
+            top.Insert(Row(100, Vector(1f, 3f)));
+            top.Insert(Row(101, Vector(1f)));
+            CompareWithScan(top, Vector(1f, 2f));
+
+            var nested = db.GetCollection("nested");
+            nested.Count().Should().Be(60);
+            var values = nested.FindAll().Select(x => x["Vec"]).ToArray();
+            CompareWithScan(nested, values);
+            for (var i = 0; i < values.Length; i++) nested.Insert(Row(1_000 + i, values[i]));
+            nested.DeleteMany("$._id % 3 = 0").Should().BeGreaterThan(0);
+            CompareWithScan(nested, values);
+        }
+
+        // The same queries through the index and through an expression that no index covers.
+        private static void CompareWithScan(ILiteCollection<BsonDocument> rows, params BsonValue[] values)
+        {
+            foreach (var value in values)
+            {
+                foreach (var operation in new[] { "=", "<", ">=", ">" })
+                {
+                    var indexed = rows.Query().Where($"$.Vec {operation} @0", value);
+                    indexed.GetPlan()["index"]["name"].AsString.Should().Be("ix");
+                    indexed.ToArray().Select(x => x["_id"].AsInt32).Should()
+                        .BeEquivalentTo(rows.Query().Where($"FIRST([$.Vec]) {operation} @0", value).ToArray().Select(x => x["_id"].AsInt32));
+                }
             }
         }
 

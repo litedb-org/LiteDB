@@ -439,6 +439,21 @@
         "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
         "LiteDB.Tests/Query/VectorIndexPageSpace_Tests.cs#File_of_a_prerelease_takes_inserts_again"
       ]
+    },
+    {
+      "id": "vector-keys-fixture",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Released-file fixtures stay immutable and hash-verified; all existing entries keep their path and SHA-256.",
+      "reason": "Adds VectorKeys_6_0_0_prerelease_355.zip, written by the published 6.0.0-prerelease.355 package (tools/VectorKeysFixture), and moves the pin to an artifacts commit that contains the previous pin d8270ddb1.",
+      "coveredBy": [
+        "LiteDB.Tests/Utils/ArtifactFixtures_Tests.cs",
+        "LiteDB.Tests/Issues/Issue3190_Tests.cs#Vector_keys_written_by_a_prerelease_stay_usable"
+      ]
     }
   ]
 }

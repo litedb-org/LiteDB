@@ -143,6 +143,21 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Values_of_a_mapped_vector_are_refused_in_expressions()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Model>("rows");
+            var target = Vector(1f, 2f);
+            rows.Insert(new Model { Id = 1, Vector = target });
+
+            // $.Vector.Values does not exist and matched nothing
+            rows.Invoking(x => x.Count(m => m.Vector.Values == target.Values)).Should().Throw<NotSupportedException>();
+            rows.Invoking(x => x.Count(m => m.Vector.Values.Length == 2)).Should().Throw<NotSupportedException>();
+            rows.Invoking(x => x.Query().Select(m => m.Vector.Values).ToList()).Should().Throw<NotSupportedException>();
+            rows.Count(m => m.Vector == target).Should().Be(1);
+        }
+
+        [Fact]
         public void Mapped_vector_ids_and_constructor_arguments_can_be_read_back()
         {
             using var db = new LiteDatabase(":memory:");

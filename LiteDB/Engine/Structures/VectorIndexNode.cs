@@ -18,6 +18,9 @@ namespace LiteDB.Engine
         private const int P_VECTOR = P_LEVELS + (MaxLevels * LEVEL_STRIDE);
         private const int P_VECTOR_POINTER = P_VECTOR + 2;
 
+        /// <summary>The longest vector that is stored inside its node, see <see cref="GetLength"/>.</summary>
+        public const int MaxInlineDimensions = (PAGE_SIZE - PAGE_HEADER_SIZE - BasePage.SLOT_SIZE - P_VECTOR_POINTER) / sizeof(float);
+
         private readonly VectorIndexPage _page;
         private readonly BufferSlice _segment;
 

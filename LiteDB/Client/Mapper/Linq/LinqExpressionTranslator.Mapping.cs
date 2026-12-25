@@ -15,6 +15,7 @@ namespace LiteDB
             [typeof(BsonValue)] = new BsonValueResolver(),
             [typeof(BsonArray)] = new BsonValueResolver(),
             [typeof(BsonDocument)] = new BsonValueResolver(),
+            [typeof(BsonVector)] = new BsonValueResolver(),
             [typeof(Convert)] = new ConvertResolver(),
             [typeof(DateTime)] = new DateTimeResolver(),
             [typeof(Int32)] = new NumberResolver("INT32"),

@@ -57,7 +57,13 @@ internal static class Program
 
         var ids = db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x);
         if (!ids.SequenceEqual(Enumerable.Range(1, 5))) throw new InvalidOperationException("The rows differ after the rebuild.");
-        return db.GetCollection("_rebuild_errors").Count() == 5;
+
+        return db.GetCollection("_rebuild_errors").Count() switch
+        {
+            0 => false,
+            5 => true,
+            var count => throw new InvalidOperationException($"{count} rebuild errors; expected none or one for each vector.")
+        };
 
         static float[] Vector(int id) => Enumerable.Range(0, 2_000).Select(i => (float)Math.Sin(id * 100 + i)).ToArray();
     }

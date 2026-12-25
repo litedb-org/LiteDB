@@ -17,17 +17,25 @@ namespace LiteDB.Engine
         /// </summary>
         private sealed class BlockOwners
         {
+            private const int MaxBytesPerBlock = DataService.MAX_DATA_BYTES_PER_PAGE & ~3; // as VectorIndexService.StoreVector
+
             private readonly HashSet<ulong> _documents = new HashSet<ulong>();
             private readonly HashSet<ulong> _vectors = new HashSet<ulong>();
             private readonly HashSet<ulong> _deferred = new HashSet<ulong>();
+            private readonly HashSet<int> _vectorBytes = new HashSet<int>();
             private bool _readsDeferred;
 
-            /// <summary>Documents that were read from blocks without a known owner.</summary>
+            /// <summary>Documents that were read from blocks without a clear owner.</summary>
             public int Unconfirmed { get; private set; }
+
+            /// <summary>Blocks left out as vectors although the collection has no vector index of their size.</summary>
+            public int Skipped { get; private set; }
 
             public void AddDocument(PageAddress address) => _documents.Add(Key(address));
 
             public void AddVector(PageAddress address) => _vectors.Add(Key(address));
+
+            public void AddDimensions(ushort dimensions) => _vectorBytes.Add(dimensions * sizeof(float));
 
             /// <summary>
             /// All data pages, then those with deferred blocks once more. What an index refers to comes first, so
@@ -43,27 +51,35 @@ namespace LiteDB.Engine
             }
 
             /// <summary>Whether this slot is to be looked at now.</summary>
-            public bool Includes(PageAddress address)
-            {
-                var key = Key(address);
-
-                if (_readsDeferred) return _deferred.Contains(key);
-
-                return !_vectors.Contains(key) || _documents.Contains(key);
-            }
+            public bool Includes(PageAddress address) => !_readsDeferred || _deferred.Contains(Key(address));
 
             /// <summary>
-            /// Puts a first block off to the end if it is not clear that it belongs to a document: no index refers
-            /// to it, or an index and a vector do.
+            /// Whether a first block is not to be read now: never if it holds a vector, at the end if its owner is not
+            /// clear. A page can be older than the others of a damaged file, so a vector node alone does not decide:
+            /// the block must have the size of a vector as well.
             /// </summary>
-            public bool Defer(PageAddress address)
+            public bool Holds(PageAddress address, int bytes, bool hasNextBlock)
             {
                 if (_readsDeferred) return false;
 
                 var key = Key(address);
+                var ofDocument = _documents.Contains(key);
+                var ofVector = _vectors.Contains(key) && HasVectorSize(bytes, hasNextBlock);
 
-                return (!_documents.Contains(key) || _vectors.Contains(key)) && _deferred.Add(key);
+                if (ofDocument && !ofVector) return false;
+
+                if (ofVector && !ofDocument)
+                {
+                    if (!_vectorBytes.Any(x => hasNextBlock ? x > MaxBytesPerBlock : x == bytes)) this.Skipped++;
+                    return true;
+                }
+
+                return _deferred.Add(key);
             }
+
+            private static bool HasVectorSize(int bytes, bool hasNextBlock) => hasNextBlock
+                ? bytes == MaxBytesPerBlock
+                : bytes % sizeof(float) == 0 && bytes / sizeof(float) > VectorIndexNode.MaxInlineDimensions;
 
             public void CountDocument()
             {
@@ -85,9 +101,9 @@ namespace LiteDB.Engine
         /// </summary>
         private BlockOwners ReadBlockOwners(uint colID)
         {
-            if (!_collectionsVectorPages.ContainsKey(colID) && !this.MayHaveVectorIndex(colID)) return null;
-
             var owners = new BlockOwners();
+
+            if (!this.MayHaveVectorIndex(colID, owners) && !_collectionsVectorPages.ContainsKey(colID)) return null;
 
             this.ReadSegments(_collectionsIndexPages, colID, segment =>
             {
@@ -105,7 +121,7 @@ namespace LiteDB.Engine
         }
 
         // The vector pages themselves can be unreadable. Without its collection page nothing is known about a collection.
-        private bool MayHaveVectorIndex(uint colID)
+        private bool MayHaveVectorIndex(uint colID, BlockOwners owners)
         {
             var result = this.ReadPage(colID, out _);
 
@@ -113,7 +129,11 @@ namespace LiteDB.Engine
 
             try
             {
-                return new CollectionPage(result.Value.Buffer).GetCollectionIndexes().Any(x => x.IndexType == 1);
+                var page = new CollectionPage(result.Value.Buffer);
+
+                foreach (var index in page.GetVectorIndexes()) owners.AddDimensions(index.Metadata.Dimensions);
+
+                return page.GetCollectionIndexes().Any(x => x.IndexType == 1);
             }
             catch (Exception)
             {
@@ -160,14 +180,26 @@ namespace LiteDB.Engine
             }
         }
 
-        private void ReportUnconfirmed(BlockOwners owners, string collection, uint colID)
+        private void ReportUnclearOwners(BlockOwners owners, string collection, uint colID)
         {
-            if (owners == null || owners.Unconfirmed == 0) return;
+            if (owners == null) return;
 
-            this.HandleError(
-                $"{owners.Unconfirmed} document(s) of '{collection}' were recovered from data blocks that no index refers to. " +
-                "Check them: they can be deleted documents, or parts of vectors whose index page is damaged.",
-                new PageInfo { PageID = colID, ColID = colID });
+            var pageInfo = new PageInfo { PageID = colID, ColID = colID };
+
+            if (owners.Unconfirmed > 0)
+            {
+                this.HandleError(
+                    $"{owners.Unconfirmed} document(s) of '{collection}' were recovered from data blocks without a clear owner: " +
+                    "no index refers to them, or a vector index refers to them as well. " +
+                    "Check them: they can be deleted documents, or parts of vectors.", pageInfo);
+            }
+
+            if (owners.Skipped > 0)
+            {
+                this.HandleError(
+                    $"{owners.Skipped} data block(s) of '{collection}' were left out as vectors, " +
+                    "but the collection has no vector index of their size.", pageInfo);
+            }
         }
     }
 }

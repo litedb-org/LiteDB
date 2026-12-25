@@ -69,7 +69,7 @@ namespace LiteDB.Engine
                         var data = segment.Slice(DataBlock.P_BUFFER, segment.Count - DataBlock.P_BUFFER);
 
                         if (extend) continue; // ignore extend block (start only in first data block)
-                        if (owners != null && owners.Defer(address)) continue;
+                        if (owners != null && owners.Holds(address, data.Count, !nextBlock.IsEmpty)) continue;
 
                         // merge all data block content into a single memory stream and read bson document
                         using (var mem = new MemoryStream())
@@ -156,7 +156,7 @@ namespace LiteDB.Engine
                 }
             }
 
-            this.ReportUnconfirmed(owners, collection, colID);
+            this.ReportUnclearOwners(owners, collection, colID);
         }
 
     }
