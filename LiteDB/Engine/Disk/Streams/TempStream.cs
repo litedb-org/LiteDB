@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             _filename = filename;
         }
 
-        /// <summary>For the sort of a snapshot of a database file: each has a file of its own beside the database.</summary>
+        /// <summary>For the sorts of an engine: each engine has a file of its own beside the database, whose name no other file can have.</summary>
         internal static TempStream Beside(string database) => new TempStream { _database = database };
 
         /// <summary>

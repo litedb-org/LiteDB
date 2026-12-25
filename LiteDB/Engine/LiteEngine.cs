@@ -263,7 +263,9 @@ namespace LiteDB.Engine
                 // initialize transaction monitor as last service
                 _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit, _settings.TransactionOwner);
 
+                if (_settings.SharedMode) _sortDisk.Progress = this.ShowProgress;
                 this.MigrateIndexOrdering();
+                _sortDisk.Progress = null;
                 _disk.TrimTrailingPages();
 
                 LOG("initialization completed", "ENGINE");

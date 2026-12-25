@@ -69,7 +69,17 @@ namespace LiteDB.Tests.Engine
             if (OperatingSystem.IsWindows()) return;
             File.SetUnixFileMode(Filename, Octal("600"));
             using var factory = new EngineSettings { Filename = Filename }.CreateTempFactory();
-            using (factory.GetStream(true, false)) File.GetUnixFileMode(Sidecars().Single()).Should().Be(Octal("600"));
+            var modes = new List<UnixFileMode>();
+            DatabaseFileRights.Created = path => modes.Add(File.GetUnixFileMode(path));
+            try
+            {
+                using var stream = factory.GetStream(true, false);
+                stream.Position = 20 * 1024 * 1024; // the first part of a sort stays in memory
+                stream.Write(new byte[8192], 0, 8192);
+            }
+            finally { DatabaseFileRights.Created = null; }
+            modes.Should().Equal(Octal("600"));
+            Sidecars().Should().BeEmpty("a killed process must leave nothing");
         }
 
         /// <summary>The replacement is a full copy, so it and its log may not be readable for others while it is built either.</summary>

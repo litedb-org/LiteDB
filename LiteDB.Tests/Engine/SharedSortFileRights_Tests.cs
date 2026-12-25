@@ -36,6 +36,7 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData("Direct")]
         [InlineData("Shared")]
         [InlineData("Shared;Shared One File=false")]
         public void The_sort_file_is_beside_the_database_with_its_rights(string connection)
@@ -57,6 +58,48 @@ namespace LiteDB.Tests.Engine
                 }
             }
             Directory.GetFiles(_directory, "*-tmp-*").Should().BeEmpty();
+        }
+
+        /// <summary>The sort file was x-tmp.db, and closing deleted that name, whatever it held.</summary>
+        [Theory]
+        [InlineData("Direct")]
+        [InlineData("Direct;ReadOnly=true")]
+        [InlineData("Shared")]
+        [InlineData("Shared;Shared One File=false")]
+        public void Another_database_with_the_former_name_of_the_sort_file_stays(string connection)
+        {
+            var other = Path.Combine(_directory, "x-tmp.db");
+            using (var db = new LiteDatabase(other)) db.GetCollection("mine").Insert(new BsonDocument { ["_id"] = 1 });
+            var before = File.ReadAllBytes(other);
+
+            using (var db = new LiteDatabase("Filename=" + Filename + ";Connection=" + connection))
+                db.GetCollection("d").Query().OrderBy("x").Select("{x}").ToEnumerable().Count().Should().Be(60000);
+
+            File.ReadAllBytes(other).Should().Equal(before);
+        }
+
+        /// <summary>Two processes that only read share the database, but not a sort file.</summary>
+        [Fact]
+        public void Two_read_only_engines_sort_without_disturbing_each_other()
+        {
+            var settings = Enumerable.Range(0, 2).Select(_ => new EngineSettings { Filename = Filename, ReadOnly = true, BypassDirectHost = true }).ToArray();
+            using var one = new LiteDatabase(new LiteEngine(settings[0]));
+            using var two = new LiteDatabase(new LiteEngine(settings[1]));
+            using (var up = one.GetCollection("d").Query().OrderBy("x").Select("{x}").ToEnumerable().GetEnumerator())
+            {
+                up.MoveNext().Should().BeTrue();
+                var last = up.Current["x"].AsString;
+                var count = 1;
+                // sorts, and closes its engine, while the first one still reads its own sort
+                two.GetCollection("d").Query().OrderByDescending("x").Select("{x}").ToEnumerable().Count().Should().Be(60000);
+                two.Dispose();
+                for (; up.MoveNext(); count++)
+                {
+                    string.CompareOrdinal(last, up.Current["x"].AsString).Should().BeLessOrEqualTo(0);
+                    last = up.Current["x"].AsString;
+                }
+                count.Should().Be(60000);
+            }
         }
 
         [Fact]

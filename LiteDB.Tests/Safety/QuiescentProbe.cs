@@ -15,7 +15,7 @@ namespace LiteDB.Tests.Safety
     /// What a database left behind once every participant of a scenario stopped. <see cref="Clean"/>
     /// is false when a LiteDB thread outlived the grace period, a handle to the database or a
     /// companion file is still open, the file's Shared mutex (or its turnstile) is still held, a
-    /// live reader lease remains, or sort scratch (<c>-tmp</c>) remains. Checks a platform cannot
+    /// live reader lease remains, or sort scratch (<c>-tmp-*</c>) remains. Checks a platform cannot
     /// perform are listed in <see cref="Gaps"/>.
     /// </summary>
     internal sealed class QuiescentResult
@@ -33,7 +33,7 @@ namespace LiteDB.Tests.Safety
         /// <summary>Reader leases that are still locked by an open handle.</summary>
         public int ReaderRegistry { get; set; }
         public string[] Companions { get; set; } = new string[0];
-        /// <summary>Sort scratch (<c>&lt;stem&gt;-tmp&lt;ext&gt;</c>) still present.</summary>
+        /// <summary>Sort scratch (<c>&lt;stem&gt;-tmp-&lt;id&gt;&lt;ext&gt;</c>) still present.</summary>
         public bool Scratch { get; set; }
         public double WaitedMs { get; set; }
         /// <summary>Idle Shared holder threads outlived the grace and exited before the late bound (host scheduling).</summary>
@@ -123,8 +123,10 @@ namespace LiteDB.Tests.Safety
             result.ReaderRegistry = LiveLeases(full, out var leases);
             if (result.ReaderRegistry > 0) violations.Add("readers: live reader lease(s): " + string.Join(", ", leases));
             result.Companions = Companions(full);
-            result.Scratch = File.Exists(ScratchPath(full));
-            if (result.Scratch) violations.Add("scratch: sort scratch " + System.IO.Path.GetFileName(ScratchPath(full)) + " remains");
+            var stem = System.IO.Path.GetFileNameWithoutExtension(full) + "-tmp-";
+            var scratch = result.Companions.FirstOrDefault(file => file.StartsWith(stem, StringComparison.Ordinal));
+            result.Scratch = scratch != null;
+            if (result.Scratch) violations.Add("scratch: sort scratch " + scratch + " remains");
             result.Gaps = gaps.Distinct().ToArray();
             result.Violations = violations.ToArray();
             return result;
@@ -190,20 +192,9 @@ namespace LiteDB.Tests.Safety
             return CompanionSuffixes.Any(suffix => candidate.StartsWith(stem + suffix, StringComparison.Ordinal));
         }
 
-        /// <summary>The sort scratch file LiteDB creates next to the database (FileHelper.GetTempFile).</summary>
-        internal static string ScratchPath(string path) => FileHelper.GetTempFile(System.IO.Path.GetFullPath(path));
-
-        /// <summary>
-        /// ScratchLive: while a reader whose sort spilled to disk is still live, its scratch file
-        /// must exist (deleting it under the reader loses the reader's data). Returns the violation,
-        /// or null when the scratch is present.
-        /// </summary>
-        public static string ScratchLive(string path)
-        {
-            var scratch = ScratchPath(path);
-            return File.Exists(scratch) ? null
-                : $"scratch: {System.IO.Path.GetFileName(scratch)} is missing while a reader with a spilled sort is live";
-        }
+        /// <summary>A name that LiteDB gives to a sort file next to the database (TempStream.Beside).</summary>
+        internal static string ScratchPath(string path) =>
+            FileHelper.GetSuffixFile(System.IO.Path.GetFullPath(path), "-tmp-" + Guid.NewGuid().ToString("N"), false);
 
         internal static string[] Companions(string full) =>
             CompanionPaths(full).Select(System.IO.Path.GetFileName).ToArray();

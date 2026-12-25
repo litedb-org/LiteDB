@@ -25,6 +25,9 @@ namespace LiteDB.Engine
 
         public int ContainerSize => _containerSize;
 
+        // Called for every written container, so that a long sort can show that it goes on.
+        internal Action Progress { private get; set; }
+
         // Containers and their backing file survive query completion until disposal.
         internal bool HasSpilled => Interlocked.Read(ref _lastContainerPosition) >= 0;
 
@@ -87,6 +90,8 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             EngineState.ObserveSortSpill?.Invoke(position);
 #endif
+            this.Progress?.Invoke();
+
             var writer = _pool.Writer.Value;
 
             // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
