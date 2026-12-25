@@ -72,16 +72,20 @@ namespace LiteDB.Engine
             if (validationOnly) BeforeValidationOpen?.Invoke();
 #endif
 
+            // Readers stay open while the log is emptied and written again, and a buffer would keep the old bytes. Whole
+            // pages never use it, but the first reads of a log are short.
+            var bufferSize = _isLog && !write ? 1 : PAGE_SIZE;
+
             FileStream stream;
             try
             {
                 stream = cached
-                    ? _handles.Open(_filename, fileMode, fileAccess, PAGE_SIZE, fileOptions)
+                    ? _handles.Open(_filename, fileMode, fileAccess, bufferSize, fileOptions)
                     : new FileStream(_filename,
                         fileMode,
                         fileAccess,
                         fileShare,
-                        PAGE_SIZE,
+                        bufferSize,
                         fileOptions);
             }
             catch (IOException ex) when (_readonly && !canWrite &&

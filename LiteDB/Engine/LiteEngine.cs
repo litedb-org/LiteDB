@@ -359,6 +359,7 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }

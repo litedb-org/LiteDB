@@ -27,7 +27,9 @@ namespace LiteDB.Engine
             var collation = _header.Pragmas.Collation;
             var memberPaths = snapshot.CollectionPage.GetCollectionIndexes()
                 .Where(x => x.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(x.BsonExpr))
+                .Except(snapshot.CollectionPage.GetIndexesInPrimarySlot()) // these are always built again
                 .ToArray();
+            var primarySlot = snapshot.CollectionPage.PK.Slot;
             var slots = new HashSet<byte>(memberPaths.Select(x => x.Slot));
             var owners = snapshot.CollectionPage.GetCollectionIndexesSlots();
             var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
@@ -43,7 +45,7 @@ namespace LiteDB.Engine
                     .Where(x =>
                     {
                         if (IndexService.GetOwner(owners, x).IndexType == 0) listed++;
-                        return slots.Contains(x.Slot);
+                        return slots.Contains(x.Slot) && (x.Slot != primarySlot || x.Position == position);
                     })
                     .Select(x => new KeyValuePair<byte, BsonValue>(x.Slot, x.Key)).ToArray();
                 if (stored.Any(x => MayHoldStaleKey(x.Value)))

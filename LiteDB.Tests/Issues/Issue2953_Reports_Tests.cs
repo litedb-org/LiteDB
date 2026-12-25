@@ -307,6 +307,104 @@ namespace LiteDB.Tests.Issues
             rebuilt.GetCollection("a").FindAll().Single()["_id"].AsString.Should().Be(id);
         }
 
+        [Theory]
+        [InlineData("ABD", "ABC", true)]
+        [InlineData("abd", "abc", true)]
+        [InlineData("ABD", "ABC", false)]
+        [InlineData("abd", "abc", false)]
+        public void A_damaged_id_never_replaces_the_document_that_has_it_by_right(string id, string damaged, bool rewritten)
+        {
+            var collation = new Collation("en-US/IgnoreCase");
+            var bytes = Legacy(db =>
+            {
+                db.GetCollection("a").Insert(new BsonDocument { ["_id"] = id, ["v"] = 1 });
+                db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "ABC", ["v"] = 2 });
+                if (rewritten) db.GetCollection("a").Update(new BsonDocument { ["_id"] = "abc", ["v"] = 3 }).Should().BeTrue();
+            }, collation);
+            var page = DataPages(bytes).Single();
+            page[DamagedLegacyFile.Find(page, id) + 2] = (byte)damaged[2];
+            // Only the primary key still leads to the second document
+            if (!rewritten) page[page.ReadUInt16(BasePage.CalcPositionAddr(1)) + DataBlock.P_EXTEND] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            var errors = Rebuild(file.Filename, collation);
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            // Without the scan, the damaged one is found first and nothing tells yet that it is wrong
+            rebuilt.GetCollection("a").FindAll().Single()["v"].AsInt32.Should().Be(rewritten ? 3 : 1);
+            errors.Should().Contain(x => x.Contains(rewritten ? $"Document \"{id}\" at " : "Document \"ABC\" at ") && x.Contains("is lost: "));
+        }
+
+        [Fact]
+        public void Damage_of_a_document_with_an_updated_id_is_reported_once()
+        {
+            var collation = new Collation("en-US/IgnoreCase");
+            var bytes = Legacy(db =>
+            {
+                db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "ABC", ["p"] = new string('p', 9000) });
+                db.GetCollection("a").Update(new BsonDocument { ["_id"] = "abc", ["p"] = new string('q', 9000) }).Should().BeTrue();
+            }, collation);
+            var page = DataPages(bytes).Single(x => x[x.ReadUInt16(BasePage.CalcPositionAddr(0)) + DataBlock.P_EXTEND] == 1);
+            page.Write(7777u, BasePage.P_COL_ID);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Rebuild(file.Filename, collation).Count(x => x.Contains("is kept in spite of damage")).Should().Be(1);
+        }
+
+        [Fact]
+        public void Documents_under_the_content_of_another_page_are_named()
+        {
+            var bytes = Legacy(db => db.GetCollection("a").Insert(Enumerable.Range(1, 50)
+                .Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('p', x <= 30 ? 500 : 1800) })), Collation.Default);
+            var pages = DataPages(bytes);
+            var target = pages.OrderByDescending(x => x[BasePage.P_HIGHEST_INDEX]).First();
+            var source = pages.OrderBy(x => x[BasePage.P_HIGHEST_INDEX]).First();
+            var first = Enumerable.Range(0, target[BasePage.P_HIGHEST_INDEX] + 1).Select(x => ID(target, x)).ToArray();
+            var kept = source[BasePage.P_HIGHEST_INDEX] + 1;
+            var pageID = target.ReadUInt32(BasePage.P_PAGE_ID);
+            Buffer.BlockCopy(source.ToArray(), 0, bytes, target.Offset, PAGE_SIZE);
+            target.Write(pageID, BasePage.P_PAGE_ID);
+            // Ids that nobody has, or the duplicates would tell
+            for (var i = 0; i < kept; i++) target.Write(9000 + i, IDPosition(target, i));
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            var errors = Rebuild(file.Filename);
+
+            first.Length.Should().BeGreaterThan(kept);
+            foreach (var id in first.Skip(kept)) errors.Should().Contain(x => x.StartsWith($"Document {id} at ") && x.Contains("holds the documents of another page"));
+
+            int ID(BufferSlice page, int index) => page.ReadInt32(IDPosition(page, index));
+            int IDPosition(BufferSlice page, int index)
+            {
+                var at = page.ReadUInt16(BasePage.CalcPositionAddr((byte)index));
+                return at + DamagedLegacyFile.Find(page.Slice(at, PAGE_SIZE - at), "_id\0") + 4;
+            }
+        }
+
+        [Fact]
+        public void A_second_key_of_a_kept_document_that_leads_nowhere_is_not_called_lost()
+        {
+            var source = new DamagedLegacyFile();
+            var node = source.NodeBytes("_id", 23);
+            node.Write(24, DamagedLegacyFile.KeyPosition(node) + 1);
+            node.Write(77u, 2);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            source.Save(file.Filename, null);
+
+            Rebuild(file.Filename).Should().ContainSingle(x => x.StartsWith("The primary key leads to document 24 at ") && x.Contains("is kept from another place"))
+                .And.NotContain(x => x.Contains("is lost"));
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            rebuilt.GetCollection(Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+        }
+
         [Fact]
         public void Documents_in_a_torn_slot_table_are_named()
         {
@@ -323,6 +421,10 @@ namespace LiteDB.Tests.Issues
             rows.Length.Should().BeGreaterThan(3);
             foreach (var id in rows) errors.Should().Contain(x => x.StartsWith($"Document {id} at ") && x.Contains("is lost"));
         }
+
+        private static BufferSlice[] DataPages(byte[] bytes) =>
+            Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE))
+                .Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data).ToArray();
 
         private static byte[] Legacy(Action<LiteDatabase> fill, Collation collation)
         {

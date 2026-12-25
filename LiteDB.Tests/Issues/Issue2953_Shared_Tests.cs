@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -251,12 +252,19 @@ namespace LiteDB.Tests.Issues
                 {
                     File.WriteAllBytes(file.Filename, bytes);
                     using var db = Issue2953_Tests.Open(file.Filename, null, connection);
-                    var threads = Enumerable.Range(0, 6).Select(_ => new Thread(() =>
+                    var threads = Enumerable.Range(0, 6).Select(number => new Thread(() =>
                     {
+                        // A Shared connection opens another engine for each write: it does not see the damage
+                        var writes = number == 0 && connection == ConnectionType.Direct;
                         for (var i = 0; i < 4; i++)
                         {
                             try
                             {
+                                while (writes)
+                                {
+                                    db.GetCollection("new").Insert(new BsonDocument { ["p"] = new string('p', 3000) });
+                                    db.Checkpoint();
+                                }
                                 db.GetCollection("rows").FindAll().Count();
                             }
                             catch (Exception ex)
@@ -279,6 +287,95 @@ namespace LiteDB.Tests.Issues
 #endif
             errors.Should().HaveCount(10 * 6 * 4);
             errors.Where(x => !(x is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE)).Select(x => x.ToString()).Should().BeEmpty();
+        }
+
+#if DEBUG || TESTING
+        [Theory]
+        [InlineData("query", false)]
+        [InlineData("query", true)]
+        [InlineData("insert", false)]
+        [InlineData("insert", true)]
+        [InlineData("begin", false)]
+        [InlineData("begin", true)]
+        [InlineData("insert while it reads", false)]
+        [InlineData("sort", false)]
+        public void An_operation_gets_the_damage_that_another_thread_finds_meanwhile(string operation, bool admitted)
+        {
+            using var file = new TempFile();
+            Save(file.Filename);
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename });
+            var thread = Thread.CurrentThread;
+            Exception found = null;
+
+            if (operation == "sort") engine.BeforePageRead = (_, __) => FindDamage();
+            else if (operation == "insert while it reads") { }
+            else if (admitted) engine.GetMonitor().BeforeTransactionRegistration = FindDamage;
+            else engine.SimulateBeforeTransactionAdmission = FindDamage;
+
+            var error = Record.Exception(() =>
+            {
+                if (operation == "begin") engine.BeginTrans();
+                else if (operation.StartsWith("insert")) engine.Insert("new", Documents(), BsonAutoId.Int32);
+                else
+                {
+                    var query = new Query();
+                    if (operation == "sort") query.OrderBy.Add(new QueryOrder("$.v", Query.Ascending));
+                    using var reader = engine.Query("others", query);
+                    while (reader.Read()) { }
+                }
+            });
+
+            Issue2953_Tests.AssertDamage(found);
+            Issue2953_Tests.AssertDamage(error);
+            error.Message.Should().Be(found.Message);
+
+            IEnumerable<BsonDocument> Documents()
+            {
+                yield return new BsonDocument { ["_id"] = 1 };
+                FindDamage();
+                yield return new BsonDocument { ["_id"] = 2 };
+            }
+
+            void FindDamage()
+            {
+                if (Thread.CurrentThread != thread || found != null) return;
+                var finder = new Thread(() => found = Record.Exception(() =>
+                {
+                    using var reader = engine.Query("rows", new Query());
+                    while (reader.Read()) { }
+                }));
+                finder.Start();
+                finder.Join();
+            }
+        }
+#endif
+
+        [Fact]
+        public void An_operation_that_a_failure_interrupts_gets_that_failure()
+        {
+            var failure = new FileNotFoundException("the device is gone");
+            var state = new EngineState(null, new EngineSettings());
+            Interrupted(new ObjectDisposedException("x")).Should().BeNull("nothing stopped the engine");
+            state.StopAfter("A read", failure);
+
+            foreach (var error in new Exception[]
+            {
+                new ObjectDisposedException("x"), new AggregateException(), new FileNotFoundException(), LiteException.EngineDisposed(),
+                LiteException.LockTimeout("write", TimeSpan.Zero), LiteException.InvalidDatafileState("x"), new LiteException(0, "x")
+            })
+            {
+                Interrupted(error)?.InnerException.Should().BeSameAs(failure, error.ToString());
+                Interrupted(error).Should().NotBeNull(error.ToString());
+            }
+
+            Interrupted(new IOException()).Should().BeNull();
+            Interrupted(failure).Should().BeNull("this thread found the failure itself");
+            Interrupted(LiteException.IndexDuplicateKey("x", 1)).Should().BeNull();
+            var mine = LiteException.InvalidDatafileState("another database");
+            CallerItems.Mark(mine);
+            Interrupted(mine).Should().BeNull();
+
+            Exception Interrupted(Exception ex) => Record.Exception(() => state.ThrowIfInterrupted(ex));
         }
 
         private static void AssertMarked(string filename) =>

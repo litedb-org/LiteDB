@@ -9,18 +9,21 @@ namespace LiteDB.Engine
         /// <summary>
         /// The releases 5.0.6 to 5.0.11 could cut the list of index nodes of a document with a multikey index short. Its
         /// other nodes stay in their indexes, where every scan finds them, but no update or delete does. A damaged link has
-        /// the same effect. All secondary keys come from the documents, so the migration writes them again.
+        /// the same effect. A second index in the slot of the primary key cannot be told from it in the lists, see
+        /// <see cref="CollectionPage.GetFreeSlot"/>. All secondary keys come from the documents, so the migration writes them again.
         /// </summary>
         private bool HasIncompleteNodeLists(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity, long indexNodes, long listedNodes)
         {
-            if (indexNodes == listedNodes) return false;
+            var isShared = snapshot.CollectionPage.GetIndexesInPrimarySlot().Length > 0;
+
+            if (indexNodes == listedNodes && !isShared) return false;
 
             if (indexNodes < listedNodes)
             {
                 ENSURE(false, "the indexes of collection '{0}' have {1} nodes, but its documents list {2}", snapshot.CollectionName, indexNodes, listedNodes);
             }
 
-            Reachability.Sometimes("maintenance:incomplete-node-lists");
+            if (!isShared) Reachability.Sometimes("maintenance:incomplete-node-lists");
 
             // The other indexes are always built again, and count already
             foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().Where(IsReusedSecondaryIndex))
@@ -42,6 +45,11 @@ namespace LiteDB.Engine
 
             // Reach the nodes through their indexes, which are complete
             foreach (var index in indexes) indexer.Clear(index);
+
+            foreach (var index in snapshot.CollectionPage.GetIndexesInPrimarySlot())
+            {
+                indexer.ChangeSlot(index, snapshot.CollectionPage.GetFreeSlot());
+            }
 
             foreach (var primary in indexer.FindAll(snapshot.CollectionPage.PK, LiteDB.Query.Ascending))
             {

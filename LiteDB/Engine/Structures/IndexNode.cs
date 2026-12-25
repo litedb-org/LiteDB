@@ -38,7 +38,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Index slot reference in CollectionIndex [1 byte]
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; private set; }
 
         /// <summary>
         /// Skip-list levels (array-size) (1-32) - [1 byte]
@@ -193,6 +193,15 @@ namespace LiteDB.Engine
 
             // index node key IS document
             this.Key = doc;
+        }
+
+        internal void SetSlot(byte slot)
+        {
+            this.Slot = slot;
+
+            _segment.Write(slot, P_SLOT);
+
+            _page.IsDirty = true;
         }
 
         /// <summary>

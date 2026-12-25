@@ -214,6 +214,26 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// The 5.x releases counted on after slot 255 and gave slot 0 of the primary key to a second index.
+        /// </summary>
+        internal byte GetFreeSlot()
+        {
+            if (_indexes.Count == 0) return 0;
+
+            var last = _indexes.Max(x => x.Value.Slot);
+
+            if (last < byte.MaxValue) return (byte)(last + 1);
+
+            var used = new HashSet<byte>(_indexes.Values.Select(x => x.Slot));
+
+            return (byte)Enumerable.Range(0, byte.MaxValue).First(x => !used.Contains((byte)x));
+        }
+
+        /// <summary>The indexes that have the slot of the primary key too.</summary>
+        internal CollectionIndex[] GetIndexesInPrimarySlot() =>
+            _indexes.Values.Where(x => x.IndexType == 0 && x.Slot == this.PK.Slot && x != this.PK).ToArray();
+
+        /// <summary>
         /// Insert new index inside this collection page
         /// </summary>
         public CollectionIndex InsertCollectionIndex(string name, string expr, bool unique)
@@ -227,7 +247,7 @@ namespace LiteDB.Engine
 
             if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
-            var slot = (byte)(_indexes.Count == 0 ? 0 : (_indexes.Max(x => x.Value.Slot) + 1));
+            var slot = this.GetFreeSlot();
 
             var index = new CollectionIndex(slot, 0, name, expr, unique);
 
@@ -249,7 +269,7 @@ namespace LiteDB.Engine
 
             if (_indexes.Count == 255 || totalLength >= P_INDEXES_COUNT) throw new LiteException(0, $"This collection has no more space for new indexes");
 
-            var slot = (byte)(_indexes.Count == 0 ? 0 : (_indexes.Max(x => x.Value.Slot) + 1));
+            var slot = this.GetFreeSlot();
 
             var index = new CollectionIndex(slot, 1, name, expr, false);
             var metadata = new VectorIndexMetadata(slot, dimensions, metric);

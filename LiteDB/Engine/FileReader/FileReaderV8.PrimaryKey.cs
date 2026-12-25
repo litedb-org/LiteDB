@@ -137,7 +137,7 @@ namespace LiteDB.Engine
             foreach (var item in indexPages.SelectMany(x => this.ReadPrimaryKeys(x).Select(y => new { IndexPageID = x, Entry = y })))
             {
                 var entry = item.Entry;
-                var isKnown = scan.UniqueIDs.Contains(entry.Key);
+                var isKnown = scan.UniqueIDs.Contains(entry.Key) || scan.UnprovenIDs?.Contains(entry.Key) == true;
 
                 if (scan.Visited.Contains(entry.Value))
                 {

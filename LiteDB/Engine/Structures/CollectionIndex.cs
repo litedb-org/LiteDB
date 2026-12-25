@@ -11,7 +11,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Slot index [0-255] used in all index nodes
         /// </summary>
-        public byte Slot { get; }
+        public byte Slot { get; internal set; }
 
         /// <summary>
         /// Indicate index type: 0 = SkipList (reserved for future use)

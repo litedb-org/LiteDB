@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace LiteDB.Engine
 {
@@ -25,13 +26,15 @@ namespace LiteDB.Engine
                     var page = result.Value;
                     var collectionPage = new CollectionPage(page.Buffer);
 
+                    var hasPrimaryKey = collectionPage.GetCollectionIndexes().Any(x => x.Name == "_id");
+
                     foreach (var index in collectionPage.GetCollectionIndexes())
                     {
                         if (index.Name == "_id") continue;
 
-                        if (index.Slot == PRIMARY_KEY_SLOT)
+                        if (index.Slot == PRIMARY_KEY_SLOT && !hasPrimaryKey)
                         {
-                            // Usually the primary key with a damaged name, which every collection gets again
+                            // The primary key with a damaged name, which every collection gets again
                             this.HandleError($"Index '{index.Name}' of collection '{collection.Key}' has the slot of the primary key and is not rebuilt", pageInfo);
                             continue;
                         }

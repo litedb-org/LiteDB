@@ -36,6 +36,9 @@ namespace LiteDB.Engine
 
             // The same as UniqueIDs in the collation of the new file, once a damaged _id is possible
             public SortedSet<BsonValue> CollatedIDs;
+
+            // The ones of kept documents that the primary key does not have, in the same collation
+            public SortedSet<BsonValue> UnprovenIDs;
         }
 
         public IEnumerable<BsonDocument> GetDocuments(string collection)
@@ -78,8 +81,8 @@ namespace LiteDB.Engine
 
             if (scan.UnconfirmedIDs.Count > 0) this.CompareUnconfirmedIDs(scan, indexPages);
 
-            // The primary key has another _id for these, or none: the document that has this one by right came first
-            foreach (var address in scan.Doubtful)
+            // The primary key has another _id for these, or none: the document that has this one by right comes first
+            foreach (var address in scan.Doubtful.OrderBy(x => !scan.Rewritten.Contains(x)))
             {
                 var page = this.ReadPage(address.PageID, out var pageInfo).GetValue();
                 var doc = this.ReadScanned(scan, page.Buffer, address, pageInfo, last: true);
@@ -100,6 +103,8 @@ namespace LiteDB.Engine
         /// </summary>
         private BsonDocument ReadScanned(DocumentScan scan, BufferSlice buffer, PageAddress address, PageInfo pageInfo, bool last = false)
         {
+            var reports = _errors.Count;
+
             // try/catch block per dataBlock extend=false
             try
             {
@@ -127,6 +132,10 @@ namespace LiteDB.Engine
                 {
                     scan.Doubtful.Add(address);
                     scan.UnconfirmedIDs[address] = id;
+
+                    // It is read again, which gives the same reports
+                    while (_errors.Count > reports) _errors.RemoveAt(_errors.Count - 1);
+
                     return null;
                 }
 
@@ -167,6 +176,7 @@ namespace LiteDB.Engine
             if (!scan.UniqueIDs.Add(id)) return false;
 
             scan.CollatedIDs?.Add(id);
+            if (!isConfirmed && scan.Keys.Count > 0) (scan.UnprovenIDs ??= new SortedSet<BsonValue>(this.Collation)).Add(id);
 
             return true;
         }

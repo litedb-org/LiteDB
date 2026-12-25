@@ -94,6 +94,15 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>Give an index without keys another slot.</summary>
+        internal void ChangeSlot(CollectionIndex index, byte slot)
+        {
+            index.Slot = slot;
+            this.GetNode(index.Head).SetSlot(slot);
+            this.GetNode(index.Tail).SetSlot(slot);
+            _snapshot.CollectionPage.IsDirty = true;
+        }
+
         /// <summary>Count one step of a scan. A circular list would never end.</summary>
         internal void CountStep(ref ulong counter, string name)
         {
