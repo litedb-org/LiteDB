@@ -135,7 +135,8 @@ macOS keeps native admission in a lock file next to the database. A volume that 
 mounted read-only, such as a `.dmg` image with a prebuilt database, cannot get one.
 `ReadOnly=true` in Direct mode works there without it, whatever the rights of the file
 say: the mount keeps every writer out, and LiteDB takes a read lock on the database
-file itself. Several processes can read at once. Limits:
+file itself. Several processes can read at once. The same
+holds for a file without write bits in a directory that is not writable. Limits:
 
 - Shared mode with `ReadOnly=true` still needs a `<database>-lock` file in the image
   ([migration guide](migration-v6.md#unix-read-only-shared)).

@@ -155,6 +155,13 @@ namespace LiteDB.Client.Shared
         internal bool LocksDataFile => _lockHandle == _handle;
 
         /// <summary>
+        /// The read-only fallback of macOS (<see cref="DatabaseLockFile.IsImmutable"/>): nobody can write the file, so
+        /// every opener only reads and none excludes another. Its locks are on the data file, where macOS also shows the
+        /// whole-file flock of every FileStream: a probe there would take another reader's stream for any lock.
+        /// </summary>
+        internal bool OnlyReaders => Darwin && LocksDataFile;
+
+        /// <summary>
         /// D-33: a replacement installed at a <see cref="FolderKeyed"/> admission's path. The directory's lock file
         /// keeps every lock; only the data descriptor (and its identity) moves to the installed file.
         /// </summary>
@@ -263,6 +270,7 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
+            if (OnlyReaders) return false;
             if (!DatabaseFileIdentity.Windows && !EmulatesLockingProbe)
                 return this.UnixLock(offset, WriteLock, query: true, length: length) != UnlockLock;
             if (!DatabaseFileIdentity.Windows)

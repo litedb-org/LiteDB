@@ -134,6 +134,7 @@ namespace LiteDB.Client.Shared
             using var probe = new DatabaseFileLock(path, true, false, path, qualify: false, readOnlyFallback: dataInodeFallback, admission: true);
             // A folder-keyed admission has no file ID to compare (D-33): its lock file is the directory's.
             if (!file.FolderKeyed && probe.Identity != file.Identity) throw new IOException("Database file changed during admission; retry opening.");
+            if (probe.OnlyReaders) return; // nobody to exclude
             bool enforced;
             try { enforced = probe.Conflicts(DatabaseFileLock.Admission) && file.TrialRefused(probe, exclusive); }
             catch (IOException error) when (DatabaseFileLock.LocksUnsupported(error))

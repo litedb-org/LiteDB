@@ -4,8 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Client.Shared;
+using LiteDB.Internals;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -54,7 +56,7 @@ namespace LiteDB.Tests.Engine
         [InlineData("HFS+")]
         [InlineData("ExFAT")]
         [InlineData("MS-DOS FAT32")]
-        public void A_database_with_ordinary_rights_opens_read_only(string format)
+        public async Task A_database_with_ordinary_rights_opens_read_only(string format)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return;
             Hdiutil("create", "-size", "64m", "-fs", format, "-volname", "LITEDBRO", Path.Combine(_directory, "image.dmg"));
@@ -72,7 +74,8 @@ namespace LiteDB.Tests.Engine
             {
                 first.GetCollection("docs").Count().Should().Be(100);
                 second.GetCollection("docs").Count().Should().Be(100);
-                // Another process that reads it, seen from here: a lock of its own on the same file.
+                await MvccProcess.Run("direct-host-readonly-direct-open", database, null);
+                // The same seen from here: another opener's lock, on the file itself.
                 using var other = new DatabaseFileLock(DatabaseFileIdentity.CanonicalPath(database), true, false, readOnlyFallback: true, admission: true);
                 other.LocksDataFile.Should().BeTrue();
                 other.Admit(shared: false);
