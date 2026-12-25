@@ -147,7 +147,8 @@ namespace LiteDB.Engine
             }
         }
 
-        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe, bool commits = false)
+        private T Execute<T>(Func<LiteEngine, T> local, Func<CoordinatorClient, T> remote, bool retrySafe,
+            bool commits = false, Action<int> runsOn = null)
         {
             while (true)
             {
@@ -159,6 +160,7 @@ namespace LiteDB.Engine
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
                 if (_streaming.Value != 0 && _streaming.Value != generation) throw SourceOperationAborted();
+                runsOn?.Invoke(generation);
                 if (host != null) return host.Run(local);
                 try
                 {
@@ -213,8 +215,11 @@ namespace LiteDB.Engine
 
         public bool BeginTrans()
         {
-            var begun = this.Execute(e => e.BeginTrans(), c => c.Call(new BsonDocument { ["op"] = "begin" }).AsBoolean, false);
-            if (begun) _transaction.Value = this.Role().Generation;
+            // The coordinator that answered: another thread can have noticed its loss meanwhile and elected the next.
+            var generation = 0;
+            var begun = this.Execute(e => e.BeginTrans(), c => c.Call(new BsonDocument { ["op"] = "begin" }).AsBoolean, false,
+                runsOn: used => generation = used);
+            if (begun) _transaction.Value = generation;
             return begun;
         }
 

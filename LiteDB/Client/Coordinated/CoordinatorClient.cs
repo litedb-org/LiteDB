@@ -199,15 +199,27 @@ namespace LiteDB.Client.Coordinated
                 : new TransformingDataReader(reader, _settings.ReadTransform);
         }
 
+        /// <summary>The session of this thread, or null. Another thread that notices a lost coordinator disposes this client.</summary>
+        private Session ThreadSession()
+        {
+            try { return _sessions.Value; }
+            catch (ObjectDisposedException ex) { throw new CoordinatorLostException(ex); }
+        }
+
         private Session GetSession(TimeSpan? connectTimeout)
         {
-            var session = _sessions.Value;
+            var session = this.ThreadSession();
             if (session != null && !session.Broken) return session;
             // A new session would run a nested call outside the operation it belongs to.
             if (session?.Streaming > 0) throw new CoordinatorLostException(null);
             session?.Dispose();
             session = new Session(this.OpenPipe(connectTimeout ?? TimeSpan.FromSeconds(5)));
-            _sessions.Value = session;
+            try { _sessions.Value = session; }
+            catch (ObjectDisposedException ex)
+            {
+                session.Dispose();
+                throw new CoordinatorLostException(ex);
+            }
             return session;
         }
 

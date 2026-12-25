@@ -62,7 +62,7 @@ namespace LiteDB.Client.Coordinated
             // Inside a streamed operation only the coordinator sees what the operation wrote. Before its first
             // write a snapshot shows the same, and keeps copying a collection from being buffered as a whole.
             // The coordinator does not run vector queries for a client, so those see committed documents only.
-            if (_sessions.Value?.HasNestedWrites == true && !query.HasVectorFilter && query.VectorFilter == null && query.VectorScore == null) return null;
+            if (this.ThreadSession()?.HasNestedWrites == true && !query.HasVectorFilter && query.VectorFilter == null && query.VectorScore == null) return null;
 
             Snapshot snapshot;
             lock (_leaseLock)

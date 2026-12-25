@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Client.Coordinated;
 using LiteDB.Engine;
@@ -176,6 +178,70 @@ namespace LiteDB.Tests.Engine
             docs.Count().Should().Be(lost == "commit" ? 2 : 1);
             db.BeginTrans().Should().BeTrue("the lost transaction has ended");
             db.Rollback();
+        }
+
+        [Fact]
+        public void A_transaction_belongs_to_the_coordinator_that_began_it()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            var roleLock = typeof(CoordinatedEngine).GetField("_roleLock", hidden).GetValue(client);
+            var lost = typeof(CoordinatedEngine).GetMethod("Lost", hidden);
+            using var answering = new ManualResetEventSlim();
+            using var locked = new ManualResetEventSlim();
+            Exception error = null;
+            var thread = new Thread(() => error = Record.Exception(() =>
+            {
+                db.BeginTrans().Should().BeTrue();
+                docs.Insert(Doc(2));
+            })) { IsBackground = true };
+            CoordinatorHost.BeforeReply = operation =>
+            {
+                if (operation != "begin") return;
+                answering.Set();
+                locked.Wait();
+            };
+            try
+            {
+                thread.Start();
+                answering.Wait();
+                // This thread takes the coordinator for lost while the other one receives its answer.
+                lock (roleLock)
+                {
+                    locked.Set();
+                    Thread.Sleep(300);
+                    lost.Invoke(client, new object[] { client.ClientForTests });
+                }
+                thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
+            }
+            finally { CoordinatorHost.BeforeReply = null; }
+
+            error.Should().BeOfType<LiteException>().Which.Message.Should().Contain("transaction was aborted");
+            docs.Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void A_client_that_another_thread_gave_up_is_replaced()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(Doc(1));
+            client.ClientForTests.Dispose();
+            docs.Count().Should().Be(1);
+            client.ClientForTests.Dispose();
+            client.Pragma("USER_VERSION").AsInt32.Should().Be(0);
+            client.ClientForTests.Dispose();
+            Action write = () => docs.Insert(Doc(2));
+            write.Should().Throw<LiteException>().WithMessage("*outcome is unknown*");
+            docs.Insert(Doc(2));
         }
 #endif
 
