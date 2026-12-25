@@ -24,8 +24,11 @@ namespace LiteDB
             catch (ObjectDisposedException) when (_engine is LiteEngine && _transactionHandles.IsClosed)
             {
                 // As every other operation of a disposed Direct database.
-                throw LiteException.EngineDisposed();
+                var closed = LiteException.EngineDisposed();
+                _engine.Report(closed);
+                throw closed;
             }
+            catch (ObjectDisposedException closed) { _engine.Report(closed); throw; }
         }
 
         private ILiteTransaction BeginHandle()

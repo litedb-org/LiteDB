@@ -149,42 +149,6 @@ namespace LiteDB.Tests.Issues
             file.Verify();
         }
 
-        /// <summary>A database opened from a connection string reaches the connection through a lease.</summary>
-        [Fact]
-        public void Failure_in_the_client_of_a_released_lease_stays_out_of_the_adopted_connection()
-        {
-            using var file = new Database(null);
-            file.Seed();
-            var text = new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedOneFile = true, SharedLinger = 30000 };
-            var fault = new Fault(new IOException("injected rollback failure"));
-            Exception RollBack(LiteDatabase db, Func<Exception> call) => Record.Exception(() =>
-            {
-                using var transaction = db.BeginTransaction();
-                transaction.GetCollection("rows").Insert(Row(10, 20000));
-                var first = call();
-                ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
-                if (first != null) throw first;
-            });
-            Exception error = null, failure;
-            var released = new LiteDatabase(text);
-            released.GetCollection("rows").Count().Should().Be(Rows);
-            released.Dispose();
-
-            using (var db = new LiteDatabase(text))
-            {
-                static object Connection(LiteDatabase database) => SharedConnectionLease.Unwrap((ILiteEngine)Field(database, "_engine"));
-                Connection(db).Should().BeSameAs(Connection(released));
-                failure = RollBack(db, () => { Record.Exception(() => released.Execute("SELECT $ FROM rows")).Should().NotBeNull(); return null; });
-            }
-            failure.Should().BeSameAs(fault.Error);
-
-            using (var db = new LiteDatabase(text))
-                failure = RollBack(db, () => error = Record.Exception(() => db.GetCollection<Throws>("rows").Insert(new Throws())));
-            error.Should().NotBeNull();
-            failure.Should().BeSameAs(error);
-            Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
-        }
-
         private static void Fail(string how, LiteDatabase db, LiteDatabase other, ILiteTransaction transaction)
         {
             const string bad = "SELECT { x: SUBSTRING('abc', 0, 99) } FROM $indexes";

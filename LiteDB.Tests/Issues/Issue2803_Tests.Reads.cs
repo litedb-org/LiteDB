@@ -11,6 +11,64 @@ namespace LiteDB.Tests.Issues
     /// <summary>Errors of a read, and of calls inside or beside one, when the end of a result fails too.</summary>
     public partial class Issue2803_Tests
     {
+        /// <summary>A database that is closed refuses a call while a result of its engine is still open, and that cannot be ended.</summary>
+        [Theory]
+        [InlineData(false, null)]
+        [InlineData(true, null)]
+        [SharedLayouts(false)]
+        [SharedLayouts(true)]
+        public void Failed_end_does_not_hide_that_the_database_was_closed(bool begin, bool? oneFile)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            Fill(file);
+            var release = new IOException("injected end");
+            using var engine = oneFile == null ? (ILiteEngine)new LiteEngine(file.Settings()) : new SharedEngine(Sharing(file, oneFile.Value));
+            if (engine is LiteEngine direct) RegisterEndless(direct, "$endless", release);
+            Exception first = null;
+
+            var failure = Record.Exception(() =>
+            {
+                var db = new LiteDatabase(engine, disposeOnClose: false);
+                using var open = db.Execute(oneFile == null ? "SELECT $ FROM $endless" : "SELECT $ FROM large");
+                open.Read().Should().BeTrue();
+                if (oneFile != null) FailEnd((IBsonDataReader)Field(open, "_inner"), release);
+                db.Dispose();
+                first = Record.Exception(() => { if (begin) db.BeginTransaction(); else db.GetCollection("rows").Count(); });
+                if (first != null) throw first;
+            });
+
+            first.Should().NotBeNull();
+            failure.Should().BeSameAs(first);
+            Attached(first, release, oneFile == null ? "LiteDB.QueryRelease" : ReleaseKey);
+        }
+
+        /// <summary>A small result could not be ended, and its caller stops before its bad row: that comes first.</summary>
+        [Theory]
+        [SharedLayouts]
+        public void Failed_end_of_a_small_result_is_not_hidden_by_that_of_another_one(bool oneFile)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            Fill(file);
+            var first = new IOException("injected first end");
+            var second = new IOException("injected second end");
+            using var engine = new SharedEngine(Sharing(file, oneFile));
+
+            var failure = Record.Exception(() =>
+            {
+                using var outer = engine.Query("large", new Query());
+                outer.Read().Should().BeTrue();
+                FailEnd(outer, second);
+                using var small = engine.Query("rows", BadRow(true));
+                ((LiteDB.Client.Shared.BufferedDataReader)small).TakeEnd(first).Should().BeTrue();
+                small.Read().Should().BeTrue();
+            });
+
+            failure.Should().BeSameAs(first);
+            Attached(first, second, ReleaseKey);
+        }
+
         private class Aged
         {
             public int Id { get; set; }

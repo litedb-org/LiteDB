@@ -141,7 +141,7 @@ namespace LiteDB
             if (failure == null && first != null && partial?.TakeEnd(first) != true) first.Rethrow();
         }
 
-        private readonly SharedCallFailure _callFailure = new SharedCallFailure();
+        private SharedCallFailure _callFailure = new SharedCallFailure();
 
         void ICallReports.Failed(Exception error) => _callFailure.Failed(error);
 

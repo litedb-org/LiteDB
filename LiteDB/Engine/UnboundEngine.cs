@@ -27,12 +27,15 @@ namespace LiteDB
         private T Call<T>(Func<T> action)
         {
             // A transaction handle whose end fails has to know whether an error is on its way (#2803).
-            T result;
-            try
+            if (_handles?.IsClosed == true)
             {
-                if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
-                result = TransactionContext.Unbound(action);
+                // The connection does not see this one.
+                var closed = LiteException.EngineDisposed();
+                _inner.Report(closed);
+                throw closed;
             }
+            T result;
+            try { result = TransactionContext.Unbound(action); }
             catch (Exception error) { _failures?.Failed(error); throw; }
             _failures?.Succeeded();
             return result;

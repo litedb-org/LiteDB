@@ -52,8 +52,9 @@ thread, so its commits are durable before the reply returns, as in direct mode.
 - **Nested calls:** documents that call the engine while they are enumerated, as the file storage does to
   write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
   under its locks and in its transaction, as with a local engine. Queries go the same way, so the coordinator reads
-  their whole result before the documents go on. A vector query and `$file` are read by the client itself: they do not see what the
-  statement has written. When the statement failed or is cut off, for example because the coordinator is lost, the calls its
+  their whole result before the documents go on. Outside an explicit transaction, a vector query and `$file` are read by the client itself when it can open a
+  snapshot: they do not see what the statement has written. In a transaction the coordinator reads `$file`, so use an
+  absolute name, and a vector query is refused. When the statement failed or is cut off, for example because the coordinator is lost, the calls its
   documents still make, also from their `Dispose` or `finally`, are refused. After a statement that worked, calls from
   that end run on their own, not in the statement.
 - **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is

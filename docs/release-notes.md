@@ -801,7 +801,8 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
 - The same holds for a transaction handle that is still active when a call fails, such as a refused `Commit` with an open
   reader, or a statement of the database beside the handle: when the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
   first one, unless a later call succeeded. A document that cannot be mapped and SQL text that cannot be parsed count as a
-  failed call. What your code or LiteDB throws outside of a statement does not: a `BsonExpression` that cannot be parsed,
+  failed call. What your code or LiteDB throws outside of a statement does not: a `BsonExpression` that cannot be parsed, a LINQ
+  expression that cannot be translated,
   a file that `FileStorage` does not have, or a source stream that fails. When a stream from `FileStorage.OpenWrite` ends in
   between and saves its file, that is a later call that succeeded. That is also so when the `Dispose` of the database ends the
   handle. Two errors of a `Dispose` are always thrown, because they say more than the first one: a handle that another

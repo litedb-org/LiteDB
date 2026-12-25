@@ -267,7 +267,8 @@ namespace LiteDB.Engine
 
         public int Delete(string collection, IEnumerable<BsonValue> ids)
         {
-            var list = ids.ToList();
+            var list = new List<BsonValue>();
+            ids.Consume(SecondaryFailure.InputRelease, list.Add);
             return this.Execute(e => e.Delete(collection, list),
                 c => c.Call(new BsonDocument { ["op"] = "delete", ["c"] = collection, ["ids"] = new BsonArray(list) }).AsInt32, false);
         }

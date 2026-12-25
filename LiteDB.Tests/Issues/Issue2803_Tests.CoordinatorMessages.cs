@@ -12,6 +12,35 @@ namespace LiteDB.Tests.Issues
     /// <summary>What a client of the coordinator can send, and what it saves with a failed statement.</summary>
     public partial class Issue2803Coordinator_Tests
     {
+        private sealed class FailingIds : IEnumerable<BsonValue>, IEnumerator<BsonValue>
+        {
+            internal readonly Exception First = new FormatException("injected failure of the ids");
+            internal readonly Exception End = new InvalidOperationException("injected failure of their end");
+            public BsonValue Current => null;
+            object System.Collections.IEnumerator.Current => null;
+            public IEnumerator<BsonValue> GetEnumerator() => this;
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+            public bool MoveNext() => throw First;
+            public void Reset() => throw new NotSupportedException();
+            public void Dispose() => throw End;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Failed_end_of_the_ids_does_not_hide_why_they_failed(bool throughClient)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            host.Pragma("USER_VERSION");
+            var ids = new FailingIds();
+
+            Record.Exception(() => (throughClient ? client : host).Delete("rows", ids)).Should().BeSameAs(ids.First);
+
+            ids.First.Data["LiteDB.InputRelease"].Should().BeSameAs(ids.End);
+        }
+
         /// <summary>What the end of the documents of a failed statement writes is not saved, as with a local engine.</summary>
         [Theory]
         [InlineData(false, false)]

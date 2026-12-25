@@ -78,11 +78,10 @@ namespace LiteDB.Tests.Issues
             engine.RegisterSystemCollection(name, () => Endless());
         }
 
-        /// <summary>The first error is that of the end of a result, or of a call of a closed database.</summary>
+        /// <summary>The first error is that of the end of a result.</summary>
         [Theory]
         [InlineData("result")]
         [InlineData("handle")]
-        [InlineData("closed")]
         public void Failed_end_around_a_failed_end_does_not_hide_it(string around)
         {
             using var file = new Database(null);
@@ -100,15 +99,11 @@ namespace LiteDB.Tests.Issues
                 using var transaction = around == "handle" ? db.BeginTransaction() : null;
                 transaction?.GetCollection("rows").Insert(Row(10, 20000));
                 using var outer = around == "handle" ? null : db.Execute("SELECT $ FROM $second");
-                using var inner = around == "closed" ? null : db.Execute("SELECT $ FROM $first");
+                using var inner = db.Execute("SELECT $ FROM $first");
                 if (transaction != null) ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
-                if (around != "closed") return;
-                db.Dispose();
-                db.GetCollection("rows").Count();
             });
 
-            if (around == "closed") failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
-            else failure.Should().BeSameAs(first);
+            failure.Should().BeSameAs(first);
             Attached(failure, second, around == "handle" ? "LiteDB.TransactionCleanupError" : "LiteDB.QueryRelease");
         }
 
