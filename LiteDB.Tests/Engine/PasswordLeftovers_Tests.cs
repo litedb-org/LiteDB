@@ -73,11 +73,16 @@ namespace LiteDB.Tests.Engine
 
             using (var db = Open(_live, "new", connection))
             {
-                // A plain Shared read sorts in memory of its own. Only one in a transaction uses the sort file.
-                if (connection == ConnectionType.Shared) db.BeginTrans().Should().BeTrue();
+                // A plain Shared read sorts in a file of its own. Only a transaction that has written uses the sort file.
+                // These rows are controls: opening the connection already deletes the leftover.
+                if (connection == ConnectionType.Shared)
+                {
+                    db.BeginTrans().Should().BeTrue();
+                    db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
+                }
                 VerifySort(db);
                 VerifySort(db);
-                new FileInfo(FileHelper.GetTempFile(_live)).Length.Should().BeGreaterThan(bytes.Length == 0 ? 0 : 8192, "the sort must have used its file");
+                TempFile.ReadAllBytesShared(FileHelper.GetTempFile(_live)).SequenceEqual(bytes).Should().BeFalse("the sort must have used its file");
                 if (connection == ConnectionType.Shared) db.Commit().Should().BeTrue();
             }
 
