@@ -14,7 +14,11 @@ namespace LiteDB.Engine
         private TimeSpan _timeout;
         private TimeSpan _spent;
 
-        internal TransactionWaitBudget(TimeSpan timeout) => this.Begin(timeout);
+        internal TransactionWaitBudget(TimeSpan timeout) : this(timeout, isolated: false) { }
+
+        /// <param name="isolated">The scope has its own budget instead of joining the caller's: a bound that
+        /// must hold whatever the calling thread is doing (Shared linger's tenure reacquisition in Dispose).</param>
+        internal TransactionWaitBudget(TimeSpan timeout, bool isolated) => this.Begin(timeout, isolated);
 
         private TransactionWaitBudget() { }
 
@@ -27,10 +31,10 @@ namespace LiteDB.Engine
         internal static TransactionWaitBudget Reusable() => new TransactionWaitBudget();
 
         /// <summary>Start a fresh operation budget on this thread; dispose to end it.</summary>
-        internal TransactionWaitBudget Begin(TimeSpan timeout)
+        internal TransactionWaitBudget Begin(TimeSpan timeout, bool isolated = false)
         {
             _previous = _current;
-            _budget = _previous?._budget ?? this;
+            _budget = isolated ? this : _previous?._budget ?? this;
             _timeout = timeout;
             _spent = TimeSpan.Zero;
             _current = this;

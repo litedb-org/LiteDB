@@ -12,7 +12,8 @@ namespace LiteDB.Internals
 {
     /// <summary>
     /// A Shared holder converts its own shared native admission to exclusive for the legacy-to-mapped
-    /// coordination upgrade (ExclusiveOffline) and for a rebuild's replacement (LockReplacement). Windows
+    /// coordination upgrade (ExclusiveOffline), for a rebuild's replacement (LockReplacement) and for the
+    /// linger handoff's maintenance probe (TryProbeExclusive). Windows
     /// cannot convert a range lock in place, and a Direct opener does not take the path mutex, so no
     /// admission may start at the conversion point: the opener must be refused and the holder must end
     /// with shared or exclusive admission, never with none (ext-win-conversion, r-ls4-O1).
@@ -67,6 +68,7 @@ namespace LiteDB.Internals
         [Theory]
         [InlineData("offline", false)] [InlineData("offline", true)]
         [InlineData("replacement", false)] [InlineData("replacement", true)]
+        [InlineData("probe", false)] [InlineData("probe", true)]
         public void Admission_at_the_conversion_point_is_refused_and_shared_admission_survives(string conversion, bool peer)
         {
             var settings = new EngineSettings { Filename = Filename, SharedOneFile = true };
@@ -95,7 +97,12 @@ namespace LiteDB.Internals
                         using var replacement = NativeAdmission.LockReplacement(settings, candidate);
                         DirectRefused(settings.Filename, readOnly: false).Should().BeTrue("exclusive admission is held");
                     };
-                if (peer) convert.Should().Throw<IOException>("another process still holds shared admission");
+                if (conversion == "probe")
+                {
+                    using var path = NativeAdmission.EnterPath(settings.Filename);
+                    admission.TryProbeExclusive().Should().Be(!peer, "only another process's admission makes the probe fail");
+                }
+                else if (peer) convert.Should().Throw<IOException>("another process still holds shared admission");
                 else convert();
             }
             finally
@@ -116,7 +123,7 @@ namespace LiteDB.Internals
         // Windows: an opener between taking Pending and taking Admission refuses the conversion, which
         // keeps the converter's shared admission. Linux and macOS convert in place and never use Pending.
         [Theory]
-        [InlineData("offline")] [InlineData("replacement")]
+        [InlineData("offline")] [InlineData("replacement")] [InlineData("probe")]
         public void Opener_inside_its_admission_refuses_a_conversion_on_windows_only(string conversion)
         {
             var settings = new EngineSettings { Filename = Filename, SharedOneFile = true };
@@ -133,7 +140,13 @@ namespace LiteDB.Internals
                     : () => { using var replacement = NativeAdmission.LockReplacement(settings, candidate); };
                 try
                 {
-                    if (DatabaseFileIdentity.Windows)
+                    if (conversion == "probe")
+                    {
+                        using var path = NativeAdmission.EnterPath(settings.Filename);
+                        admission.TryProbeExclusive().Should().Be(!DatabaseFileIdentity.Windows);
+                        converted.Should().Be(!DatabaseFileIdentity.Windows);
+                    }
+                    else if (DatabaseFileIdentity.Windows)
                     {
                         convert.Should().Throw<IOException>().Which.HResult.Should().Be(unchecked((int)0x80070021));
                         converted.Should().BeFalse("the converter never drops Admission while an admission is in progress");

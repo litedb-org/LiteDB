@@ -32,17 +32,30 @@ def validate_config(config):
             raise ValueError("Invalid ratio threshold")
 
 
+CHECKPOINT_MODES = ("default", "4", "2", "1")
+
+
+def checkpoint_mode(result, path):
+    """The Checkpoint Syncs mode a round ran; rounds that predate the field ran the default."""
+    mode = result.get("checkpointSyncs", "default")
+    if mode not in CHECKPOINT_MODES:
+        raise ValueError(f"Invalid checkpoint mode: {path.name}")
+    return mode
+
+
 def rounds_for_os(config, operating_system):
     return config.get("roundsByOS", {}).get(operating_system, config["rounds"])
 
 
 def read_samples(directory, config, operating_system, framework, expected_commit=None):
-    """Reject incomplete/duplicate rounds and workload changes before judging speed."""
+    """Reject incomplete/duplicate rounds and workload changes before judging speed.
+    Returns the samples and the one checkpoint mode both v6 configurations ran."""
     validate_config(config)
     configs = [config["baseline"], config["candidate"], *config["reportOnlyConfigs"]]
     seen = set()
     samples = {}
     identities = {name: set() for name in configs}
+    modes = {name: set() for name in configs}
     for path in sorted(directory.glob("round-*.json")):
         result = json.loads(path.read_text(encoding="utf-8"))
         if result["runnerOS"] != operating_system or result["framework"] != f".NETCoreApp,Version=v{framework[3:]}":
@@ -59,6 +72,7 @@ def read_samples(directory, config, operating_system, framework, expected_commit
         if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdefABCDEF" for char in digest):
             raise ValueError(f"Invalid binary identity: {path.name}")
         identities[name].add((result["assemblySha256"], result["candidateCommit"]))
+        modes[name].add(checkpoint_mode(result, path))
         expected = dict(config["scenarios"])
         if name == "dev-default":
             expected.update(config["scalingScenarios"])
@@ -75,6 +89,11 @@ def read_samples(directory, config, operating_system, framework, expected_commit
         raise ValueError("Incomplete round set; do not judge partial measurements")
     if any(len(identity) != 1 for identity in identities.values()):
         raise ValueError("Binary or candidate changed between rounds")
+    if modes[config["baseline"]] != {"default"}:
+        raise ValueError("v5 rounds must run the default checkpoint mode")
+    v6_modes = modes[config["candidate"]] | modes["dev-default"]
+    if len(v6_modes) != 1:
+        raise ValueError("v6 configurations or rounds ran different checkpoint modes")
     if identities[config["candidate"]] != identities["dev-default"]:
         raise ValueError("v6 configurations did not load the same binary/commit")
     commits = {commit for identity in identities.values() for _, commit in identity}
@@ -83,7 +102,7 @@ def read_samples(directory, config, operating_system, framework, expected_commit
     expected_commit = expected_commit or os.environ.get("BENCHMARK_CANDIDATE_SHA")
     if expected_commit and commits != {expected_commit}:
         raise ValueError("Measured candidate does not match the workflow checkout")
-    return samples
+    return samples, next(iter(v6_modes))
 
 
 def timing(values):
@@ -94,7 +113,10 @@ def timing(values):
 def evaluate(directory, config, operating_system, framework, expected_commit=None):
     if operating_system not in config["operatingSystems"] or framework not in config["frameworks"]:
         raise ValueError("Unexpected OS/runtime")
-    samples = read_samples(directory, config, operating_system, framework, expected_commit)
+    samples, mode = read_samples(directory, config, operating_system, framework, expected_commit)
+    # docs/checkpoint-modes.md: a requested checkpoint mode is a comparison, never a gate verdict,
+    # whether or not a scenario subset was given. The rounds' own metadata decides.
+    overridden = mode != "default"
     results = []
     for scenario, rule in config["scenarios"].items():
         baseline = timing(samples[config["baseline"], scenario])
@@ -103,9 +125,11 @@ def evaluate(directory, config, operating_system, framework, expected_commit=Non
             ratio = candidate["medianMs"] / baseline["medianMs"]
             lower = candidate["minMs"] / baseline["maxMs"]
             upper = candidate["maxMs"] / baseline["minMs"]
-            limit = rule["maxRatio"] if name == config["candidate"] else None
+            limit = rule["maxRatio"] if name == config["candidate"] and not overridden else None
             verdict, reason = "report-only", (rule.get("reportOnlyReason", "Outside the Phase 1 gate")
                                                if name == config["candidate"] else "Outside the Phase 1 gate")
+            if overridden and name == config["candidate"]:
+                reason = f"Checkpoint Syncs {mode} requested: comparison only (docs/checkpoint-modes.md)"
             if limit is not None:
                 if lower > limit:
                     verdict, reason = "fail", "min(B)/max(A) exceeds threshold despite spread"
@@ -131,10 +155,11 @@ def evaluate(directory, config, operating_system, framework, expected_commit=Non
                             ratio=None, ratioLowerBound=None, ratioUpperBound=None, maxRatio=None, baseline=None, candidate=candidate,
                             speedupVsOneWriter=one_writer / candidate["medianMs"]))
     verdicts = {row["verdict"] for row in results}
-    verdict = "fail" if "fail" in verdicts else "noisy" if "noisy" in verdicts else "pass"
+    verdict = ("report-only" if overridden else "fail" if "fail" in verdicts
+               else "noisy" if "noisy" in verdicts else "pass")
     return dict(schemaVersion=1, os=operating_system, framework=framework, verdict=verdict,
                 rounds=rounds_for_os(config, operating_system), maxSpreadPercent=config["maxSpreadPercent"],
-                rerunRequired="noisy" in verdicts, results=results)
+                rerunRequired="noisy" in verdicts, checkpointSyncs=mode, results=results)
 
 
 def evaluate_comparison(directory, config, operating_system, framework, baseline_sha, scenarios=""):
@@ -208,6 +233,9 @@ def markdown(report):
                    and row["reason"] != "Outside the Phase 1 gate" and row["ratio"] is not None
                    else row["verdict"])
         lines.append(f"| {row['scenario']} | {row['config']} | {ratio} | {lower} | {upper} | {limit} | {verdict} |")
+    if report.get("checkpointSyncs", "default") != "default":
+        lines += ["", f"Checkpoint Syncs {report['checkpointSyncs']} was requested for the v6 configurations: "
+                  "comparison only, no Phase 1 gate verdict is issued."]
     if report["rerunRequired"]:
         lines += ["", "NOISY: rerun this OS/runtime before drawing conclusions for noisy scenarios.",
                   "Stable failures remain failures; noisy scenarios are inconclusive, never passes."]

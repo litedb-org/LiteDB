@@ -39,6 +39,10 @@ on:
         description: 'Repository for candidate_ref (empty uses this repository)'
         required: false
         type: string
+      checkpoint_syncs:
+        description: 'Optional Checkpoint Syncs (2 or 1) for the candidate v6 configs (docs/checkpoint-modes.md); requires baseline_ref, which keeps its default'
+        required: false
+        type: string
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   # Bootstrap dispatch on the fork without installing this workflow on its dev branch.
@@ -109,11 +113,15 @@ jobs:
         env:
           BASELINE_REF: ${{ inputs.baseline_ref }}
           BENCHMARK_SCENARIOS: ${{ inputs.comparison_scenarios }}
+          BENCHMARK_CHECKPOINT_SYNCS: ${{ inputs.checkpoint_syncs }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:BENCHMARK_SCENARIOS -and -not $env:BASELINE_REF) {
             throw 'Scenario subsets require baseline_ref; gate runs must measure all scenarios'
+          }
+          if ($env:BENCHMARK_CHECKPOINT_SYNCS -and -not $env:BASELINE_REF) {
+            throw 'Checkpoint Syncs comparisons require baseline_ref; gate runs measure the default'
           }
           if ($env:BASELINE_REF) {
             $before = (Resolve-Path 'artifacts_temp/before/LiteDB/LiteDB.csproj').Path
@@ -140,6 +148,7 @@ jobs:
         env:
           BENCHMARK_SLOW_COMPARISON: ${{ inputs.slow_comparison }}
           BENCHMARK_SCENARIOS: ${{ inputs.comparison_scenarios }}
+          BENCHMARK_CHECKPOINT_SYNCS: ${{ inputs.checkpoint_syncs }}
         run: python tools/Ab5021Benchmarks/run.py '${{ matrix.framework }}' 'artifacts_temp/ab-5021'
       - name: Evaluate per-scenario thresholds
         id: gate

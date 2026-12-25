@@ -40,6 +40,22 @@ namespace LiteDB
         // of permission (a directory without create rights, an unwritable -shm) keeps the
         // read-only legacy protocol it had before ABI-2 became the default (w1-08-01). The
         // caller then re-admits the legacy family, which still refuses a live ABI-2 participant.
+        // The first native admission. A legacy-family open (one-file off: an explicit override or caller
+        // streams) is refused by the mapped family's claim of a process that may only linger: it asks
+        // that process to leave and waits for it, bounded (Shared linger exclusive handoff, design 7.4).
+        // A one-file open never meets the mapped family's refusal, and the read-only legacy fallbacks
+        // below keep their own refusals (option (b)).
+        private NativeAdmission OpenAdmission()
+        {
+#if NET8_0_OR_GREATER
+            if (!_settings.SharedOneFile)
+                return SharedExclusiveRequest.Run(_settings, _ => NativeAdmission.OpenShared(_settings));
+#endif
+            // Unqualified storage or platforms: OpenShared refuses an explicit one-file request and
+            // falls back to legacy (null admission) for the default selection (D-23).
+            return NativeAdmission.OpenShared(_settings);
+        }
+
         private bool CanFallBackToLegacyReadOnly(Exception error)
         {
 #if NET8_0_OR_GREATER
@@ -119,6 +135,8 @@ namespace LiteDB
             {
                 var table = (_readers as SharedMemoryReaders)?.Table;
                 if (table == null) throw new ObjectDisposedException(nameof(SharedEngine));
+                // A writable connection of a participant opened read-only is about to take the writer.
+                table.WithdrawReadOnlyAccess();
                 using (table.RequestWriter(this.IsDisposed))
                 {
                     if (System.Threading.Volatile.Read(ref _disposed) != 0)

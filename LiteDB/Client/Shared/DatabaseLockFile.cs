@@ -13,11 +13,14 @@ namespace LiteDB.Client.Shared
         internal static string Filename(string database, string identity) =>
             Path.Combine(Path.GetDirectoryName(database), ".litedb-admission", identity + ".lock");
 
-        internal static SafeFileHandle Open(string database, string identity, bool readOnly)
+        /// <param name="create">False: open an existing lock file only, and create neither it nor its
+        /// directory (an exclusive requester that is not a participant, design 7.3: a live participant
+        /// created both; without them there is nobody to ask).</param>
+        internal static SafeFileHandle Open(string database, string identity, bool readOnly, bool create = true)
         {
             var filename = Filename(database, identity);
             var directory = Path.GetDirectoryName(filename);
-            Directory.CreateDirectory(directory);
+            if (create) Directory.CreateDirectory(directory);
             var attributes = File.GetAttributes(directory);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("Database admission lock directory must be a real directory.");
@@ -26,6 +29,7 @@ namespace LiteDB.Client.Shared
             // Unlinking even after unlock would let a racing opener lock an old
             // inode while a new opener creates and locks a different one.
             var flags = (readOnly ? 0 : 2) | (darwin ? 0x1000304 : LinuxOpenFlags());
+            if (!create) flags &= ~(darwin ? 0x200 : 0x40); // without O_CREAT
             var descriptor = DatabaseUnixNative.Api.Open(filename, flags, 0x1b6);
             var handle = new SafeFileHandle((IntPtr)descriptor, true);
             try

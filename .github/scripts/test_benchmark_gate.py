@@ -158,6 +158,54 @@ class BenchmarkGateTests(unittest.TestCase):
         self.assertEqual({"after/v5", "before/v5", "after/before"}, {r["comparison"] for r in rows})
         self.assertTrue(all(r["verdict"] == "report-only" for r in rows))
 
+    def test_full_comparison_with_checkpoint_override_never_issues_gate_verdict(self):
+        # AS2-PERF-09: checkpoint_syncs without comparison_scenarios. The rounds' metadata decides.
+        self.make_before()
+        for path in self.output.glob("round-*.json"):
+            result = json.loads(path.read_text())
+            if result["config"] != "v5":
+                result["checkpointSyncs"] = "2"
+                path.write_text(json.dumps(result))
+        self.times("dev-os-cache", "bulk_insert_100k", [400] * 6)
+        report = self.compare()
+        self.assertEqual("report-only", report["verdict"])
+        self.assertFalse(report["rerunRequired"])
+        self.assertEqual("2", report["checkpointSyncs"])
+        self.assertTrue(all(r["maxRatio"] is None and r["verdict"] == "report-only" for r in report["results"]))
+        self.assertIn("Checkpoint Syncs 2 requested", self.row(report)["reason"])
+        self.assertEqual("default", report["baselineGate"]["checkpointSyncs"])
+        self.assertIn("no Phase 1 gate verdict", gate.markdown(report))
+        self.assertEqual(CONFIG, self.config)
+        command = [sys.executable, str(ROOT / ".github/scripts/benchmark_gate.py"), str(self.output),
+                   "--config", str(HARNESS / "gate.json"), "--os", "Linux", "--framework", "net8.0",
+                   "--baseline-sha", "c" * 40]
+        child = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(0, child.returncode, child.stderr)
+        self.assertIn("verdict=report-only", (self.output / "synthetic-outputs.txt").read_text())
+        # Without the override the same stable regression fails the gate.
+        for path in self.output.glob("round-*.json"):
+            result = json.loads(path.read_text())
+            result.pop("checkpointSyncs", None)
+            path.write_text(json.dumps(result))
+        self.assertEqual("fail", self.compare()["verdict"])
+
+    def test_checkpoint_mode_metadata_must_be_consistent(self):
+        self.assertEqual("default", self.evaluate()["checkpointSyncs"])
+        cases = [("v5", 1, "2", "v5 rounds"), ("dev-default", 1, "2", "different checkpoint modes"),
+                 ("dev-os-cache", 3, "1", "different checkpoint modes"), ("dev-os-cache", 1, "3", "Invalid checkpoint mode")]
+        for config, number, mode, message in cases:
+            path = self.path(config, number)
+            original = path.read_text()
+            self.change(config, number, lambda result: result.update(checkpointSyncs=mode))
+            with self.assertRaisesRegex(ValueError, message):
+                self.evaluate()
+            path.write_text(original)
+        for config in ("dev-default", "dev-os-cache"):
+            for number in range(1, 7):
+                self.change(config, number, lambda result: result.update(checkpointSyncs="4"))
+        report = self.evaluate()
+        self.assertEqual(("report-only", "4"), (report["verdict"], report["checkpointSyncs"]))
+
     def test_comparison_rotates_all_variants_and_preserves_both_configurations(self):
         positions = {variant: set() for variant in ("v5", "before", "after")}
         for number in range(1, 7):

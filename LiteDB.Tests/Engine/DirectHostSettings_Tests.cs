@@ -285,6 +285,6 @@ namespace LiteDB.Tests.Engine
         private static object Field(object target, string name) =>
             target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
 
-        public void Dispose() => Directory.Delete(_directory, recursive: true);
+        public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
     }
 }

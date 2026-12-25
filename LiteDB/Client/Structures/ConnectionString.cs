@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
 namespace LiteDB
@@ -21,6 +22,16 @@ namespace LiteDB
         {
             get => SharedOneFileOverride ?? LiteDB.Client.Shared.SharedProtocolDefaults.OneFile;
             set => SharedOneFileOverride = value;
+        }
+        private int _sharedLinger = LiteDB.Client.Shared.SharedProtocolDefaults.LingerMilliseconds;
+        /// <summary>Idle retention in milliseconds for qualified one-file Shared; default 1000 (on).
+        /// Only a participant whose database is clean (empty WAL, no writer) lingers.
+        /// The connection-string key is "shared linger". Zero disables retention.
+        /// Legacy Shared ignores it. Call LiteDatabase.ReleaseIdle before immediate file deletion.</summary>
+        public int SharedLinger
+        {
+            get => _sharedLinger;
+            set => _sharedLinger = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
         }
         internal bool? SharedOneFileOverride { get; set; }
         /// <summary>Coordination bytes at first initialization; zero derives size from capacities. No live resize.</summary>
@@ -124,6 +135,19 @@ namespace LiteDB
         public bool DurableCommits { get; set; } = true;
 
         /// <summary>
+        /// "checkpoint syncs": Device syncs per full checkpoint: 4 (default), 2 or 1. 2 keeps the power-loss safety
+        /// of 4 with fewer syncs. 1 syncs only the data file, like LiteDB 5.0.21: it survives a process crash, but a
+        /// power loss or operating system crash during a checkpoint can corrupt the file. Not stored in the data file (default: 4)
+        /// </summary>
+        public int CheckpointSyncs { get; set; } = 4;
+
+        /// <summary>
+        /// "checkpoint syncs experimental": Opt in to the experimental checkpoint modes. "checkpoint syncs" 2 or 1 is
+        /// refused without it; 4, the default, needs no opt-in. Not stored in the data file (default: false)
+        /// </summary>
+        public bool CheckpointSyncsExperimental { get; set; } = false;
+
+        /// <summary>
         /// "collation": Set default collaction when database creation (default: "[CurrentCulture]/IgnoreCase")
         /// </summary>
         public Collation Collation { get; set; }
@@ -198,11 +222,18 @@ namespace LiteDB
             this.Upgrade = _values.GetValue("upgrade", this.Upgrade);
             this.AutoRebuild = _values.GetValue("auto-rebuild", this.AutoRebuild);
             this.RejectInvalidLocalTime = _values.GetValue("reject invalid local time", this.RejectInvalidLocalTime);
+            this.SharedLinger = _values.GetValue("shared linger", this.SharedLinger);
             if (_values.ContainsKey("shared one file")) this.SharedOneFile = _values.GetValue("shared one file", this.SharedOneFile);
             this.SharedMemorySize = _values.GetFileSize("shared memory size", this.SharedMemorySize);
             this.SharedProcessCapacity = _values.GetValue("shared process capacity", this.SharedProcessCapacity);
             this.SharedGenerationCapacity = _values.GetValue("shared generation capacity", this.SharedGenerationCapacity);
             this.DurableCommits = _values.GetValue("durable commits", this.DurableCommits);
+            this.CheckpointSyncs = _values.GetValue("checkpoint syncs", this.CheckpointSyncs);
+            this.CheckpointSyncsExperimental = _values.GetValue("checkpoint syncs experimental", this.CheckpointSyncsExperimental);
+            if (!EngineSettings.IsCheckpointSyncs(this.CheckpointSyncs))
+                throw new ArgumentException("Checkpoint Syncs must be 4, 2 or 1.", "checkpoint syncs");
+            if (this.CheckpointSyncs != 4 && !this.CheckpointSyncsExperimental)
+                throw EngineSettings.CheckpointSyncsExperimentalRequired(this.CheckpointSyncs, "checkpoint syncs experimental");
         }
 
         private static bool LooksLikeKeyValueConnectionString(string connectionString)
@@ -229,10 +260,15 @@ namespace LiteDB
                 firstKey.Equals("auto-rebuild", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("reject invalid local time", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("durable commits", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("checkpoint syncs", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("checkpoint syncs experimental", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("collation", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("memory profile", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("cache size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("transaction pages", StringComparison.OrdinalIgnoreCase) ||
+                firstKey.Equals("shared linger", StringComparison.OrdinalIgnoreCase) ||
+                // Reserved, read by no build (docs/shared-one-file-linger.md): an option name, never a filename.
+                firstKey.Equals("shared linger checkpoint", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared one file", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared memory size", StringComparison.OrdinalIgnoreCase) ||
                 firstKey.Equals("shared process capacity", StringComparison.OrdinalIgnoreCase) ||
@@ -313,10 +349,15 @@ namespace LiteDB
                 RejectInvalidLocalTime = this.RejectInvalidLocalTime,
                 DurableCommits = this.DurableCommits,
                 SharedOneFileOverride = this.SharedOneFileOverride,
+                SharedLinger = this.SharedLinger,
                 SharedMemorySize = this.SharedMemorySize,
                 SharedProcessCapacity = this.SharedProcessCapacity,
                 SharedGenerationCapacity = this.SharedGenerationCapacity,
             };
+
+            // Leave the default unset (test builds may run suites in another mode).
+            if (this.CheckpointSyncs != 4) settings.CheckpointSyncs = this.CheckpointSyncs;
+            settings.CheckpointSyncsExperimental = this.CheckpointSyncsExperimental;
 
             engineSettingsAction?.Invoke(settings);
 
@@ -327,7 +368,9 @@ namespace LiteDB
             }
             else if (this.Connection == ConnectionType.Shared)
             {
-                return new SharedEngine(settings);
+                // Objects created from the database reach the connection only through the lease.
+                // A connection parked by an earlier lease is adopted when its settings are equal (linger).
+                return SharedConnectionLease.Open(settings);
             }
             else
             {

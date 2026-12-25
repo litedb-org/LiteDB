@@ -42,8 +42,10 @@ namespace LiteDB.Tests.Safety
         private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
         /// <summary>The engine behind a LiteDatabase (or the engine itself).</summary>
-        public static ILiteEngine EngineOf(object connection) => connection as ILiteEngine ??
-            connection?.GetType().GetField("_engine", Private)?.GetValue(connection) as ILiteEngine;
+        public static ILiteEngine EngineOf(object connection) => connection is LiteDatabase db
+            ? DatabaseEngine.Of(db)
+            : global::LiteDB.Client.Shared.SharedConnectionLease.Unwrap(connection as ILiteEngine ??
+                connection?.GetType().GetField("_engine", Private)?.GetValue(connection) as ILiteEngine);
 
         public static ConnectionCleanResult Evaluate(object connection, OwnershipMonitor ownership = null)
         {

@@ -41,7 +41,8 @@ namespace LiteDB.Client.Shared
         internal string Path { get; }
         internal bool ReadOnly { get; }
 
-        internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false)
+        internal DatabaseFileLock(string filename, bool readOnly, bool create, string canonicalPath = null, bool qualify = true, bool readOnlyFallback = false,
+            bool createLockFile = true)
         {
             _handle = DatabaseFileIdentity.Open(filename, readOnly, create);
             ReadOnly = readOnly;
@@ -50,7 +51,7 @@ namespace LiteDB.Client.Shared
                 Identity = DatabaseFileIdentity.Read(_handle);
                 Path = canonicalPath ?? DatabaseFileIdentity.CanonicalPath(filename);
                 if (qualify) DatabaseVolumePolicy.IsNative(_handle, Path, allowFallback: false);
-                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly) : _handle; }
+                try { _lockHandle = Darwin ? DatabaseLockFile.Open(Path, Identity, readOnly, createLockFile) : _handle; }
                 catch (Exception error) when (Darwin && readOnlyFallback &&
                     DatabaseLockFile.IsPermissionFailure(error) && DatabaseLockFile.IsImmutable(_handle))
                 {

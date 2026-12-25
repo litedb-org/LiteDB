@@ -7,7 +7,9 @@ namespace LiteDB.Client.Direct
     {
         internal static void RequireCompatible(EngineSettings a, EngineSettings b, string collation)
         {
-            if (a.Password != b.Password || a.ReadOnly != b.ReadOnly || a.DurableCommits != b.DurableCommits ||
+            // A joining facade opens no disk service of its own: refuse its mode here (D-03 opt-in, Shared mode 1).
+            b.EffectiveCheckpointSyncs();
+            if (a.Password != b.Password || a.ReadOnly != b.ReadOnly || a.DurableCommits != b.DurableCommits || a.CheckpointSyncs != b.CheckpointSyncs ||
                 a.CompactStorage != b.CompactStorage || a.LegacyIndexScan != b.LegacyIndexScan ||
                 a.GetCacheSize() != b.GetCacheSize() || a.TransactionPageLimit != b.TransactionPageLimit ||
                 a.InitialSize != b.InitialSize || a.IndexMigrationLimitSize != b.IndexMigrationLimitSize ||

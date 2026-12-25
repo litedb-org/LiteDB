@@ -93,7 +93,9 @@ namespace LiteDB.Internals
         [OneFileFact]
         public void A_consistent_same_layout_authority_is_reused_after_last_close()
         {
-            var settings = new EngineSettings { Filename = Filename, SharedOneFile = true };
+            // Linger 0: the second engine must bootstrap again after the first one's final close (BootstrapReuseCount);
+            // the default-on twin is SharedLingerCore_Tests.Public_reopen_reuses_engine_mapping_and_native_admission.
+            var settings = new EngineSettings { Filename = Filename, SharedOneFile = true, SharedLinger = 0 };
             var reuseBefore = SharedMemoryAuthority.BootstrapReuseCount;
             Guid authority;
             using (var first = new SharedEngine(settings)) authority = first.MappedReaderTable.Authority.Header.Authority;
@@ -104,7 +106,7 @@ namespace LiteDB.Internals
 
         public void Dispose()
         {
-            try { Directory.Delete(_directory, true); }
+            try { WindowsFileRelease.DeleteDirectory(_directory); }
             catch (DirectoryNotFoundException) { }
         }
     }

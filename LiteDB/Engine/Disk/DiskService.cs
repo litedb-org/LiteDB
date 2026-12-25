@@ -54,6 +54,7 @@ namespace LiteDB.Engine
             _readOnly = settings.ReadOnly;
             _readOnlyStorage = settings.ReadOnlyStorage && !settings.ReadOnly;
             _durableCommits = settings.DurableCommits;
+            _checkpointSyncs = settings.EffectiveCheckpointSyncs();
             _sharedDurability = settings.SharedDurability;
             _logMayBuffer = settings.LogStream != null && !(settings.LogStream is MemoryStream);
             _signals = settings.CoordinationSignals;
@@ -338,37 +339,44 @@ namespace LiteDB.Engine
         /// <summary>
         /// Write pages DIRECT in disk. This pages are not cached and are not shared - WORKS FOR DATA FILE ONLY
         /// </summary>
-        public void WriteDataDisk(IEnumerable<PageBuffer> pages)
+        public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
             lock (stream)
             {
-                foreach (var page in pages)
-                {
-                    ENSURE(page.ShareCounter == 0, "this page can't be shared to use sync operation - do not use cached pages");
-
-                    _dataLength = Math.Max(_dataLength, page.Position);
-
-                    stream.Position = page.Position;
-
-#if DEBUG || TESTING
-                    Reachability.FaultPoint("SimulateDataWriteFail");
-                    _state.SimulateDataWriteFail?.Invoke(page);
-#endif
-
-                    this.CrashPoint("checkpoint-before-page-write");
-                    this.PreserveFileVersion(page);
-                    this.StampDataPage(page);
-                    stream.Write(page.Array, page.Offset, PAGE_SIZE);
-                    _dataWriteback.Written(stream, PAGE_SIZE);
-                    this.CrashPoint("checkpoint-after-page-write");
-                    this.CheckpointStage("data-page");
-                }
+                if (publishGeneration) this.CopyGeneration(stream, pages);
+                else this.WriteDataPages(stream, pages);
 
                 this.CrashPoint("checkpoint-before-data-flush");
                 stream.FlushToDisk();
                 this.CrashPoint("checkpoint-after-data-flush");
                 this.CheckpointStage("data-flushed");
+            }
+        }
+
+        /// <summary>Caller holds the data writer lock.</summary>
+        private void WriteDataPages(Stream stream, IEnumerable<PageBuffer> pages)
+        {
+            foreach (var page in pages)
+            {
+                ENSURE(page.ShareCounter == 0, "this page can't be shared to use sync operation - do not use cached pages");
+
+                _dataLength = Math.Max(_dataLength, page.Position);
+
+                stream.Position = page.Position;
+
+#if DEBUG || TESTING
+                Reachability.FaultPoint("SimulateDataWriteFail");
+                _state.SimulateDataWriteFail?.Invoke(page);
+#endif
+
+                this.CrashPoint("checkpoint-before-page-write");
+                this.PreserveFileVersion(page);
+                this.StampDataPage(page);
+                stream.Write(page.Array, page.Offset, PAGE_SIZE);
+                _dataWriteback.Written(stream, PAGE_SIZE);
+                this.CrashPoint("checkpoint-after-page-write");
+                this.CheckpointStage("data-page");
             }
         }
 

@@ -83,6 +83,8 @@ namespace LiteDB.Client.Shared
         public Thread Owner => _owner;
 
         internal bool IsIdle { get { lock (_sync) return _accepting && _operations == 0 && _holds == 0; } }
+        /// <summary>False once the pin is ending: it accepts no new top-level operation.</summary>
+        internal bool Accepting { get { lock (_sync) return _accepting; } }
 
         /// <summary>The holder's probe saw another process queued at the turnstile; it probes no more.</summary>
         internal bool WaiterSeen { get { lock (_sync) return _waiterSeen; } }
@@ -230,6 +232,33 @@ namespace LiteDB.Client.Shared
             }
         }
 
+#if NET8_0_OR_GREATER
+#if DEBUG || TESTING
+        /// <summary>Test injector: on the holder thread of a writer tenure, after the main mutex was
+        /// released and before the tenure's participant reference is.</summary>
+        internal static Action TenureReleaseStage;
+#endif
+        [System.Diagnostics.Conditional("DEBUG"), System.Diagnostics.Conditional("TESTING")]
+        private static void TenureReleasing()
+        {
+#if DEBUG || TESTING
+            LiteDB.Utils.Reachability.FaultPoint("TenureReleaseStage");
+            TenureReleaseStage?.Invoke();
+#endif
+        }
+
+        /// <summary>
+        /// Enter a writer tenure only while nothing runs under it and nothing holds it. Takes
+        /// this pin's monitor and nothing else: it never waits for another thread or process
+        /// and never nests into a running operation. A pin that is ending refuses, as for any
+        /// new top-level operation. A pin without writer tenure (a reader's) always refuses.
+        /// </summary>
+        public bool TryEnterIdle()
+        {
+            lock (_sync) return _tenure != null && _operations == 0 && _holds == 0 && this.TryEnter();
+        }
+#endif
+
         /// <summary>End an operation, or a hold when <paramref name="hold"/> is set.</summary>
         public void Exit(bool hold)
         {
@@ -374,7 +403,11 @@ namespace LiteDB.Client.Shared
 #if NET8_0_OR_GREATER
             // The tenure's participant reference can be the last one: its release then runs the final close here.
             if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
-            try { _tenure?.Dispose(); }
+            try
+            {
+                try { if (_tenure != null) TenureReleasing(); }
+                finally { _tenure?.Dispose(); }
+            }
             catch (Exception ex) { error = error ?? ex; }
 #endif
             _error = error;

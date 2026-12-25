@@ -43,6 +43,7 @@ namespace LiteDB
 
         public SharedEngine(EngineSettings settings)
         {
+            if (settings.CheckpointSyncs == 1) throw EngineSettings.SharedCheckpointSyncsRefused();
             _settings = settings.Clone();
             _settings.TransactionOwner = new TransactionOwnerToken();
             _settings.SharedMode = true;
@@ -85,13 +86,20 @@ namespace LiteDB
             _owner = new SharedMutexOwner(_mutex, _turnstile, this.OnOwnerExited, this.IsDisposed);
             try
             {
-                try { _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings); }
-                catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
+#if NET8_0_OR_GREATER
+                // Legacy family: wait for a local idle mapped close before admission, holding nothing.
+                if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
+#endif
+                if (NativeAdmission.IsFile(_settings))
                 {
-                    // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
-                    _settings.SharedOneFile = false;
-                    _readOnlyLegacyFallback = true;
-                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
+                    try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
+                    catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
+                    {
+                        // Darwin: the admission lock file cannot be created (w1-08-01 on macOS).
+                        _settings.SharedOneFile = false;
+                        _readOnlyLegacyFallback = true;
+                        _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
+                    }
                 }
                 try { _readers = _readers ?? CreateReaderRegistry(_settings); }
                 catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
@@ -106,6 +114,8 @@ namespace LiteDB
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
+                // Shared linger parking: the settings this connection was constructed with.
+                _constructedValues = _settings.ConnectionValues();
 #if NET8_0_OR_GREATER
                 if (_readers is SharedMemoryReaders mapped)
                 {
@@ -393,6 +403,14 @@ namespace LiteDB
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
             this.ThrowIfTeardownReentry();
+            // Still a live connection: the step uses the tenure this connection holds.
+            this.IdleCheckpoint();
+            this.DisposeAfterIdleStep();
+        }
+
+        // Dispose once the idle step ran (or was not due); a lease that could not park continues here.
+        private void DisposeAfterIdleStep()
+        {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
             var deferred = false;
@@ -441,7 +459,7 @@ namespace LiteDB
                 return true;
             }
             // A pin that ended on its own may still be releasing on its holder thread.
-            this.AwaitPinsReleased();
+            this.AwaitPinsReleased(spent: _parkWaited);
             // Calls admitted before Dispose started finish first; later ones are refused.
             this.WaitForAdmittedCalls();
             this.DisposeOwnedResources();

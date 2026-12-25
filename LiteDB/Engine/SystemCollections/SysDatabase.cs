@@ -37,6 +37,8 @@ namespace LiteDB.Engine
                 ["dataFileSize"] = (int)_disk.GetFileLength(FileOrigin.Data),
                 ["logFileSize"] = (int)_disk.GetFileLength(FileOrigin.Log),
                 ["durableLogFlush"] = _disk.IsLogFlushDurable,
+                ["checkpointSyncs"] = _disk.CheckpointSyncs,
+                ["checkpointPowerLossSafe"] = _disk.CheckpointSyncs != 1,
                 ["checksums"] = _disk.ChecksumsEnabled,
                 ["checksumCoverage"] = _disk.ChecksumCoverage,
                 ["legacyLastPageID"] = (long)_disk.LegacyLastPageID,

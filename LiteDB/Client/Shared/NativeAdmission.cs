@@ -62,19 +62,26 @@ namespace LiteDB.Client.Shared
         {
             var original = System.IO.Path.GetFullPath(settings.Filename);
             var canonical = DatabaseFileIdentity.CanonicalPath(original);
-            if (original != canonical)
-            {
-                var parentResolved = System.IO.Path.Combine(DatabaseFileIdentity.CanonicalPath(System.IO.Path.GetDirectoryName(original)),
-                    System.IO.Path.GetFileName(original));
-                var aliasLog = FileHelper.GetLogFile(original);
-                if (parentResolved != canonical && FileHelper.ExistsOrThrow(aliasLog) &&
-                    DatabaseFileIdentity.CanonicalPath(aliasLog) != DatabaseFileIdentity.CanonicalPath(FileHelper.GetLogFile(canonical)))
-                    throw new IOException("Database alias has a separate WAL. Recover the matching data/WAL pair before opening.");
-            }
+            if (AliasHasSeparateLog(original, canonical))
+                throw new IOException("Database alias has a separate WAL. Recover the matching data/WAL pair before opening.");
             settings.Filename = canonical;
             // Alias/WAL validation above performs additional filesystem work. Revalidate
             // in that case; only an unchanged path has an adjacent canonical proof.
             RebuildRecovery.EnsureAvailable(settings, original == canonical ? canonical : null);
+        }
+
+        /// <summary>
+        /// The filename is a link to a data file in another place (not a linked directory) and a WAL sits next to
+        /// the link that is not the data file's own WAL. An open through such an alias is refused (the pair is ambiguous).
+        /// </summary>
+        internal static bool AliasHasSeparateLog(string original, string canonical)
+        {
+            if (original == canonical) return false;
+            var parentResolved = System.IO.Path.Combine(DatabaseFileIdentity.CanonicalPath(System.IO.Path.GetDirectoryName(original)),
+                System.IO.Path.GetFileName(original));
+            var aliasLog = FileHelper.GetLogFile(original);
+            return parentResolved != canonical && FileHelper.ExistsOrThrow(aliasLog) &&
+                DatabaseFileIdentity.CanonicalPath(aliasLog) != DatabaseFileIdentity.CanonicalPath(FileHelper.GetLogFile(canonical));
         }
 
         internal static void NormalizeSharedNamespace(EngineSettings settings)
@@ -97,6 +104,14 @@ namespace LiteDB.Client.Shared
             // instead when that file cannot be created and the data file has no write bits.
             var dataInodeFallback = settings.ReadOnly && (!shared || (readOnlyFallback && !settings.Upgrade && !settings.SharedOneFile));
             if (!normalized) Normalize(settings);
+#if NET8_0_OR_GREATER
+            // Local idle owners can relinquish synchronously before incompatible
+            // admission. Never call teardown while holding the native registry gate.
+            // Callers may hold process-wide gates here: never wait for a close, and a drain
+            // started from here never runs the post-detach sweep (its bootstrap wait).
+            if (!shared || !settings.SharedOneFile)
+                SharedParticipantRegistry.ReleaseIdleForOpen(settings.Filename, waitForClose: false, waitForIdleClose: false);
+#endif
             using var pathGate = shared ? EnterPath(settings.Filename) : null;
             lock (Gate)
             {
@@ -153,7 +168,7 @@ namespace LiteDB.Client.Shared
                 }
                 catch (AdmissionConflictException ex)
                 {
-                    throw new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " + ex.Message, ex);
+                    throw MarkRefusedByAnotherProcess(new IOException("Database admission refused: another process holds incompatible Direct/Shared access. " + ex.Message, ex));
                 }
                 catch (LocalConflictException ex)
                 {
@@ -163,9 +178,10 @@ namespace LiteDB.Client.Shared
                 }
                 catch (IOException ex) when (!(ex is FileNotFoundException) && !(ex is DirectoryNotFoundException))
                 {
-                    // No other process is involved: say what failed, never "another process".
-                    throw new IOException("Database admission refused: " +
+                    // Never says "another process". Marked as before (bounded linger handoff), except unqualified storage.
+                    var refusal = new IOException("Database admission refused: " +
                         (ex is UnqualifiedStorageException && shared && settings.SharedOneFile ? OneFileUnqualified : ex.Message), ex);
+                    throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
                 }
                 finally { file?.Dispose(); }
             }
@@ -189,9 +205,31 @@ namespace LiteDB.Client.Shared
                 // Facade, transient registry probe, and initializing table.
                 if (_entry.References > 3)
                     throw new IOException("Offline coordination upgrade requires all other local facades closed.");
-                if (!TryConvertExclusive(_entry))
-                    throw DatabaseFileLock.Busy("Offline coordination upgrade requires all other processes closed: another process holds native database admission.");
+                bool converted;
+                try { converted = TryConvertExclusive(_entry); }
+                catch (IOException error) { MarkRefusedByAnotherProcess(error); throw; }
+                if (!converted)
+                    throw MarkRefusedByAnotherProcess(DatabaseFileLock.Busy("Offline coordination upgrade requires all other processes closed: another process holds native database admission."));
                 return new OfflineLease(_entry.File);
+            }
+        }
+
+        /// <summary>
+        /// The caller owns the path mutex. Whether any other process still holds this database's native
+        /// admission: this process's shared admission is converted to exclusive, without waiting
+        /// (<see cref="TryConvertExclusive"/>), and back. A Shared participant that leaves drops its
+        /// coordination lock (DMS) before its native admission, so a maintenance that just became the only
+        /// participant can still meet the leaver here (Shared linger exclusive handoff, design 7.4).
+        /// </summary>
+        internal bool TryProbeExclusive()
+        {
+            lock (Gate)
+            {
+                EnsureValid();
+                if (!_entry.Shared) return true;
+                if (!TryConvertExclusive(_entry)) return false;
+                _entry.File.Downgrade(DatabaseFileLock.Admission);
+                return true;
             }
         }
 
@@ -317,23 +355,7 @@ namespace LiteDB.Client.Shared
         }
 
         internal static IDisposable EnterPath(string filename) =>
-            new PathMutex(DatabaseFileIdentity.CanonicalPath(filename));
-
-        private sealed class PathMutex : IDisposable
-        {
-            private readonly Mutex _mutex;
-            internal PathMutex(string filename)
-            {
-                _mutex = SharedMutexFactory.Create("LiteDB.Admission.Path." + SharedMutexNameFactory.CreateUsingSha1(filename));
-                try
-                {
-                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, TimeSpan.FromSeconds(5))) throw new IOException("Database admission is busy; retry opening."); }
-                    catch (AbandonedMutexException) { }
-                }
-                catch { _mutex.Dispose(); throw; }
-            }
-            public void Dispose() { try { _mutex.ReleaseMutex(); } finally { _mutex.Dispose(); } }
-        }
+            new NativeAdmissionPathMutex(DatabaseFileIdentity.CanonicalPath(filename));
 
         // Called before the recovery marker permits any rename. The path mutex
         // fences openers across the missing-name interval, and both inodes are locked.
@@ -352,10 +374,8 @@ namespace LiteDB.Client.Shared
                     using var identity = new DatabaseFileLock(settings.Filename, true, false);
                     if (!Entries.TryGetValue(identity.Identity, out var entry))
                         return new Replacement(path, null, null);
-                    // D-24 lets read-only Direct processes share this admission. A replacement
-                    // would leave their open descriptors on the old inode, serving a stale view,
-                    // so it requires that no other process holds the database (AS2-XPROC-1).
-                    // Windows can convert a read-only handle's admission like a Shared one.
+                    // Read-only Direct processes share admission (D-24): replacing the file under one
+                    // leaves it on the old inode (AS2-XPROC-1). Windows converts it like a Shared one.
                     var readOnlyDirect = !entry.Shared && entry.File.ReadOnly;
                     if (entry.Shared || (readOnlyDirect && DatabaseFileIdentity.Windows))
                     {
@@ -365,7 +385,7 @@ namespace LiteDB.Client.Shared
                     }
                     else if (readOnlyDirect)
                     {
-                        FenceReadOnlyDirect(entry);
+                        ReadOnlyReplacementFence.Enter(entry.File);
                         fenced = entry;
                     }
                     replacement = new DatabaseFileLock(candidate, false, false);
@@ -383,32 +403,11 @@ namespace LiteDB.Client.Shared
                 {
                     replacement?.Dispose();
                     upgraded?.File.Downgrade(DatabaseFileLock.Admission);
-                    fenced?.File.Unlock(DatabaseFileLock.SharedParticipant);
+                    if (fenced != null) ReadOnlyReplacementFence.Exit(fenced.File);
                 }
                 finally { path.Dispose(); }
                 throw;
             }
-        }
-
-        // Unix read-only descriptors cannot take a write lock, so a read-only Direct entry
-        // cannot convert its admission to exclusive. Hold the Shared-participant byte (a read
-        // lock) instead: a new read-only Direct opener takes Admission and then probes that
-        // byte, and a new Shared opener probes this entry's read-only Direct marker, so both
-        // refuse. Then no other holder of Admission may remain. Each side publishes before it
-        // probes, so a racing opener and this replacement cannot both succeed.
-        private static void FenceReadOnlyDirect(Entry entry)
-        {
-            entry.File.Lock(DatabaseFileLock.SharedParticipant, false);
-            bool others;
-            try { others = entry.File.Conflicts(DatabaseFileLock.Admission); }
-            catch
-            {
-                entry.File.Unlock(DatabaseFileLock.SharedParticipant);
-                throw;
-            }
-            if (!others) return;
-            entry.File.Unlock(DatabaseFileLock.SharedParticipant);
-            throw new IOException("Database replacement requires all other processes closed: another read-only Direct process holds the database.");
         }
 
         internal sealed class Replacement : IDisposable
@@ -471,7 +470,7 @@ namespace LiteDB.Client.Shared
                         }
                         _replacement.Dispose();
                         if (_converted) _entry.File.Downgrade(DatabaseFileLock.Admission);
-                        if (_fenced) _entry.File.Unlock(DatabaseFileLock.SharedParticipant);
+                        if (_fenced) ReadOnlyReplacementFence.Exit(_entry.File);
                     }
                 }
                 catch (Exception error)

@@ -15,8 +15,9 @@ namespace LiteDB.Internals
             DatabaseFileLock.Family.Should().Be(DatabaseFileLock.Admission + 1);
             DatabaseFileLock.ReadOnlyDirect.Should().Be(DatabaseFileLock.Admission + 2);
             DatabaseFileLock.MappedFamily.Should().Be(DatabaseFileLock.Admission + 3);
+            DatabaseFileLock.SharedParticipant.Should().Be(DatabaseFileLock.Admission + 5);
             var admission = new[] { DatabaseFileLock.Admission, DatabaseFileLock.Family,
-                DatabaseFileLock.ReadOnlyDirect, DatabaseFileLock.MappedFamily };
+                DatabaseFileLock.ReadOnlyDirect, DatabaseFileLock.MappedFamily, DatabaseFileLock.SharedParticipant };
             admission.Should().OnlyHaveUniqueItems();
 
             // Maintenance converts Admission on the database and DMS on the
@@ -46,7 +47,7 @@ namespace LiteDB.Internals
         {
             using var file = new TempFile();
             var offsets = new[] { DatabaseFileLock.Admission, DatabaseFileLock.Family,
-                DatabaseFileLock.ReadOnlyDirect, DatabaseFileLock.MappedFamily,
+                DatabaseFileLock.ReadOnlyDirect, DatabaseFileLock.MappedFamily, DatabaseFileLock.SharedParticipant,
                 SharedMemoryLayout.Dms, SharedMemoryLayout.Write, SharedMemoryLayout.SlotLocks,
                 SharedMemoryLayout.SlotLocks + 65535, SharedMemoryLayout.LivenessLocks,
                 SharedMemoryLayout.LivenessLocks + 65535 };

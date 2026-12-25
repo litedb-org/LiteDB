@@ -33,10 +33,10 @@ namespace LiteDB
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
 
-        internal LiteTransaction(SharedEngine engine, BsonMapper mapper, TransactionHandles handles)
+        internal LiteTransaction(SharedEngine.SharedHandleLease shared, BsonMapper mapper, TransactionHandles handles)
         {
             _handles = handles;
-            _shared = engine.BeginHandle();
+            _shared = shared;
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
