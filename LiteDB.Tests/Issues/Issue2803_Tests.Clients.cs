@@ -44,7 +44,7 @@ namespace LiteDB.Tests.Issues
                     failure = Record.Exception(() =>
                     {
                         using var stream = db.FileStorage.OpenWrite("b", "b.bin");
-                        if (rollbackFails && !shared) Core(engine).SimulateDiskWriteFail = fault.Hit;
+                        if (rollbackFails && Core(engine) != null) Core(engine).SimulateDiskWriteFail = fault.Hit;
                         written = Record.Exception(() => stream.Write(Content, 0, Content.Length));
                         again = Record.Exception(() => stream.Write(Content, 0, 10));
                         flushed = Record.Exception(() => stream.Flush());
@@ -70,18 +70,20 @@ namespace LiteDB.Tests.Issues
 
         /// <summary>A third failure, while the Shared connection gives the database back, hides neither of the first two.</summary>
         [Theory]
-        [InlineData("auto", "insert")]
-        [InlineData("explicit", "insert")]
-        [InlineData("handle", "insert")]
-        [InlineData("auto", "ensure-index")]
-        [InlineData("explicit", "ensure-index")]
-        public void Failed_release_of_a_shared_connection_does_not_hide_why_the_statement_failed(string owner, string statement)
+        [InlineData("auto", "insert", true)]
+        [InlineData("explicit", "insert", true)]
+        [InlineData("handle", "insert", true)]
+        [InlineData("auto", "ensure-index", true)]
+        [InlineData("auto", "insert", false)]
+        [InlineData("explicit", "insert", false)]
+        [InlineData("handle", "insert", false)]
+        public void Failed_release_of_a_shared_connection_does_not_hide_why_the_statement_failed(string owner, string statement, bool oneFile)
         {
             using var file = new Database(null);
             file.Seed();
             var fault = new Fault(new IOException("injected rollback failure"));
             var release = new IOException("injected close failure");
-            using (var engine = new SharedEngine(file.Settings()))
+            using (var engine = new SharedEngine(Sharing(file, oneFile)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 var closes = 0;
@@ -98,7 +100,7 @@ namespace LiteDB.Tests.Issues
                 Attached(failure, release, "LiteDB.SharedRelease");
                 if (owner == "explicit") Record.Exception(() => db.Commit()).InnerException.Should().BeSameAs(fault.Error);
                 Exception peerFailure = null;
-                OnAnotherThread(() => peerFailure = Record.Exception(() => InsertWithPeer(file)));
+                OnAnotherThread(() => peerFailure = Record.Exception(() => InsertWithPeer(file, Sharing(file, oneFile))));
                 peerFailure.Should().BeNull("the connection gave everything back");
                 db.GetCollection("rows").Insert(Row(21));
             }
@@ -106,25 +108,29 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
-        [InlineData("read")]
-        [InlineData("rollback")]
-        [InlineData("commit")]
-        public void Failed_release_after_another_failed_shared_call_is_attached(string call)
+        [InlineData("query", false)]
+        [InlineData("pragma", false)]
+        [InlineData("rollback", true)]
+        [InlineData("commit", true)]
+        [InlineData("rollback", false)]
+        [InlineData("commit", false)]
+        public void Failed_release_after_another_failed_shared_call_is_attached(string call, bool oneFile)
         {
             using var file = new Database(null);
             file.Seed();
             var release = new IOException("injected close failure");
             var first = new Fault(new IOException("injected failure of the call"));
-            using (var engine = new SharedEngine(file.Settings()))
+            using (var engine = new SharedEngine(Sharing(file, oneFile)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 Exception failure;
                 var closes = 0;
                 void FailRelease() => engine.OwnershipStage = stage => { if (stage == "core-closed" && closes++ == 0) throw release; };
-                if (call == "read")
+                if (call == "query" || call == "pragma")
                 {
                     FailRelease();
-                    failure = Record.Exception(() => engine.Query("$no_such_collection", new Query()));
+                    failure = Record.Exception(() => 
+                        call == "pragma" ? db.Pragma("NO_SUCH_PRAGMA") : (object)db.Execute("SELECT $ INTO copy FROM $no_such_collection"));
                     failure.Should().BeOfType<LiteException>();
                 }
                 else
@@ -250,6 +256,13 @@ namespace LiteDB.Tests.Issues
             public bool HasValues => false;
             public bool Read() => false;
             public void Dispose() => throw _error;
+        }
+
+        private static EngineSettings Sharing(Database file, bool oneFile)
+        {
+            var settings = file.Settings();
+            settings.SharedOneFile = oneFile;
+            return settings;
         }
 
         /// <summary>The first chunk of every further file breaks a unique index.</summary>

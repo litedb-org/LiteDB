@@ -139,9 +139,9 @@ namespace LiteDB.Tests.Issues
             yield return last;
         }
 
-        private static void InsertWithPeer(Database file)
+        private static void InsertWithPeer(Database file, EngineSettings settings = null)
         {
-            using var peer = new SharedEngine(file.Settings());
+            using var peer = new SharedEngine(settings ?? file.Settings());
             peer.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32);
         }
 
