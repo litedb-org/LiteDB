@@ -80,7 +80,7 @@ namespace FaultLab
         }
 
         // What the error message tells a person to do.
-        private static string Restore(string file)
+        internal static string Restore(string file)
         {
             try
             {
@@ -115,6 +115,26 @@ namespace FaultLab
             Say("second", "opens-and-copies", bad == 0 ? "PASS" : "FAIL", acked + " batches; " + tally);
         }
         private static string Cut(string s) => s.Length > 60 ? s.Substring(0, 60) : s;
+
+        /// <summary>Interrupts only while a database opens and closes; shows where anything but an interruption comes from.</summary>
+        internal static void InterruptOpen()
+        {
+            var file = Path.Combine(Dir("io"), "t.db"); var tally = new Tally(); var bad = 0; var n = 0; var stuck = false;
+            using (var db = new LiteDatabase(file)) { Work.Setup(db); for (var k = 1; k <= 5; k++) Work.Batch(db, k); }
+            var stop = false;
+            var t = new Thread(() =>
+            {
+                while (!Volatile.Read(ref stop))
+                    try { n++; using var db = new LiteDatabase(file); if (Work.Check(db, 5, 5, out _) is string x) { tally.Add("BAD " + x); bad++; } else tally.Add("ok"); }
+                    catch (ThreadInterruptedException) { tally.Add("interrupted"); }
+                    catch (Exception e) { bad++; tally.Add(Short(e) + " AT " + string.Join(" < ", (e.StackTrace ?? "").Split('\n').Take(5).Select(z => z.Trim().Replace("LiteDB.", "")))); }
+            }) { IsBackground = true };
+            t.Start(); var rnd = new Random(1); var end = DateTime.UtcNow.AddSeconds(Budget);
+            while (DateTime.UtcNow < end) { Thread.Sleep(rnd.Next(1, 12)); t.Interrupt(); }
+            Volatile.Write(ref stop, true); if (!t.Join(60000)) stuck = true;
+            var v = Work.Verify(file, 5, 5, out _);
+            Say("interruptopen", "open", bad == 0 && !stuck && v == null ? "PASS" : "FAIL", n + " opens, stuck " + stuck + ", after " + (v ?? "ok") + "; " + tally);
+        }
 
         internal static void Interrupt()
         {

@@ -20,10 +20,10 @@ namespace FaultLab
         private static readonly Dictionary<string, Action> Scenarios = new Dictionary<string, Action>
         {
             ["kill"] = Crash.Kill, ["killmix"] = Crash.KillMix, ["killrebuild"] = Crash.KillRebuild, ["second"] = Crash.SecondOpener,
-            ["interrupt"] = Crash.Interrupt, ["compressed"] = Crash.Compressed, ["selftest"] = Crash.SelfTest,
-            ["hold"] = Sharing.Hold, ["bytelock"] = Sharing.ByteLock, ["mapped"] = Sharing.Mapped, ["scanner"] = Sharing.Scanner, ["scannerlog"] = Sharing.ScannerWrites,
+            ["interrupt"] = Crash.Interrupt, ["interruptopen"] = Crash.InterruptOpen, ["compressed"] = Crash.Compressed, ["selftest"] = Crash.SelfTest,
+            ["hold"] = Sharing.Hold, ["bytelock"] = Sharing.ByteLock, ["mapped"] = Sharing.Mapped, ["scanner"] = Sharing.Scanner, ["rebuildhold"] = Sharing.RebuildHold, ["scannerlog"] = Sharing.ScannerWrites,
             ["alias"] = Paths.Alias, ["longpath"] = Paths.LongPath, ["readonly"] = Paths.ReadOnly, ["special"] = Paths.Special,
-            ["full"] = Volumes.Full, ["fullops"] = Volumes.FullOps, ["detach"] = Volumes.Detach, ["snapshot"] = Volumes.Snapshot, ["volkill"] = Volumes.Kill,
+            ["full"] = Volumes.Full, ["fullops"] = Volumes.FullOps, ["detach"] = Volumes.Detach, ["snapshot"] = Volumes.Snapshot, ["ntfskill"] = Volumes.KillNtfs, ["volkill"] = Volumes.Kill,
         };
 
         private static int Main(string[] a)

@@ -10,9 +10,9 @@ concurrency:
   cancel-in-progress: true
 env:
   BUDGET: 40
-  FILES: kill killmix killrebuild compressed second interrupt alias longpath readonly special
-  LOCKS: selftest hold bytelock mapped scanner scannerlog
-  VOLUMES: full fullops detach snapshot volkill
+  FILES: interruptopen
+  LOCKS: rebuildhold scanner
+  VOLUMES: ntfskill
 jobs:
   lab:
     strategy:
@@ -20,9 +20,8 @@ jobs:
       matrix:
         include:
           - { os: windows-2025, frameworks: 'net10.0 net481' }
-          - { os: macos-15, frameworks: 'net10.0' }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults: { run: { shell: bash } }
     steps:
       - run: git config --global core.autocrlf false
@@ -34,11 +33,7 @@ jobs:
             10.0.x
       - run: |
           for f in ${{ matrix.frameworks }}; do dotnet build tools/FaultLab -c Release -f $f -p:GitVersionEnabled=false -o lab-$f 2>&1 | grep -E "error|Elapsed"; done
-          dotnet build tools/FaultLabProbe -c Release -p:TestingEnabled=true -p:GitVersionEnabled=false -o lab-probe 2>&1 | grep -E "error|Elapsed"
           mkdir -p out
-      - name: Known bugs
-        run: tools/FaultLabProbe/run.sh lab-probe/FaultLabProbe.dll pw > out/probe.txt 2>&1 || true
-        timeout-minutes: 15
       - name: Faults
         if: always()
         run: |

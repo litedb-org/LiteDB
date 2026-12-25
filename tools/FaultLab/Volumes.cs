@@ -255,6 +255,7 @@ namespace FaultLab
             });
         }
 
+        internal static void KillNtfs() => Each("ntfskill", 64, Win ? new[] { "ntfs" } : new[] { "ext4" }, vol => { Crash.Rounds("ntfskill", "single", vol.Mount, "", 0.5); });
         internal static void Kill() => Each("volkill", 64, Systems.Skip(1).ToArray(), vol => Crash.Rounds("volkill-" + vol.Fs, "mix", vol.Mount, "", 0.5));
     }
 }

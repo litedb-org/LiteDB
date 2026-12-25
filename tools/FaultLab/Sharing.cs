@@ -133,6 +133,33 @@ namespace FaultLab
             public void Dispose() { _stop = true; foreach (var t in _t) t.Join(); }
         }
 
+        /// <summary>Exactly these files are opened once each during the installation of a rebuild and kept open for 8 seconds.</summary>
+        internal static void RebuildHold()
+        {
+            foreach (var share in new[] { FileShare.ReadWrite, FileShare.ReadWrite | FileShare.Delete })
+                foreach (var names in new[] { "t-temp.db", "t-backup.db", "t-rebuild.db", "t-log.db" }.Concat(Enumerable.Repeat("t-temp.db+t-backup.db", 8))))
+                {
+                    var db = Fresh(out var file, out var k); var dir = Path.GetDirectoryName(file); var got = new List<string>(); var stop = false; var log = new List<string>();
+                    var threads = names.Split('+').Select(name => new Thread(() =>
+                    {
+                        // The replacement counts from the moment the installation starts.
+                        while (name == "t-temp.db" && !stop && !File.Exists(Path.Combine(dir, "t-rebuild.db"))) { }
+                        while (!stop)
+                            try { using var s = new FileStream(Path.Combine(dir, name), FileMode.Open, FileAccess.Read, share); lock (got) got.Add(name); for (var i = 0; i < 80 && !stop; i++) Thread.Sleep(100); return; }
+                            catch (Exception) { }
+                    }) { IsBackground = true }).ToArray();
+                    foreach (var t in threads) t.Start();
+                    if (names == "t-log.db") while (got.Count == 0) Thread.Sleep(1);
+                    log.Add("rebuild=" + Timed(60000, () => { try { db.Rebuild(); } catch (Exception e) { log.Add("state=" + e.Data["LiteDB.Rebuild.LiveState"] + " rollback errors=" + ((e.Data["LiteDB.Rebuild.RollbackErrors"] as AggregateException)?.InnerExceptions.Count ?? 0)); throw; } }));
+                    log.Add("same connection=" + Try(() => db.GetCollection("m").Count())); Try(() => db.Dispose());
+                    stop = true; foreach (var t in threads) t.Join();
+                    log.Add("held " + string.Join("+", got)); log.Add("files " + Ls(dir));
+                    var v = Work.Verify(file, k, k, out _); log.Add("reopen after release=" + (v ?? "ok"));
+                    if (v != null) log.Add("after restoring by hand=" + (Crash.Restore(file) ?? Work.Verify(file, k, k, out _) ?? "ok"));
+                    Say("rebuildhold", names + "/" + share.ToString().Replace(", ", "+"), v == null ? "PASS" : "FAIL", string.Join(" | ", log));
+                }
+        }
+
         internal static void Scanner()
         {
             foreach (var share in new[] { FileShare.ReadWrite | FileShare.Delete, FileShare.ReadWrite, FileShare.Read })
@@ -141,7 +168,7 @@ namespace FaultLab
                 using (var s = new Follow(dir, share, 40, f => !Path.GetFileName(f).Contains("litedb-")))
                 {
                     var end = DateTime.UtcNow.AddSeconds(Budget / 2);
-                    while (DateTime.UtcNow < end && bad < 3)
+                    while (DateTime.UtcNow < end && bad < 6)
                     {
                         n++; LiteDatabase db = null;
                         var o = Timed(60000, () => { db = new LiteDatabase(file); Work.Setup(db); });
@@ -154,7 +181,7 @@ namespace FaultLab
                         var d = Timed(120000, () => db.Dispose()); if (d != "ok") tally.Add("dispose " + d);
                         string v = null; var c = 0;
                         for (var z = 0; z < 40; z++) { v = Work.Verify(file, acked, tried, out c); if (v == null || !v.StartsWith("OPEN")) break; Thread.Sleep(50); }
-                        if (v != null) { bad++; tally.Add("verify " + v); if (v.Contains("ecovery")) { tally.Add("files " + Ls(dir)); break; } } else acked = c;
+                        if (v != null) { bad++; tally.Add("verify " + v); if (v.Contains("ecovery")) { tally.Add("files " + Ls(dir)); var h = Crash.Restore(file); for (var z = 0; z < 40 && h == null; z++) { h = Work.Verify(file, acked, tried, out c); if (h == null) break; if (!h.StartsWith("OPEN")) break; Thread.Sleep(50); h = z == 39 ? h : null; } tally.Add("restored by hand: " + (h ?? "ok")); if (h != null) break; acked = c; } } else acked = c;
                         foreach (var old in Directory.GetFiles(dir, "*-backup*")) try { File.Delete(old); } catch { }
                     }
                     opens = s.Opens;
