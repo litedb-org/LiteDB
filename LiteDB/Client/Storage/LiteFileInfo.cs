@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
+using LiteDB.Engine;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -31,6 +32,12 @@ namespace LiteDB
         [BsonField("metadata")]
         public BsonDocument Metadata { get; set; } = new BsonDocument();
 
+        /// <summary>
+        /// Largest file record. The reserve is for the message around the record in the experimental
+        /// coordinated mode, which would otherwise be refused after the old content is deleted.
+        /// </summary>
+        private const int MAX_RECORD_SIZE = MAX_DOCUMENT_SIZE - 64;
+
         // database instances references
         private BsonValue _fileId;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
@@ -50,7 +57,7 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenRead()
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, _mapper, FileAccess.Read);
+            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Read);
         }
 
         /// <summary>
@@ -63,7 +70,17 @@ namespace LiteDB
 
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, _mapper, FileAccess.Write, preserveExisting);
+            // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
+            // A registered serializer or a custom mapping decides what the metadata is there. It expects one call
+            // for each write, so ask only where the metadata is unusually deep, or large enough for an oversized vector.
+            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32) || this.Metadata?.GetBytesCount(true) > ushort.MaxValue * 4)
+            {
+                var record = _mapper.ToDocument(this);
+                DocumentWriteCheck.Validate(record);
+                if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
+            }
+
+            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
         }
 
         /// <summary>

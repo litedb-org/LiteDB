@@ -176,14 +176,15 @@ namespace LiteDB.Tests.Issues
 
         // The file record is written after the content. Its metadata was refused only then, with the old content gone.
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Refused_file_metadata_keeps_the_stored_file(bool replace)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Refused_file_metadata_keeps_the_stored_file(bool replace, bool arrays)
         {
             using var db = new LiteDatabase(new MemoryStream());
             var content = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
             if (replace) db.FileStorage.Upload("file", "old.bin", new MemoryStream(content));
-            var metadata = NestedDocuments.Create(1, Limit);
+            var metadata = NestedDocuments.Create(1, Limit, _ => arrays);
 
             foreach (var write in new Action[]
             {
@@ -205,6 +206,66 @@ namespace LiteDB.Tests.Issues
 
             using (var stream = db.FileStorage.OpenWrite("file", "new.bin", NestedDocuments.Create(1, Limit - 1))) stream.WriteByte(7);
             NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 1);
+        }
+
+        // A registered serializer decides how deep the metadata is in the file record.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_file_record_of_a_registered_serializer_keeps_the_stored_file(bool direct)
+        {
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(file =>
+            {
+                var record = ordinary.ToDocument(file);
+                record["metadata"] = new BsonDocument { ["wrapped"] = record["metadata"] };
+                return record;
+            }, value =>
+            {
+                var record = new BsonDocument(value.AsDocument.GetElements().ToDictionary(x => x.Key, x => x.Value));
+                record["metadata"] = record["metadata"]["wrapped"];
+                return ordinary.ToObject<LiteFileInfo<string>>(record);
+            });
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[] { 1, 2, 3 }));
+
+            Action write = () =>
+            {
+                var metadata = NestedDocuments.Create(1, Limit - 1);
+                if (!direct) { db.FileStorage.OpenWrite("file", "new.bin", metadata).Dispose(); return; }
+                var file = db.FileStorage.FindById("file");
+                file.Metadata = metadata;
+                file.OpenWrite().Dispose();
+            };
+            write.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
+            read.ToArray().Should().Equal(1, 2, 3);
+
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", NestedDocuments.Create(1, Limit - 2))) stream.WriteByte(7);
+            NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 2);
+        }
+
+        // Such a serializer may change the metadata in place, so a second call for the same write would change it twice.
+        [Fact]
+        public void Registered_file_serializer_runs_once_for_each_write()
+        {
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(file =>
+            {
+                var record = ordinary.ToDocument(file);
+                record["metadata"]["count"] = record["metadata"]["count"].AsInt32 + 1;
+                return record;
+            }, value => ordinary.ToObject<LiteFileInfo<string>>(value.AsDocument));
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+
+            db.FileStorage.Upload("file", "a.bin", new MemoryStream(new byte[] { 1 }), new BsonDocument { ["count"] = 0 });
+            db.FileStorage.FindById("file").Metadata["count"].AsInt32.Should().Be(1);
+            db.FileStorage.OpenWrite("file", "a.bin", new BsonDocument { ["count"] = 5 }).Dispose();
+            db.FileStorage.FindById("file").Metadata["count"].AsInt32.Should().Be(6);
         }
 
         // Inside a transaction the refusal acts like the one for any other invalid document.

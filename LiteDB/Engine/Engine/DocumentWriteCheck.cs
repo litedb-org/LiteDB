@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace LiteDB.Engine
 {
     /// <summary>
@@ -12,6 +14,22 @@ namespace LiteDB.Engine
         /// <see cref="LiteException"/>, which rolls the transaction back and leaves the engine running.
         /// </summary>
         public static void Validate(BsonDocument document) => VisitDocument(document, 1);
+
+        /// <summary>Whether more than <paramref name="containers"/> documents and arrays are nested, this one included.</summary>
+        public static bool IsDeeperThan(BsonValue value, int containers)
+        {
+            if (value == null || !(value.IsDocument || value.IsArray)) return false;
+            if (containers == 0) return true;
+
+            var children = value.IsDocument ? value.AsDocument.Values : (IEnumerable<BsonValue>)value.AsArray;
+
+            foreach (var child in children)
+            {
+                if (IsDeeperThan(child, containers - 1)) return true;
+            }
+
+            return false;
+        }
 
         private static void VisitValue(BsonValue value, int containerDepth)
         {
