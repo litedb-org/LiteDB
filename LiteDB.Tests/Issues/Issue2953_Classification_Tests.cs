@@ -362,7 +362,7 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        private sealed class FailingStream : MemoryStream
+        internal sealed class FailingStream : MemoryStream
         {
             internal const string Message = "the disk does not answer";
             private readonly int _failure;

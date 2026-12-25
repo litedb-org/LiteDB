@@ -93,7 +93,7 @@ namespace LiteDB.Engine
 
             using (var reader = _fileVersion == 7 ?
                 new FileReaderV7(_settings) :
-                (IFileReader)new FileReaderV8(_settings, options.Errors))
+                (IFileReader)new FileReaderV8(_settings, options.Errors) { Collation = options.Collation ?? currentCollation ?? Collation.Default })
             {
                 // open file reader and ready to import to new temp engine instance
                 reader.Open();
@@ -130,9 +130,7 @@ namespace LiteDB.Engine
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
-                        var report = options.GetErrorReport();
-
-                        engine.Insert("_rebuild_errors", report, BsonAutoId.Int32);
+                        InsertErrorReport(engine, options);
                     }
 
                     // update pragmas
@@ -147,6 +145,26 @@ namespace LiteDB.Engine
                 }
             }
 
+        }
+
+        /// <summary>
+        /// The report must not cost the documents, for example when the list of collections has no space for one more.
+        /// </summary>
+        private static void InsertErrorReport(LiteEngine engine, RebuildOptions options)
+        {
+            // A collection of this name can have other ids already
+            foreach (var autoId in new[] { BsonAutoId.Int32, BsonAutoId.ObjectId })
+            {
+                try
+                {
+                    engine.Insert("_rebuild_errors", options.GetErrorReport(), autoId);
+                    return;
+                }
+                catch (LiteException ex) when (ex.ErrorCode != LiteException.INVALID_DATAFILE_STATE)
+                {
+                    LOG($"the report of the rebuild was not stored: {ex.Message}", "ERROR");
+                }
+            }
         }
 
         /// <summary>

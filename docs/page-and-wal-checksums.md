@@ -71,7 +71,9 @@ Data checksum failures raise `LiteException.CHECKSUM_MISMATCH` (140), including 
 file origin and byte position, and stop an active engine. They are not silently
 repaired or marked for automatic rebuild. Explicit rebuild validates pages and
 records unreadable pages as salvage errors. Checksums detect damage; they do not
-restore data when no intact copy exists.
+restore data when no intact copy exists. Damage that shows in an untouched legacy page,
+such as a wrong page ID, is reported as `LiteException.INVALID_DATAFILE_STATE` (999)
+instead and does mark the file, see [rebuild-recovery.md](rebuild-recovery.md).
 
 ## WAL frames
 

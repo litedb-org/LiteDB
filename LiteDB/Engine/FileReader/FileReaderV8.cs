@@ -44,6 +44,9 @@ namespace LiteDB.Engine
 
         private bool _disposed;
 
+        /// <summary>The collation of the file that gets the documents.</summary>
+        internal Collation Collation { get; set; } = Collation.Default;
+
         private readonly EngineSettings _settings;
         private readonly IList<FileReaderError> _errors;
 
@@ -169,7 +172,9 @@ namespace LiteDB.Engine
         {
             var header = this.ReadPage(0, out var pageInfo);
 
-            // LoadPragmas reported a header that cannot be read
+            this.EnsureAnswer(header, pageInfo);
+
+            // LoadPragmas reported a damaged header
             var lastPageID = header.Ok ? header.Value.Buffer.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) : 0; //TOFO: tentar não usar esse valor como referencia (varrer tudo)
 
             if (lastPageID > _maxPageID)
@@ -211,7 +216,11 @@ namespace LiteDB.Engine
             }
 
             var page = result.Value;
+
+            this.ReportContradictions(page, pageInfo);
+
             var pages =
+                page.PageType == PageType.Collection ? _collectionPages :
                 page.PageType == PageType.Data ? _collectionsDataPages :
                 page.PageType == PageType.Index ? _collectionsIndexPages : null;
 
@@ -248,32 +257,24 @@ namespace LiteDB.Engine
         private void LoadCollections()
         {
             var header = this.ReadPage(0, out var pageInfo);
+            var unnamed = new HashSet<uint>();
 
-            if (header.Ok) this.LoadCollectionList(header.Value.Buffer.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE), pageInfo);
+            this.EnsureAnswer(header, pageInfo);
 
-            // for each collection loaded by datapages, check if exists in _collections
-            foreach (var colID in _collectionsDataPages.Keys)
-            {
-                if (!_collections.ContainsValue(colID)) this.AddUnnamedCollection(colID);
-            }
+            if (header.Ok) this.LoadCollectionList(header.Value.Buffer.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE), unnamed, pageInfo);
+
+            // The pages tell which collections the list lost
+            unnamed.UnionWith(_collectionsDataPages.Keys);
+            unnamed.UnionWith(_collectionPages.Values.SelectMany(x => x));
+            unnamed.UnionWith(_collectionsIndexPages.Keys.Where(this.HasDocuments));
+            unnamed.ExceptWith(_collections.Values);
+
+            this.NameCollections(unnamed);
         }
 
-        private void AddUnnamedCollection(uint colID)
-        {
-            var name = "col_" + colID;
-
-            // The list can hold a collection of this name: its documents must not get mixed with these
-            while (_collections.Keys.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) name += "_";
-
-            _collections[name] = colID;
-
-            this.HandleError($"The name of collection page {colID} is lost, its documents are in '{name}'", new PageInfo { PageID = colID, ColID = colID });
-        }
-
-        private void LoadCollectionList(BufferSlice area, PageInfo pageInfo)
+        private void LoadCollectionList(BufferSlice area, HashSet<uint> unnamed, PageInfo pageInfo)
         {
             var failure = HeaderPage.ReadCollectionList(area, out var list);
-            var unnamed = new HashSet<uint>();
 
             foreach (var entry in list)
             {
@@ -312,8 +313,6 @@ namespace LiteDB.Engine
             }
 
             if (failure != null) this.HandleError(failure, pageInfo);
-
-            foreach (var colID in unnamed) this.AddUnnamedCollection(colID);
         }
 
         /// <summary>
@@ -394,6 +393,12 @@ namespace LiteDB.Engine
             this.Report(ex, pageInfo);
 
             if (!StorageDamage.IsDamage(ex)) ExceptionDispatchInfo.Capture(ex).Throw();
+        }
+
+        /// <summary>Damage of this page is reported elsewhere, but a failure that says nothing about it always stops the rebuild.</summary>
+        private void EnsureAnswer(Result<BasePage> page, PageInfo pageInfo)
+        {
+            if (page.Fail && !StorageDamage.IsDamage(page.Exception)) this.HandleError(page.Exception, pageInfo);
         }
 
         private void Report(Exception ex, PageInfo pageInfo)

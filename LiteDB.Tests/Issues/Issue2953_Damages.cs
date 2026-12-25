@@ -25,7 +25,7 @@ namespace LiteDB.Tests.Issues
             "document's index nodes: loop", "document's index nodes: data page", "secondary index link: data page",
             "index page: type", "index page: page ID", "index page: other collection", "index page: no collection",
             "index page: page format", "collection page: index expression", "document link: another document",
-            "node link: another document", "collection page: end of a secondary index"
+            "node link: another document", "node link: empty", "node link: empty with a slot", "collection page: end of a secondary index"
         };
 
         internal static readonly Dictionary<string, Func<DamagedLegacyFile, int[]>> All = new Dictionary<string, Func<DamagedLegacyFile, int[]>>
@@ -95,6 +95,9 @@ namespace LiteDB.Tests.Issues
             ["document link: another document"] = f => Node(f, node => node.Write(f.RowAddress(Victim + 1), 2)),
 
             ["node link: another document"] = f => Node(f, node => node.Write(f.Node(Rows, "name", DamagedLegacyFile.Row(Victim + 1)["name"]).Position, 7)),
+
+            ["node link: empty"] = f => Node(f, node => node.Write(PageAddress.Empty, 7)),
+            ["node link: empty with a slot"] = f => Node(f, node => node.Write(new PageAddress(uint.MaxValue, 3), 7)),
 
             // documents
             ["document: unknown element type"] = f => Document(f, "name", (row, at) => row[at - 1] = 0x77),

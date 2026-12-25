@@ -17,6 +17,9 @@ namespace LiteDB
             LiteDB.Engine.RebuildRecovery.EnsureAvailable(_settings);
 #if NET8_0_OR_GREATER
             this.EnsureCoordination(allowCreate: !final, writing: true);
+#endif
+            if (!final) this.ConfirmDamage();
+#if NET8_0_OR_GREATER
             // A fresh connection can attach only under ownership. Announce before
             // replay/open so cached peers yield during this writer's expensive work.
             if (writing) this.StartWriterPressure();

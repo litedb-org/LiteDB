@@ -481,6 +481,8 @@ namespace LiteDB
             // Operations left a WAL below the close threshold: checkpoint it now, so
             // the data file alone is the database again once every connection closed.
             if (!closed) this.CheckpointOnDispose();
+            // Last: a checkpoint can replace the marked header by the one of the log
+            this.ConfirmDamageOnDispose();
             _handles?.Dispose();
             // Leased readers may outlive the connection; the slot file closes after the last.
             _readers.Dispose();

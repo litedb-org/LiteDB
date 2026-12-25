@@ -42,7 +42,7 @@ namespace LiteDB.Engine
                     pageInfo.PageID = pageID;
                     pageInfo.ColID = buffer.ReadUInt32(BasePage.P_COL_ID);
 
-                    ENSURE(read == PAGE_SIZE, "Page position {0} read only than {1} bytes (instead {2})", _logStream, read, PAGE_SIZE);
+                    ENSURE(read == PAGE_SIZE, "Page position {0} read only than {1} bytes (instead {2})", currentPosition, read, PAGE_SIZE);
 
                     var position = new PagePosition(pageID, currentPosition);
 

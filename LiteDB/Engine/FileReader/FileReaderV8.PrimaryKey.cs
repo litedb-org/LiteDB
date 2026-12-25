@@ -129,7 +129,7 @@ namespace LiteDB.Engine
         {
             if (!_collectionsIndexPages.TryGetValue(scan.ColID, out var indexPages)) yield break;
 
-            foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys))
+            foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x)))
             {
                 var isKnown = scan.UniqueIDs.Contains(entry.Key);
 
@@ -153,14 +153,18 @@ namespace LiteDB.Engine
                     continue;
                 }
 
-                scan.UniqueIDs.Add(entry.Key);
+                this.AddID(scan, entry.Key, isConfirmed: true);
                 this.UseBlocks(scan, entry.Key, entry.Value);
 
                 yield return doc;
             }
         }
 
-        private List<KeyValuePair<BsonValue, PageAddress>> ReadPrimaryKeys(uint pageID)
+        /// <summary>
+        /// Read the primary key nodes of an index page. With <paramref name="slots"/>, collect the indexes that have nodes
+        /// here and report the nodes that cannot be read.
+        /// </summary>
+        private List<KeyValuePair<BsonValue, PageAddress>> ReadPrimaryKeys(uint pageID, HashSet<byte> slots = null)
         {
             var keys = new List<KeyValuePair<BsonValue, PageAddress>>();
             var result = this.ReadPage(pageID, out var pageInfo);
@@ -181,14 +185,17 @@ namespace LiteDB.Engine
 
                     var node = page.GetIndexNode((byte)i);
 
+                    slots?.Add(node.Slot);
+
                     // head and tail have no document
                     if (node.Slot != PRIMARY_KEY_SLOT || node.DataBlock.IsEmpty) continue;
 
                     keys.Add(new KeyValuePair<BsonValue, PageAddress>(node.Key, node.DataBlock));
                 }
-                catch (LiteException)
+                catch (LiteException ex)
                 {
-                    // Indexes are rebuilt from the documents: a damaged node loses nothing by itself.
+                    // Indexes are rebuilt from the documents, but this node can be the only one that leads to a lost one
+                    if (slots != null) this.HandleError(StorageDamage.Report(ex, $"Index node {new PageAddress(pageID, (byte)i)}"), pageInfo);
                 }
             }
 

@@ -243,6 +243,7 @@ namespace LiteDB
 #if DEBUG || TESTING
                 CoordinationStage?.Invoke("admitted");
 #endif
+                this.ReportSnapshotDamage(snapshot.Engine, collection, query);
                 reader = snapshot.Engine.Query(collection, query);
                 var buffered = TryBuffer(reader, out var prefix);
                 if (buffered != null)

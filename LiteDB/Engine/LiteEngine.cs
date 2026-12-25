@@ -227,6 +227,9 @@ namespace LiteDB.Engine
         /// <summary>The opened header marks the data file invalid (a rebuild is due).</summary>
         internal bool InvalidDatafileState { get; private set; }
 
+        /// <summary>Damage closed this read-only engine, which cannot mark the file.</summary>
+        internal Action DamageFound { get; set; }
+
         internal List<Exception> Close(bool checkpoint = true, bool final = false)
         {
             // A close already running on another thread (the close after a failure) may still delete
@@ -311,6 +314,7 @@ namespace LiteDB.Engine
                 // Keep the data writer alive until the recovery marker is durable.
                 tc.Catch(() => _disk?.MarkAsInvalidState());
             }
+            else if (tc.InvalidDatafileState) this.DamageFound?.Invoke();
 
             // close disks streams
             tc.Catch(() => _disk?.Dispose());

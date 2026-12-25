@@ -46,6 +46,7 @@ namespace LiteDB.Engine
                 {
                     var snapshot = validation.CreateSnapshot(LockMode.Read, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
+                    var indexNodes = 0L;
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType != 0)
@@ -57,7 +58,11 @@ namespace LiteDB.Engine
                         if (memberPath)
                         {
                             // Its nodes are reused: reach each one now, not after the file was converted
-                            foreach (var _ in indexer.FindAll(index, LiteDB.Query.Ascending)) snapshot.Safepoint();
+                            foreach (var _ in indexer.FindAll(index, LiteDB.Query.Ascending))
+                            {
+                                indexNodes++;
+                                snapshot.Safepoint();
+                            }
                             if (!index.Unique) continue;
                         }
                         using (var sort = index.Unique ? new SortService(_sortDisk,
@@ -95,6 +100,7 @@ namespace LiteDB.Engine
                                 var pages = new HashSet<uint> { index.Head.PageID, index.Tail.PageID };
                                 foreach (var node in indexer.FindAll(index, LiteDB.Query.Ascending))
                                 {
+                                    indexNodes++;
                                     pages.Add(node.Position.PageID);
                                     snapshot.Safepoint();
                                 }
@@ -102,7 +108,7 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
+                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, indexNodes);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
             }
@@ -136,7 +142,7 @@ namespace LiteDB.Engine
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
                     this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null));
+                        this.FindStaleMemberPathDocuments(snapshot, indexer, null, null));
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))

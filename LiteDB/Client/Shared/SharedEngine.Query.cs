@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
 
@@ -62,7 +63,7 @@ namespace LiteDB
                 }
                 if (needsEngine)
                 {
-                    var readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner);
+                    var readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner, collection, query);
                     if (readOnly != null) return this.QuerySnapshot(collection, query, readOnly);
                     // The file needs a writable open first (creation, upgrade, index
                     // migration, format promotion, auto-rebuild): proceed as before.
@@ -131,6 +132,7 @@ namespace LiteDB
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
+                this.ReportSnapshotDamage(snapshot, collection, query);
                 var reader = snapshot.Query(collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
@@ -336,8 +338,11 @@ namespace LiteDB
         /// (missing or empty file, pending upgrade, index migration or format promotion)
         /// wrote nothing, and an invalid-state header must reach AutoRebuild.
         /// </summary>
-        private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
+        private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner, string collection, Query query)
         {
+            // The writable engine repeats a read that failed on damage before it does anything else
+            if (Volatile.Read(ref _damagedRead) != null) return null;
+
             LiteEngine snapshot;
             try
             {
@@ -356,6 +361,7 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
+            this.ReportSnapshotDamage(snapshot, collection, query);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif

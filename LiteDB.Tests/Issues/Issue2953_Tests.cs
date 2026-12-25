@@ -134,9 +134,19 @@ namespace LiteDB.Tests.Issues
         {
             internal string Name { get; }
 
-            internal BackupFile(string filename) => this.Name = BackupName(filename);
+            private readonly string _log;
 
-            public void Dispose() => WindowsFileRelease.Retry(() => File.Delete(this.Name));
+            internal BackupFile(string filename)
+            {
+                this.Name = BackupName(filename);
+                _log = FileHelper.GetLogFile(filename);
+            }
+
+            public void Dispose()
+            {
+                WindowsFileRelease.Retry(() => File.Delete(this.Name));
+                WindowsFileRelease.Retry(() => File.Delete(FileHelper.GetSuffixFile(_log, "-backup", false)));
+            }
         }
 
         internal static string BackupName(string filename) => FileHelper.GetSuffixFile(filename, "-backup", false);

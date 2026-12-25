@@ -27,6 +27,10 @@ namespace LiteDB.Engine
 
             // Continuation blocks and the document that uses them
             public readonly Dictionary<PageAddress, BsonValue> BlockUsers = new Dictionary<PageAddress, BsonValue>();
+            public readonly List<PageAddress> Continuations = new List<PageAddress>();
+
+            // The same as UniqueIDs in the collation of the new file, once a damaged _id is possible
+            public SortedSet<BsonValue> CollatedIDs;
         }
 
         public IEnumerable<BsonDocument> GetDocuments(string collection)
@@ -37,7 +41,11 @@ namespace LiteDB.Engine
 
             if (_collectionsIndexPages.TryGetValue(colID, out var indexPages))
             {
-                foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys)) scan.Keys[entry.Value] = entry.Key.GetHashCode();
+                var slots = new HashSet<byte>();
+
+                foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x, slots))) scan.Keys[entry.Value] = entry.Key.GetHashCode();
+
+                this.ReportLostIndexes(scan, slots);
             }
 
             if (!_collectionsDataPages.TryGetValue(colID, out var dataPages)) dataPages = new List<uint>();
@@ -63,7 +71,7 @@ namespace LiteDB.Engine
                 }
             }
 
-            // The primary key names another _id for these: the document that has this one by right came first
+            // The primary key has another _id for these, or none: the document that has this one by right came first
             foreach (var address in scan.Doubtful)
             {
                 var page = this.ReadPage(address.PageID, out var pageInfo).GetValue();
@@ -76,6 +84,8 @@ namespace LiteDB.Engine
             {
                 yield return doc;
             }
+
+            this.ReportUnusedBlocks(scan);
         }
 
         /// <summary>
@@ -91,7 +101,12 @@ namespace LiteDB.Engine
 
                 var doc = this.ReadDocument(scan.Collection, scan.ColID, buffer, address, ref pageInfo, out var extend, skipExtend: true);
 
-                if (extend) return null; // ignore extend block (start only in first data block)
+                if (extend)
+                {
+                    // only the first block starts a document
+                    scan.Continuations.Add(address);
+                    return null;
+                }
 
                 scan.Visited.Add(address);
 
@@ -99,13 +114,15 @@ namespace LiteDB.Engine
 
                 ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
 
-                if (!last && scan.Keys.TryGetValue(address, out var key) && key != id.GetHashCode())
+                var isConfirmed = scan.Keys.TryGetValue(address, out var key) && key == id.GetHashCode();
+
+                if (!last && !isConfirmed && scan.Keys.Count > 0)
                 {
                     scan.Doubtful.Add(address);
                     return null;
                 }
 
-                ENSURE(scan.UniqueIDs.Add(id), "Duplicated _id value: {0}", id);
+                ENSURE(this.AddID(scan, id, isConfirmed), "Duplicated _id value: {0}", id);
 
                 this.UseBlocks(scan, id, address);
 
@@ -115,10 +132,35 @@ namespace LiteDB.Engine
             {
                 scan.Visited.Add(address);
                 this.HandleError(ex, pageInfo);
+
+                // The report covers the blocks that were read before the damage
+                foreach (var block in _documentBlocks ?? new HashSet<PageAddress>())
+                {
+                    if (block != address && _documentBlocks.Contains(address) && !scan.BlockUsers.ContainsKey(block)) scan.BlockUsers[block] = BsonValue.Null;
+                }
+
                 scan.Lost[address] = _errors[_errors.Count - 1];
 
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The new file compares keys with its collation. An _id that no key confirms can be damaged, and equal another one
+        /// only there. Confirmed ones are never dropped: when they collide, the caller asked for another collation.
+        /// </summary>
+        private bool AddID(DocumentScan scan, BsonValue id, bool isConfirmed)
+        {
+            if (!isConfirmed && scan.CollatedIDs == null) scan.CollatedIDs = new SortedSet<BsonValue>(scan.UniqueIDs, this.Collation);
+
+            var isNew = scan.CollatedIDs?.Contains(id) != true;
+
+            if (!isNew && !isConfirmed) return false;
+            if (!scan.UniqueIDs.Add(id)) return false;
+
+            scan.CollatedIDs?.Add(id);
+
+            return true;
         }
 
         /// <summary>
@@ -131,7 +173,7 @@ namespace LiteDB.Engine
             {
                 if (block == address) continue;
 
-                if (scan.BlockUsers.TryGetValue(block, out var other))
+                if (scan.BlockUsers.TryGetValue(block, out var other) && !other.IsNull)
                 {
                     this.HandleError($"Documents {other} and {id} both use data block {block}: one of them has the wrong content", new PageInfo { PageID = block.PageID, ColID = scan.ColID });
                 }

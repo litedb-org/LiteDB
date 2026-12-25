@@ -44,36 +44,41 @@ a structure is read. Every reader of stored bytes reports it as
 `LiteException.INVALID_DATAFILE_STATE` (999). That error, and no other, sets the
 mark in the file header (byte 191) when the engine closes; the next open with
 `AutoRebuild` replaces the file by its readable contents and keeps the original as
-`-backup`. A read-only open changes nothing at all. A writable open that finds
-the damage while it reads changes only the mark. The first writable open of a 5.x
-file also rebuilds its indexes: damage that shows only then (a free list, a page
+`-backup`. A read-only open changes nothing at all, unless it asks for
+`AutoRebuild` and the file has the mark already. A writable open that finds the
+damage while it reads changes only the mark. The first writable open of a 5.x file
+also rebuilds its indexes: damage that shows only then (a free list, a page
 counter) can leave the file in the new format, with every document and the mark.
 
-I/O errors and wrong arguments keep their own type and never set the mark. Damage in
-another database, from which the caller reads the documents or ids for `Insert`,
-`Update`, `Upsert` or `Delete`, only rolls back the operation in this one.
+I/O errors and wrong arguments keep their own type and never set the mark. Damage
+in another database, from which the caller reads the documents or ids for
+`Insert`, `Update`, `Upsert` or `Delete`, only rolls back the operation in this
+one.
 
 A header whose collation, timeout, size limit, checkpoint size, page identity or
 collection list is damaged cannot be opened, so it cannot be marked either. With
-`AutoRebuild` it is rebuilt in the same open, if the settings and the file rights
-allow it. A size limit below the size of the rebuilt file is raised and reported.
-The collation is stored only there: if it is the damaged part, pass the original
-one as `Collation`, otherwise the open is refused.
+`AutoRebuild` it is rebuilt in the same open (in the next one if the damaged
+header is still in the log), if the settings and the file rights allow it. A size
+limit below the size of the rebuilt file is raised and reported. The collation is
+stored only there: if it is the damaged part, pass the original one as
+`Collation`, otherwise the open is refused.
 
 The rebuild reads the data pages and then the primary key, which finds documents
 on pages that no longer say what they are. Each document, index, setting or page
 that cannot be read has an entry in the collection `_rebuild_errors`. A collection
-whose name is lost is kept as `col_<page number>`, followed by `_` if that name is
-taken; so is one that shares its name or its page with another collection, because
-nothing tells which entry is right. A document is lost and reported when a page of
-its content names another existing collection. Two documents that lead to the same
-content are both kept and both reported: one of them has the wrong content. A
-document whose damaged `_id` equals that of another one never replaces it.
+whose name is lost is kept as `col_<page number>`, or under a short name when so
+many names are lost that these do not fit into the header, followed by `_` if that
+name is taken; so is one that shares its name or its page with another collection,
+because nothing tells which entry is right. A document is lost and reported when a
+page of its content names another existing collection. Two documents that lead to
+the same content are both kept and both reported: one of them has the wrong
+content. A document whose damaged `_id` equals that of another one never replaces
+it.
 
-A failure that says nothing about the stored bytes (an I/O error, missing
-rights, too little memory) stops the rebuild and leaves the original file. A
-damaged value that is still a valid value, also in the expression of an index,
-cannot be recognized.
+A failure that says nothing about the stored bytes (an I/O error, missing rights,
+too little memory) stops the rebuild and leaves the original file. A damaged value
+that is still a valid value, also in the expression of an index, cannot be
+recognized.
 
 ## Recovering a guarded database
 
