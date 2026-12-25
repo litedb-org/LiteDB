@@ -196,7 +196,7 @@ namespace LiteDB.Engine
             this.SyncLogBarrier(stream);
             // The WAL may have been created (or recreated after a checkpoint deleted it) by
             // this or a crashed engine: make its name durable before a commit depends on it.
-            if (!_logDirectorySynced) this.SyncLogDirectory();
+            if (!_logDirectorySynced) this.SyncLogName();
         }
 
         /// <summary>
@@ -216,7 +216,7 @@ namespace LiteDB.Engine
                 if (!this.LogSyncUnverified)
                 {
                     _logSyncProven = true;
-                    _unsyncedCommits = false;
+                    if (!this.LogDirectorySyncPending) _unsyncedCommits = false;
                 }
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
@@ -274,6 +274,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// After <see cref="SyncLogBarrier"/>, still in the same hold of the log writer lock: make the log's name
+        /// durable too, which completes the sync of every commit in it.
+        /// </summary>
+        private void SyncLogName()
+        {
+            if (!this.LogDirectorySyncPending) return;
+            this.SyncLogDirectory();
+            if (!this.LogSyncUnverified) _unsyncedCommits = false;
+        }
+
+        /// <summary>
         /// Sync the WAL directory entry unless the log storage already refused to sync:
         /// then no power-loss guarantee is claimed and the directory sync adds nothing.
         /// A directory that answers "cannot sync" (#2242) is reported through
@@ -296,6 +307,8 @@ namespace LiteDB.Engine
                 if (_sharedDurability != null) _sharedDurability.Degraded = true;
                 LOG($"log directory rejected a durable sync ({ex.GetType().Name} 0x{ex.HResult:X8}); a new WAL's name is not claimed durable", "DISK");
             }
+            // Without its name, the log is lost with everything in it.
+            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
         }
 
         /// <summary>

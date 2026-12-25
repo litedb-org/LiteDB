@@ -44,7 +44,7 @@ namespace LiteDB.Engine
                 return;
             }
             SyncLogBarrier(log);
-            SyncLogDirectory();
+            SyncLogName();
         }
 
         private void PrepareCheckpointHeader(uint? verifiedBody = null, int barriers = 4)

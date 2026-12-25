@@ -56,7 +56,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Publish a commit whose ticket was completed. When a failure stops the engine meanwhile, the commit is
+        /// Publish a commit after its sync. When a failure stops the engine meanwhile, the commit is
         /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
         /// </summary>
         internal void PublishCompletedCommit(int version)

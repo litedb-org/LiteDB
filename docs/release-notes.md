@@ -727,6 +727,8 @@ succeeds. The failure stays visible:
 - A Direct database is stopped, and its next call throws the `IOException` above. A Shared connection starts the
   next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
 - The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
+- A two-file Shared connection (`Shared One File=false`, and always below .NET 8) also checkpoints when a call closes its
+  engine, from 50 log pages on. As before, a failure of that checkpoint is not reported: the log stays for the next call.
 
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync

@@ -64,6 +64,10 @@ namespace LiteDB.Tests.Issues
                 db.CheckpointSize = 0;
                 db.GetCollection("rows").Insert(Row(1));
                 Field<bool>(Field<DiskService>(engine, "_disk"), "_unsyncedCommits").Should().Be(unsynced);
+                // The first checkpoint of an engine syncs the log and then its name: that ends the doubt, if the
+                // syncs report failures at all.
+                engine.Checkpoint();
+                Field<bool>(Field<DiskService>(engine, "_disk"), "_unsyncedCommits").Should().Be(unverified);
             }
             finally { NativeFileSync.SimulateRuntimeSync = false; }
         }
@@ -184,6 +188,126 @@ namespace LiteDB.Tests.Issues
                 hits.Should().Be(1, "the close does not sync the log again after a failed sync");
             }
             file.VerifyRows(1);
+        }
+
+        /// <summary>
+        /// The same for a failed write or sync of the data file. The commit is saved in the log and reported so; the
+        /// close leaves the log alone instead of copying it again through the handle that failed.
+        /// </summary>
+        [Theory]
+        [InlineData(null, "sync")]
+        [InlineData("secret", "sync")]
+        [InlineData("secret", "write")]
+        [InlineData("secret", "write-denied")]
+        public void Dispose_while_the_checkpoint_fails_in_the_data_file(string password, string failure)
+        {
+            using var file = new SeededFile(password);
+            file.Seed();
+            using var events = new CheckpointEvents(file.Filename);
+            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            using var closing = new ManualResetEventSlim();
+            Field<EngineState>(engine, "_state").CloseBegun = closing.Set;
+            var checkpointing = false;
+            var uses = 0;
+            Thread close = null;
+            bool Fails()
+            {
+                if (!checkpointing || Interlocked.Increment(ref uses) > 1) return false;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                close.Start();
+                closing.Wait(Bound).Should().BeTrue();
+                return true;
+            }
+            engine.CheckpointStage = stage => checkpointing = true;
+            if (failure != "sync") engine.SimulateDataWriteFail = page =>
+            {
+                if (Fails()) throw failure == "write" ? new IOException("full") : new UnauthorizedAccessException("denied");
+            };
+            using (new SyncErrno(path => failure == "sync" && path == file.Filename && Fails() ? EIO : 0))
+            {
+                db.GetCollection("rows").Insert(Row(1));
+                close.Join(Bound).Should().BeTrue();
+                uses.Should().Be(1, "nothing goes through the failed handle again");
+                events.Messages.Should().ContainSingle();
+            }
+            file.VerifyRows(1);
+        }
+
+        /// <summary>A log in memory goes with the engine, also when a Dispose closes it during the failed checkpoint.</summary>
+        [Fact]
+        public void Dispose_while_the_checkpoint_of_a_log_in_memory_fails()
+        {
+            using var data = new LimitedStream(long.MaxValue);
+            using var engine = new LiteEngine(new EngineSettings { DataStream = data });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 1;
+            db.GetCollection("rows").Insert(Row(1));
+            using var closing = new ManualResetEventSlim();
+            Field<EngineState>(engine, "_state").CloseBegun = closing.Set;
+            Thread close = null;
+            engine.SimulateDataWriteFail = page =>
+            {
+                if (close != null) return;
+                close = new Thread(() => Record.Exception(engine.Dispose));
+                close.Start();
+                closing.Wait(Bound).Should().BeTrue();
+                throw new IOException("full");
+            };
+            Action insert = () => db.GetCollection("rows").Insert(Row(2));
+            insert.Should().Throw<IOException>();
+            close.Join(Bound).Should().BeTrue();
+            using var reopened = new LiteDatabase(new MemoryStream(data.ToArray()));
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+        }
+
+        /// <summary>
+        /// Without the log's name in its directory, the log can be lost with every commit in it. A commit that was
+        /// not synced before is in doubt after that sync fails, and no longer after both syncs succeeded.
+        /// </summary>
+        [Theory]
+        [InlineData(null, "directory", false)]
+        [InlineData("secret", "directory", false)]
+        [InlineData(null, "second-log-sync", true)]
+        [InlineData("secret", "second-log-sync", true)]
+        public void Opted_out_commit_and_a_later_failed_sync_of_the_checkpoint(string password, string failure, bool saved)
+        {
+            if (failure == "directory" && Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no such sync there
+            using var file = new SeededFile(password);
+            using (var db = file.Open(ConnectionType.Direct))
+            {
+                db.GetCollection("rows").Insert(Row(0));
+                db.CheckpointSize = saved ? 0 : 1;
+            }
+            using (var engine = new LiteEngine(file.Settings(durable: false)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                // The first checkpoint of an engine syncs the log's name after its second sync, a later one has it.
+                if (saved)
+                {
+                    db.GetCollection("rows").Insert(Row(1));
+                    engine.Checkpoint();
+                    db.CheckpointSize = 1;
+                }
+                var checkpointing = false;
+                var syncs = 0;
+                engine.CheckpointStage = stage => checkpointing = true;
+                using (new SyncErrno(path => saved && checkpointing && path == file.Log && ++syncs == 2 ? EIO : 0))
+                {
+                    if (!saved) NativeFileSync.SimulateDirectoryErrno = path => { syncs++; return EIO; };
+                    try
+                    {
+                        var insert = Record.Exception(() => db.GetCollection("rows").Insert(Row(2)));
+                        syncs.Should().BeGreaterThan(0);
+                        engine.StorageUncertain.Should().BeTrue();
+                        if (saved) insert.Should().BeNull("the first sync covered the commit");
+                        else insert.Should().BeAssignableTo<IOException>();
+                    }
+                    finally { NativeFileSync.SimulateDirectoryErrno = null; }
+                }
+            }
+            if (saved) file.VerifyRows(1, 2);
+            else file.VerifyRows(2);
         }
 
         /// <summary>Thread.Interrupt ends the checkpoint, not the saved commit; the thread still gets its interrupt.</summary>

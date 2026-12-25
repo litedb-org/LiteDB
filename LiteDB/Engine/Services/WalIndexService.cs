@@ -205,7 +205,7 @@ namespace LiteDB.Engine
             // their synchronous flush in WriteLogDisk.
             if (_disk.CommitGroup == null)
             {
-                if (_signals is IWriteAdmissionSignals) _disk.PublishDurableCommit(visible);
+                if (_signals is IWriteAdmissionSignals) _disk.PublishCompletedCommit(visible);
                 else _signals?.Committed(visible);
             }
         }
