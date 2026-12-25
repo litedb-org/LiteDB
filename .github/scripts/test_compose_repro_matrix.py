@@ -61,7 +61,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3202_SystemCollectionStopsEngine",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
-                          "SharedSymlinkedTmpfsCoordination",
+                          "QueryAnd_LosesGrouping", "SharedSymlinkedTmpfsCoordination",
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease"},
                          {repro["name"] for repro in active})

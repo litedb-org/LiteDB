@@ -398,3 +398,12 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
   the keys of the other form; run `Rebuild` with this version afterwards (a unique index with colliding keys has to
   be dropped first). If it rebuilds the file, it
   turns such indexes into those of the second form; drop them and create them again.
+
+## `Query.And` combines whole conditions
+
+`Query.And("a = 1 OR a = 2", "b = 1")` meant `a = 1 OR (a = 2 AND b = 1)`, so queries returned and
+`DeleteMany` deleted documents that do not match the second condition. The same happened with the `OR` on
+the right side, with three or more conditions and with parameters. 5.0.21 and earlier releases do this too.
+Now an `OR` condition gets parentheses inside an `AND`. Conditions that were already in parentheses, built with
+`Query.Or`, or passed to separate `Where` calls were right before and do not change. `ToSQL` writes the
+same parentheses when a query has several conditions.
