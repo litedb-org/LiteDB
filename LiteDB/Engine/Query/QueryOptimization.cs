@@ -253,13 +253,10 @@ namespace LiteDB.Engine
 
             // fill filter using all expressions (remove selected term used in Index)
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
-            // rows changed while the query is open are tested again, first with the conditions the index answered: a
-            // filter can fail for rows that these exclude. The vector index tests rows itself, with its own metric.
-            if (this.TestsRowsAgain)
+            // a row that changes while the query is open is tested again. The vector index tests rows itself, with its own metric.
+            if (_snapshot.Mode == LockMode.Write && !(_queryPlan.Index is VectorIndexQuery))
             {
-                _queryPlan.Where = (_queryPlan.Index is VectorIndexQuery ? Enumerable.Empty<BsonExpression>() : _terms.Except(_queryPlan.Filters))
-                    .Concat(_queryPlan.Filters)
-                    .ToArray();
+                _queryPlan.IndexConditions = _terms.Except(_queryPlan.Filters).ToArray();
             }
 
             if (_constantFalse) this.UseEmptyInput();

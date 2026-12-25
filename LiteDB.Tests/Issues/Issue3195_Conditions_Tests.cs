@@ -89,6 +89,82 @@ namespace LiteDB.Tests.Issues
             col.Count().Should().Be(11);
         }
 
+        [Theory]
+        [InlineData(DateTimeKind.Utc, "Z")]
+        [InlineData(DateTimeKind.Unspecified, "")]
+        public void Row_that_keeps_its_computed_index_key_is_returned_after_another_field_changed(DateTimeKind kind, string key)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            // the index has the kind of the caller's date, but the database returns local dates
+            col.EnsureIndex("kind", "FORMAT($.d, '%K')");
+            BsonDocument Row(int id, int x) => new BsonDocument { ["_id"] = id, ["d"] = new DateTime(2024, 1, 2, 3, 4, 5, kind), ["x"] = x };
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            for (var i = 1; i <= 4; i++) col.Insert(Row(i, 0));
+            var condition = BsonExpression.Create("FORMAT($.d, '%K') = @0", key);
+            col.Query().Where(condition).GetPlan()["index"]["name"].AsString.Should().Be("kind");
+            col.Count(condition).Should().Be(4);
+            foreach (var row in col.Find(condition))
+            {
+                seen.Add(row["_id"]);
+                if (seen.Count == 1) for (var i = 1; i <= 4; i++) if (i != seen[0]) col.Update(Row(i, 1));
+            }
+            col.Count(condition).Should().Be(4);
+            db.Commit();
+
+            seen.Should().BeEquivalentTo(new[] { 1, 2, 3, 4 });
+        }
+
+        [Fact]
+        public void Changed_row_without_a_key_for_a_dropped_index_is_left_out()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.EnsureIndex("year", "SUBSTRING($.t, 0, 4)");
+            col.Insert(Enumerable.Range(1, 6).Select(i => new BsonDocument { ["_id"] = i, ["t"] = "2020-01" }));
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            foreach (var row in col.Find("SUBSTRING($.t, 0, 4) = '2020'"))
+            {
+                seen.Add(row["_id"]);
+                if (seen.Count > 1) continue;
+                col.DropIndex("year");
+                col.Update(new BsonDocument { ["_id"] = seen[0] == 4 ? 5 : 4, ["t"] = "z" });
+            }
+            db.Commit().Should().BeTrue();
+
+            seen.Should().BeEquivalentTo(Enumerable.Range(1, 6).Where(x => x != (seen[0] == 4 ? 5 : 4)));
+        }
+
+        [Fact]
+        public void Values_selected_from_all_rows_are_those_of_the_start()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i }));
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            using (var reader = col.Query().Select("*.n").ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    seen.Add(reader.Current.IsDocument ? reader.Current["n"] : reader.Current);
+                    if (seen.Count != 3) continue;
+                    col.Delete(4);
+                    col.Insert(new BsonDocument { ["_id"] = 100, ["n"] = 100 });
+                }
+            }
+            db.Commit();
+
+            seen.Should().Equal(Enumerable.Range(1, 10));
+        }
+
         [Fact]
         public void Changed_row_outside_the_index_range_is_not_tested_with_the_filter()
         {

@@ -57,9 +57,10 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   offset and limit (a sorted one has them already). So membership, order and window are those of the start.
   Groups and aggregates are computed to the end instead. A new way to change rows or indexes needs this
   call; a new query stage that keeps addresses or loads rows late needs `OpenRows`.
-- A row read ahead is left out if it was deleted (its address may belong to a new row) and tested again with
-  `QueryPlan.Where` if it was updated: the conditions of the index, then the filters, with a copy of the
-  parameters. If an included collection changed, every later row is tested again, for a sorted query
+- A row read ahead is left out if it was deleted (its address may belong to a new row) and tested again
+  if it was updated. The conditions of the index are tested at the update, with the document that its keys
+  are made from (the stored one can have dates of another kind), the filters when the row is reached. Both
+  use a copy of the parameters. If an included collection changed, every later row is tested again, for a sorted query
   also when its own collection is on a read snapshot. See `Issue3195_Model_Tests`.
 - Errors of the query wait for the loop; storage failures prevent the change. Exception types do not tell
   them apart: code that reads or decodes a file marks what it throws with `ReadFailure`.

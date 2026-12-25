@@ -161,13 +161,15 @@ namespace LiteDB.Tests.Issues
             reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, 200));
         }
 
-        public enum Damage { Document, FilteredDocument, IndexNode, IndexKey, IncludedKey }
+        public enum Damage { Document, FilteredDocument, IndexNode, IndexKey, SortedKey, GroupedKey, IncludedKey }
 
         [Theory]
         [InlineData(Damage.Document)]
         [InlineData(Damage.FilteredDocument)]
         [InlineData(Damage.IndexNode)]
         [InlineData(Damage.IndexKey)]
+        [InlineData(Damage.SortedKey)]
+        [InlineData(Damage.GroupedKey)]
         [InlineData(Damage.IncludedKey)]
         public void Damage_met_while_reading_ahead_prevents_the_change(Damage damage)
         {
@@ -190,7 +192,10 @@ namespace LiteDB.Tests.Issues
             // the test can only damage pages of a write snapshot
             if (damage == Damage.IncludedKey) db.GetCollection("others").Delete(3000);
             if (damage == Damage.IncludedKey) query.Include("$.o").Where("$.o.v = 1");
-            using var rows = query.ToEnumerable().GetEnumerator();
+            var result = damage == Damage.SortedKey ? query.OrderBy("_id + 0").Select("{ _id }") :
+                damage == Damage.GroupedKey ? query.GroupBy("_id - _id % 1500").Select("{ k: @key, a: (*._id ANY = 1700), c: SUM(*._id) }") : query;
+            if (damage == Damage.SortedKey || damage == Damage.GroupedKey) result.GetPlan()["lookup"]["loader"].AsString.Should().Be("index");
+            using var rows = result.ToEnumerable().GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
             var included = engine.GetMonitor().GetThreadTransaction().Snapshots.FirstOrDefault(x => x.CollectionName == "others")?.CollectionPage.PageID;
@@ -286,6 +291,23 @@ namespace LiteDB.Tests.Issues
                 if (reads < fail) error.Should().BeNull();
                 else error.Should().BeOfType<UnauthorizedAccessException>("read {0} failed", fail);
             }
+        }
+
+        [Fact]
+        public void Reading_a_plain_scan_ahead_loads_no_document()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = Fill(db, 100);
+
+            db.BeginTrans();
+            col.Update(col.FindById(100));
+            using var rows = col.FindAll().GetEnumerator();
+            rows.MoveNext().Should().BeTrue();
+            BorrowedQueryDiagnostics.Reset();
+            col.Insert(new BsonDocument { ["_id"] = 200 });
+
+            BorrowedQueryDiagnostics.DocumentsMaterialized.Should().Be(0);
+            db.Rollback();
         }
 
         [Theory]

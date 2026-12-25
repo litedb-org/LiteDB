@@ -14,6 +14,8 @@ namespace LiteDB.Engine
     {
         private readonly Snapshot _snapshot;
         private readonly TransactionService _transaction;
+        private readonly IReadOnlyList<BsonExpression> _indexConditions;
+        private readonly Collation _collation;
 
         // Reads the rest of the result. Null when nothing is left to read or it was read already.
         private Action _readRest;
@@ -24,13 +26,18 @@ namespace LiteDB.Engine
         // The row the caller holds. A scan goes on without reading it again, so changing it is safe.
         private PageAddress _current = PageAddress.Empty;
 
-        // Other rows changed since the query opened. True = deleted, and stays so when an insert reuses the address.
-        private Dictionary<PageAddress, bool> _changed;
+        private enum Change : byte { Updated, LeftIndex, Deleted }
 
-        public OpenRows(Snapshot snapshot, TransactionService transaction)
+        // Other rows changed since the query opened. A deleted one stays so when an insert reuses the address.
+        private Dictionary<PageAddress, Change> _changed;
+
+        /// <param name="indexConditions">Conditions that the index of the query answers</param>
+        public OpenRows(Snapshot snapshot, TransactionService transaction, IReadOnlyList<BsonExpression> indexConditions, Collation collation)
         {
             _snapshot = snapshot;
             _transaction = transaction;
+            _indexConditions = indexConditions;
+            _collation = collation;
         }
 
         /// <summary>
@@ -47,7 +54,8 @@ namespace LiteDB.Engine
         /// <summary>
         /// Called before a document is changed or deleted, or with an empty address before one is added or an index dropped
         /// </summary>
-        public void BeforeChange(PageAddress address, bool deleted)
+        /// <param name="document">New content of a changed document, null for a deleted one</param>
+        public void BeforeChange(PageAddress address, BsonDocument document)
         {
             if (!address.IsEmpty && address == _current) return;
 
@@ -57,8 +65,35 @@ namespace LiteDB.Engine
 
             if (address.IsEmpty || !_followsChanges) return;
 
-            _changed ??= new Dictionary<PageAddress, bool>();
-            _changed[address] = deleted || (_changed.TryGetValue(address, out var gone) && gone);
+            _changed ??= new Dictionary<PageAddress, Change>();
+
+            if (_changed.TryGetValue(address, out var change) && change == Change.Deleted) return;
+
+            _changed[address] = document == null ? Change.Deleted : this.StaysInIndex(document) ? Change.Updated : Change.LeftIndex;
+        }
+
+        /// <summary>
+        /// Test the conditions of the index with the document its keys are made from. The stored one can give others: its
+        /// dates have the kind the database returns, not the one the caller used.
+        /// </summary>
+        private bool StaysInIndex(BsonDocument document)
+        {
+            try
+            {
+                foreach (var condition in _indexConditions)
+                {
+                    var result = condition.ExecuteScalar(document, _collation);
+
+                    if (!result.IsBoolean || !result.AsBoolean) return false;
+                }
+
+                return true;
+            }
+            catch (Exception)
+            {
+                // it has no key: with the index the change itself fails, and after it was dropped it must not
+                return false;
+            }
         }
 
         /// <summary>
@@ -68,7 +103,7 @@ namespace LiteDB.Engine
         /// <param name="getAddress">Document address of a source row</param>
         /// <param name="load">Result of a source row</param>
         /// <param name="reload">Result of a document address, once the source was read to its end</param>
-        /// <param name="matches">Tests a changed document against the query's conditions</param>
+        /// <param name="matches">Tests a document against the conditions the index does not answer</param>
         /// <param name="matchAll">True if every row that was read ahead must be tested, not only changed ones. Asked for each row.</param>
         public IEnumerable<TResult> Follow<TSource, TResult>(IEnumerable<TSource> source, Func<TSource, PageAddress> getAddress,
             Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches, Func<bool> matchAll)
@@ -110,10 +145,10 @@ namespace LiteDB.Engine
 
             foreach (var address in addresses)
             {
-                var deleted = false;
-                var changed = _changed != null && _changed.TryGetValue(address, out deleted);
+                var change = Change.Updated;
+                var changed = _changed != null && _changed.TryGetValue(address, out change);
 
-                if (deleted || ((changed || matchAll()) && !matches(address)))
+                if (change != Change.Updated || ((changed || matchAll()) && !matches(address)))
                 {
                     _transaction.Safepoint();
                     continue;

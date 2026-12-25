@@ -116,7 +116,7 @@ namespace LiteDB.Engine
             if (rejectInvalidLocalTime) this.RejectInvalidLocalTime(doc);
 
             // open queries of this transaction may still have to read this row
-            snapshot.BeforeUpdate(pkNode.DataBlock);
+            snapshot.BeforeUpdate(pkNode.DataBlock, doc);
 
             // update data storage
             data.Update(col, pkNode.DataBlock, doc);

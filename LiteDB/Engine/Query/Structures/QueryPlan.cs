@@ -85,11 +85,9 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
-        /// All conditions of a query on a write snapshot or with included documents, in the order the plan applies them:
-        /// those the index answers, then the filters. Without the one of a vector index, which tests rows itself. Their
-        /// parameters are a copy, because the caller can change them while the result is open.
+        /// Conditions of a query on a write snapshot that its index answers, so that <see cref="Filters"/> does not have them
         /// </summary>
-        internal IReadOnlyList<BsonExpression> Where { get; set; }
+        internal IReadOnlyList<BsonExpression> IndexConditions { get; set; } = Array.Empty<BsonExpression>();
 
         /// <summary>
         /// True if the result combines documents. The source alone, as in Query().Select("*"), returns them one by one.

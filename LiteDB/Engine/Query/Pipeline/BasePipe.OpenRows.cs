@@ -107,17 +107,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Test a document that was changed after the query selected it. The index and the sorter read its old content.
+        /// Test a document that may have changed after the query selected it. OpenRows tests the conditions of the index.
         /// </summary>
         private bool StillMatches(PageAddress address)
         {
             if (_plan.Index is VectorIndexQuery vector && !vector.IsNear(address)) return false;
 
-            if (_plan.Where.Count == 0) return true;
+            if (_plan.Filters.Count == 0) return true;
 
             var source = this.LoadIncluded(address);
 
-            foreach (var expr in _plan.Where) source = this.Filter(source, expr);
+            foreach (var expr in _plan.Filters) source = this.Filter(source, expr);
 
             return source.Any();
         }

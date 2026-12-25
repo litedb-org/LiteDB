@@ -66,13 +66,22 @@ namespace LiteDB.Engine
 
         public BsonDocument Load(PageAddress rawId)
         {
-            return this.Load(_indexer.GetNode(rawId));
+            return this.Load(this.GetNode(rawId));
         }
 
         /// <summary>
         /// Get the address of the document behind a RawId of this lookup. An index node can go with a change of its row.
         /// </summary>
-        internal PageAddress GetDataBlock(PageAddress rawId) => _indexer.GetNode(rawId).DataBlock;
+        internal PageAddress GetDataBlock(PageAddress rawId) => this.GetNode(rawId).DataBlock;
+
+        private IndexNode GetNode(PageAddress rawId)
+        {
+            try
+            {
+                return _indexer.GetNode(rawId);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
+        }
 
         /// <summary>
         /// Load the same content as from the index, but from the document

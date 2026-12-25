@@ -197,7 +197,7 @@ namespace LiteDB.Tests.Issues
                 yield return new PageAddress(2, 0);
             }
 
-            var open = new OpenRows(snapshot, engine.GetMonitor().GetThreadTransaction());
+            var open = new OpenRows(snapshot, engine.GetMonitor().GetThreadTransaction(), Array.Empty<BsonExpression>(), Collation.Default);
             open.Open();
             using var rows = open.Follow(Source(), x => x, x => x, x => x, x => true, () => false).GetEnumerator();
             rows.MoveNext().Should().BeTrue();

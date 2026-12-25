@@ -33,19 +33,19 @@ namespace LiteDB.Engine
         /// <summary>
         /// Must be called before a document of this snapshot is updated. May reach a safepoint: hold no page across it.
         /// </summary>
-        internal void BeforeUpdate(PageAddress dataBlock) => this.BeforeChange(dataBlock, false);
+        internal void BeforeUpdate(PageAddress dataBlock, BsonDocument document) => this.BeforeChange(dataBlock, document);
 
         /// <summary>
         /// Must be called before a document of this snapshot is deleted. May reach a safepoint: hold no page across it.
         /// </summary>
-        internal void BeforeDelete(PageAddress dataBlock) => this.BeforeChange(dataBlock, true);
+        internal void BeforeDelete(PageAddress dataBlock) => this.BeforeChange(dataBlock, null);
 
         /// <summary>
         /// Must be called before a document is added or an index is dropped. May reach a safepoint: hold no page across it.
         /// </summary>
-        internal void BeforeInsertOrDropIndex() => this.BeforeChange(PageAddress.Empty, false);
+        internal void BeforeInsertOrDropIndex() => this.BeforeChange(PageAddress.Empty, null);
 
-        private void BeforeChange(PageAddress dataBlock, bool deleted)
+        private void BeforeChange(PageAddress dataBlock, BsonDocument document)
         {
             unchecked { this.Changes++; }
 
@@ -53,7 +53,7 @@ namespace LiteDB.Engine
 
             lock (_openRows)
             {
-                foreach (var rows in _openRows) rows.BeforeChange(dataBlock, deleted);
+                foreach (var rows in _openRows) rows.BeforeChange(dataBlock, document);
             }
         }
     }
