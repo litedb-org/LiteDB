@@ -7,7 +7,7 @@ LiteDB uses GitVersion for semantic versioning across local builds and CI. The c
 
 ## Branch semantics
 
-- `master` is the mainline branch. Each direct commit or merge increments the patch number unless an annotated `v*` tag (or `+semver:` directive) requests a larger bump.
+- `master` is the mainline branch. A commit with a `vX.Y.Z` tag has exactly that version. Any other commit gets the next version followed by the commit count, for example `6.0.0-1831`, which NuGet treats as a prerelease; so a release needs the tag.
 - `dev` tracks the next patch version and produces prerelease builds like `6.0.1-prerelease.0003`. The numeric suffix is zero-padded for predictable ordering.
 - Feature branches (`feature/*`, `bugfix/*`, `chore/*`, `refactor/*`, `pr/*`) inherit their base version but do not publish artifacts. They exist purely for validation.
 
@@ -16,8 +16,8 @@ The first prerelease that precedes the 6.0.0 release (commit `a0298891ddcaf7ba48
 ## GitHub workflows
 
 - `publish-prerelease.yml` runs on every push to `dev`. It resolves one semantic version with GitVersion, runs the full test suite and Native AOT package/source gates, packs the matching `LiteDB` runtime and `LiteDB.SourceGenerator` analyzer archives, validates their package contract, and pushes the resulting prerelease pair to NuGet. GitHub releases are intentionally skipped for now.
-- `publish-release.yml` is manual (`workflow_dispatch`). It computes one release version and can optionally push the validated matching package pair to NuGet and/or create a GitHub release via boolean inputs. First it runs the complete `LiteDB.Tests` suite on Linux with .NET 8 and .NET 10, in the same partitions as CI (about 40 minutes); the publishing job then requires that the ref still names the tested commit. Other platforms are not repeated here: check a green Full CI run of the release commit. It runs the package-consumer and source-project Native AOT gates directly before pairing, packing, and validating both archives. GitHub releases use a zero-padded prerelease counter for predictable sorting in the UI, while NuGet publishing keeps the standard GitVersion output. By default it performs a dry run (build + pack only) so we keep the publishing path disabled until explicitly requested.
-- `tag-version.yml` lets you start a manual major/minor/patch bump. It tags the specified ref (defaults to `master`) with the next `v*` version so future builds pick up the new baseline. Use this after validating a release candidate.
+- `publish-release.yml` is manual (`workflow_dispatch`). It computes one release version and can optionally push the validated matching package pair to NuGet and/or create a GitHub release via boolean inputs. Both need a `vX.Y.Z` tag on the released commit, and the package version must equal it. The run must be started from the ref it releases ("Use workflow from"), because GitVersion takes the branch from there: a release of `master` started from `dev` would get a prerelease version and the development-build guard. `scripts/check-release-ref.sh` checks both before the tests start. Then the workflow runs the complete `LiteDB.Tests` suite on Linux with .NET 8 and .NET 10, in the same partitions as CI (about 40 minutes); the publishing job then requires that the ref still names the tested commit. Other platforms are not repeated here: check a green Full CI run of the release commit. It runs the package-consumer and source-project Native AOT gates directly before pairing, packing, and validating both archives. GitHub releases use a zero-padded prerelease counter for predictable sorting in the UI, while NuGet publishing keeps the standard GitVersion output. By default it performs a dry run (build + pack only) so we keep the publishing path disabled until explicitly requested.
+- `tag-version.yml` lets you start a manual major/minor/patch bump. It tags the specified ref (defaults to `master`) with the version after the newest stable `v*` tag that the ref contains (`scripts/next-release-version.sh`): after `v5.0.22`, `major` gives `v6.0.0`. It refuses a version older than prereleases already made from that code. Use this after validating a release candidate.
 
 GitVersion's `prerelease` label enables `LiteDBPreDev=true` during compilation, and the prerelease workflow also sets the property explicitly. That compilation property adds the development-build safety guard and its explicit acknowledgement API to the package. Stable builds have no prerelease label and do not set the property, so neither the guard nor `LiteDBPragmas` is present in their binaries.
 
@@ -46,6 +46,7 @@ Both scripts resolve the git ref to a SHA, execute GitVersion with the repositor
 1. Merge the desired changes into `master`.
 2. Run the **Tag version** workflow from the Actions tab, pick `master`, and choose `patch`, `minor`, or `major`.
 3. The workflow creates and pushes the annotated `v*` tag. The next prerelease build from `dev` will increment accordingly, and the next stable run from `master` will match the tagged version.
+4. Run **Publish release** from `master` (both "Use workflow from" and `ref`), first with both publish switches off, then with them on.
 
 `+semver:` commit messages are still honoured. For example, including `+semver: minor` in a commit on `master` advances the minor version even without a tag.
 
