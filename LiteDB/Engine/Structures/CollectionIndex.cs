@@ -47,7 +47,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Indicate if this index has distinct values only
         /// </summary>
-        public bool Unique { get; }
+        public bool Unique { get; internal set; }
 
         /// <summary>
         /// Head page address for this index

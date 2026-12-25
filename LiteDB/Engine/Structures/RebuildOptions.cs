@@ -11,6 +11,8 @@ namespace LiteDB.Engine
     /// </summary>
     public class RebuildOptions
     {
+        internal const string ERRORS_COLLECTION = "_rebuild_errors";
+
         /// <summary>
         /// A random BuildID identifier
         /// </summary>
@@ -70,11 +72,19 @@ namespace LiteDB.Engine
         /// </summary>
         public IEnumerable<BsonDocument> GetErrorReport()
         {
-            var docs = this.Errors.Select(x => new BsonDocument
+            return this.Errors.Select(this.CreateReport);
+        }
+
+        /// <summary>
+        /// Create the _rebuild_errors document of a single error
+        /// </summary>
+        internal BsonDocument CreateReport(FileReaderError x)
+        {
+            var doc = new BsonDocument
             {
                 ["buildId"] = _buildId,
                 ["created"] = x.Created,
-                ["pageID"] = (int)x.PageID,
+                ["pageID"] = x.PageID.HasValue ? (int)x.PageID.Value : BsonValue.Null,
                 ["positionID"] = (long)x.Position,
                 ["origin"] = x.Origin.ToString(),
                 ["pageType"] = x.PageType.ToString(),
@@ -87,9 +97,14 @@ namespace LiteDB.Engine
                     ["inner"] = x.Exception.InnerException?.Message,
                     ["stacktrace"] = x.Exception.StackTrace
                 },
-            });
+            };
 
-            return docs;
+            if (x.Collection != null) doc["collection"] = x.Collection;
+            if (x.DocumentId != null) doc["documentId"] = x.DocumentId;
+            if (x.KeptId != null) doc["keptId"] = x.KeptId;
+            if (x.Document != null) doc["document"] = x.Document;
+
+            return doc;
         }
     }
 }

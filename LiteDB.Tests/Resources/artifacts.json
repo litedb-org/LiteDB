@@ -1,6 +1,10 @@
 {
-  "revision": "d2d34f3de6373953644b037248533530bbebb87b",
+  "revision": "3739d8c5fd9e497a8481702182e402a161ee8fae",
   "files": {
+    "DuplicateKeys_4_1_4.zip": {
+      "path": "compatibility/fixtures/DuplicateKeys_4_1_4.zip",
+      "sha256": "a67961b710c54e8e40a9e35032833c9d704a6f85004fd7f5a0de5949e57126bf"
+    },
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
       "sha256": "939cbf90a733d4b9b8ab268aa579d61e3a68463500a3f45d7f5c36303b60a999"

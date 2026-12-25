@@ -17,6 +17,16 @@ namespace LiteDB.Engine
         public PageType PageType { get; set; }
         public string Collection { get; set; }
         public string Message { get; set; }
+
+        /// <summary>The _id of a document that was not imported</summary>
+        public BsonValue DocumentId { get; set; }
+
+        /// <summary>The _id of the document that was imported instead</summary>
+        public BsonValue KeptId { get; set; }
+
+        /// <summary>The document that was not imported (as BSON bytes when it is nested deeply)</summary>
+        public BsonValue Document { get; set; }
+
         public Exception Exception { get; set; }
     }
 }

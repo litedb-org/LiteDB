@@ -121,62 +121,54 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Get all document using an indexInfo as start point (_id index).
+        /// Get all document using an indexInfo as start point (_id index). Documents come in the order of the _id index, as
+        /// v4 lists them: the upgrade keeps the first of several documents with an equal _id (see RebuildDuplicates).
         /// </summary>
         public IEnumerable<BsonDocument> GetDocuments(string collection)
         {
             var colPageID = (uint)_header["collections"].AsDocument[collection].AsInt32;
             var col = this.ReadPage(colPageID);
-            var headPageID = (uint)col["indexes"][0]["headPageID"].AsInt32;
+            var head = col["indexes"][0];
 
-            var indexPages = this.VisitIndexPages(headPageID);
-
-            foreach(var indexPageID in indexPages)
+            foreach (var dataBlock in this.GetDataBlocks((uint)head["headPageID"].AsInt32, head["headIndex"].AsInt32))
             {
-                var indexPage = this.ReadPage(indexPageID);
-
-                foreach(var node in indexPage["nodes"].AsArray)
+                // if datablock link to a data page
+                if (dataBlock.PageID != uint.MaxValue)
                 {
-                    var dataBlock = node["dataBlock"];
+                    // read dataPage and data block
+                    var dataPage = this.ReadPage(dataBlock.PageID);
 
-                    // if datablock link to a data page
-                    if (dataBlock["pageID"].AsInt32 != -1)
+                    if (dataPage["pageType"].AsInt32 != 4) continue;
+
+                    var block = dataPage["blocks"].AsArray.FirstOrDefault(x => x["index"].AsInt32 == dataBlock.Index)?.AsDocument;
+
+                    if (block == null) continue;
+
+                    // read byte[] from block or from extend pages
+                    var data = block["extendPageID"] == -1 ?
+                        block["data"].AsBinary :
+                        this.ReadExtendData((uint)block["extendPageID"].AsInt32);
+
+                    if (data.Length == 0) continue;
+
+                    // BSON format still same from all version
+                    var doc = BsonSerializer.Deserialize(data);
+
+                    // change _id PK in _chunks collection
+                    if (collection == "_chunks")
                     {
-                        // read dataPage and data block
-                        var dataPage = this.ReadPage((uint)dataBlock["pageID"].AsInt32);
+                        var parts = doc["_id"].AsString.Split('\\');
 
-                        if (dataPage["pageType"].AsInt32 != 4) continue;
+                        if (!int.TryParse(parts[1], out var n)) throw LiteException.InvalidFormat("_id");
 
-                        var block = dataPage["blocks"].AsArray.FirstOrDefault(x => x["index"] == dataBlock["index"])?.AsDocument;
-
-                        if (block == null) continue;
-
-                        // read byte[] from block or from extend pages
-                        var data = block["extendPageID"] == -1 ?
-                            block["data"].AsBinary :
-                            this.ReadExtendData((uint)block["extendPageID"].AsInt32);
-
-                        if (data.Length == 0) continue;
-
-                        // BSON format still same from all version
-                        var doc = BsonSerializer.Deserialize(data);
-
-                        // change _id PK in _chunks collection
-                        if (collection == "_chunks")
+                        doc["_id"] = new BsonDocument
                         {
-                            var parts = doc["_id"].AsString.Split('\\');
-
-                            if (!int.TryParse(parts[1], out var n)) throw LiteException.InvalidFormat("_id");
-
-                            doc["_id"] = new BsonDocument
-                            {
-                                ["f"] = parts[0],
-                                ["n"] = n
-                            };
-                        }
-
-                        yield return doc;
+                            ["f"] = parts[0],
+                            ["n"] = n
+                        };
                     }
+
+                    yield return doc;
                 }
             }
         }
@@ -276,8 +268,10 @@ namespace LiteDB.Engine
                     index["unique"] = reader.ReadBoolean();
                     index["headPageID"] = (int)reader.ReadUInt32();
 
-                    // skip HeadNode (index) + TailNode + FreeIndexPageID
-                    reader.ReadBytes(2 + 6 + 4);
+                    index["headIndex"] = (int)reader.ReadUInt16();
+
+                    // skip TailNode + FreeIndexPageID
+                    reader.ReadBytes(6 + 4);
 
                     if (field.Length > 0)
                     {
@@ -434,6 +428,42 @@ namespace LiteDB.Engine
             }
 
             return visited;
+        }
+
+        /// <summary>
+        /// Get the data block of every index node: first along the linked list of the index, which is the order v4 uses,
+        /// then the nodes that a damaged list does not reach, by address.
+        /// </summary>
+        private IEnumerable<(uint PageID, int Index)> GetDataBlocks(uint headPageID, int headIndex)
+        {
+            var nodes = new Dictionary<(uint PageID, int Index), (uint DataPageID, ushort DataIndex, uint NextPageID, ushort NextIndex)>();
+
+            foreach (var pageID in this.VisitIndexPages(headPageID))
+            {
+                foreach (var node in this.ReadPage(pageID)["nodes"].AsArray)
+                {
+                    nodes[(pageID, node["index"].AsInt32)] = (
+                        (uint)node["dataBlock"]["pageID"].AsInt32, (ushort)node["dataBlock"]["index"].AsInt32,
+                        (uint)node["next"]["pageID"].AsInt32, (ushort)node["next"]["index"].AsInt32);
+                }
+            }
+
+            var address = (PageID: headPageID, Index: headIndex);
+
+            // a returned node leaves the dictionary, so a loop in the list ends
+            while (nodes.TryGetValue(address, out var node))
+            {
+                nodes.Remove(address);
+
+                yield return (node.DataPageID, node.DataIndex);
+
+                address = (node.NextPageID, node.NextIndex);
+            }
+
+            foreach (var pair in nodes.OrderBy(x => x.Key.PageID).ThenBy(x => x.Key.Index))
+            {
+                yield return (pair.Value.DataPageID, pair.Value.DataIndex);
+            }
         }
 
         protected virtual void Dispose(bool disposing)

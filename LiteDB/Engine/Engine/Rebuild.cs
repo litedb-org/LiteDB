@@ -79,16 +79,24 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Fill current database with data inside file reader - run inside a transacion
+        /// Fill current database with data inside file reader - run inside a transacion.
+        /// A duplicate key fails the rebuild, unless reportDuplicate is set: then the first document is kept
+        /// and every other one is reported (see <see cref="RebuildDuplicates"/>)
         /// </summary>
-        internal void RebuildContent(IFileReader reader)
+        internal void RebuildContent(IFileReader reader, Action<FileReaderError> reportDuplicate = null)
         {
             // begin transaction and get TransactionID
             var transaction = _monitor.GetTransaction(true, false, out _);
 
             try
             {
-                foreach (var collection in reader.GetCollections())
+                var duplicates = reportDuplicate == null ? null :
+                    new RebuildDuplicates(transaction, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT, reportDuplicate);
+
+                var collections = duplicates == null ? reader.GetCollections() :
+                    reader.GetCollections().OrderBy(RebuildDuplicates.GetOrder);
+
+                foreach (var collection in collections)
                 {
                     // get snapshot, indexer and data services
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection, true);
@@ -103,6 +111,8 @@ namespace LiteDB.Engine
                     foreach (var doc in docs)
                     {
                         transaction.Safepoint();
+
+                        if (duplicates != null && !duplicates.Accept(snapshot, indexer, data, doc)) continue;
 
                         this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
                     }
@@ -120,11 +130,13 @@ namespace LiteDB.Engine
                         }
                         else
                         {
-                            this.EnsureIndex(
+                            var created = this.EnsureIndex(
                                 collection,
                                 index.Name,
                                 BsonExpression.Create(index.Expression),
-                                index.Unique);
+                                index.Unique && duplicates == null);
+
+                            if (created && index.Unique) duplicates?.RestoreUnique(snapshot, indexer, index.Name);
                         }
                     }
                 }

@@ -111,14 +111,23 @@ namespace LiteDB.Engine
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
                     // rebuild all content from reader into new engine
-                    engine.RebuildContent(reader);
+                    if (_fileVersion == 7)
+                    {
+                        // v4 files can hold duplicate keys. Report rows are written at once: a rejected file can be large.
+                        engine.RebuildContent(reader, error => engine.Insert(RebuildOptions.ERRORS_COLLECTION,
+                            new[] { options.CreateReport(error) }, BsonAutoId.Int32));
+                    }
+                    else
+                    {
+                        engine.RebuildContent(reader);
+                    }
 
                     // insert error report
                     if (options.IncludeErrorReport && options.Errors.Count > 0)
                     {
                         var report = options.GetErrorReport();
 
-                        engine.Insert("_rebuild_errors", report, BsonAutoId.Int32);
+                        engine.Insert(RebuildOptions.ERRORS_COLLECTION, report, BsonAutoId.Int32);
                     }
 
                     // update pragmas
