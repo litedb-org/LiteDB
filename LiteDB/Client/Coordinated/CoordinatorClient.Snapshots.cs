@@ -59,8 +59,10 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal IBsonDataReader TryQueryDirect(string collection, Query query)
         {
-            // Inside a streamed operation only the coordinator sees what the operation wrote.
-            if (_sessions.Value?.Streaming > 0) return null;
+            // Inside a streamed operation only the coordinator sees what the operation wrote. Before its first
+            // write a snapshot shows the same, and keeps copying a collection from being buffered as a whole.
+            // The coordinator does not run vector queries for a client, so those see committed documents only.
+            if (_sessions.Value?.HasNestedWrites == true && !query.HasVectorFilter && query.VectorFilter == null && query.VectorScore == null) return null;
 
             Snapshot snapshot;
             lock (_leaseLock)
@@ -347,13 +349,17 @@ namespace LiteDB.Client.Coordinated
 #if DEBUG || TESTING
             if (KeepIdleSnapshots) return;
 #endif
-            lock (_leaseLock)
+            // A call that holds the lock can wait for the coordinator. The next tick tries again: ticks that
+            // queue up behind it would use up the threads of the pool.
+            if (!Monitor.TryEnter(_leaseLock)) return;
+            try
             {
                 var snapshot = _current;
                 if (snapshot == null || snapshot.Readers > 0 || DateTime.UtcNow - snapshot.LastUse < SnapshotIdle) return;
                 _current = null;
                 Retire(snapshot);
             }
+            finally { Monitor.Exit(_leaseLock); }
         }
 
         /// <summary>Caller holds <c>_leaseLock</c>. Open readers close their snapshot when they finish.</summary>

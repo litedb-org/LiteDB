@@ -19,6 +19,7 @@ namespace LiteDB.Tests.Engine
         {
             private readonly TempFile _file = new TempFile();
             private readonly CoordinatedEngine _host;
+            public CoordinatedEngine HostEngine => _host;
             public readonly CoordinatedEngine ClientEngine;
             public readonly LiteDatabase Host;
             public readonly LiteDatabase Client;
@@ -150,7 +151,7 @@ namespace LiteDB.Tests.Engine
         {
             using var pair = new Pair();
             var old = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
-            var next = old.Reverse().ToArray();
+            var next = Enumerable.Reverse(old).ToArray();
             var files = pair.Client.FileStorage;
             void run(Action action)
             {
@@ -174,6 +175,133 @@ namespace LiteDB.Tests.Engine
             run(() => files.Delete("file").Should().BeTrue());
             pair.Host.FileStorage.Exists("file").Should().BeFalse();
             pair.Host.GetCollection("_chunks").Count().Should().Be(0);
+        }
+
+        private sealed class Source : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            private readonly string _failAt;
+            private readonly Exception _error;
+            private int _next = 10;
+
+            internal Source(string failAt, Exception error) => (_failAt, _error) = (failAt, error);
+
+            private Source At(string step) => step == _failAt ? throw _error : this;
+
+            public IEnumerator<BsonDocument> GetEnumerator() => this.At("open");
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.GetEnumerator();
+            public BsonDocument Current => Doc(this.At("current")._next);
+            object System.Collections.IEnumerator.Current => this.Current;
+            public bool MoveNext() => ++this.At("move")._next < 13;
+            public void Reset() => throw new NotSupportedException();
+            public void Dispose() => this.At("dispose");
+        }
+
+        [Theory]
+        [InlineData("open")]
+        [InlineData("move")]
+        [InlineData("current")]
+        [InlineData("dispose")]
+        public void An_error_of_the_source_reaches_the_caller_and_the_session_goes_on(string failAt)
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            // The message cannot be sent as UTF-8.
+            var error = new IOException("\ud800");
+            Action insert = () => docs.Insert(new Source(failAt, error));
+
+            insert.Should().Throw<IOException>().Which.Should().BeSameAs(error);
+            docs.Insert(Doc(1));
+            Ids(pair.Host, "docs").Should().Equal(1);
+            docs.Insert(new Source("", error)).Should().Be(2);
+        }
+
+        [Fact]
+        public void A_missing_source_is_refused_before_the_operation_starts()
+        {
+            using var pair = new Pair();
+            Action insert = () => pair.ClientEngine.Insert("docs", null, BsonAutoId.ObjectId);
+            insert.Should().Throw<ArgumentNullException>();
+            pair.Client.GetCollection("docs").Insert(Doc(1));
+            Ids(pair.Host, "docs").Should().Equal(1);
+        }
+
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("upsert")]
+        [InlineData("deleteMany")]
+        [InlineData("begin")]
+        [InlineData("query")]
+        public void A_nested_call_is_refused_once_the_coordinator_is_lost(string nested)
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            var log = pair.Client.GetCollection("log");
+            docs.Insert(Doc(1));
+            log.Insert(Doc(1));
+            var refused = 0;
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(2);
+                pair.HostEngine.CrashCoordinator();
+                for (var i = 0; i < 2; i++)
+                {
+                    Action call = () => _ = nested == "insert" ? log.Insert(Doc(5)).AsInt32 : nested == "upsert" ? log.Upsert(new[] { Doc(5) }) :
+                        nested == "deleteMany" ? log.DeleteMany("_id > 0") : nested == "begin" ? (pair.Client.BeginTrans() ? 1 : 0) : log.FindAll().Count();
+                    call.Should().Throw<LiteException>();
+                    refused++;
+                }
+            }
+            Action insert = () => docs.Insert(source());
+
+            insert.Should().Throw<LiteException>();
+            refused.Should().Be(2);
+            Ids(pair.Client, "docs").Should().Equal(1);
+            Ids(pair.Client, "log").Should().Equal(1);
+            docs.Insert(Doc(3));
+            Ids(pair.Client, "docs").Should().Equal(1, 3);
+        }
+
+        [Fact]
+        public void A_source_reads_a_snapshot_until_its_operation_has_written()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            pair.Host.GetCollection("from").Insert(Enumerable.Range(1, 5).Select(Doc));
+            pair.ClientEngine.Query("from", new Query()).Dispose();
+            var ipc = pair.ClientEngine.IpcReads;
+            var before = -1L;
+            IEnumerable<BsonDocument> source()
+            {
+                foreach (var doc in pair.Client.GetCollection("from").FindAll())
+                {
+                    if (before < 0) before = pair.ClientEngine.IpcReads;
+                    yield return doc;
+                }
+                Ids(pair.Client, "docs").Should().Equal(1, 2, 3, 4, 5);
+            }
+
+            docs.Insert(source()).Should().Be(5);
+
+            before.Should().Be(ipc, "nothing is written yet, so the copy streams from a snapshot");
+            pair.ClientEngine.IpcReads.Should().BeGreaterThan(ipc);
+            Ids(pair.Client, "docs").Should().Equal(1, 2, 3, 4, 5);
+        }
+
+        [Fact]
+        public void A_source_that_completes_the_transaction_gets_an_error()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(2);
+                try { pair.Client.GetCollection("docs").Insert(Doc(2)); }
+                catch (LiteException) { }
+            }
+            Action insert = () => docs.Insert(source());
+            insert.Should().Throw<LiteException>().WithMessage("*was not stored*");
+            docs.Insert(Doc(1));
+            Ids(pair.Host, "docs").Should().Equal(1);
         }
     }
 }

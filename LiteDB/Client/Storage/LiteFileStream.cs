@@ -16,8 +16,8 @@ namespace LiteDB
         private readonly ILiteCollection<BsonDocument> _chunks;
         private readonly LiteFileInfo<TFileId> _file;
         private readonly BsonValue _fileId;
-        private readonly ILiteCollection<BsonDocument> _records;
-        private readonly BsonMapper _mapper;
+        private readonly ILiteDatabase _db;
+        private readonly ILiteCollection<BsonDocument> _records; // _files as stored
         private readonly FileAccess _mode;
 
         private long _streamPosition = 0;
@@ -25,36 +25,41 @@ namespace LiteDB
         private byte[] _currentChunkData = null;
         private int _positionInChunk = 0;
         private MemoryStream _buffer;
+        private long _length;
 
-        internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false,
-            ILiteCollection<BsonDocument> records = null, BsonMapper mapper = null)
+        internal LiteFileStream(ILiteDatabase db, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records,
+            LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = true)
         {
+            _db = db;
             _files = files;
             _chunks = chunks;
             _file = file;
             _fileId = fileId;
             _mode = mode;
             _records = records;
-            _mapper = mapper;
 
             if (mode == FileAccess.Read)
             {
                 if (_file.Length < 0 || _file.Chunks < 0 || (_file.Length == 0) != (_file.Chunks == 0))
                     throw new LiteException(LiteException.INVALID_FORMAT, "File '{0}' has inconsistent length and chunk metadata.", _fileId);
+
+                // As opened: a writer of the same LiteFileInfo changes it.
+                _length = _file.Length;
+                _chunkCount = _file.Chunks;
+                _uploadDate = _file.UploadDate;
+                _filename = _file.Filename;
+
                 // initialize first data block
                 _currentChunkData = this.GetChunkData(_currentChunkIndex, 0);
             }
             else if(mode == FileAccess.Write)
             {
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
-                this.DeleteStaleStagedChunks();
-                _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
+                _staged = preserveExisting;
 
-                // Replacement also repairs missing or orphaned chunks. Metadata may
-                // describe an interrupted upload, so its count is not an oracle.
-                if (!_staged) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);
-                _file.Length = 0;
-                _file.Chunks = 0;
+                // The last writer to open the file wins: what an earlier one staged is removed here.
+                this.DeleteStagedChunks();
+                if (!_staged) this.DeleteLiveChunks();
             }
         }
 
@@ -63,7 +68,7 @@ namespace LiteDB
         /// </summary>
         public LiteFileInfo<TFileId> FileInfo { get { return _file; } }
 
-        public override long Length { get { return _file.Length; } }
+        public override long Length { get { return _length; } }
 
         public override bool CanRead { get { return _mode == FileAccess.Read; } }
 
@@ -120,8 +125,8 @@ namespace LiteDB
 
             if (disposing && this.CanWrite)
             {
-                if (!_failed) this.Flush();
-                _buffer?.Dispose();
+                try { if (!_failed) this.WriteChunks(true); }
+                finally { _buffer?.Dispose(); }
             }
         }
 

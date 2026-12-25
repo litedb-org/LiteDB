@@ -10,11 +10,12 @@ namespace LiteDB
     {
         public override void Write(byte[] buffer, int offset, int count)
         {
-            this.ThrowIfFailed();
-
-            _streamPosition += count;
+            if (_mode != FileAccess.Write) throw new NotSupportedException();
+            this.ThrowIfEnded();
 
             _buffer.Write(buffer, offset, count);
+
+            _streamPosition += count;
 
             if (_buffer.Length >= MAX_CHUNK_SIZE)
             {
@@ -22,17 +23,22 @@ namespace LiteDB
             }
         }
 
+        /// <summary>
+        /// Store everything written so far as the content of the file.
+        /// </summary>
         public override void Flush()
         {
-            this.ThrowIfFailed();
+            if (_mode != FileAccess.Write) return;
+            this.ThrowIfEnded();
 
             // write last unsaved chunks
             this.WriteChunks(true);
         }
 
-        private void ThrowIfFailed()
+        private void ThrowIfEnded()
         {
             if (_failed) throw new LiteException(0, "An earlier write to file '{0}' failed, so its new content is incomplete and was not stored. Open a new stream and write it again.", _fileId);
+            if (_disposed) throw new ObjectDisposedException(nameof(LiteFileStream<TFileId>));
         }
 
         /// <summary>
@@ -42,14 +48,13 @@ namespace LiteDB
         {
             try
             {
-                if (flush)
-                {
-                    _records.Upsert(this.Publish());
-                    _staged = false;
-                }
+                if (flush) this.Publish();
                 else
                 {
-                    foreach (var data in this.TakeBuffer()) this.InsertChunk(data, _staged);
+                    foreach (var data in this.TakeBuffer())
+                    {
+                        this.InsertChunk(_staged ? this.StagedId(_chunkCount) : this.ChunkId(_chunkCount), data);
+                    }
                 }
             }
             catch (Exception ex)
@@ -73,17 +78,10 @@ namespace LiteDB
             }
         }
 
-        private void InsertChunk(byte[] data, bool staged)
+        private void InsertChunk(BsonValue id, byte[] data)
         {
-            var number = _file.Chunks++; // zero-based index
-            var chunk = new BsonDocument
-            {
-                ["_id"] = staged ? this.StagedId(number) : this.ChunkId(number),
-                ["data"] = data
-            };
-            if (staged) chunk[STAGED_WRITER] = _writer;
-
-            _chunks.Insert(chunk);
+            _chunks.Insert(new BsonDocument { ["_id"] = id, ["data"] = data });
+            _chunkCount++;
         }
     }
 }

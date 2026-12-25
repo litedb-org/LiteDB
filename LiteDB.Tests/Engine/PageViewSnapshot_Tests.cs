@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using FluentAssertions;
+using LiteDB.Engine;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -112,6 +113,56 @@ namespace LiteDB.Tests.Engine
             db.GetCollection("col").Insert(Doc(1, 100));
             Read(db, view).Should().BeEmpty();
             db.GetCollection("col").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void A_dump_skips_unused_pages_of_a_preallocated_file()
+        {
+            using var file = new TempFile();
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, InitialSize = 8192 * 500 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("col").Insert(Doc(1, 100));
+            db.Checkpoint();
+            var before = Pages(db, "$dump");
+            db.BeginTrans();
+            db.GetCollection("col").Insert(Doc(2, 200_000));
+            Pages(db, "$dump").Should().Equal(before);
+            db.Commit().Should().BeTrue();
+        }
+
+        [Fact]
+        public void A_page_list_inside_a_transaction_names_each_page_once_and_leaves_it_writable()
+        {
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 4 }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                var col = db.GetCollection("col");
+                col.EnsureIndex("v");
+                // Free pages for the transaction to take while it writes pages before its end.
+                col.Insert(Enumerable.Range(1, 60).Select(i => Doc(i, 20_000)));
+                col.DeleteMany("_id > 5");
+                db.GetCollection("other").Insert(Doc(1, 100));
+                db.Checkpoint();
+
+                db.BeginTrans();
+                for (var id = 100; id < 130; id++)
+                {
+                    col.Insert(Doc(id, id % 3 == 0 ? 20_000 : 500));
+                    var pages = Pages(db, "$page_list");
+                    pages.Should().OnlyHaveUniqueItems();
+                    pages.Select(x => x.Split(':')[0]).Should().OnlyHaveUniqueItems();
+                    db.GetCollection("other").Insert(Doc(id, 100));
+                    col.Update(new BsonDocument { ["_id"] = 1, ["v"] = id, ["data"] = new byte[id * 10] }).Should().BeTrue();
+                    if (id % 10 == 0) col.DeleteMany("_id = @0", id - 5);
+                }
+                db.Commit().Should().BeTrue();
+                col.Count().Should().Be(5 + 30 - 2);
+            }
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.GetCollection("col").Count("v = 129").Should().Be(1);
+            reopened.GetCollection("other").Count().Should().Be(31);
+            Pages(reopened, "$page_list").Should().OnlyHaveUniqueItems();
         }
     }
 }

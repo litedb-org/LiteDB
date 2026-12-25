@@ -118,7 +118,7 @@ namespace LiteDB.Tests.Database
                 dispose.Should().NotThrow("the failure was reported and nothing incomplete may be stored later");
                 Action flush = () => writer.Flush();
                 flush.Should().Throw<Exception>();
-                if (transaction) db.Rollback().Should().BeFalse("the refused write ended the transaction");
+                if (transaction) db.Rollback().Should().Be(kind == "serializer", "a refused write ends the transaction, and a serializer runs before the first write");
                 Verify(db, "old.bin", old);
                 db.FileStorage.FindById("file").Metadata.Count.Should().Be(0);
             }

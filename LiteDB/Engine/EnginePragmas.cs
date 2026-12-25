@@ -30,6 +30,9 @@ namespace LiteDB.Engine
         public const int P_INDEX_ORDER_VERSION = 165; // 165 (1 byte)
         internal const byte INDEX_ORDER_VERSION = 1;
 
+        // Longest wait that the locks accept, in seconds: they count milliseconds in an int.
+        private const int MAX_TIMEOUT = int.MaxValue / 1000;
+
         /// <summary>
         /// Internal user version control to detect database changes
         /// </summary>
@@ -126,8 +129,12 @@ namespace LiteDB.Engine
                     Name = Engine.Pragmas.TIMEOUT,
                     Get = () => (int)this.Timeout.TotalSeconds,
                     Set = (v) => this.Timeout = TimeSpan.FromSeconds(v.AsInt32),
-                    Read = (b) => this.Timeout = TimeSpan.FromSeconds(b.ReadInt32(P_TIMEOUT)),
-                    Validate = (v, h) => { if (v <= 0 || v.AsInt32 <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero"); },
+                    Read = (b) => this.Timeout = TimeSpan.FromSeconds(Math.Min(b.ReadInt32(P_TIMEOUT), MAX_TIMEOUT)),
+                    Validate = (v, h) =>
+                    {
+                        if (v <= 0 || v.AsInt32 <= 0) throw new LiteException(0, "Pragma TIMEOUT must be greater than zero");
+                        if (v.AsInt32 > MAX_TIMEOUT) throw new LiteException(0, $"Pragma TIMEOUT must be at most {MAX_TIMEOUT} seconds");
+                    },
                     Write = (b) => b.Write((int)this.Timeout.TotalSeconds, P_TIMEOUT)
                 },
                 [Engine.Pragmas.LIMIT_SIZE] = new Pragma

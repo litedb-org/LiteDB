@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using LiteDB.Engine;
 using static LiteDB.Constants;
@@ -34,18 +35,18 @@ namespace LiteDB
 
         // database instances references
         private BsonValue _fileId;
+        private ILiteDatabase _db;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
         private ILiteCollection<BsonDocument> _chunks;
         private ILiteCollection<BsonDocument> _records;
-        private BsonMapper _mapper;
 
-        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records, BsonMapper mapper)
+        internal void SetReference(BsonValue fileId, ILiteDatabase db, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records)
         {
             _fileId = fileId;
             _files = files;
             _chunks = chunks;
             _records = records;
-            _mapper = mapper;
+            _db = db;
         }
 
         /// <summary>
@@ -53,7 +54,7 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenRead()
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Read);
+            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Read);
         }
 
         /// <summary>
@@ -61,6 +62,10 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite()
         {
+            // Caller transactions must take the same file-before-chunk locks as
+            // Upload and Delete. Update acquires a lock without creating a collection.
+            _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
+
             return this.OpenWrite(true);
         }
 
@@ -69,9 +74,9 @@ namespace LiteDB
             // The file record is written last. Refuse one that cannot be stored before the caller writes the content.
             // A registered serializer or a custom mapping decides how deep the metadata is there. It expects one call
             // for each write, so ask only where the metadata is unusually deep already.
-            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32)) DocumentWriteCheck.Validate(_mapper.ToDocument(this));
+            if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32)) DocumentWriteCheck.Validate(_db.Mapper.ToDocument(this));
 
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting, _records, _mapper);
+            return new LiteFileStream<TFileId>(_db, _files, _chunks, _records, this, _fileId, FileAccess.Write, preserveExisting);
         }
 
         /// <summary>

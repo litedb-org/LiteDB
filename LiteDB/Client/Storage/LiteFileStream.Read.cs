@@ -9,6 +9,9 @@ namespace LiteDB
     public partial class LiteFileStream<TFileId> : Stream
     {
         private Dictionary<int, long> _chunkLengths = new Dictionary<int, long>();
+        private readonly DateTime _uploadDate;
+        private readonly string _filename;
+
         public override int Read(byte[] buffer, int offset, int count)
         {
             if (_mode != FileAccess.Read) throw new NotSupportedException();
@@ -19,6 +22,23 @@ namespace LiteDB
 
             var bytesLeft = count;
 
+            var start = (_streamPosition, _currentChunkIndex, _currentChunkData, _positionInChunk);
+            try
+            {
+                this.CopyChunks(buffer, offset, ref bytesLeft);
+            }
+            catch
+            {
+                // The caller got no bytes, so the next call must not go on behind them.
+                (_streamPosition, _currentChunkIndex, _currentChunkData, _positionInChunk) = start;
+                throw;
+            }
+
+            return count - bytesLeft;
+        }
+
+        private void CopyChunks(byte[] buffer, int offset, ref int bytesLeft)
+        {
             while (_currentChunkData != null && bytesLeft > 0)
             {
                 var bytesToCopy = Math.Min(bytesLeft, _currentChunkData.Length - _positionInChunk);
@@ -37,30 +57,28 @@ namespace LiteDB
                     _currentChunkData = this.GetChunkData(++_currentChunkIndex, _streamPosition);
                 }
             }
-
-            return count - bytesLeft;
         }
 
         private byte[] GetChunkData(int index, long startPosition)
         {
-            if (index >= _file.Chunks)
+            if (index >= _chunkCount)
             {
                 if (_streamPosition != Length)
                     throw new LiteException(LiteException.INVALID_FORMAT, "File '{0}' ended before its declared length.", _fileId);
                 return null;
             }
 
-            // Chunks are fetched lazily. Refuse to splice chunks from a replacement
-            // into a reader that was opened for the previous file version.
-            var current = _files.FindById(_fileId);
-            if (current == null || current.UploadDate != _file.UploadDate || current.Length != _file.Length ||
-                current.Chunks != _file.Chunks || current.Filename != _file.Filename)
-                throw new LiteException(LiteException.INVALID_FORMAT,
-                    "File '{0}' changed while it was being read. Open a new reader.", _fileId);
-
-            // check if there is no more chunks in this file
             var chunk = _chunks
                 .FindOne("_id = { f: @0, n: @1 }", _fileId, index);
+
+            // Chunks are fetched lazily. Refuse to splice chunks from a replacement
+            // into a reader that was opened for the previous file version. Asked after
+            // the chunk was read: a replacement can come between the two.
+            var current = _files.FindById(_fileId);
+            if (current == null || current.UploadDate != _uploadDate || current.Length != _length ||
+                current.Chunks != _chunkCount || current.Filename != _filename)
+                throw new LiteException(LiteException.INVALID_FORMAT,
+                    "File '{0}' changed while it was being read. Open a new reader.", _fileId);
 
             // if chunk is null there is no more chunks
             byte[] result = chunk?["data"].AsBinary;
@@ -84,8 +102,22 @@ namespace LiteDB
                 _streamPosition = Length;
                 return;
             }
-            _streamPosition = newPosition;
 
+            var start = (_streamPosition, _currentChunkIndex, _currentChunkData, _positionInChunk);
+            try
+            {
+                _streamPosition = newPosition;
+                this.LoadChunkAtPosition();
+            }
+            catch
+            {
+                (_streamPosition, _currentChunkIndex, _currentChunkData, _positionInChunk) = start;
+                throw;
+            }
+        }
+
+        private void LoadChunkAtPosition()
+        {
             // calculate new chunk position
             long seekStreamPosition = 0;
             int loadedChunk = _currentChunkIndex;

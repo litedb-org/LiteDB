@@ -65,6 +65,7 @@ namespace LiteDB.Client.Coordinated
         internal BsonValue Call(BsonDocument request, TimeSpan? connectTimeout = null)
         {
             var session = this.GetSession(connectTimeout);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
             try
             {
                 Write(session.Stream, request);
@@ -82,25 +83,38 @@ namespace LiteDB.Client.Coordinated
         {
             var session = this.GetSession(null);
             var stream = session.Stream;
+            var answered = false;
             Exception callerError = null;
+            IEnumerator<BsonDocument> source = null;
             session.Streaming++;
             try
             {
                 Write(stream, header);
-                using var e = documents.GetEnumerator();
                 BsonDocument previous = null;
                 while (true)
                 {
                     var message = Read(stream);
-                    if (!message.ContainsKey("next")) return Result(message).AsInt32;
+                    if (!message.ContainsKey("next"))
+                    {
+                        answered = true;
+                        return Result(message).AsInt32;
+                    }
                     if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
                     byte[] frame = null;
                     try
                     {
-                        if (e.MoveNext())
+                        source ??= documents.GetEnumerator();
+                        if (source.MoveNext())
                         {
-                            previous = e.Current;
+                            previous = source.Current;
                             frame = Frame(new BsonDocument { ["doc"] = previous });
+                        }
+                        else
+                        {
+                            // Before the operation completes: as in direct mode, an error of it fails the operation.
+                            var completed = source;
+                            source = null;
+                            completed.Dispose();
                         }
                     }
                     catch (Exception ex)
@@ -108,30 +122,47 @@ namespace LiteDB.Client.Coordinated
                         // Let the engine roll the operation back, then report the caller's error.
                         // It can be an I/O error too, which says nothing about the pipe.
                         callerError = ex;
-                        Write(stream, new BsonDocument { ["abort"] = ex.Message });
-                        Read(stream);
+                        try
+                        {
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
+                            Read(stream);
+                            answered = true;
+                        }
+                        // The coordinator is gone, or a nested call found that out: it rolls back as well.
+                        catch (Exception lost) when (IsPipeFailure(lost)) { }
                         throw;
                     }
                     if (frame == null)
                     {
                         Write(stream, new BsonDocument { ["end"] = true });
-                        return Result(Read(stream)).AsInt32;
+                        var result = Read(stream);
+                        answered = true;
+                        return Result(result).AsInt32;
                     }
+                    session.HasNestedWrites = true;
                     Write(stream, frame);
                 }
             }
             catch (Exception ex) when (ex != callerError && IsPipeFailure(ex))
             {
-                session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
-            finally { session.Streaming--; }
+            finally
+            {
+                // The coordinator still waits for the source: the next call must not answer it.
+                if (!answered) session.Dispose();
+                if (--session.Streaming == 0) session.HasNestedWrites = false;
+                // The operation failed; its own error is the one to report.
+                try { source?.Dispose(); }
+                catch (Exception) { }
+            }
         }
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
         {
             Interlocked.Increment(ref IpcReads);
             var session = this.GetSession(null);
+            if (session.Streaming > 0) session.HasNestedWrites = true;
             var rows = new List<BsonValue>();
             BsonDocument result;
             try
@@ -157,6 +188,8 @@ namespace LiteDB.Client.Coordinated
         {
             var session = _sessions.Value;
             if (session != null && !session.Broken) return session;
+            // A new session would run a nested call outside the operation it belongs to.
+            if (session?.Streaming > 0) throw new CoordinatorLostException(null);
             session?.Dispose();
             session = new Session(this.OpenPipe(connectTimeout ?? TimeSpan.FromSeconds(5)));
             _sessions.Value = session;
@@ -214,6 +247,12 @@ namespace LiteDB.Client.Coordinated
 
             /// <summary>Operations on this thread that are streaming the documents of a caller's enumerator.</summary>
             internal int Streaming { get; set; }
+
+            /// <summary>
+            /// The streaming operation may have written something that only the coordinator sees: it has
+            /// received a document, or a call of the enumerator went to the coordinator.
+            /// </summary>
+            internal bool HasNestedWrites { get; set; }
 
             public void Dispose()
             {

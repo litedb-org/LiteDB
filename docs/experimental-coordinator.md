@@ -50,7 +50,14 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
 - **Nested calls:** the client's document source may use the database itself, as `FileStorage` does.
-  Such a request runs on the coordinator inside the waiting operation and its transaction.
+  Such a request runs on the coordinator inside the waiting operation and its transaction. As in
+  direct mode, a source that swallows the error of a nested write, or completes the transaction,
+  makes the whole operation fail. Nested reads use a direct snapshot until the operation has
+  received its first document or a nested write. After that they run on the coordinator, which
+  buffers each result, because only the coordinator sees what was written. Vector queries always
+  use the snapshot, so they do not see the operation's own writes.
+- **A lost coordinator:** if the coordinator exits while it reads a source, every further call of that
+  source is refused, because a new coordinator would store it outside its operation.
 - **Errors of the source:** an error of the client's source, or a client that disappears during an
   operation, rolls the operation back. The coordinator's engine goes on.
 - **Closed sessions:** a closed session rolls back its transaction on the coordinator.

@@ -40,7 +40,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
+            file.SetReference(fileId, _db, _files, _chunks, _records);
 
             return file;
         }
@@ -61,7 +61,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
+                file.SetReference(fileId, _db, _files, _chunks, _records);
 
                 yield return file;
             }
@@ -106,8 +106,9 @@ namespace LiteDB
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
         /// An existing file keeps its content and metadata until the stream is flushed or disposed, which replaces both
-        /// together. If that fails, the file stays as it was. The new content is stored next to the old one and moved then,
-        /// so replacing a large file needs temporary space of about twice its new size.
+        /// together. If that fails, the file stays as it was. Content is stored apart from the file and moved then, so a
+        /// large file needs temporary space of about twice its size. The data file keeps that space for later writes.
+        /// Disposing the stream stores what was written so far, also after an error of the caller: use Upload for a source that can fail.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
@@ -143,7 +144,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
+                file.SetReference(fileId, _db, _files, _chunks, _records);
             }
             else
             {

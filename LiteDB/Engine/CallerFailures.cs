@@ -20,6 +20,12 @@ namespace LiteDB.Engine
         internal bool Contains(Exception ex) => _failures.TryGetValue(ex, out _);
 
         /// <summary>
+        /// Whether the caller failed with this error, ending the record: the operation that asks reports the
+        /// error, and when the caller's code throws the same object again, this engine's storage can do so too.
+        /// </summary>
+        internal bool Take(Exception ex) => _failures.Remove(ex);
+
+        /// <summary>
         /// Record a failure that came out of caller code. Not once the engine stopped: caller code can use this
         /// engine itself, and a storage failure in there has already stopped it.
         /// </summary>
@@ -34,8 +40,6 @@ namespace LiteDB.Engine
         internal IEnumerable<T> Track<T>(IEnumerable<T> source)
         {
             var enumerator = this.Run(source.GetEnumerator);
-            // An operation that failed by itself disposes the source early. An error of that Dispose replaces
-            // the operation's error, so it must not be taken for a harmless one.
             var completed = false;
             try
             {
@@ -62,8 +66,10 @@ namespace LiteDB.Engine
             }
             finally
             {
-                if (completed) this.Run(() => { enumerator.Dispose(); return true; });
-                else enumerator.Dispose();
+                // An operation that failed by itself ends the source early. Its own error decides what happens
+                // to the engine, so an error of that Dispose must not replace it.
+                try { this.Run(() => { enumerator.Dispose(); return true; }); }
+                catch (Exception) when (!completed) { }
             }
         }
 

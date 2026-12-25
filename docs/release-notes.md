@@ -8,15 +8,34 @@ beside a transaction that has added pages each stopped the engine until it was r
 Now only the operation fails and is rolled back. A failure of the database's own files
 still stops the engine.
 
+An operation whose document source ends the operation's transaction (it calls `Commit` or
+`Rollback`, or swallows the error of another write) now fails with an error. Before, it
+reported success for documents that were rolled back, or stopped the engine.
+
+A pragma value is checked as it is stored: `CHECKPOINT = '-5'`, `TIMEOUT = 0.4`,
+`TIMEOUT = '0'` and `TIMEOUT = false` were accepted and are now refused. The longest
+`TIMEOUT` is 2147483 seconds. Every write failed with a longer one, so a file that has one
+stored now uses the longest.
+
 ## FileStorage replaces a file as a whole
 
 `OpenWrite` keeps the content and metadata of an existing file until the stream is flushed
 or disposed, and then replaces both together. If the new metadata is refused, the process
 ends or a write fails, the old file stays. After a failed write the stream stores nothing
-any more: open a new one. If another writer, a deletion or a rollback removed the new
-content meanwhile, `Dispose` throws instead of storing an incomplete file. The new content
-is written next to the old one and moved at the end, so replacing a large file needs
-temporary space of about twice its new size. To avoid that, delete the file first.
+any more: open a new one. If the last flush or the new content was changed meanwhile by
+another writer, a deletion or a rollback, `Flush` and `Dispose` throw instead of storing a
+mixed file. The last writer that opens a file wins.
+
+The new content is written next to the file and moved at the end, also for a new file. So
+`OpenWrite` needs temporary space of about twice the size of the content, and the data file
+keeps that space for later writes until a rebuild. `Upload` outside a transaction does not
+need it. Disposing the stream stores what was written so far, also when the code between
+failed. Use `Upload` for a source that can fail: it stores all of it or nothing. When an
+older version of LiteDB deletes a file, content that an interrupted writer left there stays
+until this version writes or deletes a file with the same id.
+
+Inside a transaction of the caller, a replacement that the database refuses rolls that
+transaction back, as every other refused write does.
 
 A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
 Before, its record got a generated one and the file could not be found again. To repair such

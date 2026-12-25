@@ -31,7 +31,7 @@ namespace LiteDB.Engine
             _collections = _header.GetCollections().ToDictionary(x => x.Value, x => x.Key);
 
             var result = pageID != null ?
-                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot) :
+                this.GetList((uint)pageID.AsInt32, null, snapshot) :
                 this.GetAllList(transaction, snapshot);
 
             foreach (var page in result)
@@ -43,7 +43,7 @@ namespace LiteDB.Engine
         private IEnumerable<BsonDocument> GetAllList(TransactionService transaction, Snapshot snapshot)
         {
             // get empty page list, from the header as this snapshot sees it
-            foreach (var page in this.GetList(snapshot.FreeEmptyPageList, null, transaction, snapshot))
+            foreach (var page in this.GetList(snapshot.FreeEmptyPageList, null, snapshot, emptyOnly: true))
             {
                 yield return page;
             }
@@ -58,7 +58,7 @@ namespace LiteDB.Engine
 
                 for (var slot = 0; slot < PAGE_FREE_LIST_SLOTS; slot++)
                 {
-                    var result = this.GetList(snap.CollectionPage.FreeDataPageList[slot], null, transaction, snap);
+                    var result = this.GetList(snap.CollectionPage.FreeDataPageList[slot], null, snap);
 
                     foreach (var page in result)
                     {
@@ -70,7 +70,7 @@ namespace LiteDB.Engine
 
                 foreach (var index in indexes)
                 {
-                    var result = this.GetList(index.FreeIndexPageList, index.Name, transaction, snap);
+                    var result = this.GetList(index.FreeIndexPageList, index.Name, snap);
 
                     foreach (var page in result)
                     {
@@ -81,33 +81,33 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot)
+        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, Snapshot snapshot, bool emptyOnly = false)
         {
             // A page this snapshot cannot see (a start page given by the caller) lists nothing.
-            if (pageID == uint.MaxValue || !snapshot.HasPage(pageID)) yield break;
-
-            var page = snapshot.GetPage<BasePage>(pageID);
-
-            while (page != null)
+            while (pageID != uint.MaxValue && snapshot.HasPage(pageID))
             {
-                _collections.TryGetValue(page.ColID, out var collection);
-
-                yield return new BsonDocument
+                var (document, type, next) = snapshot.ViewPage(pageID, page =>
                 {
-                    ["pageID"] = (int)page.PageID,
-                    ["pageType"] = page.PageType.ToString(),
-                    ["slot"] = (int)page.PageListSlot,
-                    ["collection"] = collection,
-                    ["index"] = indexName,
-                    ["freeBytes"] = page.FreeBytes,
-                    ["itemsCount"] = (int)page.ItemsCount
-                };
+                    _collections.TryGetValue(page.ColID, out var collection);
 
-                if (page.NextPageID == uint.MaxValue) break;
+                    return (new BsonDocument
+                    {
+                        ["pageID"] = (int)page.PageID,
+                        ["pageType"] = page.PageType.ToString(),
+                        ["slot"] = (int)page.PageListSlot,
+                        ["collection"] = collection,
+                        ["index"] = indexName,
+                        ["freeBytes"] = page.FreeBytes,
+                        ["itemsCount"] = (int)page.ItemsCount
+                    }, page.PageType, page.NextPageID);
+                });
 
-                transaction.Safepoint();
+                // Taken from the list since, by a transaction this snapshot reads the pages of.
+                if (emptyOnly && type != PageType.Empty) yield break;
 
-                page = snapshot.GetPage<BasePage>(page.NextPageID);
+                yield return document;
+
+                pageID = next;
             }
         }
     }

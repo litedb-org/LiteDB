@@ -30,6 +30,8 @@ namespace LiteDB.Engine
         private readonly string _mutexName;
         private readonly object _roleLock = new object();
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
+        // Generation of the coordinator that runs an operation reading this thread's document source, else 0.
+        private readonly ThreadLocal<int> _streaming = new ThreadLocal<int>();
         private CoordinatorHost _host;
         private CoordinatorClient _client;
         private int _generation;
@@ -156,6 +158,7 @@ namespace LiteDB.Engine
                     Reachability.Sometimes("refusal:coordinator-transaction-aborted");
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
+                if (_streaming.Value != 0 && _streaming.Value != generation) throw SourceOperationAborted();
                 if (host != null) return host.Run(local);
                 try { return remote(client); }
                 catch (CoordinatorLostException)
@@ -167,6 +170,7 @@ namespace LiteDB.Engine
                         Reachability.Sometimes("refusal:coordinator-transaction-aborted");
                         throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                     }
+                    if (_streaming.Value != 0) throw SourceOperationAborted();
                     if (retrySafe) continue;
                     Reachability.Sometimes("refusal:coordinator-outcome-unknown");
                     throw new LiteException(0, "The coordinator exited during this operation; its outcome is unknown.");
@@ -177,8 +181,25 @@ namespace LiteDB.Engine
         private int Stream(string op, string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId,
             Func<LiteEngine, int> local)
         {
+            if (docs == null) throw new ArgumentNullException(nameof(docs));
             var header = new BsonDocument { ["op"] = op, ["c"] = collection, ["a"] = (int)autoId };
-            return this.Execute(local, c => c.Stream(header, docs), retrySafe: false);
+            return this.Execute(local, client =>
+            {
+                var outer = _streaming.Value;
+                lock (_roleLock) _streaming.Value = _client == client ? _generation : -1;
+                try { return client.Stream(header, docs); }
+                finally { _streaming.Value = outer; }
+            }, retrySafe: false);
+        }
+
+        /// <summary>
+        /// A document source used the database after the coordinator that was reading it exited. The new
+        /// coordinator would store that call by itself, although its operation was rolled back.
+        /// </summary>
+        private static LiteException SourceOperationAborted()
+        {
+            Reachability.Sometimes("refusal:coordinator-transaction-aborted");
+            return new LiteException(0, "The coordinator exited; the operation that reads this document source was aborted.");
         }
 
         #endregion

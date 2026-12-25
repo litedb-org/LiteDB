@@ -176,13 +176,14 @@ namespace LiteDB.Engine
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
         /// a write or sync failure is recorded first (<see cref="StopAfter"/>). The same error from the
-        /// caller's own code or files does not stop it.
+        /// caller's own code or files does not stop it. <paramref name="passesOn"/>: an outer part of the same
+        /// operation asks again.
         /// </summary>
-        public bool Handle(Exception ex)
+        public bool Handle(Exception ex, bool passesOn = false)
         {
             LOG(ex.Message, "ERROR");
 
-            if (this.CallerFailures.Contains(ex)) return true;
+            if (passesOn ? this.CallerFailures.Contains(ex) : this.CallerFailures.Take(ex)) return true;
 
             if (ex is IOException ||
                 (ex is LiteException lex && !lex.PreserveStorageOnRefusal &&

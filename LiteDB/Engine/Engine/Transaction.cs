@@ -111,6 +111,14 @@ namespace LiteDB.Engine
             {
                 var result = fn(transaction);
 
+                // Caller code that runs inside the operation (a document source) can use this engine too, and
+                // swallow a failure that rolled this transaction back, or complete it: nothing is left to commit.
+                if (transaction.State != TransactionState.Active)
+                {
+                    _state.Validate();
+                    throw new LiteException(0, "The operation was not stored: its transaction was completed or rolled back by an operation of the document source.");
+                }
+
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
                     this.CommitAndReleaseTransaction(transaction);

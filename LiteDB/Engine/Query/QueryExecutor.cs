@@ -136,7 +136,7 @@ namespace LiteDB.Engine
                     }
                     catch (Exception ex)
                     {
-                        _state.Handle(ex);
+                        _state.Handle(ex, passesOn: true);
                         throw;
                     }
 
@@ -157,7 +157,7 @@ namespace LiteDB.Engine
                         }
                         catch (Exception ex)
                         {
-                            _state.Handle(ex);
+                            _state.Handle(ex, passesOn: true);
                             throw;
                         }
                     }

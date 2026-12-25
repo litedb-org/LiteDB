@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -26,6 +27,9 @@ namespace LiteDB.Tests.Engine
             yield return new object[] { "TIMEOUT", "0" };
             yield return new object[] { "TIMEOUT", "-5" };
             yield return new object[] { "TIMEOUT", false };
+            // More milliseconds than the locks can count.
+            yield return new object[] { "TIMEOUT", int.MaxValue / 1000 + 1 };
+            yield return new object[] { "TIMEOUT", int.MaxValue };
             yield return new object[] { "CHECKPOINT", "-5" };
             yield return new object[] { "LIMIT_SIZE", "1" };
             yield return new object[] { "LIMIT_SIZE", true };
@@ -83,6 +87,7 @@ namespace LiteDB.Tests.Engine
         [InlineData("USER_VERSION", 3.0, 3)]
         [InlineData("TIMEOUT", 5, 5)]
         [InlineData("TIMEOUT", "5", 5)]
+        [InlineData("TIMEOUT", int.MaxValue / 1000, int.MaxValue / 1000)]
         [InlineData("LIMIT_SIZE", 1048576, 1048576L)]
         [InlineData("LIMIT_SIZE", "1048576", 1048576L)]
         [InlineData("CHECKPOINT", 0, 0)]
@@ -95,9 +100,26 @@ namespace LiteDB.Tests.Engine
             {
                 db.Pragma(name, new BsonValue(value));
                 db.Pragma(name).RawValue.Should().Be(expected);
+                db.GetCollection("col").Insert(new BsonDocument());
             }
             using var reopened = new LiteDatabase(file.Filename);
             reopened.Pragma(name).RawValue.Should().Be(expected);
+        }
+
+        [Fact]
+        public void A_stored_timeout_that_the_locks_refuse_is_shortened()
+        {
+            using var file = new TempFile();
+            using (var db = new LiteDatabase(file.Filename)) db.GetCollection("col").Insert(new BsonDocument());
+            var bytes = File.ReadAllBytes(file.Filename);
+            var header = new BufferSlice(bytes, 0, Constants.PAGE_SIZE);
+            header.Write(int.MaxValue, EnginePragmas.P_TIMEOUT);
+            PageChecksum.Write(header);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var reopened = new LiteDatabase(file.Filename);
+            reopened.Pragma("TIMEOUT").AsInt32.Should().Be(int.MaxValue / 1000);
+            reopened.GetCollection("col").Insert(new BsonDocument());
         }
     }
 }
