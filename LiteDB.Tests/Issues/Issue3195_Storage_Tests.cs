@@ -75,25 +75,21 @@ namespace LiteDB.Tests.Issues
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), TransactionPageLimit = 8 });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             var col = Fill(db, 600, 3000);
-            var others = db.GetCollection("others");
-            others.Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
-            if (skipsRows) col.UpdateMany("{ o: { $id: 1, $ref: 'others' } }", "_id > 0");
 
             db.BeginTrans();
             col.Update(col.FindById(600));
-            others.Update(others.FindById(1));
             var transaction = engine.GetMonitor().GetThreadTransaction();
             var most = 0;
             var seen = 0;
             var query = col.Query();
-            if (skipsRows) query.Include("$.o").Where("$.o.v = 1");
+            if (skipsRows) query.Where("n > 0");
             if (sorted) query.OrderBy("n + 0");
 
             foreach (var row in query.ToEnumerable())
             {
                 if (++seen == 1 && change) col.Delete(600);
                 // no row matches anymore: the rest of the loop is one step
-                if (seen == 1 && skipsRows) others.Update(new BsonDocument { ["_id"] = 1, ["v"] = 2 });
+                if (seen == 1 && skipsRows) col.UpdateMany("{ n: 0 }", "_id > 0").Should().Be(change ? 599 : 600);
                 most = Math.Max(most, Pages());
             }
             most = Math.Max(most, Pages());
