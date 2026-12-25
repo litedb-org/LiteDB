@@ -839,7 +839,7 @@ the next section; some of them break 5.0.21-compiled callers as well.
   rounds, as in 5.0.21.
 - **A captured value that cannot be computed fails the query only when a document needs
   it**, with `LiteException`: `to == null || x.At.Date <= to.Value.Date` works with a null
-  `to`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
+  `to`, and so does `filter == null || x.Id == filter.Id` with a null `filter`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
   still fails while the query is translated.
 - **Dates.** `x.At.Date <= utcValue.Date` compares calendar dates, as in 5.0.21, also in
   lists. A plain member is compared by the instant: outside UTC, `x.At >= utcValue.Date`
