@@ -77,6 +77,49 @@ namespace LiteDB.Tests.Engine
             Directory.GetFiles(path).Should().NotBeEmpty("the lock file of the path was made there");
         }
 
+        /// <summary>
+        /// A process that was killed before it gave a new file its rights leaves it closed to the other accounts. Nobody
+        /// may guess what they should be, so the error says what to do.
+        /// </summary>
+        [Theory]
+        [InlineData("-lock")]
+        [InlineData("-shm")]
+        [InlineData(".litedb-admission")]
+        public void A_file_that_never_got_its_rights_is_refused_with_what_to_do(string name)
+        {
+            if (NoRights || OperatingSystem.IsWindows()) return;
+            var directory = name[0] == '.';
+            var path = directory ? Path.Combine(_directory, name) : Filename + name;
+            if (directory) Directory.CreateDirectory(path);
+            else
+            {
+                using (var db = new LiteDatabase(Filename)) db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                File.WriteAllBytes(path, Array.Empty<byte>());
+            }
+            Directory.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+            File.SetUnixFileMode(path, 0);
+            Action open = () => new LiteDatabase("connection=shared;filename=" + Filename).Dispose();
+            open.Should().Throw<Exception>().Which.ToString().Should().Contain("chmod");
+            File.SetUnixFileMode(path, Owner | (directory ? UnixFileMode.UserExecute : 0));
+            open.Should().NotThrow();
+        }
+
+        /// <summary>Lock files are created in the directory and looked up there; nothing needs its list.</summary>
+        [Fact]
+        public void An_admission_directory_that_may_not_be_listed_costs_no_wait()
+        {
+            if (NoRights || OperatingSystem.IsWindows()) return;
+            var path = Path.Combine(_directory, ".litedb-admission");
+            Directory.CreateDirectory(path);
+            File.SetUnixFileMode(path, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            using (var warm = new LiteDatabase(Path.Combine(_directory, "warm.db"))) { }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < 4; i++) using (var db = new LiteDatabase(Path.Combine(_directory, i + ".db"))) { }
+            var elapsed = clock.Elapsed;
+            File.SetUnixFileMode(path, Owner | UnixFileMode.UserExecute);
+            elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1.5), "each wait takes half a second");
+        }
+
         /// <summary>Root would give the file behind it to the owner of the database.</summary>
         [Fact]
         public void Rights_are_not_copied_to_a_file_with_another_name()
