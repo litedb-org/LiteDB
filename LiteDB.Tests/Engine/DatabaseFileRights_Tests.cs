@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -71,13 +72,29 @@ namespace LiteDB.Tests.Engine
             using (factory.GetStream(true, false)) File.GetUnixFileMode(Sidecars().Single()).Should().Be(Octal("600"));
         }
 
-        [Fact]
-        public void A_rebuilt_database_keeps_its_rights()
+        /// <summary>The replacement is a full copy, so it and its log may not be readable for others while it is built either.</summary>
+        [Theory]
+        [InlineData("600")]
+        [InlineData("666")]
+        public void A_rebuilt_database_keeps_its_rights(string mode)
         {
             if (OperatingSystem.IsWindows()) return;
-            File.SetUnixFileMode(Filename, Octal("666"));
-            using (var db = new LiteDatabase(Filename)) db.Rebuild();
-            File.GetUnixFileMode(Filename).Should().Be(Octal("666"));
+            File.SetUnixFileMode(Filename, Octal(mode));
+            var created = new List<string>();
+            using (var db = new LiteDatabase(Filename))
+            {
+                DatabaseFileRights.Created = path =>
+                {
+                    new FileInfo(path).Length.Should().Be(0);
+                    created.Add(Path.GetFileName(path));
+                };
+                try { db.Rebuild(); }
+                finally { DatabaseFileRights.Created = null; }
+                db.GetCollection("docs").Count().Should().Be(1);
+            }
+            created.Should().Contain("test-temp.db").And.Contain("test-temp-log.db");
+            File.GetUnixFileMode(Filename).Should().Be(Octal(mode));
+            File.GetUnixFileMode(Path.Combine(_directory, "test-backup.db")).Should().Be(Octal(mode));
         }
 
         /// <summary>An account may hand its file to every group it is in: the group of the database, not its own first one.</summary>
@@ -191,6 +208,54 @@ namespace LiteDB.Tests.Engine
                 AdmissionDirectory.ReadAccessAcl(file).Should().Equal(acl, path);
             }
         }
+
+        /// <summary>The owner of the new file may be the account of a named entry, so the owner entry must let it write.</summary>
+        [Fact]
+        public void The_creator_can_write_a_file_with_a_copied_access_list()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            byte[] Acl(ushort owner) => new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, owner)).Concat(Entry(0x02, 6, 1002))
+                .Concat(Entry(0x04, 4)).Concat(Entry(0x10, 6)).Concat(Entry(0x20, 0)).ToArray();
+            using (var data = DatabaseFileIdentity.Open(Filename, readOnly: false, create: false))
+            {
+                if (!AdmissionDirectory.WriteAcl(data, Acl(4))) return; // a volume without access lists
+            }
+            CreateAndSeeWhatOthersGet(Log).Should().Be(Octal("600"));
+            using var log = DatabaseFileIdentity.Open(Log, readOnly: true, create: false);
+            AdmissionDirectory.ReadAccessAcl(log).Should().Equal(Acl(6));
+        }
+
+        /// <summary>A directory's default access list may name accounts that have no rights to the data file.</summary>
+        [Fact]
+        public void Accounts_named_by_the_directory_get_no_rights()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            // Owner rwx, account 1002 rwx, group rwx, mask rwx, others nothing: a new file inherits these entries.
+            var acl = new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, 7)).Concat(Entry(0x02, 7, 1002)).Concat(Entry(0x04, 7))
+                .Concat(Entry(0x10, 7)).Concat(Entry(0x20, 0)).ToArray();
+            if (SetAttribute(_directory, "system.posix_acl_default", acl, (UIntPtr)acl.Length, 0) != 0) return; // no access lists here
+            var inherited = Path.Combine(_directory, "inherited");
+            File.WriteAllText(inherited, "");
+            using (var file = DatabaseFileIdentity.Open(inherited, readOnly: true, create: false)) AdmissionDirectory.ReadAccessAcl(file).Should().NotBeNull();
+
+            File.SetUnixFileMode(Filename, Octal("640"));
+            CreateAndSeeWhatOthersGet(Log).Should().Be(Octal("600"));
+            using (var log = DatabaseFileIdentity.Open(Log, readOnly: true, create: false)) AdmissionDirectory.ReadAccessAcl(log).Should().BeNull();
+            File.GetUnixFileMode(Log).Should().Be(Octal("640"));
+        }
+
+        /// <summary>The mode of the new file before it has its final rights; with an access list its group bits are the mask.</summary>
+        private UnixFileMode CreateAndSeeWhatOthersGet(string path)
+        {
+            var seen = new List<UnixFileMode>();
+            DatabaseFileRights.Created = created => seen.Add(File.GetUnixFileMode(created));
+            try { DatabaseFileRights.Create(path, Filename); }
+            finally { DatabaseFileRights.Created = null; }
+            return seen.Should().ContainSingle().Subject;
+        }
+
+        [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
+        private static extern int SetAttribute(string path, string name, byte[] value, UIntPtr size, int flags);
 
         private static byte[] Entry(ushort tag, ushort permissions, uint id = uint.MaxValue) =>
             BitConverter.GetBytes(tag).Concat(BitConverter.GetBytes(permissions)).Concat(BitConverter.GetBytes(id)).ToArray();
