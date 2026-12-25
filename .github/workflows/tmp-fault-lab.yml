@@ -9,19 +9,19 @@ concurrency:
   group: fault-lab-${{ github.ref }}
   cancel-in-progress: true
 env:
-  BUDGET: 40
-  FILES: interruptopen
-  LOCKS: rebuildhold scanner
-  VOLUMES: ntfskill
+  BUDGET: 240
+  FILES: interrupt
+  LOCKS: interrupt
+  VOLUMES: interrupt
 jobs:
   lab:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, frameworks: 'net10.0 net481' }
+          - { os: windows-2025, frameworks: 'net481' }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     defaults: { run: { shell: bash } }
     steps:
       - run: git config --global core.autocrlf false
@@ -46,7 +46,7 @@ jobs:
           done
       - name: Results
         if: always()
-        run: grep -h . out/*.txt | cut -c1-600
+        run: grep -h . out/*.txt | cut -c1-6000
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'fault-lab-${{ matrix.os }}', path: out }

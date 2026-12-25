@@ -147,7 +147,7 @@ namespace FaultLab
                 var t = new Thread(() =>
                 {
                     LiteDatabase db = null;
-                    while (db == null && !stop) try { db = new LiteDatabase(file); } catch (Exception e) { tally.Add("open: " + Short(e)); }
+                    while (db == null && !stop) try { db = new LiteDatabase(file); } catch (Exception e) { tally.Add("open: " + Short(e) + (e is ThreadInterruptedException ? "" : " AT " + string.Join(" < ", (e.StackTrace ?? "").Split('\n').Take(8).Select(z => z.Trim())))); }
                     try { Work.Setup(db); db.CheckpointSize = 40; } catch (Exception e) { tally.Add("setup: " + Short(e)); }
                     while (!stop)
                     {
