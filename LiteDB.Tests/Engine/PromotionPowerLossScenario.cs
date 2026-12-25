@@ -140,7 +140,8 @@ namespace LiteDB.Tests.Engine
             };
             using (var recovered = Open(recoveredData, recoveredLog, password, CompactStorageMode.Auto, readOnly))
             {
-                if (cachedLog != null) Require(ordered, "The header was not written again, or before its OS-cached journal was synced");
+                // A read-only open never writes the header; below it has to leave both files as they were.
+                if (cachedLog != null && !readOnly) Require(ordered, "The header was not written again, or before its OS-cached journal was synced");
                 Verify(recovered, acknowledged, vector);
                 if (!readOnly)
                 {
