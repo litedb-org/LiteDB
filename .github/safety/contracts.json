@@ -478,6 +478,11 @@
           "fuzz": "rebuild-transition",
           "model": "exception",
           "proves": "All backup and install gates are faulted while rebuilding indexes/FileStorage and changing passwords."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Following_the_message_keeps_the_commits_of_the_log",
+          "model": "process-death",
+          "proves": "The files as they are in each installation phase of a two-file rebuild refuse the open; doing what the refusal's message says, with the names from the marker, returns the document that only the log holds."
         }
       ],
       "gaps": [
@@ -921,6 +926,21 @@
           "script": "scripts/test-transaction-handle-compatibility.py",
           "model": "exception",
           "proves": "Precompiled old interface implementers and decorators load against candidate; legacy parity, warning-only CS0618 migration and synchronous Direct API compile/run checks."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/InterruptedDrainLegacyTail_Tests.cs#Commits_of_5_0_21_behind_the_journal_of_an_interrupted_drain_are_replayed",
+          "model": "process-death",
+          "proves": "Plain and encrypted pairs written by released 5.0.21: the first writable open is stopped at each of its writes in turn, together with every later one; a confirmed header page is appended as 5.0.21 appends it. Read-only (byte-identical files), converting and reopened opens return every document, every WAL-only value and that last commit. More than one of the stops leaves the drain's header journal in the middle of the WAL; fails before the fix with INVALID_DATABASE."
+        },
+        {
+          "test": "LiteDB.Tests/Internals/InterruptedDrainLegacyTail_Tests.cs#A_journal_page_that_the_drain_did_not_write_there_is_refused",
+          "model": "corrupt-input",
+          "proves": "A page with the journal's magic at another position, or confirmed, is still refused as an invalid legacy page with both files byte-identical and a message that says to keep both."
+        },
+        {
+          "script": "scripts/test-index-compatibility.py",
+          "model": "process-death",
+          "proves": "With the released 5.0.21 package and killed processes only: 5.0.21 ends with commits in the WAL, the current engine is killed at the first and a later data write of its drain and when it empties the WAL, 5.0.21 commits inserts, updates and a pragma and is killed, and the current engine then returns all of them read-only and converted; plain and encrypted."
         }
       ],
       "gaps": [
@@ -1090,7 +1110,15 @@
         {"test": "LiteDB.Tests/Internals/GroupCommitIndexEnsure_Tests.cs#Auto_named_unique_ensure_from_an_older_snapshot_refuses_a_non_unique_index_of_its_name", "proves": "An explicit transaction whose `$indexes` snapshot predates a published non-unique index of the generated name cannot ensure it as unique or commit a duplicate key through it; named and auto-named unique ensures are refused after reopen (A1-1-01)."},
         {"test": "LiteDB.Tests/Engine/EnsureIndexExisting_Tests.cs#Named_unique_ensure_on_a_non_unique_index_throws_already_exist", "proves": "Named and SQL unique ensures on an existing non-unique index throw INDEX_ALREADY_EXIST; a non-unique ensure still returns false and the index stays non-unique."},
         {"test": "LiteDB.Tests/Engine/EnsureIndexExisting_Tests.cs#Read_only_named_unique_ensure_on_a_non_unique_index_throws_already_exist", "proves": "A read-only database applies the same rule: a non-unique ensure returns false, a unique one throws INDEX_ALREADY_EXIST."},
-        {"test": "LiteDB.Tests/Engine/EnsureIndexExisting_Tests.cs#Scalar_ensure_on_a_vector_index_of_the_same_name_throws_already_exist", "proves": "A scalar ensure whose name and expression match an existing vector index throws INDEX_ALREADY_EXIST instead of reporting it ensured."}
+        {"test": "LiteDB.Tests/Engine/EnsureIndexExisting_Tests.cs#Scalar_ensure_on_a_vector_index_of_the_same_name_throws_already_exist", "proves": "A scalar ensure whose name and expression match an existing vector index throws INDEX_ALREADY_EXIST instead of reporting it ensured."},
+        {
+          "test": "LiteDB.Tests/Query/QueryToSql_Tests.cs#The_text_of_a_filtered_group_runs",
+          "proves": "The SQL text of a Query with SELECT, WHERE, GROUP BY, HAVING, LIMIT and OFFSET runs and returns what the engine returns for the query itself; the neighbouring tests do the same for INCLUDE, ORDER BY, FOR UPDATE, vector filters under de-DE and $open_cursors."
+        },
+        {
+          "test": "LiteDB.Tests/Document/UnsignedKeyMigration_Tests.cs#The_loop_of_the_guide_gives_every_known_id_its_exact_key",
+          "proves": "The migration guide's loop, run on documents with the Double keys 5.0.21 wrote for ulong values, gives each known id its exact Int64 key without losing or duplicating a document, also when it runs again."
+        }
       ],
       "gaps": [
         {

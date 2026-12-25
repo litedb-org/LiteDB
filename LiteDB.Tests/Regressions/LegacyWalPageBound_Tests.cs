@@ -25,7 +25,7 @@ namespace LiteDB.Tests.Regressions
         public void Committed_legacy_page_beyond_both_files_fails_the_open(bool readOnly)
         {
             var page = Page(PageType.Data, 0xCDCDCDCD);
-            AssertRefused(page, readOnly, "*committed page (ID 3452816845)*up to *move the log file aside*");
+            AssertRefused(page, readOnly, "*committed page (ID 3452816845)*up to *Keep both files*");
         }
 
         /// <summary>
@@ -45,7 +45,7 @@ namespace LiteDB.Tests.Regressions
             if (kind == "legacy torn") page[BasePage.P_PAGE_FORMAT] = PageChecksum.Legacy;
             var message = kind == "torn"
                 ? "*non-legacy format 0xCD at plaintext offset *preserve both files for recovery*"
-                : $"*commits a page (ID {pageID}) that is not a valid page*move the log file aside*";
+                : $"*holds a page (ID {pageID}) that is not a valid page*Keep both files*";
             AssertRefused(page, false, message);
         }
 

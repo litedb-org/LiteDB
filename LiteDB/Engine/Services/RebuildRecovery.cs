@@ -57,8 +57,10 @@ namespace LiteDB.Engine
 
             Reachability.Sometimes("refusal:rebuild-incomplete-marker");
             throw new LiteException(LiteException.REBUILD_INCOMPLETE,
-                "Rebuild recovery is incomplete. Database access is blocked by '{0}'. " +
-                "Preserve the data, WAL, backup and temporary files; restore a complete database before removing this marker.", marker);
+                "Rebuild recovery is incomplete. Database access is blocked by '{0}', which names the files involved. " +
+                "Preserve all of them. The original database is its data file together with its log file, and each of the two " +
+                "can be at its live name or at its backup name: a backup that exists is the original. Put both back at their " +
+                "live names before removing this marker. The data file without its log can miss committed transactions.", marker);
         }
 
         internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)

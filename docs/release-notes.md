@@ -496,12 +496,18 @@ that is not a page of its type (an unknown type, or page 0 that is not the heade
 names a page beyond both files and every page a committed header counts, and a committed
 header of another database (another creation time), fail the open with `INVALID_DATABASE`,
 changing neither file (5.0.21 wrote it over the header, that far into the data file, or
-replayed the other database into it). Committed pages that concurrent 5.x writers allocated
+replayed the other database into it). Keep both files then: the log can hold commits that the
+data file does not have. Committed pages that concurrent 5.x writers allocated
 above the data file's last page stay valid, and a torn tail after the last commit is ignored
 as before. The creation time identifies the database that was created, not each copy of it: a
 log left beside a fresh copy of the same seed file still passes, as in 5.0.21 (#3043 tracks
 the ambiguous ownership cases). A 5.x data file found beside its conversion's WAL (whose
 converted header never reached the device) fails to open instead of being replayed.
+
+The first writable open can be stopped while it copies the 5.x WAL into the data file (a killed
+process, a power cut). 5.0.21 can still open that database, commit to it and end without closing.
+v6 recognises what its own stopped open appended to that WAL, between the commits of both 5.0.21
+sessions, and replays every commit. The v6 prereleases refused this WAL as damaged.
 
 ## Breaking change: exact numeric comparison
 
@@ -847,8 +853,15 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Mapping failures throw `LiteException` 221** (`MAPPING_ERROR`), which names the
   member. 5.0.21 threw `InvalidCastException`, `ArgumentException` and others.
   `mapper.ToDocument(...)` of an array or list throws it too; 5.0.21 returned null.
-- **A `ulong` assigned to a `BsonValue`** (`doc["n"] = 5UL`) becomes an Int64 (a
-  Double in 5.0.21). Members of mapped classes are not affected.
+- **A `ulong` converted to a `BsonValue`** (`doc["n"] = 5UL`, `FindById(5UL)`) becomes
+  an Int64 (a Double in 5.0.21). Raw documents of 5.0.21 with a `ulong` key or field
+  above 2^53 hold the rounded Double and are not found by the exact value: use
+  `(double)id`, or
+  [rewrite them](migration-v6.md#large-ulong-values-in-raw-documents). Members of
+  mapped classes are not affected.
+- **A pragma value that the pragma cannot hold** is refused in every spelling. 5.0.21
+  took a negative number as text and a fraction below 1 (`PRAGMA TIMEOUT = '-5'`,
+  `PRAGMA TIMEOUT = 0.4`); after the first of these every call failed.
 - **`Min` and `Max` of an empty collection** return null or the default instead of
   throwing.
 - **Other exception types**: use after `Dispose` throws `LiteException` 137 instead
@@ -904,3 +917,21 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
   later (through `netstandard2.0`).
+
+### JSON text is read strictly
+
+`JsonSerializer.Deserialize(string)` reads a text that holds exactly one value. These
+texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKEN`):
+
+- anything but whitespace and comments after the value: `{a:1};`, `{a:1} {b:2}`. 5.0.21
+  ignored it, with whatever data it held;
+- a backslash before a character that JSON does not escape, such as `"it\'s"` or `"\q"`.
+  5.0.21 dropped both characters. A backslash before the quote that encloses the string is
+  still read: `'it\'s'`;
+- `\u` without four hexadecimal digits, which 5.0.21 read as some other character;
+- a text that is one string without its closing quote: `'abc`.
+
+The expression function `JSON()` returns null for such a text, as for any text it cannot
+read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
+without looking at what follows.
