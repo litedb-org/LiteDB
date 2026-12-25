@@ -101,6 +101,37 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
+        public void Document_in_the_place_of_a_vector_is_kept_when_the_index_is_older_but_knows_that_the_vector_is_gone()
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+                for (var i = 1; i <= 5; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(Values(i, External)) });
+            }
+
+            var oldest = File.ReadAllBytes(Filename);
+
+            using (var db = new LiteDatabase(Filename))
+            {
+                for (var i = 2; i <= 3; i++) db.GetCollection("rows").Delete(i);
+            }
+
+            var older = File.ReadAllBytes(Filename);
+
+            using (var db = new LiteDatabase(Filename))
+            {
+                for (var i = 100; i < 106; i++) db.GetCollection("rows").Insert(Sized(i, External * sizeof(float)));
+            }
+
+            Restore(older, x => x == PageType.Index);
+            Restore(oldest, x => x == PageType.VectorIndex);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
+        }
+
+        [Fact]
         public void Block_that_only_a_vector_refers_to_is_read_last()
         {
             ReplaceTwoVectors(External * sizeof(float), outdatedIndex: false);
