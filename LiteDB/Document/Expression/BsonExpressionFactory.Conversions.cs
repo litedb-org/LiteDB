@@ -15,7 +15,8 @@ namespace LiteDB
 
         /// <summary>
         /// Convert scalar expression into enumerable expression using ITEMS(...) method
-        /// Append [*] to path or ITEMS(..) in all others
+        /// Append [*] to path or ITEMS(..) in all others. For a path only the exact text says ITEMS(..), because
+        /// `path[*]` is another expression: it has no items where the path is no array
         /// </summary>
         internal static BsonExpression ConvertToEnumerable(BsonExpression expr)
         {
@@ -36,7 +37,12 @@ namespace LiteDB
                 IsScalar = false,
                 Fields = expr.Fields,
                 Expression = Expression.Call(_itemsMethod, expr.Expression),
-                Source = src
+                Source = src,
+                ExactSource = expr.Type == BsonExpressionType.Path || !expr.IsSourceExact ?
+                    "ITEMS(" + expr.ExactSource + ")" : null,
+                OperandText = expr.Type == BsonExpressionType.Path ? expr.ExactSource : null,
+                RangeText = expr.RangeText,
+                ConvertsOnlyInput = expr.Type == BsonExpressionType.Path && expr.IsSourceExact
             };
         }
 
@@ -54,7 +60,8 @@ namespace LiteDB
                 IsScalar = true,
                 Fields = expr.Fields,
                 Expression = Expression.Call(_arrayMethod, expr.Expression),
-                Source = "ARRAY(" + expr.Source + ")"
+                Source = "ARRAY(" + expr.Source + ")",
+                ExactSource = expr.IsSourceExact ? null : "ARRAY(" + expr.ExactSource + ")"
             };
         }
 
@@ -63,6 +70,8 @@ namespace LiteDB
         /// </summary>
         internal static BsonExpression CreateLogicExpression(BsonExpressionType type, BsonExpression left, BsonExpression right)
         {
+            var operation = " " + type.ToString().ToUpperInvariant() + " ";
+
             // convert BsonValue into Boolean
             var boolLeft = Expression.Property(left.Expression, typeof(BsonValue), "AsBoolean");
             var boolRight = Expression.Property(right.Expression, typeof(BsonValue), "AsBoolean");
@@ -84,7 +93,7 @@ namespace LiteDB
                 Expression = Expression.Call(_booleanValueMethod, expr),
                 Left = left,
                 Right = right,
-                Source = BsonExpressionFormatter.Binary(" " + type.ToString().ToUpperInvariant() + " ", left, right)
+                Source = BsonExpressionFormatter.Binary(operation, left, right)
             };
 
             return result;
@@ -111,10 +120,15 @@ namespace LiteDB
                 IsScalar = test.IsScalar && ifTrue.IsScalar && ifFalse.IsScalar,
                 Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(test.Fields).AddRange(ifTrue.Fields).AddRange(ifFalse.Fields),
                 Expression = expr,
-                Source = BsonExpressionFormatter.Call("IIF", new[] { test, ifTrue, ifFalse })
+                Source = BsonExpressionFormatter.Call("IIF", new[] { test, ifTrue, ifFalse }),
+                ExactSource = IsExact(test, ifTrue) && ifFalse.IsSourceExact ? null :
+                    BsonExpressionFormatter.Call("IIF", new[] { test, ifTrue, ifFalse }, exact: true)
             };
 
             return result;
         }
+
+        private static bool IsExact(BsonExpression left, BsonExpression right) =>
+            left.IsSourceExact && right?.IsSourceExact != false;
     }
 }

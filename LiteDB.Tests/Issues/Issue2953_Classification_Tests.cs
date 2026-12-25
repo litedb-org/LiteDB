@@ -74,6 +74,13 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Too_little_stack_for_a_deep_document_is_not_damage()
+        {
+            StorageDamage.IsDamage(LiteException.DocumentNestingStack()).Should().BeFalse();
+            StorageDamage.IsDamage(LiteException.InvalidDatafileState("damaged")).Should().BeTrue();
+        }
+
+        [Fact]
         public void Bytes_of_a_caller_are_not_called_a_damaged_data_file()
         {
             var bytes = BsonSerializer.Serialize(DamagedLegacyFile.Row(1));

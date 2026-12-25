@@ -35,7 +35,7 @@ namespace LiteDB.Engine
         {
             ENSURE(address != PageAddress.Empty, "data block must be a valid block address");
 
-            return new BufferReader(this.Read(address)) { DocumentAddress = address };
+            return new BufferReader(this.Read(address)) { DocumentAddress = address, AllowDeeperNesting = true };
         }
 
         /// <summary>

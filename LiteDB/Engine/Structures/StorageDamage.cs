@@ -31,9 +31,10 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Whether a rebuild can pass a structure that failed with this error. Every other failure must stop it: a
-        /// database without the documents that could not be read just now would replace the file.
+        /// database without the documents that could not be read just now would replace the file. A thread with too little
+        /// stack for a deeply nested document says nothing about the file either.
         /// </summary>
-        internal static bool IsDamage(Exception ex) => ex is LiteException || IsDecodeFailure(ex) ||
+        internal static bool IsDamage(Exception ex) => (ex is LiteException lite && !lite.StackExhausted) || IsDecodeFailure(ex) ||
             (ex is InvalidOperationException && !(ex is ObjectDisposedException));
 
         internal static LiteException Report(Exception cause, string structure) =>

@@ -95,7 +95,7 @@ namespace LiteDB
                 sb.AppendLine("EXPLAIN");
             }
 
-            sb.AppendLine($"SELECT {this.Select.Source}");
+            sb.AppendLine($"SELECT {this.Select.ExactSource}");
 
             if (this.Into != null)
             {
@@ -106,25 +106,25 @@ namespace LiteDB
 
             if (this.Includes.Count > 0)
             {
-                sb.AppendLine($"INCLUDE {string.Join(", ", this.Includes.Select(x => x.Source))}");
+                sb.AppendLine($"INCLUDE {string.Join(", ", this.Includes.Select(x => x.ExactSource))}");
             }
 
             
 
             if (this.GroupBy != null)
             {
-                sb.AppendLine($"GROUP BY {this.GroupBy.Source}");
+                sb.AppendLine($"GROUP BY {this.GroupBy.ExactSource}");
             }
 
             if (this.Having != null)
             {
-                sb.AppendLine($"HAVING {this.Having.Source}");
+                sb.AppendLine($"HAVING {this.Having.ExactSource}");
             }
 
             if (this.OrderBy.Count > 0)
             {
                 var orderBy = this.OrderBy
-                    .Select(x => $"{x.Expression.Source} {(x.Order == Query.Ascending ? "ASC" : "DESC")}");
+                    .Select(x => $"{x.Expression.ExactSource} {(x.Order == Query.Ascending ? "ASC" : "DESC")}");
 
                 sb.AppendLine($"ORDER BY {string.Join(", ", orderBy)}");
             }
@@ -163,7 +163,7 @@ namespace LiteDB
                 var vectorExpr = $"VECTOR_SIM({field}, [{string.Join(",", this.VectorTarget)}])";
                 if (this.Where.Count > 0)
                 {
-                    sb.AppendLine($"WHERE ({string.Join(" AND ", this.Where.Select(x => x.Source))}) AND {vectorExpr} <= {this.VectorMaxDistance}");
+                    sb.AppendLine($"WHERE ({string.Join(" AND ", this.Where.Select(x => x.ExactSource))}) AND {vectorExpr} <= {this.VectorMaxDistance}");
                 }
                 else
                 {
@@ -172,7 +172,7 @@ namespace LiteDB
             }
             else if (this.Where.Count > 0)
             {
-                sb.AppendLine($"WHERE {string.Join(" AND ", this.Where.Select(x => x.Source))}");
+                sb.AppendLine($"WHERE {string.Join(" AND ", this.Where.Select(x => x.ExactSource))}");
             }
 
             return sb.ToString().Trim();

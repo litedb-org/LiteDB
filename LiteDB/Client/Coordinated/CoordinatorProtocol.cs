@@ -62,14 +62,22 @@ namespace LiteDB.Client.Coordinated
         internal static string MutexName(string filename) =>
             "coord-" + SharedMutexNameFactory.CreateUsingSha1(filename);
 
-        internal static void Write(Stream stream, BsonDocument message)
+        internal static void Write(Stream stream, BsonDocument message) => Write(stream, Frame(message));
+
+        internal static void Write(Stream stream, byte[] frame)
+        {
+            stream.Write(frame, 0, frame.Length);
+            stream.Flush();
+        }
+
+        /// <summary>Encode one message. A document that cannot be encoded fails here, before a byte is sent.</summary>
+        internal static byte[] Frame(BsonDocument message)
         {
             var body = BsonSerializer.Serialize(message);
             var frame = new byte[4 + body.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
-            stream.Write(frame, 0, frame.Length);
-            stream.Flush();
+            return frame;
         }
 
         /// <summary>Read one message. A closed pipe surfaces as <see cref="EndOfStreamException"/>.</summary>
@@ -84,7 +92,8 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            return BsonSerializer.Deserialize(body);
+            // The message wraps documents, which adds levels; the engine checks what it is asked to write.
+            return BsonSerializer.DeserializeStored(body);
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)
@@ -128,7 +137,7 @@ namespace LiteDB.Client.Coordinated
 
         internal static BsonValue Expression(BsonExpression expression) => expression == null
             ? BsonValue.Null
-            : new BsonDocument { ["s"] = expression.Source, ["p"] = expression.Parameters ?? new BsonDocument() };
+            : new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
 
         internal static BsonExpression Expression(BsonValue value) => value.IsNull
             ? null
