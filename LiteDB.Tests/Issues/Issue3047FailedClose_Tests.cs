@@ -123,7 +123,9 @@ namespace LiteDB.Tests.Issues
                 : kind.StartsWith("direct") ? new LiteDatabase(new LiteEngine(file.Settings()))
                 : file.OpenShared(kind == "shared-linger" ? 60000 : 0, !kind.Contains("legacy"));
             var rows = db.GetCollection("rows");
-            if (kind != "direct-readonly") rows.Insert(Row(1));
+            // An open result has to be too large to be read ahead.
+            var last = kind.EndsWith("reader") ? 200 : 1;
+            if (kind != "direct-readonly") rows.Insert(Enumerable.Range(1, last).Select(Row));
             if (kind.EndsWith("checkpoint-off")) db.CheckpointSize = 0;
             // The sort of this one is too large for memory: the open result still reads a temporary file.
             if (kind == "direct-sorted-reader") db.GetCollection("sorted").Insert(
@@ -145,7 +147,7 @@ namespace LiteDB.Tests.Issues
             events.All.Should().BeEmpty();
             if (kind == "direct-readonly") file.VerifyRows(0);
             else if (kind.EndsWith("checkpoint-off")) file.VerifyAtLeast(0, 1);
-            else file.VerifyRows(0, 1);
+            else file.VerifyRows(Enumerable.Range(0, last + 1).ToArray());
         }
 
         /// <summary>The exception that leaves a using block is the application's, not the close's.</summary>

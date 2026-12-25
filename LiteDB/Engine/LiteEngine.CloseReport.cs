@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Utils;
@@ -23,6 +24,22 @@ namespace LiteDB.Engine
 
         /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice.</summary>
         internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit;
+
+        /// <summary>What failed first: a stopped engine answers later calls with an error around that one.</summary>
+        internal Exception StopCause
+        {
+            get
+            {
+                var cause = _state.WriteFailure?.Cause ?? _state.Failure;
+                return cause?.GetType() == typeof(IOException) && cause.InnerException is IOException inner ? inner : cause;
+            }
+        }
+
+        /// <summary>A write of another thread failed after this close began: it ran no checkpoint, like after an earlier failure.</summary>
+        private void NoteLateStop(List<Exception> errors)
+        {
+            if (_stopErrors == null && errors.Count == 0 && this.StopCause is Exception late) _stopErrors = new List<Exception> { late };
+        }
 
         /// <summary>The state a close report needs, taken when nothing but the files is left to close.</summary>
         private void NoteLogBeforeClose()

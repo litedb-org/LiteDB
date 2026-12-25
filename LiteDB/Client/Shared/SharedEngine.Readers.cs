@@ -60,7 +60,7 @@ namespace LiteDB
             var pin = _pin;
             if (!this.UsesMappedTenure && pin != null && ReferenceEquals(pin.Owner, owner))
             {
-                pin.RequestRelease(force: false);
+                using var waiting = pin.BeginRelease(force: false);
                 if (!pin.CanWaitFrom(Thread.CurrentThread))
                 {
                     this.NoteReaderCleanup("pin-left-to-holder");
@@ -187,7 +187,7 @@ namespace LiteDB
             catch
             {
                 pin.Exit(hold: false);
-                pin.RequestRelease(force: false);
+                using var waiting = pin.BeginRelease(force: false);
                 pin.WaitReleased();
                 throw;
             }

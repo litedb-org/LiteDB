@@ -66,7 +66,7 @@ namespace LiteDB.Client.Shared
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null)
                 {
-                    table.FinalCloseRefused = true;
+                    table.RefuseFinalClose();
                     return SharedFinalCloseResult.Alone;
                 }
                 var abandoned = false;
@@ -76,7 +76,7 @@ namespace LiteDB.Client.Shared
                     var left = TimeSpan.FromSeconds(2) - waited.Elapsed;
                     return main.TryEnter(left > TimeSpan.Zero ? left : TimeSpan.Zero, out abandoned);
                 });
-                table.FinalCloseRefused = abandoned;
+                if (abandoned) table.RefuseFinalClose();
                 if (!mainHeld || abandoned) return SharedFinalCloseResult.Alone;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.

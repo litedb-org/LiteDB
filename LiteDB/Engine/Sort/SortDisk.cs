@@ -47,9 +47,13 @@ namespace LiteDB.Engine
         /// </summary>
         public Stream GetReader()
         {
-            var stream = _pool.Rent();
             Interlocked.Increment(ref _rented);
-            return stream;
+            try { return _pool.Rent(); }
+            catch
+            {
+                Interlocked.Decrement(ref _rented);
+                throw;
+            }
         }
 
         /// <summary>
@@ -57,8 +61,8 @@ namespace LiteDB.Engine
         /// </summary>
         public void Return(Stream stream)
         {
-            Interlocked.Decrement(ref _rented);
-            _pool.Return(stream);
+            try { _pool.Return(stream); }
+            finally { Interlocked.Decrement(ref _rented); }
         }
 
         /// <summary>

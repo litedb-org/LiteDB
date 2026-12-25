@@ -38,7 +38,11 @@ namespace LiteDB.Tests.Issues
                 ? new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared, SharedLinger = 0, DurableCommits = false })
                 : file.Open(kind.Replace("-reader", ""));
             var reader = (IBsonDataReader)null;
-            db.GetCollection("rows").Insert(Row(1));
+            // Too much for a result that is read ahead.
+            var rows = kind.EndsWith("-reader") ? 200 : 1;
+            db.GetCollection("rows").Insert(Enumerable.Range(1, rows).Select(Row));
+            // Too little for the checkpoint at the end of a call.
+            db.GetCollection("rows").Insert(Row(rows + 1));
             var disposer = new Thread(() =>
             {
                 if (kind.EndsWith("-reader")) { reader = db.Execute("SELECT $ FROM rows"); reader.Read(); }
@@ -55,7 +59,7 @@ namespace LiteDB.Tests.Issues
             report.Id.Should().Be(7);
             report.Message.Should().Contain("Device sync of", "it names the cause, not what followed from it");
             raisedOn.Should().BeSameAs(disposer);
-            file.VerifyRows(0, 1);
+            file.VerifyRows(Enumerable.Range(0, rows + 2).ToArray());
         }
 
         /// <summary>An interrupt that arrives during the close neither ends the listener's waits nor gets lost.</summary>
@@ -236,7 +240,8 @@ namespace LiteDB.Tests.Issues
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = file.Open("shared");
-            db.GetCollection("rows").Insert(Row(1));
+            // Too much for a result that is read ahead.
+            db.GetCollection("rows").Insert(Enumerable.Range(1, 200).Select(Row));
             var reader = db.Execute("SELECT $ FROM rows");
             reader.Read().Should().BeTrue();
             var free = false;
@@ -244,12 +249,13 @@ namespace LiteDB.Tests.Issues
             using (new SyncErrno(path => path == file.Filename ? EIO : 0))
             {
                 db.Dispose();
+                events.All.Should().BeEmpty("the reader still uses the files");
                 reader.Dispose();
                 reader.Dispose();
             }
             events.All.Should().ContainSingle().Which.Id.Should().Be(7);
             free.Should().BeTrue("the files are closed before the report");
-            file.VerifyRows(0, 1);
+            file.VerifyRows(Enumerable.Range(0, 201).ToArray());
         }
 
         /// <summary>Dispose cannot take the lock file, so it runs no checkpoint: the commits are in the log only.</summary>
@@ -278,6 +284,8 @@ namespace LiteDB.Tests.Issues
         {
             try { using (File.OpenRead(path)) return true; }
             catch (UnauthorizedAccessException) { return false; }
+            // Past the rights already: the idle connection still holds it.
+            catch (IOException) { return true; }
         }
 #endif
 

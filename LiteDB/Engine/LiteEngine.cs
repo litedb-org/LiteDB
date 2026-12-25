@@ -344,6 +344,7 @@ namespace LiteDB.Engine
                 if (tc.Exceptions.Count != before) _closeCheckpointFailure = tc.Exceptions[before];
             }
 
+            this.NoteLateStop(tc.Exceptions);
             this.NoteLogBeforeClose();
             // close all disk streams (and delete log if empty)
             tc.Catch(() => _disk?.Dispose());
@@ -448,8 +449,6 @@ namespace LiteDB.Engine
 
         /// <summary>The failure that stopped this engine, or null while it runs.</summary>
         internal Exception StopFailure => _state.Failure;
-        /// <summary>What failed first: a stopped engine answers later calls with an error of its own.</summary>
-        internal Exception StopCause => _state.WriteFailure?.Cause ?? _state.Failure;
         internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;

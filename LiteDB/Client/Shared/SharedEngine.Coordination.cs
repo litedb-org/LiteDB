@@ -64,7 +64,14 @@ namespace LiteDB
                 // engines out of connection state and preserve the original error.
                 this.EndConversionWait(error, final);
 #if NET8_0_OR_GREATER
-                try { if (writableMapped && _mappedWriterHeld) mapped?.Stopped(_settings.SharedWriterTenure); }
+                try
+                {
+                    if (writableMapped && _mappedWriterHeld && mapped != null)
+                    {
+                        mapped.OpenFailed(error);
+                        mapped.Stopped(_settings.SharedWriterTenure);
+                    }
+                }
                 catch (Exception) { /* Unavailable authority already refuses readers. */ }
 #endif
                 try { if (opened != null) this.CloseRetainedCore(opened, checkpoint: false); }

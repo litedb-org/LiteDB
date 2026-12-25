@@ -79,10 +79,77 @@ namespace LiteDB.Tests.Issues
             {
                 var report = events.All.Should().ContainSingle().Subject;
                 report.Log.Should().Be("kept");
-                report.Message.Should().Contain("earlier writer was killed or ended");
+                report.Message.Should().Contain("earlier writer failed, was killed or ended");
             }
             new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
             file.VerifyAtLeast(0, 1);
+        }
+
+        /// <summary>The disk fails while the connection is idle between two calls, so the open for the next call meets it.</summary>
+        [Fact]
+        public void Failure_of_an_open_is_named_by_Dispose()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = file.Open("shared");
+            db.GetCollection("rows").Insert(Row(1));
+            Thread.Sleep(700);
+            using (new SyncErrno(path => path == file.Log ? EIO : 0))
+            {
+                Action insert = () => db.GetCollection("rows").Insert(Row(2));
+                insert.Should().Throw<IOException>();
+                insert.Should().Throw<IOException>();
+            }
+            db.Dispose();
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Message.Should().StartWith("Device sync of");
+            report.Log.Should().Be("kept");
+            file.VerifyAtLeast(0, 1);
+        }
+
+        /// <summary>
+        /// A failure that a later open recovered from is over, whoever opened: a writer that then ends early is news.
+        /// </summary>
+        [Fact]
+        public void Recovered_failure_hides_no_later_one()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = OpenOptedOut(file);
+            db.GetCollection("rows").Insert(Row(1));
+            using (FailEverySync(file)) WaitFor(() => events.All.Length != 0).Should().BeTrue("the idle tenure ends");
+            db.GetCollection("rows").Insert(Row(2));
+            var writer = new Thread(() =>
+            {
+                db.GetCollection("rows").Insert(Row(3));
+                db.BeginTrans();
+                db.GetCollection("rows").Insert(Row(4));
+            });
+            writer.Start();
+            writer.Join();
+            db.Dispose();
+            events.All.Should().HaveCount(2);
+            events.All[0].Message.Should().Contain("Device sync of");
+            events.All[1].Message.Should().Contain("earlier writer failed, was killed or ended");
+            file.VerifyAtLeast(0);
+        }
+
+        /// <summary>Many closes that fail at once: the report is there when Dispose returns, on its thread.</summary>
+        [Fact]
+        public void Report_never_comes_after_Dispose_returned()
+        {
+            for (var round = 0; round < 40; round++)
+            {
+                using var file = new Database(null);
+                using var events = new CloseEvents(file.Filename);
+                Thread raisedOn = null;
+                events.Raised = () => raisedOn = Thread.CurrentThread;
+                var db = OpenOptedOut(file);
+                db.GetCollection("rows").Insert(Row(1));
+                using (FailEverySync(file)) db.Dispose();
+                events.All.Should().ContainSingle("round {0}", round);
+                raisedOn.Should().BeSameAs(Thread.CurrentThread);
+            }
         }
 
         /// <summary>The finalizer of an abandoned connection closes the files, but never runs the application's listener.</summary>
@@ -112,15 +179,18 @@ namespace LiteDB.Tests.Issues
 
         /// <summary>A process that was killed inside a call left the mutex abandoned: only the next open may repair the files.</summary>
         [Theory]
-        [InlineData("shared-legacy")]
+        [InlineData("shared-legacy", false)]
+        [InlineData("shared-legacy", true)]
 #if NET8_0_OR_GREATER
-        [InlineData("shared")]
+        [InlineData("shared", false)]
+        [InlineData("shared", true)]
 #endif
-        public void Final_close_after_a_killed_process_reports_the_log(string kind)
+        public void Final_close_after_a_killed_process_reports_the_log(string kind, bool checkpointOff)
         {
             using var file = new Database(null);
             using var events = new CloseEvents(file.Filename);
             var db = file.Open(kind);
+            if (checkpointOff) db.CheckpointSize = 0;
             db.GetCollection("rows").Insert(Row(1));
             // The connection's own hold of the mutex ends when it is idle.
             using var mutex = SharedMutexFactory.Create(SharedMutexNameFactory.Create(file.Filename, SharedMutexNameStrategy.Default));
@@ -128,10 +198,15 @@ namespace LiteDB.Tests.Issues
             killed.Start();
             killed.Join();
             db.Dispose();
+            if (checkpointOff)
+            {
+                events.All.Should().BeEmpty("the log is left by choice");
+                return;
+            }
             var report = events.All.Should().ContainSingle().Subject;
             report.Id.Should().Be(7);
             report.Log.Should().Be("kept");
-            report.Message.Should().Contain("earlier writer was killed or ended");
+            report.Message.Should().Contain("earlier writer failed, was killed or ended");
             file.VerifyRows(0, 1);
         }
 
@@ -142,6 +217,7 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("direct")]
         [InlineData("shared-legacy")]
+        [InlineData("shared-legacy-engine")]
 #if NET8_0_OR_GREATER
         [InlineData("shared")]
         [InlineData("shared-linger")]
@@ -153,7 +229,10 @@ namespace LiteDB.Tests.Issues
             var application = new object();
             using var reporting = new ManualResetEventSlim();
             events.Raised = () => { reporting.Set(); lock (application) { } };
-            var db = kind == "shared-linger" ? OpenOptedOut(file, 60000) : file.Open(kind);
+            var legacy = file.Settings();
+            legacy.SharedOneFile = false;
+            var db = kind == "shared-linger" ? OpenOptedOut(file, 60000)
+                : kind == "shared-legacy-engine" ? new LiteDatabase(new SharedEngine(legacy)) : file.Open(kind);
             db.GetCollection("rows").Insert(Row(1));
             using (FailEverySync(file))
             {
@@ -171,6 +250,46 @@ namespace LiteDB.Tests.Issues
             }
             events.All.Should().Contain(e => e.Message.Contains("Device sync of"));
             file.VerifyAtLeast(0);
+        }
+
+        /// <summary>
+        /// A close that meets a call in its last moment must not close the streams which that call has just returned: the
+        /// final checkpoint reads through them.
+        /// </summary>
+        [Fact]
+        public void Call_that_ends_during_Dispose_does_not_fail_the_final_checkpoint()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var settings = file.Settings();
+            settings.BypassDirectHost = true;
+            var engine = new LiteEngine(settings);
+            engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
+            var disk = (DiskService)typeof(LiteEngine).GetField("_disk",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(engine);
+            // Each origin once, so that every stream is open and goes back to its pool.
+            var reader = disk.GetReader();
+            foreach (var origin in new[] { FileOrigin.Data, FileOrigin.Log }) reader.ReadPage(0, false, origin).Release();
+            reader.Dispose();
+            reader.Abandon();
+            engine.Dispose();
+            events.All.Should().BeEmpty();
+            File.Exists(file.Log).Should().BeFalse();
+            file.VerifyDataFileAlone(0, 1);
+        }
+
+        /// <summary>A database that cannot be opened any more is no closed one.</summary>
+        [Fact]
+        public void Damage_that_the_final_close_meets_is_reported()
+        {
+            using var file = new Database(null);
+            using var events = new CloseEvents(file.Filename);
+            var db = file.Open("shared-legacy");
+            db.GetCollection("rows").Insert(Row(1));
+            using (var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                stream.Write(new byte[8192 * 2], 0, 8192 * 2);
+            db.Dispose();
+            events.All.Should().ContainSingle().Which.Id.Should().Be(7);
         }
 
         /// <summary>The interrupt that stopped the engine went to its caller. Dispose must not send it to another thread.</summary>
@@ -239,11 +358,13 @@ namespace LiteDB.Tests.Issues
             var state = (EngineState)typeof(LiteEngine).GetField("_state",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(engine);
             state.CloseBegun = engine.Dispose;
+            var pool = false;
+            events.Raised = () => pool = Thread.CurrentThread.IsThreadPoolThread;
             state.SimulateDiskWriteFail = page => throw new IOException(Failure);
             Action insert = () => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
             insert.Should().Throw<IOException>();
             engine.Dispose();
-            WaitFor(() => events.All.Length != 0).Should().BeTrue();
+            WaitFor(() => events.All.Length != 0 && pool).Should().BeTrue("the failed call may still hold locks");
             var report = events.All.Should().ContainSingle().Subject;
             report.Message.Should().Be(Failure);
             report.Log.Should().Be("kept");
@@ -279,13 +400,24 @@ namespace LiteDB.Tests.Issues
             using var events = new CloseEvents(file.Filename);
             using var otherEvents = new CloseEvents(other.Filename);
             var free = 0;
-            // Whichever is reported first needs the other one.
-            events.Raised = () => { if (OpensOnAnotherThread(other, "direct")) Interlocked.Increment(ref free); };
-            otherEvents.Raised = () => { if (OpensOnAnotherThread(file, "direct")) Interlocked.Increment(ref free); };
+            // Whichever is reported first waits for the other one to be closed.
+            events.Raised = () => { if (Closes(other)) Interlocked.Increment(ref free); };
+            otherEvents.Raised = () => { if (Closes(file)) Interlocked.Increment(ref free); };
             using (new SyncErrno(path => path == file.Filename || path == other.Filename ? EIO : 0))
             {
                 Abandon(file, other);
+                WaitFor(() => events.All.Length != 0 && otherEvents.All.Length != 0).Should().BeTrue();
                 WaitFor(() => Volatile.Read(ref free) == 2).Should().BeTrue();
+            }
+
+            static bool Closes(Database one)
+            {
+                for (var until = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < until; Thread.Sleep(20))
+                {
+                    try { using (new FileStream(one.Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) return true; }
+                    catch (IOException) { /* Still open. */ }
+                }
+                return false;
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]

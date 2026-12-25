@@ -13,8 +13,20 @@ namespace LiteDB.Client.Shared
     /// </summary>
     internal sealed partial class SharedMutexPin
     {
+        private readonly object _reportGate = new object();
         private List<CloseReports.Report> _reports;
         private int _waiters;
+
+        /// <summary>
+        /// <see cref="RequestRelease"/> of a thread that waits for it before it ends the returned scope. The holder may
+        /// finish before that wait begins: also then the reports are this thread's.
+        /// </summary>
+        public IDisposable BeginRelease(bool force)
+        {
+            var waiting = new Waiting(this);
+            this.RequestRelease(force);
+            return waiting;
+        }
 
         /// <summary>
         /// Wait up to <paramref name="timeout"/> until the holder has closed, released the mutex and
@@ -23,34 +35,60 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public bool WaitEnded(TimeSpan timeout)
         {
-            Interlocked.Increment(ref _waiters);
-            try { return UninterruptedLock.Wait(_released, timeout); }
-            finally { this.EndWait(); }
+            using (new Waiting(this)) return UninterruptedLock.Wait(_released, timeout);
         }
 
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()
         {
-            Interlocked.Increment(ref _waiters);
-            try { UninterruptedLock.Wait(_released); }
-            finally { this.EndWait(); }
+            using (new Waiting(this)) UninterruptedLock.Wait(_released);
             if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
-        }
-
-        // The count goes down before the look at the event, and the holder sets the event before its look at the
-        // count: one of the two always takes the reports.
-        private void EndWait()
-        {
-            Interlocked.Decrement(ref _waiters);
-            if (_released.IsSet) CloseReports.Raise(Interlocked.Exchange(ref _reports, null));
         }
 
         /// <summary>On the holder, after its last step: let the waiters go on.</summary>
         private void SetReleased(CloseReports.Scope reports)
         {
-            _reports = reports.Take();
-            UninterruptedLock.Set(_released);
-            if (Interlocked.CompareExchange(ref _waiters, 0, 0) == 0) CloseReports.Raise(Interlocked.Exchange(ref _reports, null));
+            List<CloseReports.Report> mine;
+            var closed = reports.Take();
+            using (UninterruptedLock.Enter(_reportGate))
+            {
+                _reports = closed;
+                UninterruptedLock.Set(_released);
+                mine = _waiters == 0 ? this.TakeReportsLocked() : null;
+            }
+            CloseReports.Raise(mine);
+        }
+
+        private List<CloseReports.Report> TakeReportsLocked()
+        {
+            var reports = _reports;
+            _reports = null;
+            return reports;
+        }
+
+        /// <summary>One thread that waits, or is about to.</summary>
+        private sealed class Waiting : IDisposable
+        {
+            private SharedMutexPin _pin;
+
+            internal Waiting(SharedMutexPin pin)
+            {
+                _pin = pin;
+                using (UninterruptedLock.Enter(pin._reportGate)) pin._waiters++;
+            }
+
+            public void Dispose()
+            {
+                var pin = Interlocked.Exchange(ref _pin, null);
+                if (pin == null) return;
+                List<CloseReports.Report> mine;
+                using (UninterruptedLock.Enter(pin._reportGate))
+                {
+                    pin._waiters--;
+                    mine = pin._released.IsSet ? pin.TakeReportsLocked() : null;
+                }
+                CloseReports.Raise(mine);
+            }
         }
     }
 }

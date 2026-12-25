@@ -728,7 +728,7 @@ succeeds. The failure stays visible:
   next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
 - The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
 - A two-file Shared connection (`Shared One File=false`, and always below .NET 8) also checkpoints when a call closes its
-  engine, from 50 log pages on. As before, a failure of that checkpoint is not reported: the log stays for the next call.
+  engine, from 50 log pages on. A failure of that checkpoint raises the same event: the log stays for the next call.
 
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
@@ -756,9 +756,9 @@ whose log sync failed.
 
 A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
 checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
-that earlier failure. After a writer in another process was killed, the last Shared connection to leave runs no checkpoint
-either, because only the next open may repair its work: `CloseFailed` says so. With `CHECKPOINT = 0` neither is reported,
-because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
+that earlier failure. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
+either, because only the next open may repair its work: `CloseFailed` says so. With `CHECKPOINT = 0`, as the connection
+last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
 it (#2821).
 
 The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
@@ -773,6 +773,9 @@ before the listener does. The event can come later or from a background thread:
 
 An application that closes the streams of a stream database before the database itself gets the event too. Native AOT needs
 `<EventSourceSupport>true</EventSourceSupport>` for all these events.
+
+A `Dispose` that met a call of another thread in its last moment could fail its final checkpoint with "Cannot access a
+closed file", without any disk fault. That is fixed.
 
 A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, or while another
 process has the database open. So an application that copies the `.db` file alone should:

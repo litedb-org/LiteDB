@@ -463,7 +463,7 @@ namespace LiteDB
             this.CaptureHandoffPublication();
             if (pin != null)
             {
-                pin.RequestRelease(force: true);
+                using var waiting = pin.BeginRelease(force: true);
                 if (!pin.CanWaitFrom(Thread.CurrentThread) || this.AdmittedDepth() != 0)
                 {
                     // The pin's holder still closes its engine; its streams close on return.

@@ -14,6 +14,8 @@ namespace LiteDB.Client.Shared
         private readonly object _failureGate = new object();
         private List<Exception> _coreFailures;
         private bool _coreFailureReported;
+        // The writer tenure that failed. A later one of another process recovered from it.
+        private long _coreFailureTenure;
 
         /// <summary>CHECKPOINT = 0, as the last engine of this process saw it: the log is left by the user's choice.</summary>
         internal volatile bool CheckpointOff;
@@ -22,7 +24,16 @@ namespace LiteDB.Client.Shared
         /// The final close found the unfinished work of a writer that failed, was killed or ended early. It ran no
         /// checkpoint: that work is for the next opener to repair.
         /// </summary>
-        internal volatile bool FinalCloseRefused;
+        private bool _finalCloseRefused;
+
+        internal void RefuseFinalClose()
+        {
+            _finalCloseRefused = true;
+            using (UninterruptedLock.Enter(_failureGate))
+                if (_coreFailureTenure != this.LastTenure()) this.ForgetFailureLocked();
+        }
+
+        private long LastTenure() => Authority.Map.Load(SharedMemoryLayout.WriterTenureEpoch);
 
         /// <summary>A writable engine of this process closed.</summary>
         /// <param name="stop">The failure that stopped it before, if one did. Its caller got that error.</param>
@@ -35,16 +46,35 @@ namespace LiteDB.Client.Shared
             {
                 _coreFailures = stop == null ? errors : new[] { stop }.Concat(errors).ToList();
                 _coreFailureReported = reported;
+                _coreFailureTenure = this.LastTenure();
+            }
+        }
+
+        /// <summary>An open for writing failed before it recovered the log. Its caller got the error.</summary>
+        internal void OpenFailed(Exception error)
+        {
+            using (UninterruptedLock.Enter(_failureGate))
+            {
+                var tenure = this.LastTenure();
+                // The next tenure after a failure met what that one left: still the one failure.
+                if (_coreFailures == null || _coreFailureTenure != tenure - 1)
+                {
+                    _coreFailures = new List<Exception> { error };
+                    _coreFailureReported = false;
+                }
+                _coreFailureTenure = tenure;
             }
         }
 
         private void CoreRecovered()
         {
-            using (UninterruptedLock.Enter(_failureGate))
-            {
-                _coreFailures = null;
-                _coreFailureReported = false;
-            }
+            using (UninterruptedLock.Enter(_failureGate)) this.ForgetFailureLocked();
+        }
+
+        private void ForgetFailureLocked()
+        {
+            _coreFailures = null;
+            _coreFailureReported = false;
         }
 
         private void ReportFinalClose(Exception failure)
@@ -54,7 +84,7 @@ namespace LiteDB.Client.Shared
                 CloseReports.Add(Settings, new[] { failure });
                 return;
             }
-            if (!FinalCloseRefused || !WritableFinalClose || CheckpointOff || !this.LogLeft()) return;
+            if (!_finalCloseRefused || !WritableFinalClose || CheckpointOff || !this.LogLeft()) return;
             List<Exception> causes;
             using (UninterruptedLock.Enter(_failureGate))
             {
