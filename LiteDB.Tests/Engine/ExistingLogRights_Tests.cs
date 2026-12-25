@@ -190,6 +190,35 @@ namespace LiteDB.Tests.Engine
             File.GetUnixFileMode(Log).Should().Be(Octal(expected));
         }
 
+        /// <summary>The group of the data file is everybody to a log or new file of another group, so what it is denied nobody gets.</summary>
+        [Theory]
+        [InlineData("604", "600")]
+        [InlineData("640", "600")]
+        [InlineData("664", "644")]
+        public void Without_the_group_of_the_data_file_nobody_gets_more_than_that_group(string data, string expected)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            Files(data, "644");
+            var own = Rights(Log);
+            var other = Groups().Where(x => x != own.Group).Take(1).ToArray();
+            if (other.Length == 0 || !ChangeOwner(Filename, uint.MaxValue, other[0])) return; // this account is in one group only
+            var native = DatabaseUnixNative.Api;
+            var change = native.ChangeOwner;
+            native.ChangeOwner = (handle, user, group) => -1; // as for an account that is not in that group
+            var created = Path.Combine(_directory, "new");
+            try
+            {
+                DatabaseFileRights.Narrow(Log, Filename);
+                DatabaseFileRights.Create(created, Filename);
+            }
+            finally { native.ChangeOwner = change; }
+            foreach (var path in new[] { Log, created })
+            {
+                Rights(path).Should().Be(own, path);
+                File.GetUnixFileMode(path).Should().Be(Octal(expected), path);
+            }
+        }
+
         /// <summary>To the data file, the group of such a log is everybody: what everybody may do is not too much.</summary>
         [Fact]
         public void A_log_of_another_group_without_too_many_rights_stays()

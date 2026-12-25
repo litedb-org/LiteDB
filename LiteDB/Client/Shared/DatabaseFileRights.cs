@@ -84,8 +84,11 @@ namespace LiteDB.Client.Shared
             var acl = AdmissionDirectory.ReadAccessAcl(data);
             if (!GiveTo(file, source))
             {
-                // The group of the new file is not the one of the data file: it gets what everybody gets.
-                bits = bits & ~Group | (bits & Others) << 3;
+                // The group of the new file is not the one of the data file: it gets no more than everybody gets. The
+                // group of the data file is part of everybody now, so everybody gets no more than that group. With
+                // a list the group bits do not say what that is, so nobody but the owner gets anything.
+                var everybody = acl == null ? bits & bits >> 3 & Others : 0;
+                bits = bits & ~(Group | Others) | everybody << 3 | everybody;
                 acl = null;
             }
             // The group bits of the data file are the mask of its list: until the list is copied, and when it

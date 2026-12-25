@@ -37,8 +37,11 @@ namespace LiteDB.Client.Shared
             list = list ?? WithoutNames(target.Mode);
             limit = limit ?? WithoutNames(source.Mode);
             var sameGroup = target.Group == source.Group;
-            // To the data file, a group that is not its own is everybody else.
-            var narrowed = Limit(list, limit, Granted(list, GroupObject) & Granted(limit, sameGroup ? GroupObject : Other));
+            var everybody = Granted(list, Other);
+            // Another group: its accounts are everybody to the data file, and those of the data file's group are
+            // everybody to the log. So each of them gets no more than the data file gives both, as in Apply.
+            var shared = sameGroup ? 7 : Granted(limit, GroupObject) & Granted(limit, Other);
+            var narrowed = Limit(list, limit, Granted(list, GroupObject) & (sameGroup ? Granted(limit, GroupObject) : shared), everybody & shared);
             if (Same(list, narrowed)) return;
             Write(file, narrowed, extended);
             if (sameGroup && target.Owner == source.Owner) return;
@@ -47,17 +50,16 @@ namespace LiteDB.Client.Shared
             // Its group gets those back, never more. Root also returns the log to the owner of the data file, but
             // only a log that this owner could read before: another file moved to this name must not be given away.
             var api = DatabaseUnixNative.Api;
-            var everybody = Granted(list, Other);
             var owner = api.EffectiveUser() == 0 && (everybody & 4) != 0 ? source.Owner : Unchanged;
             api.ChangeOwner(file, owner, source.Group);
-            if (!sameGroup && Rights.Of(file).Group == source.Group) Write(file, Limit(list, limit, everybody & Granted(limit, GroupObject)), extended);
+            if (!sameGroup && Rights.Of(file).Group == source.Group) Write(file, Limit(list, limit, everybody & Granted(limit, GroupObject), everybody), extended);
         }
 
         /// <summary>
         /// The entries of the data file's list, each with no more than the log grants now. Entries that only
         /// the log has are gone: those accounts get what the data file gives them through its group or as others.
         /// </summary>
-        private static byte[] Limit(byte[] list, byte[] limit, int group)
+        private static byte[] Limit(byte[] list, byte[] limit, int group, int others)
         {
             var result = (byte[])limit.Clone();
             for (var entry = 4; entry + 8 <= result.Length; entry += 8)
@@ -68,6 +70,7 @@ namespace LiteDB.Client.Shared
                 var granted = Granted(limit, tag, id);
                 if (tag == UserObject) granted = Granted(list, tag); // the owner can change them at any time
                 else if (tag == GroupObject) granted = group;
+                else if (tag == Other) granted &= others;
                 else granted &= Has(list, tag, id) ? Granted(list, tag, id) : Granted(list, Other);
                 result[entry + 2] = (byte)granted;
                 result[entry + 3] = 0;
