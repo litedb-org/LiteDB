@@ -10,10 +10,10 @@ namespace LiteDB.Client.Shared
     /// the read and write rights of the data file, so whoever may use the data file may use these too, and
     /// nobody else may read a log. By itself a new file belongs to the account that creates it, with what its
     /// umask leaves: the first account to open a database would lock all others out for good.
-    /// Only a file created here is changed, never one that is already there. Windows files inherit the access
-    /// list of the directory, as the data file does.
+    /// Only a file created here is changed, with one exception: a log that is already there can lose rights
+    /// (<see cref="Narrow"/>). Windows files inherit the access list of the directory, as the data file does.
     /// </summary>
-    internal static class DatabaseFileRights
+    internal static partial class DatabaseFileRights
     {
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
