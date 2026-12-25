@@ -2,6 +2,13 @@ name: Index migration compatibility
 
 on:
   pull_request:
+    paths:
+      - 'LiteDB/**'
+      - 'tools/IndexCompatibility/**'
+      - 'scripts/test-index-migration-recovery.py'
+      - 'Directory.*'
+      - 'global.json'
+      - '.github/workflows/index-migration-compatibility.yml'
   workflow_dispatch:
 
 permissions:

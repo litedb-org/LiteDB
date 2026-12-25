@@ -12,6 +12,12 @@ on:
         default: dev
         required: true
 
+concurrency:
+  # While one run tests and publishes, only the newest later push waits: it contains the ones it
+  # replaces. A run in progress is never cancelled, so a publish cannot stop halfway.
+  group: publish-prerelease-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   ci-checks:
     uses: ./.github/workflows/_reusable-ci.yml

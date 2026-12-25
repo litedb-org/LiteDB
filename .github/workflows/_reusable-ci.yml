@@ -4,7 +4,10 @@ on:
   workflow_call:
     inputs:
       tier:
-        description: Coverage tier (pr or full)
+        description: >-
+          Coverage tier: linux, pr (adds Windows and .NET Framework), full, or auto. Auto is
+          linux, or pr when the change touches platform-specific code
+          (.github/scripts/select_ci_tier.py).
         required: false
         type: string
         default: full
@@ -27,6 +30,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      # Empty if the selection did not finish; the platform jobs then run.
+      tier: ${{ steps.tier.outputs.tier }}
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
 
@@ -36,7 +42,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Select the coverage tier
+        id: tier
+        env:
+          REQUESTED_TIER: ${{ inputs.tier }}
+        run: python .github/scripts/select_ci_tier.py --tier "$REQUESTED_TIER" --base "${BASE_SHA:-HEAD^}"
+
       - name: Check coverage regressions against the ledger
+        if: ${{ !cancelled() }}
         run: python .github/scripts/check_coverage_regression.py --base "${BASE_SHA:-HEAD^}"
 
       - name: Check the fault-point registry
@@ -61,15 +74,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: python .github/scripts/net_proof.py validate
   # docs/legacy-file-validation.md: pinned databases from every stable v4/v5 writer.
-  # The PR tier covers ICU and NLS; the full tier adds Windows/ICU and macOS/ICU.
+  # The linux tier covers ICU, the PR tier adds NLS, the full tier Windows/ICU and macOS/ICU.
   released-file-compatibility:
+    needs: safety-policy
+    if: ${{ !cancelled() }}
     name: Released databases (${{ matrix.os }}, ${{ matrix.globalization }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"}]') }}
+        include: ${{ fromJson(inputs.tier == 'full' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"},{"os":"macos-latest","globalization":"ICU","use-nls":"0"}]' || needs.safety-policy.outputs.tier == 'linux' && '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"}]' || '[{"os":"ubuntu-latest","globalization":"ICU","use-nls":"0"},{"os":"windows-latest","globalization":"NLS","use-nls":"1"}]') }}
     env:
       DOTNET_SYSTEM_GLOBALIZATION_USENLS: ${{ matrix.use-nls }}
 
@@ -317,6 +332,8 @@ jobs:
           if-no-files-found: warn
 
   build-windows:
+    needs: safety-policy
+    if: ${{ !cancelled() && needs.safety-policy.outputs.tier != 'linux' }}
     name: Build (Windows)
     runs-on: windows-latest
 
@@ -365,6 +382,8 @@ jobs:
     name: Test (Windows ${{ matrix.os }} - ${{ matrix.arch }} - ${{ matrix.item.display }})
     runs-on: ${{ matrix.os }}
     needs: build-windows
+    # Not the default success(): it would also skip these legs when only the safety policy failed.
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' }}
     env:
       LITEDB_SHARED_EXPECT_TEMP_VOLUME: '1'
     strategy:
@@ -489,6 +508,8 @@ jobs:
           if-no-files-found: warn
 
   test-windows-framework:
+    needs: safety-policy
+    if: ${{ !cancelled() && needs.safety-policy.outputs.tier != 'linux' }}
     name: Test (Windows ${{ matrix.framework }})
     runs-on: windows-2022
     # The Framework runner still executes the complete assembly in one xunit
@@ -708,7 +729,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          CI_TIER: ${{ inputs.tier }}
+          CI_TIER: ${{ needs.safety-policy.outputs.tier || 'pr' }}
           VALIDATED_SHA: ${{ github.sha }}
         run: >-
           python .github/scripts/check_test_evidence.py --artifacts evidence --tier "$CI_TIER"

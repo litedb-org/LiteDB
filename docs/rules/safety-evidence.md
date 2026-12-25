@@ -268,7 +268,8 @@ run is complete, current and executed:
 - every test the leg discovered produced a result, so a truncated session cannot
   look green;
 - every test in `LiteDB.Tests` executed on at least one leg, or is quarantined.
-  This includes tests compiled out of Release builds.
+  This includes tests compiled out of Release builds. The `linux` tier only warns
+  about such a test, because it cannot run Windows-only tests; the `pr` tier fails.
 
 Changing a CI matrix therefore means updating `ci-evidence.json`, which is itself
 a coverage change. The job uploads a `safety-evidence` summary with the revision,
@@ -277,6 +278,29 @@ logs. A re-run keeps the earlier attempt's failures, so classify them in the PR.
 The job runs from the PR merge ref with a read-only token and never needs
 privileged credentials for fork code.
 
+## CI tiers
+
+`ci.yml` selects how much of the build-and-test workflow a PR runs:
+
+| Tier | Runs | Selected by |
+| --- | --- | --- |
+| `linux` | Every test on Linux .NET 8 and 10, the released databases on ICU, the compatibility scripts, the policy checks and the oracle smoke | The default for a PR |
+| `pr` | Also every test on Windows .NET 10 and .NET Framework 4.8.1, and the released databases on NLS | The label `ci-platforms`; platform-specific changes; the merge queue; manual runs |
+| `full` | Also macOS, ARM64, x86, .NET 9, the second Windows image, .NET Framework 4.6.2 and the repros | The label `full-ci`; pushes to `dev`; every night |
+
+A change is platform-specific when it touches a product file that contains
+platform or file-sharing code, or a build or CI file.
+[`select_ci_tier.py`](../../.github/scripts/select_ci_tier.py) holds the rule and
+names the files it found in the run's summary. The label `ci-linux-only` turns
+this off while a PR is still changing.
+
+**A PR needs a green `pr` or `full` run on its final commit before it is merged.**
+Add `ci-platforms` with or after the last push. A Linux run is not enough: of 419
+CI runs up to December 2026 that had results for both systems, 58 failed on Windows
+only. The Safety evidence job judges the tier that was selected, and its summary
+says when Windows was not tested. Fuzz, Index migration and the
+other path-filtered workflows do not depend on the tier.
+
 ## Candidate-tree validation
 
 PR CI tests the merge of the head with the current base. A green result from an
@@ -284,7 +308,7 @@ earlier head or base is not evidence for a later integrated tree; relevant head,
 base or stack changes invalidate it. `ci.yml` and the Safety section workflow
 accept `merge_group`, so a merge queue for `dev` needs only the repository
 setting. Enabling it means requiring **build-and-test / Safety evidence** and
-**Safety section**. Queue runs carry no PR labels, so they use the PR tier; a
+**Safety section**. Queue runs carry no PR labels, so they use the `pr` tier, which tests Windows even if the PR's own runs did not; a
 change that needs the full tier on its candidate tree must get it before it is
 queued. Fuzz and index-migration workflows have no `merge_group` trigger and must
 not be made queue-required checks as they are. Until a queue is

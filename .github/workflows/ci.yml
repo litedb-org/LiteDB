@@ -1,5 +1,9 @@
 name: CI
 
+# A pull request tests Linux, and Windows too when it touches platform-specific code.
+# Labels change that: "ci-platforms" adds Windows and .NET Framework (required before a merge),
+# "full-ci" runs every platform, "ci-linux-only" keeps a work in progress on Linux.
+# See docs/rules/safety-evidence.md#ci-tiers.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -13,18 +17,22 @@ on:
 concurrency:
   # GitHub replaces a pending group member even when cancel-in-progress is false.
   # Unrelated label events must never enter the validation run's group.
-  group: ci-${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'labeled' || github.event.label.name == 'full-ci' }}
+  group: ci-${{ github.event.action == 'labeled' && !contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name) && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name) }}
 
 jobs:
   build-and-test:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    if: github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name)
     uses: ./.github/workflows/_reusable-ci.yml
     with:
-      tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
+      tier: >-
+        ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full'
+        || (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci-platforms')) && 'pr'
+        || contains(github.event.pull_request.labels.*.name, 'ci-linux-only') && 'linux'
+        || 'auto' }}
 
   repro-runner:
-    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || contains(fromJson('["full-ci", "ci-platforms"]'), github.event.label.name))
     uses: ./.github/workflows/reprorunner.yml
     with:
       tier: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 'full' || 'pr' }}
