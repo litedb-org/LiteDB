@@ -20,7 +20,8 @@ namespace LiteDB.Engine
         {
             this.ValidatePublicDispatch();
             this.RefuseHandleMaintenance();
-            if (string.IsNullOrEmpty(_settings.Filename)) return 0; // works only with os file, as in 5.x
+            // Works only with an os file, as in 5.x. An in-memory or temporary database ends with its engine: closing it loses it.
+            if (!LiteDB.Client.Shared.NativeAdmission.IsFile(_settings)) return 0;
 
             if (_host != null)
             {
@@ -75,7 +76,7 @@ namespace LiteDB.Engine
             _settings.Collation = collation;
 
             // re-open engine
-            this.Open();
+            this.OpenExistingFile();
 
             _state.Disposed = false;
 
@@ -90,58 +91,78 @@ namespace LiteDB.Engine
         {
             var core = _host.Engine;
             var state = core._state;
+            // Before the core closes: a rebuild would read, or create, a file this process never admitted.
+            _host.RequireAdmittedFile();
+            long result;
             try
             {
-                return core.Rebuild(options);
+                result = core.Rebuild(options);
             }
             catch (Exception error)
             {
-                core.ReopenAfterFailedRebuild(state, error, _host.EnsureAdmitted);
+                core.ReopenAfterFailedRebuild(state, error, _host.RequireAdmittedFile, this.CopyHostServices);
                 throw;
             }
-            finally
-            {
-                // A core that was never closed, or could not open again, keeps the services this facade has:
-                // they carry its transactions, or the failure that later calls report.
-                if (!ReferenceEquals(core._state, state) && !core._state.Closing) this.CopyHostServices();
-            }
+            this.CopyHostServices();
+            return result;
         }
 
         /// <summary>
         /// <paramref name="closed"/> is the state this engine had when the rebuild began. The recovery marker and
         /// the admission decide whether the live path may be opened; <see cref="Rebuild(RebuildOptions)"/> has
-        /// already matched the settings to the file that is there.
+        /// already matched the settings to the file that is there. An engine that stays closed leaves the facade
+        /// the services it has: they carry the failure that later calls report.
         /// </summary>
-        private void ReopenAfterFailedRebuild(EngineState closed, Exception error, Action ensureAdmitted)
+        private void ReopenAfterFailedRebuild(EngineState closed, Exception error, Action requireAdmittedFile, Action publish)
         {
             // Refused before the close: the engine is still open. Stopped by a failure of its own: it stays stopped.
             if (!closed.ClosedByDispose) return;
 
-            var reopenError = error;
-            // Another state: the rebuild itself succeeded, and opening its result is what failed.
-            if (ReferenceEquals(_state, closed))
+            const string REOPEN = "Dispose every connection of this process to the database, then open it again. ";
+            LiteException failure;
+            if (!ReferenceEquals(_state, closed))
+            {
+                // The rebuild itself succeeded, and opening its result is what failed.
+                failure = new LiteException(CodeOf(error), error,
+                    "The database was rebuilt, but could not be opened again. " + REOPEN + "{0}", error.Message);
+            }
+            else
             {
                 try
                 {
-                    ensureAdmitted();
-                    this.Open();
+                    // A log sync that failed in the close is not repaired by reading the log back from the cache.
+                    if (closed.WriteFailure is WriteFailure write && write.File == "log")
+                        throw new IOException("The log could not be written before the rebuild. " + write, write.Cause);
+                    // The marker explains a missing or half-installed file better than the admission does.
+                    RebuildRecovery.EnsureAvailable(_settings);
+                    requireAdmittedFile();
+                    this.OpenExistingFile();
+                    publish();
                     return;
                 }
-                catch (Exception ex)
+                catch (Exception reopenError)
                 {
-                    reopenError = ex;
-                    error.Data[RebuildService.ReopenErrorDataKey] = ex;
+                    this.Close(reopenError);
+                    failure = new LiteException(CodeOf(reopenError), new AggregateException(error, reopenError),
+                        "Rebuild failed, and the database could not be opened again. " + REOPEN +
+                        "Rebuild: {0} Reopen: {1}", error.Message, reopenError.Message);
+                    // Wrapped: .NET Framework refuses an exception type here that is not serializable.
+                    error.Data[RebuildService.ReopenErrorDataKey] = new AggregateException(reopenError);
                 }
             }
-
-            var failure = ReferenceEquals(reopenError, error)
-                ? new LiteException(CodeOf(error), error,
-                    "The database was rebuilt, but could not be opened again. Dispose and reopen the database before retrying. {0}", error.Message)
-                : new LiteException(CodeOf(reopenError), new AggregateException(error, reopenError),
-                    "Rebuild failed, and the database could not be opened again. Dispose and reopen the database before retrying. " +
-                    "Rebuild: {0} Reopen: {1}", error.Message, reopenError.Message);
             closed.RefuseCalls(failure);
             _state.RefuseCalls(failure);
+        }
+
+        /// <summary>
+        /// Open the file a rebuild left at the live path. It is never created: a missing or empty file there is a
+        /// failure. A virus scanner or sync client that looks at the new file is waited out, as for the marker.
+        /// </summary>
+        private void OpenExistingFile()
+        {
+            _settings.ExistingFileOnly = true;
+            try { FileHelper.Exec(5, () => this.Open()); }
+            finally { _settings.ExistingFileOnly = false; }
         }
 
         // Callers match on codes such as REBUILD_INCOMPLETE.

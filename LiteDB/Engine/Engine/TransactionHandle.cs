@@ -22,11 +22,12 @@ namespace LiteDB.Engine
         internal TransactionContext BeginHandleTransaction()
         {
             this.ValidatePublicDispatch();
-            _state.Validate();
+            var state = System.Threading.Volatile.Read(ref _state);
+            state.Validate();
             var context = new TransactionContext(this, (object)_host ?? _disk, _monitor.Owner);
             using var budget = new TransactionWaitBudget(HandleTimeout, WaitBudgetKey);
             try { context.Transaction = _monitor.CreateTransaction(context.Lease); }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex)) { throw LiteException.CallCutOff(ex); }
+            catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
             context.Transaction.ExplicitTransaction = true;
             return context;
         }

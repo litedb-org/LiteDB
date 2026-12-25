@@ -86,6 +86,8 @@ namespace LiteDB.Engine
 
                 if (isNew)
                 {
+                    if (settings.ExistingFileOnly)
+                        throw new FileNotFoundException("The database file is missing or empty.", settings.Filename);
                     if (settings.ReadOnly)
                     {
                         // Open missing sources only to preserve the underlying path error.

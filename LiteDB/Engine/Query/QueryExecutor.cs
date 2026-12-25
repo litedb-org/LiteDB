@@ -77,9 +77,9 @@ namespace LiteDB.Engine
                 // return new BsonDataReader with IEnumerable source; this reads the first document
                 return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex) when (_state.ClosedCallError(ex) != null)
             {
-                throw LiteException.CallCutOff(ex);
+                throw _state.ClosedCallError(ex) ?? ex;
             }
             finally
             {

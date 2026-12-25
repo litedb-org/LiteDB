@@ -54,15 +54,20 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
 - The original is live (also when building the replacement failed, for example on a full disk): it is
   opened again with the password and collation it had.
 - The replacement is live: it is opened with the requested password and collation.
-- The recovery marker is still there, the process could not move its locks to the live file, or the open
-  fails for another reason: the engine stays closed. `Data["LiteDB.Rebuild.ReopenError"]` of the exception
-  has the reason, and every later call throws an error that names both failures. Dispose the connection;
-  with a marker, follow the next section.
+- Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
+  empty or not the one this process holds its locks on, the log could not be synced when the engine closed, or
+  the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
+  the connections of this process; with a marker, follow the next section.
 
-A rebuild that is refused before the engine closes (an open transaction, conflicting options, a second
-connection) changes nothing. An engine that a storage failure stopped is not opened by a rebuild. A Dispose
-that runs beside a failing rebuild waits for it and stays final. A Shared connection opens the live file at
-its next call, as it does after every operation.
+If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
+commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
+
+A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
+a second connection, or a Direct connection whose file was moved, deleted or replaced. An engine that a storage
+failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
+final. A Shared connection opens the live file at its next call, as it does after every operation. `Rebuild` on
+a database without a file (`:memory:`, `:temp:`, a stream) does nothing and returns 0.
 
 ## Recovering a guarded database
 

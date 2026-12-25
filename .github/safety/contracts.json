@@ -406,6 +406,21 @@
           "proves": "A Dispose that starts while the failing rebuild installs waits for it, closes the core that the rebuild opened again, and an exclusive FileStream open succeeds afterwards."
         },
         {
+          "test": "LiteDB.Tests/Engine/RebuildFailureReopen_Tests.cs#A_file_that_is_no_longer_the_admitted_one_is_not_opened",
+          "model": "exception",
+          "proves": "On Unix, a live file that is moved, deleted, replaced or truncated before or during a failing Direct rebuild is neither created again nor opened: calls are refused (or, when refused before the close, still serve the connection's own file), a foreign database keeps its bytes and an empty file stays empty."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildFailureReopen_Tests.cs#The_opened_database_is_the_one_this_process_has_locked",
+          "model": "exception",
+          "proves": "After a failed Direct rebuild, with the original restored and with the replacement left live, a separate descriptor finds the exclusive admission byte of the live file held; after Dispose it is free and two cold opens read both rows."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildFailureReopen_Tests.cs#A_core_stopped_while_the_rebuild_waits_is_not_opened_again",
+          "model": "exception",
+          "proves": "A storage failure that stops the core after the rebuild call began and before it closes the core is reported by the rebuild and by the next read; the core is not opened again, and a cold open reads both rows."
+        },
+        {
           "test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Read_only_storage_and_explicit_upgrade_do_not_authorize_guard_recovery",
           "model": "process-death",
           "proves": "Plain/encrypted interrupted installs refuse read-only storage before changing bundle bytes or coordination bytes, even with explicit upgrade; writable recovery verifies documents and indexes."

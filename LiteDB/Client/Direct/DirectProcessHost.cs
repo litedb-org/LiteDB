@@ -328,13 +328,15 @@ namespace LiteDB.Client.Direct
         }
 
         /// <summary>
-        /// Inside maintenance, before the core opens its files again: a replacement whose locks could not be
-        /// moved leaves the file at the path without this process's admission, and nothing may run on it.
+        /// Inside maintenance, before a rebuild and before the core opens its files again: the file at the path
+        /// is the one this process holds its locks on. It is not after a move, a delete or a replacement from
+        /// outside, or when the locks could not be moved to the rebuilt file.
         /// </summary>
-        internal void EnsureAdmitted()
+        internal void RequireAdmittedFile()
         {
             if (_closed) throw LiteException.EngineDisposed();
             _admission.EnsureValid();
+            if (!_admission.HoldsFileAtPath()) throw _admission.FileReplaced("Direct");
         }
 
         /// <summary>

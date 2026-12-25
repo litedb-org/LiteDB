@@ -141,7 +141,7 @@ namespace LiteDB.Tests.Engine
                 Action rebuild = () => db.Rebuild();
                 var error = rebuild.Should().Throw<IOException>().WithMessage("injected after-temp-install").Which;
                 RebuildService.SimulateInstallFailure = null;
-                error.Data[RebuildService.ReopenErrorDataKey].Should().BeOfType<LiteException>()
+                ReopenError(error).Should().BeOfType<LiteException>()
                     .Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
                 File.Exists(Marker).Should().BeTrue();
 
@@ -181,9 +181,16 @@ namespace LiteDB.Tests.Engine
                 Action rebuild = () => db.Rebuild();
                 var error = rebuild.Should().Throw<IOException>().WithMessage("injected before-recovery-marker").Which;
                 RebuildService.SimulateInstallFailure = null;
-                var reopen = error.Data[RebuildService.ReopenErrorDataKey].Should().BeAssignableTo<LiteException>().Which;
+                var reopen = ReopenError(error).Should().BeAssignableTo<LiteException>().Which;
                 var files = Snapshot();
                 AssertRefused(db, reopen.ErrorCode, "injected before-recovery-marker", reopen.Message);
+                Action use = () => db.GetCollection("rows").Count();
+                use.Should().Throw<LiteException>().Which.InnerException.Should().BeOfType<AggregateException>()
+                    .Which.InnerExceptions.Should().Equal(error, reopen);
+                // A second connection of this process meets the closed core: it learns the reason too.
+                Action second = () => Open(null, Direct).Dispose();
+                second.Should().Throw<LiteException>().Where(x => x.ErrorCode == reopen.ErrorCode &&
+                    x.Message.Contains("injected before-recovery-marker") && x.Message.Contains(reopen.Message));
                 Snapshot().Should().Equal(files);
             }
             SwapHeader(header).Should().Equal(new byte[64], "the damaged file is evidence and was not written");
@@ -226,7 +233,7 @@ namespace LiteDB.Tests.Engine
                 {
                     Action rebuild = () => db.Rebuild();
                     var error = rebuild.Should().Throw<IOException>().WithMessage("injected after-temp-install").Which;
-                    error.Data[RebuildService.ReopenErrorDataKey].Should().BeAssignableTo<IOException>()
+                    ReopenError(error).Should().BeAssignableTo<IOException>()
                         .Which.Message.Should().Contain("Native replacement failed");
                 }
                 finally
@@ -261,7 +268,9 @@ namespace LiteDB.Tests.Engine
             dispose.Wait(200).Should().BeFalse("the rebuild still owns the files");
             go.Set();
 
-            rebuild.GetAwaiter().GetResult().Should().BeOfType<IOException>().Which.Message.Should().Be("injected after-temp-install");
+            var error = rebuild.GetAwaiter().GetResult().Should().BeOfType<IOException>().Which;
+            error.Message.Should().Be("injected after-temp-install");
+            error.Data.Contains(RebuildService.ReopenErrorDataKey).Should().BeFalse("the core was open again before the Dispose closed it");
             dispose.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
             RebuildService.SimulateInstallFailure = null;
 
@@ -401,6 +410,190 @@ namespace LiteDB.Tests.Engine
             }
             AssertCold(null, 2);
         }
+
+        public enum Damage { Moved, Deleted, Replaced, Truncated }
+
+        public static IEnumerable<object[]> Damages() =>
+            from damage in (Damage[])Enum.GetValues(typeof(Damage))
+            from during in new[] { false, true }
+            select new object[] { damage, during };
+
+        /// <summary>
+        /// The rebuild must neither create an empty database at the path nor go on in the file of somebody else:
+        /// this process holds no lock on either, so a second process could write there as well.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(Damages))]
+        public void A_file_that_is_no_longer_the_admitted_one_is_not_opened(Damage damage, bool during)
+        {
+            // Windows keeps a file that Direct has open.
+            if (WindowsFileRelease.IsWindows) return;
+            var foreign = Path.Combine(_directory, "foreign.db");
+            using (var other = new LiteDatabase(foreign)) other.GetCollection("foreign").Insert(Row(1));
+            var foreignBytes = File.ReadAllBytes(foreign);
+            var moved = Path.Combine(_directory, "moved.db");
+
+            void Strike()
+            {
+                if (damage == Damage.Truncated)
+                {
+                    File.Copy(Filename, moved);
+                    using var file = new FileStream(Filename, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                    file.SetLength(0);
+                    return;
+                }
+                File.Move(Filename, moved);
+                if (damage == Damage.Deleted) File.Delete(moved);
+                if (damage == Damage.Replaced) File.Move(foreign, Filename);
+            }
+
+            using (var db = Open(null, Direct))
+            {
+                Seed(db, wal: false);
+                if (!during) Strike();
+                else RebuildService.SimulateInstallFailure = phase =>
+                {
+                    if (phase != "before-recovery-marker") return;
+                    Strike();
+                    throw new IOException("injected " + phase);
+                };
+
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<Exception>();
+                RebuildService.SimulateInstallFailure = null;
+
+                if (during || damage == Damage.Truncated)
+                {
+                    Action read = () => db.GetCollection("rows").Count();
+                    read.Should().Throw<LiteException>();
+                    Action write = () => db.GetCollection("rows").Insert(Row(3));
+                    write.Should().Throw<LiteException>();
+                }
+                else
+                {
+                    // Refused before the close: the connection still has its own file.
+                    rebuild.Should().Throw<IOException>().WithMessage("*was replaced, moved or deleted while a Direct connection*");
+                    AssertRows(db, 2);
+                }
+                File.Exists(Filename).Should().Be(damage == Damage.Replaced || damage == Damage.Truncated);
+            }
+            if (damage == Damage.Replaced) File.ReadAllBytes(Filename).Should().Equal(foreignBytes);
+            if (damage == Damage.Truncated) new FileInfo(Filename).Length.Should().Be(0);
+            File.Exists(Marker).Should().BeFalse();
+        }
+
+        [Theory]
+        [InlineData("after-temp-install", null)]
+        [InlineData("after-temp-install", "before-source-rollback")]
+        public void The_opened_database_is_the_one_this_process_has_locked(string failure, string rollbackFailure)
+        {
+            using (var db = Open(null, Direct))
+            {
+                Seed(db, wal: true);
+                Fail(failure, rollbackFailure);
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<IOException>();
+                RebuildService.SimulateInstallFailure = null;
+                AssertRows(db, 2);
+                using var probe = new DatabaseFileLock(Filename, true, false, admission: true);
+                probe.Conflicts(DatabaseFileLock.Admission).Should().BeTrue("another process must be refused");
+            }
+            using (var probe = new DatabaseFileLock(Filename, true, false, admission: true))
+                probe.Conflicts(DatabaseFileLock.Admission).Should().BeFalse();
+            AssertCold(null, 2);
+        }
+
+        [Fact]
+        public void A_core_stopped_while_the_rebuild_waits_is_not_opened_again()
+        {
+            using (var db = Open(null, Direct))
+            {
+                Seed(db, wal: true);
+                var host = DirectProcessHost.Attach(new EngineSettings { Filename = Filename });
+                // After the check at the start of the call, before the rebuild has the files to itself.
+                DirectProcessHost.BeforeMaintenance = _ =>
+                {
+                    DirectProcessHost.BeforeMaintenance = null;
+                    host.Engine.StopHost(new IOException("device failure"));
+                    host.Release((DirectFacadeLifetime)null);
+                };
+                try
+                {
+                    Action rebuild = () => db.Rebuild();
+                    rebuild.Should().Throw<IOException>().WithMessage("*device failure*");
+                }
+                finally { DirectProcessHost.BeforeMaintenance = null; }
+                Action use = () => db.GetCollection("rows").Count();
+                use.Should().Throw<IOException>().WithMessage("*device failure*");
+            }
+            AssertCold(null, 2);
+        }
+
+        [Fact]
+        public void A_dispose_inside_the_failing_rebuild_stays_final()
+        {
+            var db = Open(null, Direct);
+            Seed(db, wal: true);
+            RebuildService.SimulateInstallFailure = phase =>
+            {
+                if (phase != "after-temp-install") return;
+                db.Dispose();
+                throw new IOException("injected " + phase);
+            };
+            Action rebuild = () => db.Rebuild();
+            var error = rebuild.Should().Throw<IOException>().WithMessage("injected after-temp-install").Which;
+            RebuildService.SimulateInstallFailure = null;
+            ReopenError(error).Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+            Action use = () => db.GetCollection("rows").Count();
+            use.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+            using (new FileStream(Filename, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            AssertCold(null, 2);
+        }
+
+        [Theory]
+        [InlineData(Direct)]
+        [InlineData(Shared)]
+        [InlineData(SharedOneFile)]
+        public void A_failure_right_after_a_transaction_handle_leaves_the_database_usable(string mode)
+        {
+#if !NET8_0_OR_GREATER
+            if (mode == SharedOneFile) return;
+#endif
+            using (var db = Open(null, mode))
+            {
+                Seed(db, wal: true);
+                var obstacle = Directory.CreateDirectory(FileHelper.GetLogFile(Temp));
+                for (var id = 3; id < 6; id++)
+                {
+                    using (var transaction = db.BeginTransaction())
+                    {
+                        transaction.GetCollection("rows").Insert(Row(id));
+                        transaction.Commit();
+                    }
+                    Action rebuild = () => db.Rebuild();
+                    rebuild.Should().Throw<Exception>();
+                    AssertRows(db, id);
+                }
+                obstacle.Delete();
+                db.GetCollection("rows").Insert(Row(6));
+            }
+            AssertCold(null, 6);
+        }
+
+        [Theory]
+        [InlineData(":memory:")]
+        [InlineData(":temp:")]
+        public void Rebuild_of_a_database_without_a_file_keeps_it(string filename)
+        {
+            using var db = new LiteDatabase(filename);
+            db.GetCollection("rows").Insert(Row(1));
+            db.Rebuild().Should().Be(0);
+            db.GetCollection("rows").Insert(Row(2));
+            db.GetCollection("rows").Count().Should().Be(2);
+        }
+
+        private static Exception ReopenError(Exception error) => error.Data[RebuildService.ReopenErrorDataKey]
+            .Should().BeOfType<AggregateException>().Which.InnerExceptions.Should().ContainSingle().Which;
 
         private static void Fail(params string[] phases) => RebuildService.SimulateInstallFailure = phase =>
         {

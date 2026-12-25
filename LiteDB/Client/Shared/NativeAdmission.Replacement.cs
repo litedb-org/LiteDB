@@ -108,6 +108,9 @@ namespace LiteDB.Client.Shared
             private readonly bool _converted, _fenced;
             internal Exception PrimaryFailure;
             internal bool Published;
+            // The replacement is at the live path: installed, or left there by the rollback of a failed installation.
+            private bool Installed => Published ||
+                PrimaryFailure?.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement;
             internal Replacement(IDisposable path, Entry entry, DatabaseFileLock replacement, bool converted = false, bool fenced = false)
             { _path = path; _entry = entry; _replacement = replacement; _converted = converted; _fenced = fenced; }
             public void Dispose()
@@ -123,7 +126,7 @@ namespace LiteDB.Client.Shared
                         {
                             // D-33: the directory's lock file keeps every lock and the key (the path); a published
                             // replacement only moves the data descriptor.
-                            if (Published) _entry.File.AdoptData(_replacement);
+                            if (this.Installed) _entry.File.AdoptData(_replacement);
                             else _replacement.Dispose();
                             if (_converted) LockOf(_entry).Downgrade(DatabaseFileLock.Admission);
                             if (_fenced) ReadOnlyReplacementFence.Exit(LockOf(_entry));
@@ -134,7 +137,7 @@ namespace LiteDB.Client.Shared
                             using var live = new DatabaseFileLock(_entry.Path, true, false, admission: true);
                             // A file ID that a rename can change (Linux vfat) cannot prove the installed name; a
                             // published replacement is at the live path, and its identity there keys the entry.
-                            if (live.Identity == _replacement.Identity || (Published && live.Volume?.UnstableIdentity == true))
+                            if (live.Identity == _replacement.Identity || (this.Installed && live.Volume?.UnstableIdentity == true))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");
@@ -182,7 +185,7 @@ namespace LiteDB.Client.Shared
                         if (_converted) _entry.File.Downgrade(DatabaseFileLock.Admission);
                         if (_fenced) ReadOnlyReplacementFence.Exit(_entry.File);
                         // The file now at the path is not the one this process locked: nothing may run on it.
-                        if (Published) throw new IOException("The rebuilt database file changed while it was installed. Close all local connections before reopening.");
+                        if (this.Installed) throw new IOException("The rebuilt database file changed while it was installed. Close all local connections before reopening.");
                     }
                 }
                 catch (Exception error)
