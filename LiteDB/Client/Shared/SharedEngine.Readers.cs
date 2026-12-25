@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.ExceptionServices;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -209,7 +210,7 @@ namespace LiteDB
                     // ReadTransform may run in a retained result after Query has
                     // returned. Its admission must drain before forced/owner-exit
                     // close, just like operations counted inside the pin itself.
-                    while (_retainedReads != 0) Monitor.Wait(_useLock);
+                    while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
                     this.ClosePinEngine(pin, abandoned);
                 }
             }
@@ -245,10 +246,10 @@ namespace LiteDB
                     _engine = null;
                     var close = Stopwatch.StartNew();
                     // Q1: an ordinary end of the tenure repairs a fence only its opted-out commits set.
-                    // Dispose forces the end of a live owner's pin and is ordinary too; a dead owner,
+                    // Dispose forces the end of an idle or a live owner's pin and is ordinary too; a dead owner,
                     // a failed completion or a failed Rebuild (each forces it first) leaves the fence
                     // to protected recovery. A stopped core never repairs (LiteEngine.Close checks).
-                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && pin.Owner?.IsAlive == true);
+                    var repair = !abandoned || (Volatile.Read(ref _disposed) != 0 && (pin.EndedIdle || pin.Owner?.IsAlive == true));
 #if (DEBUG || TESTING) && NET8_0_OR_GREATER
                     var previous = SharedMemoryReaderTable.PublicationStage;
                     SharedMemoryReaderTable.PublicationStage = HandoffPublication;
@@ -451,6 +452,37 @@ namespace LiteDB
             try { return !_settings.SharedLogIsEmpty(); }
             // Not a log of this database, or not readable now: the open that needs it says why.
             catch (Exception ex) when (ex is LiteException || ex is IOException || ex is UnauthorizedAccessException) { return true; }
+        }
+
+        /// <summary>
+        /// Read a small result to its end while this process owns the mutex.
+        /// Returns null when it exceeds the budget; the caller then streams it
+        /// from a leased snapshot of the same committed state.
+        /// </summary>
+        private IBsonDataReader TryBufferResult(string collection, Query query)
+        {
+            var values = new List<BsonValue>();
+            var bytes = 0;
+            using (var reader = _engine.Query(collection, query))
+            {
+                try
+                {
+                    while (reader.Read())
+                    {
+                        if (values.Count == BUFFERED_RESULT_VALUES) return null;
+                        bytes += reader.Current.GetBytesCount(true);
+                        if (bytes > BUFFERED_RESULT_BYTES) return null;
+                        values.Add(reader.Current);
+                    }
+                }
+                catch (Exception ex) when (values.Count > 0)
+                {
+                    // A streaming reader fails at the row that cannot be produced,
+                    // after yielding the rows before it. Keep that contract.
+                    return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
+                }
+                return new BufferedDataReader(values, reader.Collection);
+            }
         }
     }
 }

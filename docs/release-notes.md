@@ -548,8 +548,8 @@ The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), 
 `Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
 `(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
 stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
-variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
-does not return a stored `19.99m`. Whole numbers match across all numeric types.
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 31.6`
+does not return a stored `31.6m`, because the double is slightly larger. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
@@ -618,6 +618,20 @@ using (var database = new LiteDatabase(stream))
 }
 ```
 
+## Changing documents while a query of the same transaction is open
+
+A transaction that has written to a collection reads its own changes there. Its loop over
+a query may now delete, update or replace any document of the collection, also one that the
+query has not reached. The query skips what is gone and returns every document that was not
+changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
+footer") or ended the loop early without an error. Whether a changed document ahead is
+returned depends on its place in the index. A document that was inserted after the query
+began is not returned, so a collection can be copied into itself
+(`rows.Insert(rows.FindAll().Select(copy))`), which stopped the engine in 5.0.21. Dropping
+the index of an open query makes the next read of that query throw, unless the query has
+sorted its result before. A vector search (`TopKNear`) has chosen its documents when it
+begins, and returns them as they were then, also those deleted meanwhile.
+
 ## Transaction and WAL cleanup
 
 Repeated safepoints reuse the transaction's existing unconfirmed WAL page
@@ -657,7 +671,11 @@ format conversion; `$database.durableLogFlush` reports which one is in effect. A
 sync that fails with an I/O error still stops the engine before data is overwritten.
 On Linux and macOS this requires LiteDB's own device sync: released .NET runtimes
 lose every `fsync` error in `FileStream.Flush(true)` (dotnet/runtime#124725), which
-had hidden EIO and unsupported-sync answers alike. File handles are now synced with
+had hidden EIO and unsupported-sync answers alike. After a failed sync the operating
+system can keep showing data that the device never got, also to the next open, and a
+later sync succeeds without it. The engine that stops after such a failure therefore
+writes the data the sync should have saved once more, so that the next sync covers it: before, a
+commit after a reopen could be confirmed and still be lost with the power. File handles are now synced with
 `fsync` (`F_FULLFSYNC` on macOS, falling back to `fsync`), so such storage reports
 `durableLogFlush=false` and an EIO stops the checkpoint. Encrypted databases on
 such storage now fail when their WAL is created, as they already did on Windows:
@@ -833,6 +851,17 @@ the next section; some of them break 5.0.21-compiled callers as well.
   computes the value: `x.Length > end - start` works. A converter registered with
   `BsonMapper.RegisterType` keeps the members and operators of its type available,
   because only the application knows what it stores.
+- **Casts of captured numbers follow C#.** `x.Day < (int)span.TotalDays` with 10.75 days
+  means `x.Day < 10`. 5.0.21 rounded to 11, so `DeleteMany` deleted a document too many,
+  and ignored casts such as `(byte)number`. A cast of a member, `(int)x.Price`, still
+  rounds, as in 5.0.21.
+- **A captured value that cannot be computed fails the query only when a document needs
+  it**, with `LiteException`: `to == null || x.At.Date <= to.Value.Date` works with a null
+  `to`, and so does `filter == null || x.Id == filter.Id` with a null `filter`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
+  still fails while the query is translated.
+- **Dates.** `x.At.Date <= utcValue.Date` compares calendar dates, as in 5.0.21, also in
+  lists. A plain member is compared by the instant: outside UTC, `x.At >= utcValue.Date`
+  starts at midnight UTC, where 5.0.21 used midnight of the local time zone.
 - **Invalid text in a query throws** `LiteException` instead of becoming null:
   `x.At > DateTime.Parse(text)`, and the same for the other parsers (`int.Parse`,
   `Guid.Parse`, `new ObjectId(text)`, `Convert.ToDateTime` and so on). 5.0.21 compared
@@ -986,6 +1015,6 @@ texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKE
 - a text that is one string without its closing quote: `'abc`.
 
 The expression function `JSON()` returns null for such a text, as for any text it cannot
-read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+read. Several values can still be read from one reader: `new JsonReader(textReader)`
 returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
-without looking at what follows.
+without looking at what follows. The rules for backslashes, `\u` and quotes hold there too.

@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A new push to a pull request replaces the run of its previous commit. Every other run has a group of its own.
+  group: index-migration-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   produce:
     name: Produce legacy indexes (${{ matrix.runtime }})

@@ -21,6 +21,8 @@ namespace LiteDB
             Justification = "Queries that carry no warning use SerializeGeneratedConstant or SerializeDocumentConstant; runtime serialization is reached only through annotated typed LINQ APIs.")]
         private BsonExpression Bind(object value, Expression origin = null)
         {
+            if (value is FailedCapture failed) return this.Fail(failed);
+
             var wallClock = _comparesWallClock && origin != null && IsWallClock(origin);
 
             if (wallClock)

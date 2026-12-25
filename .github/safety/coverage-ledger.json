@@ -2567,6 +2567,38 @@
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#Default_read_only_without_write_access_to_the_authority_reads_next_to_a_writer",
         "LiteDB.Tests/Engine/SharedOneFileDefaultFallback_Tests.cs#A_reader_without_write_access_that_dies_during_a_read_leaves_the_writer_free"
       ]
+    },
+    {
+      "id": "v6-review-sort-file-name",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Fuzz.Tests.OracleSelfTest_Tests.ScratchLive_holds_for_a_live_spilled_reader_and_fails_when_its_scratch_is_gone"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Fault tests of v6 and the coordinator's request for #3232 (orchestrating agent, 2026-12-25)",
+      "invariant": "Nobody can take the sort file away from a reader that still reads its sort, and closing an engine deletes no other file.",
+      "reason": "The oracle looked for data-tmp.db, whose deletion under a live reader was the defect. The sort file now has a unique name, which Unix removes at once and which Windows opens for nobody else, so there is no name left to look for or to delete. No fuzz target called the oracle; only its self-test did.",
+      "coveredBy": [
+        "LiteDB.Fuzz.Tests/OracleSelfTest_Tests.cs#Quiescent_waits_for_a_spilled_reader_and_leaves_a_file_with_the_former_scratch_name",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#The_sort_file_is_beside_the_database_with_its_rights",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Another_database_with_the_former_name_of_the_sort_file_stays",
+        "LiteDB.Tests/Engine/SharedSortFileRights_Tests.cs#Two_read_only_engines_sort_without_disturbing_each_other"
+      ]
+    },
+    {
+      "id": "v6-review-scan-ahead",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue3197_Tests.Only_changing_scans_of_multikey_indexes_read_the_following_entry"
+      ],
+      "disposition": "intentional-change",
+      "decision": "Second review of #3232, Shared mode finding H4 (orchestrating agent, 2026-12-25)",
+      "invariant": "A scan of a write snapshot survives every change that its consumer makes, and costs no more than one read per index entry.",
+      "reason": "The test was renamed to Changing_scans_read_each_entry_once. It pinned that a changing scan of a multikey index looks one entry ahead, which only covered changes of the document just returned. The place of a scan now moves when its node is removed, so no scan looks ahead, and the renamed test pins that for all four indexes.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
+        "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
+      ]
     }
   ]
 }

@@ -17,13 +17,13 @@ namespace LiteDB.Internals
             using var successor = new SharedRangeLocks(file.Filename + "-shm");
             owner.TryClaim(0).Should().BeTrue();
             owner.EnterWrite();
-            Action mismatched = () => successor.EnterWrite(abandonedOwner: true);
+            Action mismatched = () => successor.EnterWrite(wait: true);
             mismatched.Should().Throw<IOException>().WithMessage("*ownership mismatch*");
             successor.IsLive(0).Should().BeTrue();
             Action stillHeld = successor.EnterWrite;
             stillHeld.Should().Throw<IOException>().WithMessage("*ownership mismatch*");
             owner.ExitWrite();
-            successor.EnterWrite(abandonedOwner: true);
+            successor.EnterWrite(wait: true);
             successor.ExitWrite();
         }
     }

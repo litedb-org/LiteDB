@@ -162,11 +162,11 @@ namespace LiteDB.Engine
 
             try
             {
+                // initialize engine state 
+                _state = new EngineState(this, _settings);
 #if NETSTANDARD2_0
                 SpanAssemblies.Load();
 #endif
-                // initialize engine state 
-                _state = new EngineState(this, _settings);
 
                 // Settings-only refusals precede every storage access, so a fenced
                 // Shared open refused here leaves storage provably untouched.
@@ -263,7 +263,9 @@ namespace LiteDB.Engine
                 // initialize transaction monitor as last service
                 _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit, _settings.TransactionOwner);
 
+                if (_settings.SharedMode) _sortDisk.Progress = this.ShowProgress;
                 this.MigrateIndexOrdering();
+                _sortDisk.Progress = null;
                 _disk.TrimTrailingPages();
 
                 LOG("initialization completed", "ENGINE");
@@ -381,7 +383,8 @@ namespace LiteDB.Engine
 
             // Never waits for a close in progress: that close's checkpoint may wait for locks the
             // failing caller still holds. The disposing caller waits for this one instead.
-            return _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
+            // Without a state the open failed at its first step: the caller must see that error, not one of this close.
+            return _state == null ? this.CloseOwned(ex) : _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
         }
 
         private List<Exception> CloseOwned(Exception ex)
@@ -486,6 +489,8 @@ namespace LiteDB.Engine
         protected virtual void Dispose(bool disposing)
         {
             if (disposing) _monitor?.DrainHandleCalls();
+            // A Rebuild that waits for these transactions keeps this facade attached until it ends.
+            if (disposing && _host?.BeginDispose(_lifetime) == true) _monitor?.EndOrdinaryTransactions();
             if (_host == null) this.Close();
             else _lifetime?.Dispose();
         }

@@ -143,7 +143,8 @@ namespace LiteDB.Client.Shared
                     capabilities + "; this build uses " + SharedMemoryLayout.Capabilities + "). Close that process, or run the same " +
                     "LiteDB version in every process that opens this database.");
             if (!allowIdentityMismatch && !Hash(identity).SequenceEqual(bytes.Skip(80).Take(32)))
-                throw new IOException("Shared coordination database identity/namespace mismatch.");
+                throw new IOException("Shared coordination database identity/namespace mismatch: the file at " + path + " is not the one that a process " +
+                    "has open in Shared mode, or had until it was replaced. " + NativeAdmission.MovedFileHint);
             if (!NamespaceHash(path, strategy).SequenceEqual(bytes.Skip(112).Take(32)))
                 throw new IOException("Shared coordination database identity/namespace mismatch: a process has database " + path +
                     " open in Shared mode under another path or with another mutex name strategy. Use the same path and the same " +
