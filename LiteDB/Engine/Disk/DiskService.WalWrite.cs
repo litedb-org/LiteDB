@@ -64,6 +64,14 @@ namespace LiteDB.Engine
                 var uncertain = false;
                 try
                 {
+                    // A power loss must not keep these frames without the header of their database.
+                    if (_dataHeaderUnproven)
+                    {
+                        uncertain = true;
+                        try { this.SyncCreatedHeader(); }
+                        finally { this.RequireNoLogSyncFailure(); }
+                        uncertain = false;
+                    }
                     using (var iterator = pages.GetEnumerator())
                     {
                         if (!iterator.MoveNext()) return 0;

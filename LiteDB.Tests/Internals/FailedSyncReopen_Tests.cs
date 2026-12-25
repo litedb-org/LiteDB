@@ -21,6 +21,8 @@ namespace LiteDB.Internals
         {
             private readonly List<(long Position, int Count)> _dirty = new List<(long, int)>();
             private byte[] _durable = Array.Empty<byte>();
+            // A file system does not show old bytes behind the point where the file was cut and grew again.
+            private long _cut = long.MaxValue;
             internal Func<bool> Fail = () => false;
             internal Action BeforeSync = () => { };
 
@@ -29,7 +31,8 @@ namespace LiteDB.Internals
                 this.BeforeSync();
                 var fail = this.Fail();
                 var image = new byte[this.Length];
-                Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_durable.Length, image.Length));
+                Buffer.BlockCopy(_durable, 0, image, 0, (int)Math.Min(_cut, Math.Min(_durable.Length, image.Length)));
+                _cut = long.MaxValue;
                 if (!fail)
                 {
                     foreach (var (position, count) in _dirty.Where(x => x.Position < image.Length))
@@ -52,6 +55,12 @@ namespace LiteDB.Internals
 #endif
 
             public override void WriteByte(byte value) => this.Write(new[] { value }, 0, 1);
+
+            public override void SetLength(long value)
+            {
+                _cut = Math.Min(_cut, value);
+                base.SetLength(value);
+            }
 
             internal MemoryStream AfterPowerLoss()
             {

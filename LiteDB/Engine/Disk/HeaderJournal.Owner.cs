@@ -1,10 +1,15 @@
+using System;
 using System.IO;
+using System.Linq;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
     internal sealed partial class HeaderJournal
     {
+        private const int AES_BLOCK = 16;
+        private const int SECTOR = 512;
+
         /// <summary>
         /// Whether these legacy records would replace the first page of another file, or of another copy of
         /// this one. A header that names no database was torn while it was written: only the records have it.
@@ -15,54 +20,69 @@ namespace LiteDB.Engine
             var page = new BufferSlice(primary, 0, PAGE_SIZE);
             if (page.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) != HeaderPage.HEADER_INFO) return false;
             var own = new BufferSlice(Header, 0, PAGE_SIZE);
-            if (page.ReadInt64(HeaderPage.P_CREATION_TIME) != own.ReadInt64(HeaderPage.P_CREATION_TIME)) return true;
-            // The footer of a checkpoint has the header from before it. The log's header can be in place already.
-            if (!ConfirmsLegacyBackup) return false;
-            // Only the write of the converted header can have come after these records. Before it, the pages are equal.
-            if (FooterBytes != 0 && !this.HeaderWriteBegan(primary)) return !this.HasSameContent(primary);
-            var lastPageID = page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID);
-            // A released engine can have appended commits, and its checkpoint can have copied one of their headers.
-            return lastPageID != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) && (FooterBytes != 0 || !this.IsCommittedBehind(log, lastPageID));
+            var created = page.ReadInt64(HeaderPage.P_CREATION_TIME);
+            var torn = created != own.ReadInt64(HeaderPage.P_CREATION_TIME);
+            if (torn && !(log is AesStream && IsGarbage(created))) return true;
+
+            // A checkpoint of the log, by this engine or a released one, copies a header of the log.
+            if (!ConfirmsLegacyBackup || FooterBytes == 0) return !this.IsHeaderOfLog(primary, log, torn);
+            // Only the write of the converted header can have come after these records.
+            if (this.HeaderWriteBegan(primary)) return !torn && page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) != own.ReadUInt32(HeaderPage.P_LAST_PAGE_ID);
+            // Before it, the pages are equal.
+            for (var i = HeaderPage.P_HEADER_INFO; i < PAGE_SIZE; i++)
+                if (primary[i] != Header[i] && !IsChangedByConversion(i)) return true;
+            return false;
         }
 
-        // The conversion changes only these bytes, besides the checksum in the place of the transaction ID.
-        // They include the file's damage mark, which a released engine can set.
-        private static bool IsChangedByConversion(int position) => position == BasePage.P_PAGE_FORMAT ||
-            position == HeaderPage.P_FILE_VERSION || (position >= WalChecksum.SaltPosition && position <= HeaderPage.P_INVALID_DATAFILE_STATE);
+        // An AES block that was torn while it was written decrypts to garbage. No clock gives such a creation time.
+        private static bool IsGarbage(long created) =>
+            created < new DateTime(2000, 1, 1).Ticks || created >= new DateTime(2200, 1, 1).Ticks;
 
-        // A released engine copies its log's pages with their record fields.
-        private static bool IsRecordField(int position) =>
-            (position >= BasePage.P_TRANSACTION_ID && position <= BasePage.P_IS_CONFIRMED) ||
-            (position >= P_MAGIC && position < P_BODY_CRC + 4) || position == HeaderPage.P_INVALID_DATAFILE_STATE;
+        // The conversion changes only these bytes, besides the checksum in the place of the transaction ID. They
+        // include the damage mark, which a released engine can set. That engine also copies the fields of the records.
+        private static bool IsChangedByConversion(int position) => position == HeaderPage.P_FILE_VERSION ||
+            (position >= WalChecksum.SaltPosition && position <= HeaderPage.P_INVALID_DATAFILE_STATE);
 
         private bool HeaderWriteBegan(byte[] primary)
         {
-            for (var i = 0; i < PAGE_SIZE; i++)
-                if (primary[i] != Header[i] && IsChangedByConversion(i) && !IsRecordField(i)) return true;
+            if (primary[BasePage.P_PAGE_FORMAT] != Header[BasePage.P_PAGE_FORMAT]) return true;
+            // A copy that got its first vector has another released version. The conversion does not write that one.
+            var version = primary[HeaderPage.P_FILE_VERSION];
+            if (version != Header[HeaderPage.P_FILE_VERSION]) return version >= HeaderPage.CHECKSUM_FILE_VERSION;
+            for (var i = WalChecksum.SaltPosition; i < HeaderPage.P_INVALID_DATAFILE_STATE; i++)
+                if (primary[i] != Header[i] && (i < P_MAGIC || i >= P_BODY_CRC + 4)) return true;
             return false;
         }
 
-        // The fields before these name no copy. They include the first AES block, which a torn write can leave as garbage
-        // while the rest of the page is still the old one. In every other block, garbage also changes the bytes above.
-        private bool HasSameContent(byte[] primary)
+        /// <summary>
+        /// Whether every byte of this header is from the records or from a header in the log, as a write of one over
+        /// another leaves it, also a torn one. A torn write can also leave one AES block of garbage, or blank sectors.
+        /// The first sector has the size of the collection list, so a header with fewer collections is not blank there.
+        /// </summary>
+        private bool IsHeaderOfLog(byte[] primary, Stream log, bool torn)
         {
-            for (var i = HeaderPage.P_HEADER_INFO; i < PAGE_SIZE; i++)
-                if (primary[i] != Header[i] && !IsChangedByConversion(i) && !IsRecordField(i)) return false;
-            return true;
-        }
+            var known = new bool[PAGE_SIZE];
+            // The fields before these name no copy.
+            for (var i = 0; i < PAGE_SIZE; i++)
+                known[i] = i < HeaderPage.P_HEADER_INFO || IsChangedByConversion(i) || primary[i] == Header[i];
+            for (var sector = SECTOR; sector < PAGE_SIZE; sector += SECTOR)
+                if (new BufferSlice(primary, sector, SECTOR).All(0))
+                    for (var i = sector; i < sector + SECTOR; i++) known[i] = true;
 
-        private bool IsCommittedBehind(Stream log, uint lastPageID)
-        {
             var bytes = new byte[PAGE_SIZE];
             var page = new BufferSlice(bytes, 0, PAGE_SIZE);
-            for (var position = Position + Size; position + PAGE_SIZE <= log.Length; position += PAGE_SIZE)
+            for (var position = 0L; position + PAGE_SIZE <= log.Length && known.Contains(false); position += PAGE_SIZE)
             {
                 log.Position = position;
                 log.ReadRequired(bytes, 0, bytes.Length);
-                if (page.ReadUInt32(BasePage.P_PAGE_ID) == 0 && bytes[BasePage.P_PAGE_TYPE] == (byte)PageType.Header &&
-                    page.ReadUInt32(HeaderPage.P_LAST_PAGE_ID) == lastPageID) return true;
+                if (page.ReadUInt32(BasePage.P_PAGE_ID) != 0 || bytes[BasePage.P_PAGE_TYPE] != (byte)PageType.Header) continue;
+                for (var i = 0; i < PAGE_SIZE; i++) known[i] |= primary[i] == bytes[i];
             }
-            return false;
+
+            var other = Enumerable.Range(0, PAGE_SIZE / AES_BLOCK).Where(x => !known.Skip(x * AES_BLOCK).Take(AES_BLOCK).All(y => y)).ToList();
+            // The block of the creation time is only garbage if that time is.
+            const int created = HeaderPage.P_CREATION_TIME / AES_BLOCK;
+            return other.Count == 0 || (log is AesStream && other.Count == 1 && other[0] == created == torn);
         }
     }
 }

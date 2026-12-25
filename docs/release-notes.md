@@ -572,11 +572,13 @@ and its dependent tail; `$database.recoveryDiscardedWalBytes` reports excluded b
 and `$database.recoveryInvalidWalTail` distinguishes invalid/partial frames from
 intact unconfirmed tails. Shared mode retains the report across internal reopenings.
 A log that belongs to another database or another copy of this one is no longer cut
-when it holds commits that the data file does not have: the open is refused with
+beside a v6 data file when it holds commits that the data file does not have: the open is refused with
 `INVALID_DATABASE` and both files stay as they are (#2785). The same holds for a missing
 or empty data file, or an encrypted one that ends within its first page, beside such a
-log. So deleting or replacing only the `.db` file of a database that was not closed cleanly
-no longer gives an open database: 5.0.21 replayed the leftover log. Move the `-log` file
+log. So deleting the `.db` file of a database that was not closed cleanly, or replacing it with
+another v6 file, no longer gives an open database: 5.0.21 replayed the leftover log. Beside
+another 5.x file, a 5.x log is still replayed as by 5.0.21, unless it commits another
+database's header. Move the `-log` file
 together with the `.db` file.
 Checkpointed data pages also have checksums and fail explicitly when damaged.
 Checkpoint uses a temporary header journal to recover torn header writes.

@@ -28,10 +28,12 @@ database's data file, pages copied between databases, or an old data file
 restored next to a newer WAL can pass every checksum and recover into a state
 that was never committed. What v6 does detect is a WAL of another generation: it is
 not replayed, and the open is refused while it holds commits that the data file does
-not have ([below](#logs-of-another-generation)). Two cases are not detected: a WAL of the
+not have ([below](#logs-of-another-generation)). Three cases are not detected: a WAL of the
 same generation, as when two copies of one file both went on (with two- or one-sync
-checkpoints also a WAL of the generation before), and a data file whose header is damaged,
-which the footer at the end of the WAL repairs before the WAL is replayed. Such a mix comes from changing the files outside
+checkpoints also a WAL of the generation before); a data file whose header is damaged,
+which the footer at the end of the WAL repairs before the WAL is replayed; and a plain 5.x log
+beside a 5.x file, which is replayed as 5.0.21 does, unless it commits the header of
+another database or a page out of range. Such a mix comes from changing the files outside
 LiteDB (an operator or an attacker). Binding the data file, WAL and header journal to one
 database identity needs a format change and is planned for v7
 ([3154](https://github.com/litedb-org/LiteDB/issues/3154)).
@@ -146,21 +148,24 @@ threat model), so it compares content:
   copy is made, and the next open refuses again. If the page is damaged in the data
   file, the message names that page instead, because the log can hold the good version.
 - The log commits nothing: it is cut like any unconfirmed tail.
-- It is a 5.x log with commits, a log with the records of another file's conversion, or
-  an encrypted log beside a data file opened without a password: refused, since nothing
-  in it can be compared. Records of a conversion belong to a 5.x data file only if its
-  header equals them, apart from what the conversion and 5.x itself change. They never
-  replace the first page of an encrypted or v4 file. A log that is not encrypted, or whose first page is damaged, is
-  refused with `NOT_ENCRYPTED` when the database is opened with a password; a log with
-  another password with `INVALID_PASSWORD`. Both messages name the log. A log with
-  another password that was never completed, and so holds nothing, gives the plain
-  "Invalid password." instead.
+- It is a 5.x log with commits beside a converted data file, or an encrypted log beside a
+  data file opened without a password: refused, since nothing in it can be compared.
+- A log that is not encrypted, or whose first page is damaged, is refused with
+  `NOT_ENCRYPTED` when the database is opened with a password; a log with another password
+  with `INVALID_PASSWORD`. Both messages name the log.
+- It holds the header of a 5.x file, as an interrupted conversion or checkpoint of this
+  engine leaves it, and the header in the data file is neither that one nor one that the log
+  commits: the header is of another file or copy, and the open is refused. The header in the
+  log never replaces the first page of an encrypted or v4 file.
 
 A log that starts with frames of the own generation is recovered by the rules below;
-stale frames after them were checkpointed before. If the data file is missing, empty, or
+stale frames after them were checkpointed before. Two such logs are refused: one whose slots
+were reclaimed by checkpoints beside a reader, when the data file is an older copy without the
+record of it, because the commits after the first reclaimed slot would be cut; and one of
+another generation beside a data file that names such a record. If the data file is missing, empty, or
 encrypted and cut off within its first page, and the log has commits, a writable open is
 refused too, instead of creating a new database over that log. An interrupted creation
-still opens: it leaves no log with commits. The candidate file of a rebuild is exempt: it
+still opens: the header of a new file is synced before the first frame is written to its log. The candidate file of a rebuild is exempt: it
 is only a copy.
 
 **Damage.** A damaged log is refused when an intact committed page in it differs, with
@@ -173,7 +178,8 @@ still be read may differ as frames are torn or overwritten, and a page may also 
 newer intact version whose confirmation was torn. `$database` reports the cut log. More
 differences are refused. If the power loss destroyed both halves of the footer and left no
 trailer of the next commit, nothing shows that the log is obsolete: a torn frame in it then
-stops the open, although nothing is missing.
+stops the open, although nothing is missing. The same holds for a file system that shows old
+bytes again behind the point where a file was cut and grew.
 What this can still delete beside a wrong data file:
 
 - a log with such a footer or frames in which no more of the readable changed pages differ
@@ -182,8 +188,10 @@ What this can still delete beside a wrong data file:
   the pages of all other commits match;
 - a log without one intact confirmation, which is garbage to this check.
 
-The check reads one frame when the log is the file's own. Otherwise it reads the whole
-log and the pages it names, through the streams that the open already has. A refused open
+When the log is the file's own, the check reads the first frame and the trailers of the
+others. Otherwise it reads the whole log and the pages it names, through the streams that the
+open already has. A writable open does that once, because it then cuts the log; read-only
+opens repeat it until then. A refused open
 also leaves the rights of the log as they are.
 
 ### Verification

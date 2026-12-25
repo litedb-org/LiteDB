@@ -155,14 +155,16 @@ touch the `-log` file at the path: it may belong to the new database.
 One-file Shared does not follow the new file, because the coordination file
 (`<database>-shm`) and other processes can still belong to the old one.
 
-A `-log` file of the old database that stays behind is not applied to another
+A `-log` file of the old database that stays behind is not applied to another v6
 database. If it holds commits that the file at the path does not have, every open is refused
-with `INVALID_DATABASE`, also read-only (or `NOT_ENCRYPTED` or `INVALID_PASSWORD`, if its password differs). If it holds commits and there is no file at the path,
-every writable open is refused. Neither file changes
+with `INVALID_DATABASE`, also read-only (or `NOT_ENCRYPTED` or `INVALID_PASSWORD`,
+if its password differs). If it holds commits and there is no file at the path, every writable
+open is refused; an empty data file can appear there. Nothing else changes
 ([logs of another generation](page-and-wal-checksums.md#logs-of-another-generation)). Move
 the old `-log` away together with the old database, and keep it as long as you may need its
 commits. The main case that is not noticed: a backup of the same database, taken since its log
-was last emptied, matches the log, and the commits in the log are applied to it. The link lists the others.
+was last emptied, matches the log, and the commits in the log are applied to it, or the open is
+refused if a checkpoint has moved some of them out of the log. The link lists the others.
 
 What the check does not cover: a file whose content is overwritten in place is still
 the same file, a replacement in the moment between the check and the write counts as

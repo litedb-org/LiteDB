@@ -14,7 +14,7 @@ namespace LiteDB.Engine
     /// Files carry no identity that separates the two, so the committed pages are compared with the data file.
     /// This only reads. All streams are plaintext.
     /// </summary>
-    internal static class ForeignWal
+    internal static partial class ForeignWal
     {
         private struct Slot
         {

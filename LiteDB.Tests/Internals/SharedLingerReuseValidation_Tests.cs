@@ -153,7 +153,7 @@ namespace LiteDB.Internals
         [InlineData(LingerNext.Writable, true)]
         [InlineData(LingerNext.ReadOnly, true)]
         [InlineData(LingerNext.Expire, true)]
-        public void Log_replaced_by_an_older_log_of_the_same_database_changes_nothing(LingerNext next, bool encrypted)
+        public void Log_replaced_by_an_older_log_of_the_same_database_is_refused_and_changes_nothing(LingerNext next, bool encrypted)
         {
             if (encrypted) _password = "linger-secret";
             SeedOlderCopy();
@@ -173,6 +173,7 @@ namespace LiteDB.Internals
             TempFile.ReadAllBytesShared(Log).Should().Equal(stale);
             TempFile.ReadAllBytesShared(Filename).Should().Equal(data);
             File.Delete(Log);
+            Observe(next, table).Should().Equal("1=saved", "2=newer", "3=latest");
             Cold().Should().Equal("1=saved", "2=newer", "3=latest");
         }
 
