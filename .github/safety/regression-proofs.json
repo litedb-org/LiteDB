@@ -537,6 +537,17 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_3193_OversizedVector",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#Refused_vector_changes_nothing_and_leaves_the_database_usable",
+        "LiteDB.Tests/Issues/Issue3193_Tests.cs#File_keeps_committed_data_and_is_not_marked_as_damaged"
+      ]
     }
   ]
 }

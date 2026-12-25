@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using Xunit;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>
+    /// A vector has a two-byte length on disk. A document with a longer vector is an ordinary invalid
+    /// document: it is refused before anything is written, and the open database stays usable.
+    /// </summary>
+    public class Issue3193_Tests
+    {
+        private const int Limit = ushort.MaxValue;
+
+        public enum Place { Field, Array, Document, Deep }
+
+        public enum Write
+        {
+            Insert, InsertMany, InsertBulk, Update, UpdateMany, UpsertNew, UpsertExisting, SqlUpdate, SelectInto
+        }
+
+        public enum Store { Direct, Shared, Encrypted }
+
+        public static IEnumerable<object[]> Writes() =>
+            from write in Enum.GetValues(typeof(Write)).Cast<Write>()
+            from place in Enum.GetValues(typeof(Place)).Cast<Place>()
+            select new object[] { write, place };
+
+        public static IEnumerable<object[]> Stores() =>
+            from store in Enum.GetValues(typeof(Store)).Cast<Store>()
+            from compact in new[] { CompactStorageMode.Legacy, CompactStorageMode.Compact }
+            from transaction in new[] { false, true }
+            select new object[] { store, compact, transaction };
+
+        [Theory]
+        [MemberData(nameof(Writes))]
+        public void Refused_vector_changes_nothing_and_leaves_the_database_usable(Write write, Place place)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = Fill(db);
+            var before = Dump(db);
+
+            ShouldRefuse(() => Execute(db, write, Vector(place, Limit + 1)));
+
+            Dump(db).Should().Equal(before);
+            Execute(db, write, Vector(place, 3));
+            rows.Insert(new BsonDocument { ["_id"] = 50 });
+            rows.Exists("_id = 50").Should().BeTrue();
+        }
+
+        [Theory]
+        [MemberData(nameof(Writes))]
+        public void Longest_vector_is_stored_and_read_back(Write write, Place place)
+        {
+            using var file = new TempFile();
+            var value = Vector(place, Limit);
+
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                Fill(db);
+                Execute(db, write, value);
+            }
+
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                var stored = db.GetCollectionNames().SelectMany(x => db.GetCollection(x).FindAll()).Where(x => x.ContainsKey("v")).ToList();
+                stored.Should().NotBeEmpty();
+                stored.Should().OnlyContain(x => x["v"] == value);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Stores))]
+        public void File_keeps_committed_data_and_is_not_marked_as_damaged(Store store, CompactStorageMode compact, bool transaction)
+        {
+            using var file = new TempFile();
+            var connection = new ConnectionString
+            {
+                Filename = file.Filename,
+                Connection = store == Store.Shared ? ConnectionType.Shared : ConnectionType.Direct,
+                Password = store == Store.Encrypted ? "secret" : null,
+                CompactStorage = compact
+            };
+            List<string> expected;
+
+            using (var db = new LiteDatabase(connection))
+            {
+                var rows = Fill(db);
+                if (transaction) db.BeginTrans();
+                ShouldRefuse(() => rows.Insert(new BsonDocument { ["_id"] = 9, ["v"] = Vector(Place.Array, Limit + 1) }));
+                if (transaction) db.Rollback();
+
+                rows.Insert(new BsonDocument { ["_id"] = 10, ["v"] = Vector(Place.Array, 3) });
+                expected = Dump(db);
+                expected.Should().HaveCount(4);
+            }
+
+            if (store != Store.Encrypted) File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+
+            using (var db = new LiteDatabase(connection))
+            {
+                Dump(db).Should().Equal(expected);
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 11 });
+            }
+        }
+
+        // The oracle is a document that was always refused as ordinary invalid input: _id null.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Open_transaction_behaves_as_after_any_other_invalid_document(bool commit)
+        {
+            Script(new BsonDocument { ["_id"] = 9, ["v"] = Vector(Place.Array, Limit + 1) })
+                .Should().Equal(Script(new BsonDocument { ["_id"] = BsonValue.Null }));
+
+            List<string> Script(BsonDocument invalid)
+            {
+                using var db = new LiteDatabase(":memory:");
+                var rows = Fill(db);
+                var log = new List<string>();
+
+                Log(() => db.BeginTrans());
+                Log(() => rows.Insert(new BsonDocument { ["_id"] = 7 }));
+                try { rows.Insert(invalid); log.Add("accepted"); }
+                catch (LiteException) { log.Add("refused"); }
+                Log(() => rows.Insert(new BsonDocument { ["_id"] = 8 }));
+                Log(() => commit ? db.Commit() : db.Rollback());
+                Log(() => rows.Insert(new BsonDocument { ["_id"] = 10 }));
+                log.AddRange(Dump(db));
+                return log;
+
+                void Log(Func<object> step)
+                {
+                    try { log.Add(step().ToString()); }
+                    catch (LiteException ex) { log.Add(ex.ErrorCode + " " + ex.Message); }
+                }
+            }
+        }
+
+        [Fact]
+        public void Refused_document_in_a_batch_undoes_the_whole_batch()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = Fill(db);
+            var before = Dump(db);
+
+            ShouldRefuse(() => rows.Insert(new[]
+            {
+                new BsonDocument { ["_id"] = 20 },
+                new BsonDocument { ["_id"] = 21, ["v"] = Vector(Place.Field, Limit + 1) },
+                new BsonDocument { ["_id"] = 22 }
+            }));
+
+            Dump(db).Should().Equal(before);
+        }
+
+        [Fact]
+        public void Refused_document_keeps_its_missing_id_and_creates_no_collection()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var document = new BsonDocument { ["v"] = Vector(Place.Field, Limit + 1) };
+
+            ShouldRefuse(() => db.GetCollection("fresh", BsonAutoId.Int32).Insert(document));
+
+            document.ContainsKey("_id").Should().BeFalse();
+            db.GetCollectionNames().Should().BeEmpty();
+            db.GetCollection("fresh", BsonAutoId.Int32).Insert(new BsonDocument()).AsInt32.Should().Be(1);
+        }
+
+        // The first compact document raises the file version for good, which older versions cannot open.
+        [Fact]
+        public void Refused_vector_does_not_raise_the_file_version()
+        {
+            using var file = new TempFile();
+
+            var before = Version(CompactStorageMode.Legacy, rows => rows.Insert(new BsonDocument()));
+            Version(CompactStorageMode.Compact, rows => InsertAll(rows, Limit + 1)).Should().Be(before);
+            Version(CompactStorageMode.Compact, rows => InsertAll(rows, 3)).Should().BeGreaterThan(before);
+
+            void InsertAll(ILiteCollection<BsonDocument> rows, int length)
+            {
+                // Compact storage starts once documents repeat their field names.
+                for (var i = 0; i < 50; i++)
+                {
+                    var document = new BsonDocument { ["v"] = Vector(Place.Array, length) };
+                    for (var field = 0; field < 15; field++) document["RepeatedPropertyName" + field] = i;
+
+                    if (length > Limit) ShouldRefuse(() => rows.Insert(document));
+                    else rows.Insert(document);
+                }
+            }
+
+            byte Version(CompactStorageMode mode, Action<ILiteCollection<BsonDocument>> action)
+            {
+                using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = mode }))
+                {
+                    action(db.GetCollection("plain"));
+                }
+                return File.ReadAllBytes(file.Filename)[HeaderPage.P_FILE_VERSION];
+            }
+        }
+
+        [Fact]
+        public void Bson_serializer_reports_an_invalid_argument_and_not_a_damaged_file()
+        {
+            ShouldRefuse(() => BsonSerializer.Serialize(new BsonDocument { ["v"] = Vector(Place.Array, Limit + 1) }));
+        }
+
+        private static void ShouldRefuse(Action write)
+        {
+            var error = write.Should().Throw<LiteException>().Which;
+            error.ErrorCode.Should().Be(LiteException.INVALID_DATA_TYPE);
+            error.Message.Should().Contain("65536").And.Contain("65535");
+        }
+
+        private static ILiteCollection<BsonDocument> Fill(LiteDatabase db)
+        {
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("name");
+            rows.Insert(Enumerable.Range(1, 3).Select(i => new BsonDocument { ["_id"] = i, ["name"] = "n" + i, ["pad"] = new string('x', 100) }));
+            return rows;
+        }
+
+        private static List<string> Dump(LiteDatabase db) =>
+            db.GetCollectionNames().OrderBy(x => x, StringComparer.Ordinal)
+                .SelectMany(name => db.GetCollection(name).FindAll().Select(x => name + " " + JsonSerializer.Serialize(x))).ToList();
+
+        private static BsonValue Vector(Place place, int length)
+        {
+            var vector = new BsonVector(Enumerable.Range(0, length).Select(i => (float)i).ToArray());
+            switch (place)
+            {
+                case Place.Field: return vector;
+                case Place.Array: return new BsonArray { 1, vector };
+                case Place.Document: return new BsonDocument { ["inner"] = vector };
+                default: return new BsonDocument { ["list"] = new BsonArray { new BsonDocument { ["inner"] = new BsonArray { vector } } } };
+            }
+        }
+
+        private static void Execute(LiteDatabase db, Write write, BsonValue value)
+        {
+            var rows = db.GetCollection("rows");
+            var parameter = new BsonDocument { ["value"] = value };
+
+            switch (write)
+            {
+                case Write.Insert: rows.Insert(Document(9)); break;
+                case Write.InsertMany: rows.Insert(new[] { new BsonDocument { ["_id"] = 8 }, Document(9) }); break;
+                case Write.InsertBulk: rows.InsertBulk(new[] { new BsonDocument { ["_id"] = 8 }, Document(9) }); break;
+                case Write.Update: rows.Update(Document(2)).Should().BeTrue(); break;
+                case Write.UpdateMany: rows.UpdateMany(BsonExpression.Create("{ v: @value }", parameter), "_id = 2").Should().Be(1); break;
+                case Write.UpsertNew: rows.Upsert(Document(9)).Should().BeTrue(); break;
+                case Write.UpsertExisting: rows.Upsert(Document(2)).Should().BeFalse(); break;
+                case Write.SqlUpdate: Run("UPDATE rows SET v = @value WHERE _id = 2"); break;
+                case Write.SelectInto: Run("SELECT { _id: $._id, v: @value } INTO copy FROM rows"); break;
+            }
+
+            BsonDocument Document(int id) => new BsonDocument { ["_id"] = id, ["name"] = "new", ["v"] = value };
+
+            void Run(string sql)
+            {
+                using var reader = db.Execute(sql, parameter);
+                while (reader.Read()) { }
+            }
+        }
+    }
+}

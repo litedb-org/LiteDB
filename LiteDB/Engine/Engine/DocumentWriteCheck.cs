@@ -1,7 +1,7 @@
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Refuses a document that could be written but not read back, before the engine changes anything for it.
+    /// Refuses a document that could not be written, or not be read back, before the engine changes anything for it.
     /// Insert, Update and Upsert (and with them bulk writes, SQL and SELECT INTO) run it on each document.
     /// Rebuild and upgrade copy documents of older versions without it.
     /// </summary>
@@ -23,6 +23,10 @@ namespace LiteDB.Engine
 
                 case BsonType.Array:
                     VisitArray(value.AsArray, containerDepth + 1);
+                    break;
+
+                case BsonType.Vector:
+                    BufferWriter.RequireVectorLength(value.AsVector);
                     break;
             }
         }
