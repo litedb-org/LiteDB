@@ -1,4 +1,6 @@
+using System;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -35,6 +37,21 @@ namespace LiteDB.Engine
         /// See <see cref="TransactionMonitor.ExitCall"/>.
         /// </summary>
         internal void ExitCall() => _monitor.ExitCall(this);
+
+        /// <summary>
+        /// As <see cref="ExitCall()"/>, for a call that ends with <paramref name="failure"/> (null when it
+        /// succeeded): when ending a transaction that was cut off fails too, that never replaces the failure.
+        /// </summary>
+        internal void ExitCall(Exception failure)
+        {
+            if (failure == null)
+            {
+                this.ExitCall();
+                return;
+            }
+            try { this.ExitCall(); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.StatementRollback, cleanup); }
+        }
 
         /// <summary>
         /// A call stops using this transaction. True when it was cut off and this was its last call,

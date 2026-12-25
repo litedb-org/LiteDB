@@ -587,6 +587,18 @@
         "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Every_kind_of_commit_is_reported_as_saved",
         "LiteDB.Tests/Internals/GroupCommitFailedCheckpoint_Tests.cs#Waiting_commit_is_saved_only_if_a_sync_covered_it"
       ]
+    },
+    {
+      "repro": "Issue_2803_FailedRollbackHidesError",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.cs#Failed_rollback_does_not_hide_why_the_statement_failed",
+        "LiteDB.Tests/Issues/Issue2803_Tests.cs#First_error_survives_when_it_cannot_carry_the_second",
+        "LiteDB.Tests/Issues/Issue2803_Tests.cs#Commit_after_a_failed_safepoint_names_that_failure_when_the_rollback_fails"
+      ]
     }
   ],
   "inheritedParentEntries": [

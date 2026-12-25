@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -234,8 +235,10 @@ namespace LiteDB
             }
             catch (Exception rollbackError)
             {
-                // An engine closed by the upload error reports that same error again.
-                if (rollbackError == uploadError || rollbackError.InnerException == uploadError) return;
+                // An engine closed by the upload error, or by the failed rollback that this error carries,
+                // reports that same error again.
+                if (rollbackError == uploadError || rollbackError.InnerException == uploadError ||
+                    (rollbackError.InnerException != null && uploadError.Carries(SecondaryFailure.StatementRollback, rollbackError.InnerException))) return;
 
                 throw new LiteException(0, new AggregateException(uploadError, rollbackError),
                     "Upload failed ({0}) and its transaction could not be rolled back ({1}).", uploadError.Message, rollbackError.Message);

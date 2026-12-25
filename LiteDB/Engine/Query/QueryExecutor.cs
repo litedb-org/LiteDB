@@ -68,6 +68,7 @@ namespace LiteDB.Engine
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
             TransactionService transaction = null;
+            Exception failure = null;
 
             try
             {
@@ -77,13 +78,15 @@ namespace LiteDB.Engine
                 // return new BsonDataReader with IEnumerable source; this reads the first document
                 return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex)
             {
-                throw LiteException.CallCutOff(ex);
+                failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
+                if (!ReferenceEquals(failure, ex)) throw failure;
+                throw;
             }
             finally
             {
-                transaction?.ExitCall();
+                transaction?.ExitCall(failure);
             }
         }
 
@@ -202,11 +205,14 @@ namespace LiteDB.Engine
                     }
                     finally
                     {
-                        call.Pause(transaction);
+                        call.Pause(transaction, _failure);
                     }
                 }
             }
         }
+
+        /// <summary>The failure that ended the reading of this query's documents.</summary>
+        private Exception _failure;
 
         private bool MoveNext(IEnumerator<BsonDocument> enumerator)
         {
@@ -217,7 +223,8 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
-                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
+                _failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
+                if (!ReferenceEquals(_failure, ex)) throw _failure;
                 throw;
             }
         }
@@ -232,11 +239,12 @@ namespace LiteDB.Engine
 
             private Phase _phase;
 
-            public void Pause(TransactionService transaction)
+            /// <summary>The call ends, with <paramref name="failure"/> when reading failed.</summary>
+            public void Pause(TransactionService transaction, Exception failure = null)
             {
                 var entered = _phase == Phase.Entered;
                 _phase = Phase.Paused;
-                if (entered) transaction.ExitCall();
+                if (entered) transaction.ExitCall(failure);
             }
 
             /// <summary>

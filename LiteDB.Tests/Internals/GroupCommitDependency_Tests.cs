@@ -129,6 +129,11 @@ namespace LiteDB.Tests.Internals
             if (failSync)
             {
                 resultError.Should().BeAssignableTo<IOException>();
+                // The lost work is what matters, and the statement's own error is not hidden (#2803).
+                if (operation.EndsWith("unique-error"))
+                    resultError.Data["LiteDB.StatementError"].Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                else if (operation == "index-error")
+                    resultError.Data["LiteDB.StatementError"].Should().BeOfType<LiteException>();
                 (await first).Should().BeAssignableTo<IOException>();
                 Action later = () => rows.Count();
                 later.Should().Throw<IOException>();

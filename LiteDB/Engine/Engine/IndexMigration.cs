@@ -199,7 +199,11 @@ namespace LiteDB.Engine
             {
                 // Never append rollback pages after a failed/torn migration write.
                 // Fatal I/O closes the engine; the next open restores committed WAL.
-                if (_state.Handle(ex) && !_state.Disposed) this.Rollback();
+                if (_state.Handle(ex) && !_state.Disposed)
+                {
+                    try { this.Rollback(); }
+                    catch (Exception cleanup) { ex.Attach(SecondaryFailure.StatementRollback, cleanup); }
+                }
                 throw;
             }
         }

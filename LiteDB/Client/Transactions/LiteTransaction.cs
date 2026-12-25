@@ -260,7 +260,7 @@ namespace LiteDB
             catch (Exception cleanup)
             {
                 if (failure == null) failure = cleanup;
-                else failure.Data["LiteDB.TransactionReleaseError"] = cleanup;
+                else failure.Attach("LiteDB.TransactionReleaseError", cleanup);
             }
             var handles = _handles;
             var shared = _shared;
@@ -269,7 +269,7 @@ namespace LiteDB
             catch (Exception cleanup)
             {
                 if (failure == null) failure = cleanup;
-                else failure.Data["LiteDB.SharedHandleCleanup"] = cleanup;
+                else failure.Attach("LiteDB.SharedHandleCleanup", cleanup);
             }
             finally
             {
@@ -292,7 +292,7 @@ namespace LiteDB
             {
                 CloseReadersAndRollback(onlyIfActive: true);
             }
-            catch (Exception cleanup) { cause.Data["LiteDB.TransactionCleanupError"] = cleanup; }
+            catch (Exception cleanup) { cause.Attach("LiteDB.TransactionCleanupError", cleanup); }
             finally { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(cause); }
         }
 
@@ -322,7 +322,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 if (failure == null) throw;
-                failure.Data["LiteDB.TransactionRollback"] = error;
+                failure.Attach("LiteDB.TransactionRollback", error);
             }
             if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         }
@@ -376,7 +376,7 @@ namespace LiteDB
                     {
                         _transaction.Outcome = LiteTransactionState.Failed;
                         try { CloseReadersAndRollback(onlyIfActive: true); }
-                        catch (Exception cleanup) { error.Data["LiteDB.TransactionCleanupError"] = cleanup; }
+                        catch (Exception cleanup) { error.Attach("LiteDB.TransactionCleanupError", cleanup); }
                         finally { _transaction.Outcome = LiteTransactionState.Failed; }
                     }
                     else if (_transaction.Outcome == LiteTransactionState.Active)
