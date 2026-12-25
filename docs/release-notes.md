@@ -17,8 +17,9 @@ stays unchanged, and the message names the `index migration limit size` that let
 **If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
 of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
 indexes can contain wrong keys or a wrong order. `Rebuild()` does nothing for a database opened
-from a stream: drop such indexes and create them again there, or copy the documents to a new
-database if the `_id` contains a date. Do not open the file in an older prerelease afterwards.
+from a stream: set `UtcDate = true` on it before you read anything, copy the documents to a new
+database, create the indexes there, and keep the old one until that has worked. Afterwards, do not
+open the file in an older prerelease.
 
 **Use `UtcDate = true` if you need every instant exactly.** Without it, documents are read with local
 dates, and local time cannot name every instant. Reading a document and writing it back now keeps the
