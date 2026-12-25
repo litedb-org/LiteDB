@@ -137,6 +137,9 @@ jobs:
       - name: Restore .NET tools
         run: dotnet tool restore
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Compute semantic version
         id: gitversion
         shell: bash
