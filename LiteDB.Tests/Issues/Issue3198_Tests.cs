@@ -9,7 +9,8 @@ namespace LiteDB.Tests.Issues
 {
     /// <summary>
     /// The optimizer drops constant operands of AND and OR and builds a new predicate from the others. An operand
-    /// compiled again under its own text called itself until the process ended with a stack overflow.
+    /// was compiled again under its own text, so the original function found the new one in the delegate cache and the
+    /// two called each other until the process ended with a stack overflow.
     /// On the broken engine these tests end the test host instead of failing one by one.
     /// </summary>
     public class Issue3198_Tests
@@ -105,6 +106,13 @@ namespace LiteDB.Tests.Issues
                 rows.Count(filter, values).Should().Be(expected);
                 rows.Count(template.Bind(values)).Should().Be(expected);
                 (values == Values(a, n, c, any)).Should().BeTrue();
+
+                // Below an OR the rebuilt predicate itself runs, not only its operands.
+                var z = (i + 2) % 5;
+                var nested = Values(a, n, c, false);
+                nested["z"] = z;
+                rows.Count("(" + filter + ") OR a = @z", nested).Should()
+                    .Be(Rows().Count(x => ((x.A == a || x.B.Length == n) && x.C == c) || x.A == z));
             }
 
             Parallel.For(0, 400, new ParallelOptions { MaxDegreeOfParallelism = 8 }, Check);
@@ -122,9 +130,35 @@ namespace LiteDB.Tests.Issues
             // SUBSTRING fails for every row, so it must not run where the other operand already decides.
             rows.Count("(a >= 0 OR SUBSTRING(b, 9201) = 'x') AND (c = 1 OR false)")
                 .Should().Be(Rows().Count(x => x.C == 1));
+            // The same in the rebuilt predicate itself, which runs below an OR.
+            rows.Count("((a < 0 OR a = 9203) AND (SUBSTRING(b, 9203) = 'x' OR false)) OR c = 1")
+                .Should().Be(Rows().Count(x => x.C == 1));
             Action reached = () => rows.Count("(a < 0 OR SUBSTRING(b, 9202) = 'x') AND (c = 1 OR false)");
             reached.Should().Throw<ArgumentOutOfRangeException>();
             reached.Should().Throw<ArgumentOutOfRangeException>();
+        }
+
+        // Without its constant, "(y OR z OR false)" is "y OR z". Below AND it needs the parentheses: "x AND y OR z"
+        // is another filter, and whichever ran first decided what both returned.
+        [Theory]
+        [InlineData(true, "(LENGTH(b) = 2 OR c = 1 OR false)", 9301)]
+        [InlineData(false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9302)]
+        [InlineData(true, "((LENGTH(b) = 2 OR c = 1) = true)", 9303)]
+        [InlineData(false, "(false OR LENGTH(b) = 2 OR c = 1 OR 1 = 0)", 9304)]
+        public void A_rebuilt_filter_does_not_take_the_text_of_another(bool rebuiltFirst, string group, int unique)
+        {
+            using var db = CreateRows();
+            var rows = db.GetCollection("rows");
+            var head = $"(LENGTH(b) < {unique} AND a < 2)";
+            var rebuilt = $"({head} AND {group}) OR LENGTH(b) = {unique}";
+            var flat = $"({head} AND LENGTH(b) = 2 OR c = 1)";
+            var onlyRebuilt = Rows().Count(x => x.A < 2 && (x.B.Length == 2 || x.C == 1));
+            var onlyFlat = Rows().Count(x => (x.A < 2 && x.B.Length == 2) || x.C == 1);
+            onlyRebuilt.Should().BeLessThan(onlyFlat);
+
+            if (rebuiltFirst) rows.Count(rebuilt).Should().Be(onlyRebuilt);
+            rows.Count(flat).Should().Be(onlyFlat);
+            rows.DeleteMany(rebuilt).Should().Be(onlyRebuilt);
         }
 
         internal static BsonDocument Values(int a, int n, int c, bool any) =>

@@ -61,7 +61,8 @@ The delegate cache is keyed by `Source`. A delegate may only call functions of
 expressions with a shorter `Source`, never one with its own: `AND`/`OR` look their
 text up again on first execution and would find the caller. An expression copied
 from a compiled one without changing `Source` therefore takes over its function
-instead of being compiled again.
+instead of being compiled again. The `Source` of a rebuilt expression must parse
+back to the same tree: keep the parentheses of an `OR` that moves below an `AND`.
 
 ## SQL aliases
 

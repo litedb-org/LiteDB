@@ -5,8 +5,8 @@ published package `6.0.0-prerelease.355`.
 
 The optimizer drops `OR false` from `(a = 1 OR LENGTH(b) = 2) AND (c = 1 OR false)` and builds a new
 predicate from the remaining operands. It compiled the first operand again under its own text. When
-that operand ran, it found itself in the delegate cache and called itself. A stack overflow cannot be
-caught, so a child process runs the filter.
+that operand ran, the original function found the new one in the delegate cache, and the two called
+each other. A stack overflow cannot be caught, so a child process runs the filter.
 
 | Outcome | Exit | Meaning |
 | --- | --- | --- |

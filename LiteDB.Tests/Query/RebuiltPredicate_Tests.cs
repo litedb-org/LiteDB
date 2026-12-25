@@ -52,11 +52,9 @@ namespace LiteDB.Tests.QueryTest
         }
 
         [Theory]
-        [InlineData(1, false, false)]
-        [InlineData(2, false, true)]
-        [InlineData(3, true, false)]
-        [InlineData(4, true, true)]
-        public void Random_filters_select_what_the_model_selects(int seed, bool indexed, bool withoutCache)
+        [InlineData(1, false)]
+        [InlineData(2, true)]
+        public void Random_filters_select_what_the_model_selects(int seed, bool indexed)
         {
             using var db = Issue3198_Tests.CreateRows();
             var collection = db.GetCollection("rows");
@@ -70,7 +68,6 @@ namespace LiteDB.Tests.QueryTest
             var generator = new FilterGenerator(seed);
             var selective = 0;
 
-            BsonExpression.DisableCompilationCache = withoutCache;
             try
             {
                 for (var i = 0; i < CasesPerSeed; i++)
@@ -79,12 +76,14 @@ namespace LiteDB.Tests.QueryTest
                     var expected = rows.Where(model).Select(x => x.Id).ToArray();
                     if (expected.Length > 0 && expected.Length < rows.Length) selective++;
 
-                    // The first run compiles, the second finds functions in the cache.
-                    for (var run = 0; run < 2; run++)
+                    // The first run compiles, the second finds functions in the cache, the third uses no cache.
+                    for (var run = 0; run < 3; run++)
                     {
+                        BsonExpression.DisableCompilationCache = run == 2;
                         collection.Find(BsonExpression.Create(text, parameters)).Select(x => x["_id"].AsInt32)
                             .OrderBy(x => x).Should().Equal(expected, "seed {0}, case {1}, run {2}: {3}", seed, i, run, text);
                     }
+                    BsonExpression.DisableCompilationCache = false;
                     var expression = BsonExpression.Create(text, parameters);
                     collection.FindAll().Where(x => expression.ExecuteScalar(x).AsBoolean).Select(x => x["_id"].AsInt32)
                         .Should().Equal(expected, "without the optimizer: {0}", text);
@@ -120,6 +119,18 @@ namespace LiteDB.Tests.QueryTest
             {
                 var (left, l) = Operand(depth - 1);
                 var (right, r) = Operand(depth - 1);
+                if (_random.Next(4) == 0)
+                {
+                    var (last, z) = Operand(depth - 1);
+                    // AND binds stronger than OR.
+                    switch (_random.Next(4))
+                    {
+                        case 0: return ($"({left} AND {right} AND {last})", x => l(x) && r(x) && z(x));
+                        case 1: return ($"({left} OR {right} OR {last})", x => l(x) || r(x) || z(x));
+                        case 2: return ($"({left} AND {right} OR {last})", x => (l(x) && r(x)) || z(x));
+                        default: return ($"({left} OR {right} AND {last})", x => l(x) || (r(x) && z(x)));
+                    }
+                }
                 if (_random.Next(2) == 0) return ($"({left} AND {right})", x => l(x) && r(x));
                 return ($"({left} OR {right})", x => l(x) || r(x));
             }

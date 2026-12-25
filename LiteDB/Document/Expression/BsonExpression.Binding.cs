@@ -36,8 +36,8 @@ namespace LiteDB
             };
         }
 
-        // A copy with an unchanged Source must run the original function. Compiling it
-        // again would publish a wrapper under the text that the wrapper itself calls.
+        // A copy of an expression must run the original function. Compiling a copy
+        // with the same Source would publish a wrapper under the text that it itself calls.
         internal void TakeFunction(BsonExpression original)
         {
             _funcScalar = original._funcScalar;
