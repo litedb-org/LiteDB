@@ -52,6 +52,9 @@ namespace LiteDB.Tests
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
         private static void Descend(Action action)
         {
+            // few large frames: each one costs time in the text of a stack trace
+            Span<byte> frame = stackalloc byte[8 * 1024];
+            frame[0] = 0;
             if (NestingGuard.HasStack()) Descend(action);
             else action();
         }
