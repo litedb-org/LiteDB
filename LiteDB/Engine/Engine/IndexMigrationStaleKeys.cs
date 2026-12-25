@@ -89,7 +89,6 @@ namespace LiteDB.Engine
             for (var i = 0; i < left.Length; i++)
             {
                 var key = left[i].Key;
-                if (key.IsDateTime && right[i].IsDateTime && IsSameMillisecond(key.AsDateTime, right[i].AsDateTime)) continue;
                 if (key.CompareTo(right[i], collation) == 0) continue;
                 // not valid as keys: the caller refuses them
                 if (right[i].IsMinValue || right[i].IsMaxValue) return false;
@@ -98,13 +97,6 @@ namespace LiteDB.Engine
             }
             return true;
         }
-
-        /// <summary>
-        /// DateTime.MaxValue has ticks below a millisecond, which a key loses when it is read in a zone east of UTC.
-        /// Collecting all those keys would only cost memory and write the same bytes again.
-        /// </summary>
-        private static bool IsSameMillisecond(DateTime left, DateTime right) =>
-            left.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond == right.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond;
 
         /// <summary>
         /// Overwrites the keys whose size stays the same, then replaces every primary and member-path node of the stale documents with keys

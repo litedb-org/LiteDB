@@ -227,8 +227,8 @@ namespace LiteDB
         {
             var message = "Cannot insert duplicate key in unique index '{0}'. The duplicate value is '{1}'.";
 
-            // #2357: the duplicate is real, but baffling when the two inputs looked different
-            if (key.IsDateTime && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
+            // #2357: the duplicate is real, but baffling when the two inputs looked different. A date that was read is exact
+            if (key.IsDateTime && !key.IsStoredLocalDate && CollapsesAcrossDaylightSaving(local ?? key.AsDateTime, zone ?? TimeZoneInfo.Local)) message += DaylightSavingKeyHint;
 
             return new LiteException(INDEX_DUPLICATE_KEY, message, field, key);
         }

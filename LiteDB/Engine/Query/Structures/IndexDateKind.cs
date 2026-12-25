@@ -43,6 +43,47 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool IsIrrelevant(BsonExpression expression) => IsNeutral(expression.Expression);
 
+        /// <summary>
+        /// The keys of this index hold parts of local dates. With UtcDate a query computes them from UTC dates, so it
+        /// must not use the index. Dates as text are always UTC. `$.t + 1` can differ by an hour around a change of summer
+        /// time, but indexes such as `$.first + $.last` are far too common to give them all up for that.
+        /// </summary>
+        internal static bool ReadsDateParts(BsonExpression expression)
+        {
+            var visitor = new DatePartVisitor();
+            visitor.Visit(expression.Expression);
+            return visitor.Found;
+        }
+
+        private sealed class DatePartVisitor : ExpressionVisitor
+        {
+            private static readonly HashSet<string> _names = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "DATEADD", "DATEDIFF", "FORMAT"
+            };
+
+            public bool Found { get; private set; }
+
+            protected override Expression VisitMethodCall(MethodCallExpression node)
+            {
+                if (node.Method.DeclaringType == typeof(BsonExpressionMethods) && _names.Contains(node.Method.Name) &&
+                    !node.Arguments.All(HasFixedKind)) this.Found = true;
+                return this.Found ? node : base.VisitMethodCall(node);
+            }
+
+            /// <summary>HOUR(TO_UTC($.t)) is the same for every kind of $.t</summary>
+            private static bool HasFixedKind(Expression node) => node is ConstantExpression || node is MethodCallExpression call &&
+                call.Method.DeclaringType == typeof(BsonExpressionMethods) &&
+                (call.Method.Name == nameof(BsonExpressionMethods.TO_UTC) || call.Method.Name == nameof(BsonExpressionMethods.TO_LOCAL));
+
+            protected override Expression VisitConstant(ConstantExpression node)
+            {
+                // the body of a filter or a map
+                if (node.Value is BsonExpression body && body.Expression != null) this.Visit(body.Expression);
+                return node;
+            }
+        }
+
         private static bool IsNeutral(Expression node)
         {
             switch (node)

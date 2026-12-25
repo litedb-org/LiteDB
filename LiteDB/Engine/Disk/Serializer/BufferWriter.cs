@@ -416,10 +416,7 @@ namespace LiteDB.Engine
                 case BsonType.DateTime:
                     this.Write((byte)0x09);
                     this.WriteElementKey(key, arrayIndex);
-                    var date = value.AsDateTime;
-                    // do not convert to UTC min/max date values - #19
-                    var utc = (date == DateTime.MinValue || date == DateTime.MaxValue) ? date : date.ToUniversalTime();
-                    var ts = utc - BsonValue.UnixEpoch;
+                    var ts = value.StoredUtc - BsonValue.UnixEpoch;
                     this.Write(Convert.ToInt64(ts.TotalMilliseconds));
                     break;
 

@@ -112,9 +112,7 @@ namespace LiteDB.Engine
                 case BsonType.ObjectId: _writer.Write(value.AsObjectId.ToByteArray()); break;
                 case BsonType.Boolean: _writer.Write(value.AsBoolean); break;
                 case BsonType.DateTime:
-                    var date = value.AsDateTime;
-                    var utc = date == DateTime.MinValue || date == DateTime.MaxValue ? date : date.ToUniversalTime();
-                    _writer.Write(Convert.ToInt64((utc - BsonValue.UnixEpoch).TotalMilliseconds));
+                    _writer.Write(Convert.ToInt64((value.StoredUtc - BsonValue.UnixEpoch).TotalMilliseconds));
                     break;
                 case BsonType.Vector:
                     Constants.ENSURE(value.AsVector.Length <= ushort.MaxValue, "Vector length must fit into UInt16");

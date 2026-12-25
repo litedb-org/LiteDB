@@ -65,9 +65,17 @@ namespace LiteDB.Client.Coordinated
         internal static void Write(Stream stream, BsonDocument message)
         {
             var body = BsonSerializer.Serialize(message);
-            var frame = new byte[4 + body.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
+            var kinds = DateKindsElement(message);
+            var frame = new byte[4 + body.Length + kinds.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length + kinds.Length);
             Buffer.BlockCopy(body, 0, frame, 4, body.Length);
+            if (kinds.Length > 0)
+            {
+                // append the element to the document, which starts with its length and ends with a zero
+                BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), body.Length + kinds.Length);
+                kinds.CopyTo(frame, 4 + body.Length - 1);
+                frame[frame.Length - 1] = 0;
+            }
             stream.Write(frame, 0, frame.Length);
             stream.Flush();
         }
@@ -84,7 +92,78 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            return BsonSerializer.Deserialize(body);
+            var message = BsonSerializer.Deserialize(body);
+            ReadDateKinds(message);
+            return message;
+        }
+
+        /// <summary>
+        /// BSON stores only the instant of a date, but HOUR(@0), an index on HOUR($.t) and the caller of a query with
+        /// UtcDate also need to know whether it is UTC. "utc" says it: true for every date, or one byte per date
+        /// in the order of the message. Without it, all dates are local.
+        /// </summary>
+        private const string DateKinds = "utc";
+
+        /// <summary>The element with the kinds as BSON, or nothing if all dates are local.</summary>
+        private static byte[] DateKindsElement(BsonDocument message)
+        {
+            var kinds = new List<byte>();
+            CollectKinds(message, kinds);
+            if (!kinds.Contains(1)) return Array.Empty<byte>();
+            var element = BsonSerializer.Serialize(new BsonDocument
+            {
+                [DateKinds] = kinds.Contains(0) ? new BsonValue(kinds.ToArray()) : new BsonValue(true)
+            });
+            return element.AsSpan(4, element.Length - 5).ToArray();
+        }
+
+        /// <summary>Min/max values have no kind in a document. All others count, in the order in which they are written.</summary>
+        private static bool HasKind(BsonValue value) =>
+            value.IsDateTime && value.StoredUtc != DateTime.MinValue && value.StoredUtc != DateTime.MaxValue;
+
+        private static void CollectKinds(BsonValue value, List<byte> kinds)
+        {
+            if (value.IsDocument)
+            {
+                foreach (var element in value.AsDocument.GetElements()) CollectKinds(element.Value, kinds);
+            }
+            else if (value.IsArray)
+            {
+                foreach (var item in value.AsArray) CollectKinds(item, kinds);
+            }
+            else if (HasKind(value))
+            {
+                kinds.Add(value.AsDateTime.Kind == DateTimeKind.Utc ? (byte)1 : (byte)0);
+            }
+        }
+
+        private static void ReadDateKinds(BsonDocument message)
+        {
+            if (!message.TryGetValue(DateKinds, out var value)) return;
+            message.Remove(DateKinds);
+            var next = 0;
+            RestoreKinds(message, value.IsBinary ? value.AsBinary : null, ref next);
+        }
+
+        private static void RestoreKinds(BsonValue container, byte[] kinds, ref int next)
+        {
+            if (container.IsArray)
+            {
+                var array = container.AsArray;
+                for (var i = 0; i < array.Count; i++)
+                    if (IsUtc(array[i], kinds, ref next)) array[i] = array[i].UtcInstant;
+                return;
+            }
+
+            var document = container.AsDocument;
+            foreach (var element in document.GetElements().ToList())
+                if (IsUtc(element.Value, kinds, ref next)) document[element.Key] = element.Value.UtcInstant;
+        }
+
+        private static bool IsUtc(BsonValue value, byte[] kinds, ref int next)
+        {
+            if (value.IsDocument || value.IsArray) RestoreKinds(value, kinds, ref next);
+            return HasKind(value) && (kinds == null || kinds[next++] == 1);
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)

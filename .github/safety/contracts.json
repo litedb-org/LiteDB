@@ -247,6 +247,14 @@
         "LiteDB/Client/Database/LiteGrouping.cs"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Delete_many_removes_only_the_matching_documents","proves": "DeleteMany and SQL DELETE by another field, an unindexed date, a list element, _id with a second condition and an indexed date remove exactly one of 96 documents whose _id is a date in a repeated local hour or near an end of the range, in five local zones, in Vienna also encrypted and Shared, with UtcDate as control."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Update_many_changes_nothing_but_the_field","proves": "UpdateMany and SQL UPDATE leave the stored bytes of every other field and document unchanged for the same dates and modes."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Writes_Tests.cs#Queries_without_an_index_tell_every_instant_apart","proves": "Filters, ORDER BY, GROUP BY, MIN, MAX and DISTINCT without an index agree with the order of the UTC ticks."
+        },
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_DateIndexes_Tests.cs#Date_parts_give_the_same_rows_with_and_without_an_index","proves": "Expressions over every part of a date return the same rows by scan and through an index, for UTC, local and unspecified dates that were inserted or updated, with UtcDate off and on; the plan proves which index was used."
+        },
         {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Keys_Tests.cs#Computed_index_keeps_local_time","proves": "HOUR over a date returns the same rows by scan, by a new index, after a rebuild and after index migration, so computed keys still use local time."
         },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnershipIsolation_Tests.cs#Census_read_failure_cannot_publish_a_partial_delete", "model": "exception", "proves": "An injected physical read failure on an unrelated collection page proves the ownership census ran; deletion aborts and reopen preserves the original documents, allocated links, healthy signal and unrelated payload."},

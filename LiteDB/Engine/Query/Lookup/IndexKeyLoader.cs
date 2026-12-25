@@ -32,7 +32,7 @@ namespace LiteDB.Engine
             if (ContainsDate(node.Key))
             {
                 var document = _documentLookup.Load(node.DataBlock);
-                document = _utcDate ? document : ConvertDates(document).AsDocument;
+                document = _utcDate ? document : document.WithStoredDates().AsDocument;
                 document.RawId = node.Position;
                 return document;
             }
@@ -68,30 +68,6 @@ namespace LiteDB.Engine
         public BsonDocument Load(PageAddress rawId)
         {
             return this.Load(_indexer.GetNode(rawId));
-        }
-
-        private static BsonValue ConvertDates(BsonValue value)
-        {
-            if (value.IsDateTime)
-            {
-                var date = value.AsDateTime;
-                if (date == DateTime.MinValue || date == DateTime.MaxValue) return value;
-                return BsonValue.FromDecodedDateTime(date.ToLocalTime());
-            }
-            if (value.IsDocument)
-            {
-                var source = value.AsDocument;
-                var document = new BsonDocument { RawId = source.RawId };
-                foreach (var item in source) document[item.Key] = ConvertDates(item.Value);
-                return document;
-            }
-            if (value.IsArray)
-            {
-                var array = new BsonArray();
-                foreach (var item in value.AsArray) array.Add(ConvertDates(item));
-                return array;
-            }
-            return value;
         }
     }
 }

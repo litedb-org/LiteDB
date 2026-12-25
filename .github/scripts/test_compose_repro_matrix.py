@@ -48,7 +48,8 @@ class ReproMatrixTests(unittest.TestCase):
         retired = json.loads((ROOT / ".github/repro-ci.json").read_text())
         platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
-        self.assertEqual({"Issue_1776_RepeatedLocalHour", "Issue_2561_TransactionMonitor",
+        self.assertEqual({"Issue_1776_RepeatedLocalHour", "Issue_1776_DeleteManyRepeatedHour",
+                          "MaxDateIndexLookup", "DatePartIndexKeys", "Issue_2561_TransactionMonitor",
                           "Issue_2722_MapperCloneAttributes",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",

@@ -116,7 +116,7 @@ namespace LiteDB.Engine
                     if (ms >= 253402300800000) return DateTime.MaxValue;
                     if (ms <= -62135596800000) return DateTime.MinValue;
                     var date = BsonValue.UnixEpoch.AddMilliseconds(ms);
-                    return _utcDate ? date : date.ToLocalTime();
+                    return _utcDate ? date : BsonValue.FromStoredDate(date);
                 case BsonType.Vector:
                     var dimensions = Bound(_reader.ReadUInt16(), 4);
                     var vector = new float[dimensions];

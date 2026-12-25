@@ -22,7 +22,7 @@ namespace LiteDB.Engine
             if (!_indexesOrdered) return null;
 
             var indexes = _snapshot.CollectionPage.GetCollectionIndexes()
-                .Where(x => x.IndexType == 0 &&
+                .Where(x => x.IndexType == 0 && !this.HoldsOtherDateParts(x) &&
                     !_query.Includes.Any(include => IncludeChangesIndex(include, x.BsonExpr)))
                 .ToArray();
 
@@ -73,6 +73,20 @@ namespace LiteDB.Engine
             }
 
             return lowest;
+        }
+
+        /// <summary>
+        /// Indexes such as HOUR($.t) are built from local dates, but with UtcDate this query computes with UTC dates. Where
+        /// local time is UTC, both are the same.
+        /// </summary>
+        private bool HoldsOtherDateParts(CollectionIndex index) =>
+            _utcDate && index.Name != "_id" && !IsLocalTimeUtc() && IndexDateKind.ReadsDateParts(index.BsonExpr);
+
+        private static bool IsLocalTimeUtc()
+        {
+            var zone = TimeZoneInfo.Local;
+
+            return zone.BaseUtcOffset == TimeSpan.Zero && zone.GetAdjustmentRules().Length == 0;
         }
 
         private CollectionIndex FindPredicateIndex(CollectionIndex[] indexes, BsonExpression expression, out BsonExpression value)
