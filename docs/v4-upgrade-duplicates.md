@@ -5,7 +5,7 @@ A LiteDB v4 datafile can hold keys that a v5 file cannot hold twice:
 - the same `_id` more than once (#2405);
 - keys that v4 keeps apart and the collation of the new file does not, for example `azAZ09` and `azaz09` in the
   default case-insensitive collation (#1740);
-- dates less than a millisecond apart, which v3 compared in memory and stored as the same value.
+- dates less than a millisecond apart, which v3 keeps apart in the index and stores as the same value in the documents.
 
 `Upgrade=true` upgrades such a file. No document disappears silently: it is imported, or it is in `_rebuild_errors`.
 The original file stays byte for byte as `<name>-backup.db` (with a number if that name is taken).

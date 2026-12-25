@@ -283,11 +283,11 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void Dates_that_v3_kept_apart_by_less_than_a_millisecond_are_duplicates()
         {
-            // v3 compared the full time in memory, but its files hold milliseconds
+            // v3 kept the full time in the index, but only milliseconds in the document
             var time = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
             var builder = new V7Builder();
-            builder.Add("rows", new[] { 0, 0, 1 }.Select((x, i) => new BsonDocument { ["_id"] = time.AddMilliseconds(x), ["n"] = i }).ToArray());
-            builder.Build();
+            var rows = builder.Add("rows", new[] { 0, 0, 1 }.Select((x, i) => new BsonDocument { ["_id"] = time.AddMilliseconds(x), ["n"] = i }).ToArray());
+            builder.Build().Set(rows[1].NodePage, rows[1].LinkOffset - 8, (uint)time.Ticks + 1234u);
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
