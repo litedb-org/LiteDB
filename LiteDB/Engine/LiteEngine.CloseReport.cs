@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB.Engine
 {
@@ -16,6 +17,13 @@ namespace LiteDB.Engine
         // The log had content when the engine gave it back.
         private bool _logLeft;
 
+        // The teardown after a failure ended, or this engine was disposed from inside it before.
+        private const int DisposedMeanwhile = 1, TeardownEnded = 2;
+        private int _stopTeardown;
+
+        /// <summary>CHECKPOINT = 0: a close leaves the log in place by the user's choice.</summary>
+        internal bool CheckpointOff => _header != null && _header.Pragmas.Checkpoint <= 0 && !_settings.CheckpointEachCommit;
+
         /// <summary>The state a close report needs, taken when nothing but the files is left to close.</summary>
         private void NoteLogBeforeClose()
         {
@@ -27,10 +35,9 @@ namespace LiteDB.Engine
         /// Report what an ordinary close of this engine returned: nobody gets it as an exception (#3047). A close that
         /// is not <paramref name="final"/> ends one Shared call: its failed checkpoint was an automatic one.
         /// </summary>
-        internal void ReportClose(List<Exception> errors, bool final = true)
-        {
-            if (errors.Count != 0) CloseReports.Add(_settings, errors, _closeCheckpointFailure, !final, _logLeft);
-        }
+        /// <returns>True if event 7 reports it.</returns>
+        internal bool ReportClose(List<Exception> errors, bool final = true) =>
+            errors.Count != 0 && CloseReports.Add(_settings, errors, _closeCheckpointFailure, !final, _logLeft);
 
         /// <summary>
         /// Report the close that a Dispose of this engine ran, or found done. A failure that stopped the engine left
@@ -41,13 +48,49 @@ namespace LiteDB.Engine
         {
             // The caller of a rebuild gets its result or its error. Its unfinished file is no database of theirs.
             if (_settings.RebuildCandidate) return;
+            if (errors.Count == 0 && _stopErrors == null && _state.Stopped &&
+                Interlocked.CompareExchange(ref _stopTeardown, DisposedMeanwhile, 0) == 0) return;
             var stop = _stopErrors;
             if (stop == null) this.ReportClose(errors);
-            else if (CloseReports.Flatten(stop).Count > 1 || errors.Count != 0 ||
-                (_logLeft && !_settings.ReadOnly && !_settings.ReadOnlyStorage))
+            else if (CloseReports.Flatten(stop).Count > 1 || CloseReports.Flatten(errors).Count != 0 ||
+                (_logLeft && !this.CheckpointOff && !_settings.ReadOnly && !_settings.ReadOnlyStorage))
             {
-                CloseReports.Add(_settings, stop.Concat(errors), volatileLogLeft: _logLeft);
+                CloseReports.Add(_settings, errors, volatileLogLeft: _logLeft, earlier: stop);
             }
+        }
+
+        private List<Exception> CloseOwned(Exception ex)
+        {
+            var tc = new TryCatch(ex);
+
+            tc.Catch(() => _monitor?.Dispose());
+
+            // Read-only opens and storage that cannot be written cannot take the mark:
+            // marking would journal the header into a caller's writable log.
+            if (tc.InvalidDatafileState && !_settings.ReadOnlyStorage && !_settings.ReadOnly)
+            {
+                Reachability.Sometimes("maintenance:invalid-datafile-state-close");
+                // Keep the data writer alive until the recovery marker is durable.
+                tc.Catch(() => _disk?.MarkAsInvalidState());
+            }
+
+            this.NoteLogBeforeClose();
+            // close disks streams
+            tc.Catch(() => _disk?.Dispose());
+
+            // close sort disk service
+            tc.Catch(() => _sortDisk?.Dispose());
+
+            // close engine lock service
+            tc.Catch(() => _locker?.Dispose());
+
+            _stopErrors = tc.Exceptions;
+            _sharedAdmission?.Dispose();
+            // A Dispose from inside this teardown could not wait for it. Its report is due now, but not here: the call
+            // that failed may still hold locks.
+            if (Interlocked.Exchange(ref _stopTeardown, TeardownEnded) == DisposedMeanwhile)
+                CloseReports.RaiseLater(() => this.ReportDispose(new List<Exception>()));
+            return tc.Exceptions;
         }
     }
 }

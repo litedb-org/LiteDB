@@ -66,7 +66,7 @@ namespace LiteDB.Client.Shared
                 // the next ordinary protected opener, never blessed by its disposal.
                 if (SharedMemoryReaderTable.Scan(authority) == null)
                 {
-                    table.UncertainFinalClose = true;
+                    table.FinalCloseRefused = true;
                     return SharedFinalCloseResult.Alone;
                 }
                 var abandoned = false;
@@ -76,6 +76,7 @@ namespace LiteDB.Client.Shared
                     var left = TimeSpan.FromSeconds(2) - waited.Elapsed;
                     return main.TryEnter(left > TimeSpan.Zero ? left : TimeSpan.Zero, out abandoned);
                 });
+                table.FinalCloseRefused = abandoned;
                 if (!mainHeld || abandoned) return SharedFinalCloseResult.Alone;
                 Stage("main");
                 // A disposed facade may linger after POSIX unlink/replacement.
@@ -138,9 +139,10 @@ namespace LiteDB.Client.Shared
                         Stage("opened");
                         // CHECKPOINT = 0 leaves the WAL in place by the user's choice; only a
                         // lingering participant reports why.
+                        table.CheckpointOff = core.CheckpointOff;
                         disabled = detailed && core.Pragma(Pragmas.CHECKPOINT).AsInt32 <= 0;
                         var errors = core.Close(final: true);
-                        if (errors.Count != 0) failure = errors[0];
+                        if (errors.Count != 0) failure = errors.Count == 1 ? errors[0] : new AggregateException(errors);
                         publish = !core.StorageUncertain && errors.Count == 0;
                         Stage("checkpointed");
                     }

@@ -229,7 +229,7 @@ stable. Events 5 to 7 are raised for every connection type, Direct included.
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
 | 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded and its commit is saved in the log file ([details](#a-failed-automatic-checkpoint-2821)) | all |
-| 7 | `CloseFailed` | Warning | file name, exception type, message, log (`kept`, `empty`, `lost` or `unknown`) | closing the database files failed, for example the final checkpoint; `Dispose` still returned ([details](#a-failed-close-3047)). A lingering participant reports this as event 1 instead | all |
+| 7 | `CloseFailed` | Warning | file name, exception type, message, log (`kept`, `empty`, `lost` or `unknown`) | closing the database files failed, for example the final checkpoint; `Dispose` still returned ([details](#a-failed-close-3047)). With linger on, a failed or skipped final checkpoint is event 1 or 2 instead | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -754,14 +754,22 @@ whose log sync failed.
 
 A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
 checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
-that earlier failure. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
+that earlier failure. After a writer in another process was killed, the last Shared connection to leave runs no checkpoint
+either, because only the next open may repair its work: `CloseFailed` says so. With `CHECKPOINT = 0` neither is reported,
+because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
 it (#2821).
 
 The event is raised after the close gave back its locks, on the thread of the `Dispose` that closes the files, before that
-`Dispose` returns. A listener should therefore return soon. It may use the database, and what it throws is ignored. A second
-`Dispose` that runs at the same time can return before the listener does. A background thread raises the event for a
-database that nobody disposed, and when `Dispose` stopped waiting for the close (events 3 and 5). It is also raised when a
-Shared call or open could not close the files it used itself. Native AOT needs
+`Dispose` returns. A listener should therefore return soon. It may use the database. What it throws is ignored; a listener
+whose own wait was interrupted has to interrupt its thread again. A second `Dispose` that runs at the same time can return
+before the listener does. The event can come later or from a background thread:
+
+- for a database that nobody disposed, and when `Dispose` stopped waiting for the close (events 3 and 5),
+- when a Shared connection closed its files itself while it was idle, or after a call or open. This one is also raised with
+  linger on,
+- when `Dispose` ran inside a call of the same or another Shared connection: after that call.
+
+An application that closes the streams of a stream database before the database itself gets the event too. Native AOT needs
 `<EventSourceSupport>true</EventSourceSupport>` for all these events.
 
 A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, or while another

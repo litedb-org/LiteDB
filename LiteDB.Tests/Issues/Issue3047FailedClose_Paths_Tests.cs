@@ -51,7 +51,9 @@ namespace LiteDB.Tests.Issues
                 disposer.Start();
                 disposer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue("the listener and Dispose do not wait for each other");
             }
-            events.All.Should().ContainSingle().Which.Id.Should().Be(7);
+            var report = events.All.Should().ContainSingle().Subject;
+            report.Id.Should().Be(7);
+            report.Message.Should().Contain("Device sync of", "it names the cause, not what followed from it");
             raisedOn.Should().BeSameAs(disposer);
             file.VerifyRows(0, 1);
         }
@@ -117,6 +119,7 @@ namespace LiteDB.Tests.Issues
             var report = events.All.Should().ContainSingle().Subject;
             report.Id.Should().Be(7);
             report.Log.Should().Be("kept");
+            report.Type.Should().Be("LiteDB.FileSyncException", "the report names the earlier failure, not {0}", report.Message);
             // Whether the insert with the failed sync is there is not known to its caller either.
             file.VerifyAtLeast(0, 1);
         }
@@ -236,6 +239,8 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("rows").Insert(Row(1));
             var reader = db.Execute("SELECT $ FROM rows");
             reader.Read().Should().BeTrue();
+            var free = false;
+            events.Raised = () => free = OpensOnAnotherThread(file, "shared");
             using (new SyncErrno(path => path == file.Filename ? EIO : 0))
             {
                 db.Dispose();
@@ -243,6 +248,7 @@ namespace LiteDB.Tests.Issues
                 reader.Dispose();
             }
             events.All.Should().ContainSingle().Which.Id.Should().Be(7);
+            free.Should().BeTrue("the files are closed before the report");
             file.VerifyRows(0, 1);
         }
 

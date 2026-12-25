@@ -22,6 +22,7 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             if (string.IsNullOrEmpty(_settings.Filename)) return 0; // works only with os file, as in 5.x
 
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             if (_host != null)
             {
                 _monitor.EnsureWriteAllowed();
@@ -70,6 +71,8 @@ namespace LiteDB.Engine
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
+                // Still the old files: what closing them threw is not in this error.
+                else this.ReportClose(closeErrors);
                 throw;
             }
 

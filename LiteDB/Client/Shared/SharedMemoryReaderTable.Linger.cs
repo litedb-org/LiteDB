@@ -53,9 +53,7 @@ namespace LiteDB.Client.Shared
         {
             if (Settings.SharedLingerMilliseconds <= 0)
             {
-                if (failure == null && UncertainFinalClose && WritableFinalClose && !CloseReports.Waiting(Settings.Filename) && this.LogLeft())
-                    failure = new System.IO.IOException("The final checkpoint did not run, because an earlier write, sync or close of this database failed. The next open recovers the log file.");
-                if (failure != null) CloseReports.Add(Settings, new[] { failure });
+                this.ReportFinalClose(failure);
                 return;
             }
             try
@@ -63,7 +61,7 @@ namespace LiteDB.Client.Shared
                 if (failure != null)
                 {
                     Reachability.Sometimes("refusal:linger-final-close-failed");
-                    SharedDiagnostics.Failed(Settings.Filename, failure);
+                    SharedDiagnostics.Failed(Settings.Filename, failure is AggregateException all ? all.InnerExceptions[0] : failure);
                     return;
                 }
                 var reason = this.SkipReason(close, sweep, left);
@@ -75,15 +73,6 @@ namespace LiteDB.Client.Shared
                 SharedDiagnostics.Skipped(Settings.Filename, reason);
             }
             catch (Exception) { /* A report never fails a close. */ }
-        }
-
-        /// <summary>The final close stopped at a fence that a failed or killed writer left. It is for the next opener to repair.</summary>
-        internal bool UncertainFinalClose;
-
-        private bool LogLeft()
-        {
-            try { return !Settings.SharedLogIsEmpty(); }
-            catch (Exception) { return true; }
         }
 
         private string SkipReason(SharedFinalCloseResult close, SharedLogSweep.Result sweep, string left)

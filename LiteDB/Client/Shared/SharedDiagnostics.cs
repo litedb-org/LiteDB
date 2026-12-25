@@ -90,8 +90,8 @@ namespace LiteDB.Client.Shared
             this.WriteEvent(7, fileName, exceptionType, message, log);
 
         /// <summary>
-        /// Report a failed close: the type of its first failure and every message. Throws what a listener threw;
-        /// only <see cref="CloseReports"/> calls it, which ends that.
+        /// Report a failed close: the type of its first failure and every message. May throw, as every write
+        /// of an event may; only <see cref="CloseReports"/> calls it, which ends that.
         /// </summary>
         [NonEvent]
         internal static void CloseFailure(string fileName, List<Exception> failures, string log) =>

@@ -130,14 +130,14 @@ namespace LiteDB.Tests.Issues
             public void Dispose() => NativeFileSync.SimulateErrno = null;
         }
 
-        private sealed class Report
+        internal sealed class Report
         {
             internal int Id;
             internal string Type, Message, Log;
         }
 
         /// <summary>Every report of a failed checkpoint or close of one file.</summary>
-        private sealed class CloseEvents : EventListener
+        internal sealed class CloseEvents : EventListener
         {
             private readonly string _filename;
             private readonly List<Report> _reports = new List<Report>();

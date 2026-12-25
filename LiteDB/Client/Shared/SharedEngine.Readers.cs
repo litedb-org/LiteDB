@@ -389,10 +389,16 @@ namespace LiteDB
             }
             try
             {
-                if (abandoned || _engine != null || _transactionRunning) return;
+                if (abandoned)
+                {
+                    // Another process was killed inside a call. Recovery is for the next ordinary open.
+                    if (!_checkpointOff) CloseReports.Add(_settings, new[] { WriterEndedEarly() });
+                    return;
+                }
+                if (_engine != null || _transactionRunning) return;
                 using (this.OwnershipFrame(this.CallRetains)) this.CloseFinally(disposing: true);
             }
-            catch (LiteException ex) when (IsReaderRefusal(ex))
+            catch (LiteException) when (_conversionWait.ReaderOpen)
             {
                 // Nothing failed: the first open after the reader of this 5.x log converts the file.
             }

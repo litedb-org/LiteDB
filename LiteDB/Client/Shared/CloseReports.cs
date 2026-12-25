@@ -35,19 +35,20 @@ namespace LiteDB.Client.Shared
         /// <param name="checkpoint">The checkpoint's own failure, if there is one.</param>
         /// <param name="automatic">See the summary.</param>
         /// <param name="volatileLogLeft">For a log in memory: it had content when it went with the engine.</param>
-        internal static void Add(EngineSettings settings, IEnumerable<Exception> errors, Exception checkpoint = null,
-            bool automatic = false, bool volatileLogLeft = false)
+        /// <param name="earlier">What failed before this close and still counts. Its caller got it already.</param>
+        /// <returns>True if event 7 reports it.</returns>
+        internal static bool Add(EngineSettings settings, IEnumerable<Exception> errors, Exception checkpoint = null,
+            bool automatic = false, bool volatileLogLeft = false, IEnumerable<Exception> earlier = null)
         {
-            var failures = Flatten(errors);
-            if (failures.Count == 0) return;
+            var own = Flatten(errors);
+            var failures = earlier == null ? own : Flatten(earlier.Concat(own));
+            if (failures.Count == 0) return false;
             automatic &= checkpoint != null && failures.All(Flatten(new[] { checkpoint }).Contains);
             // Looked up now: once the locks are given back, another process may already use the log.
-            var report = new Report(settings.Filename, failures, automatic, automatic ? null : LogState(settings, volatileLogLeft));
+            var report = new Report(settings.Filename, failures, automatic, automatic ? null : LogState(settings, volatileLogLeft), own.Any(IsInterrupt));
             Raise(new List<Report> { report });
+            return !automatic;
         }
-
-        /// <summary>A failed close of this file is already waiting to be reported by this thread.</summary>
-        internal static bool Waiting(string filename) => t_waiting?.Any(report => report.Closes(filename)) == true;
 
         /// <summary>
         /// The failures inside nested AggregateExceptions, as a disk close throws them, each once. A page cache that a
@@ -74,10 +75,32 @@ namespace LiteDB.Client.Shared
                 else t_waiting.AddRange(reports);
                 return;
             }
-            // An interrupt is the application's: a listener's first wait must neither end by it nor use it up.
+            // An interrupt is the application's: a listener's first wait must neither end by it nor use it up. One that
+            // arrives while a listener runs is that listener's: an event source hides what a listener throws.
             var interrupted = TakeInterrupt();
             foreach (var report in reports) interrupted |= report.Raise();
             if (interrupted) Thread.CurrentThread.Interrupt();
+        }
+
+        /// <summary>
+        /// Run a close whose reports this thread must not raise: a finalizer, or a thread that others wait for.
+        /// </summary>
+        internal static void RaiseLater(Action close)
+        {
+            var scope = Defer();
+            try { close(); }
+            finally
+            {
+                var reports = scope.Take();
+                if (reports != null) ThreadPool.UnsafeQueueUserWorkItem(_ => Raise(reports), null);
+            }
+        }
+
+        private static bool IsInterrupt(Exception error)
+        {
+            for (; error != null; error = error.InnerException)
+                if (error is ThreadInterruptedException) return true;
+            return false;
         }
 
         private static bool TakeInterrupt()
@@ -115,41 +138,31 @@ namespace LiteDB.Client.Shared
             private readonly List<Exception> _failures;
             private readonly bool _automatic;
             private readonly string _log;
-            // Only the thread whose step an interrupt ended may get it back.
-            private readonly Thread _thread = Thread.CurrentThread;
+            // The thread whose close step an interrupt ended. Only that thread may get it back.
+            private readonly Thread _interrupted;
 
-            internal Report(string filename, List<Exception> failures, bool automatic, string log)
+            internal Report(string filename, List<Exception> failures, bool automatic, string log, bool interrupted)
             {
                 _filename = filename;
                 _failures = failures;
                 _automatic = automatic;
                 _log = log;
+                _interrupted = interrupted ? Thread.CurrentThread : null;
             }
-
-            internal bool Closes(string filename) => !_automatic && _filename == filename;
 
             /// <summary>Tell the listeners. True if this thread has to get an interrupt back.</summary>
             internal bool Raise()
             {
                 Reachability.Sometimes("maintenance:close-failure-reported");
-                // Nobody else sees these failures any more, an interrupt among them neither.
-                var interrupted = _thread == Thread.CurrentThread && _failures.Any(IsInterrupt);
                 try
                 {
                     if (_automatic) SharedDiagnostics.CheckpointFailed(_filename, _failures[0]);
                     else SharedDiagnostics.CloseFailure(_filename, _failures, _log);
                 }
                 // Diagnostics are best effort: Dispose must still not throw.
-                catch (Exception error) { interrupted |= IsInterrupt(error); }
-                return interrupted;
-            }
-
-            // An event source wraps what its listener threw.
-            private static bool IsInterrupt(Exception error)
-            {
-                for (; error != null; error = error.InnerException)
-                    if (error is ThreadInterruptedException) return true;
-                return false;
+                catch (Exception) { }
+                // Nobody else sees these failures any more, an interrupt among them neither.
+                return ReferenceEquals(_interrupted, Thread.CurrentThread);
             }
         }
     }

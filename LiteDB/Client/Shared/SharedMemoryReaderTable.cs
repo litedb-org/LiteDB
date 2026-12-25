@@ -190,7 +190,8 @@ namespace LiteDB.Client.Shared
                                 table.Opened(core.ReadVersion);
                             }
                             var errors = core.Close();
-                            core.ReportClose(errors, final: false);
+                            table.CoreClosed(core.StopCause, errors, core.ReportClose(errors, final: false));
+                            table.CheckpointOff = core.CheckpointOff;
                             publish = !core.StorageUncertain && errors.Count == 0;
                         }
                         finally
@@ -332,7 +333,7 @@ namespace LiteDB.Client.Shared
         internal void ValidateWriter() => RequireHeader(Authority);
         internal void ExitWriter(bool publish, bool unopened = false) => _writer.Exit(publish, unopened);
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
-        internal void Opened(int version) => _writer.Opened(version);
+        internal void Opened(int version) { _writer.Opened(version); this.CoreRecovered(); }
         internal void Replaced(int version) => _writer.Replaced(version);
         // Every commit of a mapped core is published here (WalIndexService, DiskService).
         internal void PublishDurableCommit(int version) { _committed = true; _writer.Committed(version); }
@@ -456,7 +457,7 @@ namespace LiteDB.Client.Shared
             private SharedMemoryReaderTable _table;
             private readonly int _version;
             internal Registration(SharedMemoryReaderTable table, int version) { _table = table; _version = version; }
-            ~Registration() { this.Dispose(); }
+            ~Registration() { CloseReports.RaiseLater(this.Dispose); }
             public void Dispose()
             {
                 GC.SuppressFinalize(this);

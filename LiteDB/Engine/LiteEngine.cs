@@ -316,7 +316,7 @@ namespace LiteDB.Engine
             var tc = new TryCatch();
             _closeCheckpointFailure = null;
             // A failure that is still on its way to stop the engine found this close first.
-            var stop = _state.WriteFailure?.Cause ?? _state.Failure;
+            var stop = this.StopCause;
             _stopErrors = stop == null ? null : new List<Exception> { stop };
 
             // stop running all transactions
@@ -393,36 +393,6 @@ namespace LiteDB.Engine
             return _state.RunClose(() => this.CloseOwned(ex), waitForRunning: false);
         }
 
-        private List<Exception> CloseOwned(Exception ex)
-        {
-            var tc = new TryCatch(ex);
-
-            tc.Catch(() => _monitor?.Dispose());
-
-            // Read-only opens and storage that cannot be written cannot take the mark:
-            // marking would journal the header into a caller's writable log.
-            if (tc.InvalidDatafileState && !_settings.ReadOnlyStorage && !_settings.ReadOnly)
-            {
-                Reachability.Sometimes("maintenance:invalid-datafile-state-close");
-                // Keep the data writer alive until the recovery marker is durable.
-                tc.Catch(() => _disk?.MarkAsInvalidState());
-            }
-
-            this.NoteLogBeforeClose();
-            // close disks streams
-            tc.Catch(() => _disk?.Dispose());
-
-            // close sort disk service
-            tc.Catch(() => _sortDisk?.Dispose());
-
-            // close engine lock service
-            tc.Catch(() => _locker?.Dispose());
-
-            _stopErrors = tc.Exceptions;
-            _sharedAdmission?.Dispose();
-            return tc.Exceptions;
-        }
-
         #endregion
 
 #if DEBUG || TESTING
@@ -478,6 +448,8 @@ namespace LiteDB.Engine
 
         /// <summary>The failure that stopped this engine, or null while it runs.</summary>
         internal Exception StopFailure => _state.Failure;
+        /// <summary>What failed first: a stopped engine answers later calls with an error of its own.</summary>
+        internal Exception StopCause => _state.WriteFailure?.Cause ?? _state.Failure;
         internal void SyncSharedRecovery() => _disk.SyncSharedRecovery();
 
         internal int ReadVersion => _walIndex.CurrentReadVersion;

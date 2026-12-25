@@ -101,7 +101,9 @@ namespace LiteDB.Tests.Issues
         [Theory]
         [InlineData("direct")]
         [InlineData("direct-reader")]
+        [InlineData("direct-sorted-reader")]
         [InlineData("direct-transaction")]
+        [InlineData("direct-checkpoint-off")]
         [InlineData("direct-readonly")]
 #if NET8_0_OR_GREATER
         [InlineData("shared")]
@@ -111,6 +113,8 @@ namespace LiteDB.Tests.Issues
 #endif
         [InlineData("shared-legacy")]
         [InlineData("shared-legacy-reader")]
+        [InlineData("shared-legacy-transaction")]
+        [InlineData("shared-legacy-checkpoint-off")]
         public void Normal_close_reports_nothing(string kind)
         {
             using var file = new Database(null);
@@ -120,7 +124,12 @@ namespace LiteDB.Tests.Issues
                 : file.OpenShared(kind == "shared-linger" ? 60000 : 0, !kind.Contains("legacy"));
             var rows = db.GetCollection("rows");
             if (kind != "direct-readonly") rows.Insert(Row(1));
-            var reader = kind.EndsWith("reader") ? db.Execute("SELECT $ FROM rows") : null;
+            if (kind.EndsWith("checkpoint-off")) db.CheckpointSize = 0;
+            // The sort of this one is too large for memory: the open result still reads a temporary file.
+            if (kind == "direct-sorted-reader") db.GetCollection("sorted").Insert(
+                Enumerable.Range(1, 3000).Select(id => new BsonDocument { ["_id"] = id, ["key"] = new string('k', 500) + id }));
+            var reader = kind == "direct-sorted-reader" ? db.Execute("SELECT $ FROM sorted ORDER BY key")
+                : kind.EndsWith("reader") ? db.Execute("SELECT $ FROM rows") : null;
             reader?.Read().Should().BeTrue();
             if (kind.EndsWith("transaction"))
             {
@@ -135,6 +144,7 @@ namespace LiteDB.Tests.Issues
 
             events.All.Should().BeEmpty();
             if (kind == "direct-readonly") file.VerifyRows(0);
+            else if (kind.EndsWith("checkpoint-off")) file.VerifyAtLeast(0, 1);
             else file.VerifyRows(0, 1);
         }
 

@@ -429,7 +429,8 @@ namespace LiteDB
                     ThreadPool.QueueUserWorkItem(_ => { try { this.Dispose(true); } catch { } });
                 return;
             }
-            // Dispose inside a call of another database waits by this one's rules.
+            // Dispose inside a call of another database waits by this one's rules. Its reports go out after _disposeDone.
+            using var reports = CloseReports.Defer();
             using var own = TransactionWaitBudget.Of(_mutexName);
             // A later Dispose returns only once the first has closed the connection.
             if (Volatile.Read(ref _disposed) != 0) { this.AwaitDisposeCompletion(); return; }
@@ -445,9 +446,8 @@ namespace LiteDB
             if (Interlocked.Exchange(ref _disposed, 1) != 0) { this.AwaitDisposeCompletion(); return; }
             _disposingThread = Thread.CurrentThread;
             var deferred = false;
-            // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
-            // to the outermost call, which signals when it has finished.
-            try { using (CloseReports.Defer()) deferred = this.DisposeFirst(); }
+            // Whatever ends this Dispose, a later one stops waiting, unless the outermost call closes and signals.
+            try { deferred = this.DisposeFirst(); }
             finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
 

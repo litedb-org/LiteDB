@@ -199,7 +199,7 @@ namespace LiteDB
                     var errors = core.Close(checkpoint: checkpoint, final: final, repairOptOut: repair ?? checkpoint);
                     this.AtOwnershipStage("core-closed");
                     SharedOwnershipEvents.Core(this, core, SharedOwnershipEvents.Closed);
-                    if (errors != null) core.ReportClose(errors, final: !(automatic ?? !final));
+                    if (errors != null) this.ReportCore(core, errors, final: !(automatic ?? !final));
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));
                     return errors;
                 }
