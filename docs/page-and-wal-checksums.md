@@ -148,8 +148,8 @@ threat model), so it compares content:
 - The log commits nothing: it is cut like any unconfirmed tail.
 - It is a 5.x log with commits, a log with the records of another file's conversion, or
   an encrypted log beside a data file opened without a password: refused, since nothing
-  in it can be compared. A log that is not encrypted, beside an encrypted data file, is
-  refused with `NOT_ENCRYPTED`.
+  in it can be compared. A log that is not encrypted, or whose first page is damaged, is
+  refused with `NOT_ENCRYPTED` when the database is opened with a password.
 
 A log that starts with frames of the own generation is recovered by the rules below;
 stale frames after them were checkpointed before. If the data file is missing, empty, or

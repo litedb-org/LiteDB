@@ -7,8 +7,8 @@ namespace LiteDB.Engine
         /// <summary>
         /// The one definition of an empty WAL file for Shared mode: its logical length is 0.
         /// The file is absent, zero bytes long, or encrypted and no longer than its preamble
-        /// (an emptied encrypted log keeps that page). Reads the directory entry, and the first page
-        /// of an encrypted log that is not longer than it.
+        /// (an emptied encrypted log keeps that page). Reads the directory entry, and with a password the
+        /// first page of a log that is shorter than two pages.
         /// </summary>
         internal bool SharedLogIsEmpty()
         {

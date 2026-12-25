@@ -54,7 +54,7 @@ namespace LiteDB.Tests.Engine
         {
             var log = Path.Combine(_directory, "x-log.db");
             var bytes = TempFile.ReadAllBytesShared(log);
-            FluentActions.Invoking(open).Should().Throw<LiteException>().WithMessage("Cannot open this database:*'x-log.db'*move the log*")
+            FluentActions.Invoking(open).Should().Throw<LiteException>().WithMessage("Cannot open this database:*'x-log.db'*move it to a safe place*")
                 .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
             TempFile.ReadAllBytesShared(log).Should().Equal(bytes);
             File.Move(log, Path.Combine(_directory, "leftover-" + Guid.NewGuid().ToString("N") + ".log"));
@@ -123,6 +123,9 @@ namespace LiteDB.Tests.Engine
                 using (var second = this.Open(Legacy))
                 {
                     for (var i = 0; i < 10; i++) { Put(second, 9000 + i * 10, 5); Put(first, 9005 + i * 10, 5); }
+                    // At 50 pages, which these writes come close to, the end of an operation checkpoints and removes the log.
+                    first.Checkpoint();
+                    Put(first, 9095, 5);
                     this.Replace("c.db");
                     this.MoveLeftoverLog(() => Put(first, 9000, 5));
                     for (var i = 0; i < 10; i++) { Put(first, 9000 + i * 10, 5); Put(second, 9005 + i * 10, 5); }

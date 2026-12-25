@@ -82,7 +82,7 @@ namespace LiteDB.Tests.Regressions
             files.Install(orphan ? null : Crash(null, 2, checkpoint: true).Data, Crash(null, 1).Wal);
             files.Open("direct").Should().BeOfType<LiteException>().Which.Message.Should()
                 .Contain("committed transactions").And.Contain("'test-log.db'").And.Contain("The log was not changed")
-                .And.Contain("deleted, replaced or restored without its log, put back").And.Contain("move the log to a safe place");
+                .And.Contain("deleted, replaced or restored without its log, put back").And.Contain("move it to a safe place");
         }
 
         [Theory]

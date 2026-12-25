@@ -65,7 +65,7 @@ namespace LiteDB.Tests.Engine
         {
             var log = Path.Combine(_directory, "x-log.db");
             var bytes = TempFile.ReadAllBytesShared(log);
-            FluentActions.Invoking(open).Should().Throw<LiteException>().WithMessage("Cannot open this database:*'x-log.db'*move the log*")
+            FluentActions.Invoking(open).Should().Throw<LiteException>().WithMessage("Cannot open this database:*'x-log.db'*move it to a safe place*")
                 .Which.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
             TempFile.ReadAllBytesShared(log).Should().Equal(bytes);
             File.Move(log, Path.Combine(_directory, "leftover-" + Guid.NewGuid().ToString("N") + ".log"));

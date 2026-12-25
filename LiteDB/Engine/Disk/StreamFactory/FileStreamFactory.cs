@@ -29,6 +29,7 @@ namespace LiteDB.Engine
         private volatile bool _emptyLogSeen;
 #if DEBUG || TESTING
         internal Action BeforeReadLength;
+        internal Action BeforeReadFirstPage;
         internal Action BeforeValidationOpen;
 
         // Test hook for the sharing rules of another platform: called before an open (it may throw as the
@@ -216,14 +217,18 @@ namespace LiteDB.Engine
             {
                 try
                 {
+#if DEBUG || TESTING
+                    BeforeReadFirstPage?.Invoke();
+#endif
                     using (var stream = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.Read,
                         FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
                         if (HeaderJournal.HoldsPlainPage(stream)) return length;
                 }
                 // Another process removed the empty log.
                 catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return 0; }
-                // This account may not read the log. The first real use of it says so.
-                catch (UnauthorizedAccessException) { return length - PAGE_SIZE; }
+                // A reader without the right to read the log, which is empty unless it is a plain one. A writer
+                // must know, because it deletes an empty log.
+                catch (UnauthorizedAccessException) when (_readonly && length == PAGE_SIZE) { return 0; }
                 _emptyLogSeen = true;
             }
 

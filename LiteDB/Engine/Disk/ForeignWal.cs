@@ -60,10 +60,14 @@ namespace LiteDB.Engine
             var end = footer?.Position ?? HeaderJournal.FindFooter(log);
             var frames = (end ?? log.Length) / WalChecksum.FrameSize;
             var generations = new List<Generation>();
+            var hits = new List<long>();
             var damagedFrames = 0L;
             var otherFrames = 0L;
             // A footer, or frames of the own generation: the log was obsolete when it was damaged.
             var tornCheckpoint = end != null;
+            // Checkpoints beside a reader freed slots, which later transactions used again. The header names the
+            // record of it, and the record itself can be damaged.
+            var reclaimed = end != null && HoldsRetirementRoot(log, end.Value);
             for (var i = 0L; i < frames; i++)
             {
                 Generation current = null;
@@ -81,11 +85,14 @@ namespace LiteDB.Engine
                 if (current == null)
                 {
                     // A slot that was reclaimed and not used again is blank. It held no newest version.
+                    if (!intact && bytes.All(x => x == 0)) continue;
                     if (intact) otherFrames++;
-                    else if (bytes.Any(x => x != 0)) damagedFrames++;
+                    else damagedFrames++;
+                    hits.Add(i * PAGE_SIZE);
                     continue;
                 }
-                if (!IsRetirementRecord(bytes)) current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
+                if (IsRetirementRecord(bytes)) reclaimed = true;
+                else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
             if (generations.Count == 0)
                 return footer == null && HoldsUnreadableCommits(log) ? Content.UnreadableCommits : Content.Ordinary;
@@ -102,11 +109,15 @@ namespace LiteDB.Engine
                 var committed = generations.Count == 1 && otherFrames == 0 ? ReadCommitted(log, generation.Salt, checkpointed ? footer : null, frames * PAGE_SIZE) : null;
                 var damaged = committed == null && hidden > 0 && (checkpointed || (footer == null && tornCheckpoint));
                 var unconfirmed = damaged ? ReadUnconfirmed(generation) : null;
-                foreach (var page in committed ?? ReadDamaged(generation))
+                var confirmations = new Dictionary<uint, long>();
+                foreach (var page in committed ?? ReadDamaged(generation, confirmations))
                 {
                     if (IsCopied(log, page.Value, data, page.Key, header, bytes)) continue;
-                    // A newer version is intact, but the confirmation of its transaction was hit.
-                    if (damaged && unconfirmed[page.Key].Any(x => x.Position > page.Value && IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
+                    // A newer version is intact, but the confirmation of its transaction was hit. Confirmations are
+                    // always appended, other frames can be in reclaimed slots.
+                    if (damaged && unconfirmed[page.Key].Any(x => (reclaimed || x.Position > page.Value) &&
+                        hits.Any(hit => hit > x.Position && hit > confirmations[page.Key]) &&
+                        IsCopied(log, x.Position, data, page.Key, header, bytes))) continue;
                     if (damaged && --hidden >= 0) continue;
                     missing = page.Key;
                     return Content.MissingCommits;
@@ -115,8 +126,11 @@ namespace LiteDB.Engine
             return Content.Obsolete;
         }
 
-        /// <summary>The newest version of every page that a transaction with an intact confirmation left.</summary>
-        private static Dictionary<uint, long> ReadDamaged(Generation generation)
+        /// <summary>
+        /// The newest version of every page that a transaction with an intact confirmation left, and the position
+        /// of that confirmation.
+        /// </summary>
+        private static Dictionary<uint, long> ReadDamaged(Generation generation, Dictionary<uint, long> confirmations)
         {
             var transactions = generation.Slots.ToLookup(x => x.TransactionID);
             var visited = new HashSet<uint>();
@@ -125,7 +139,11 @@ namespace LiteDB.Engine
             {
                 if (!visited.Add(confirmation.TransactionID)) continue;
                 foreach (var slot in transactions[confirmation.TransactionID].Reverse())
-                    if (!pages.ContainsKey(slot.PageID)) pages.Add(slot.PageID, slot.Position);
+                {
+                    if (pages.ContainsKey(slot.PageID)) continue;
+                    pages.Add(slot.PageID, slot.Position);
+                    confirmations.Add(slot.PageID, confirmation.Position);
+                }
             }
             return pages;
         }
@@ -155,6 +173,9 @@ namespace LiteDB.Engine
             if (IsEncrypted(log)) return true;
             // Torn frames of this engine: read as 5.x pages, a trailer can pass for a commit.
             if (HoldsTrailer(log)) return false;
+            // A 5.x log starts with a page of its own. If that one is damaged, the others have to prove more:
+            // without any trailer, the content of a torn frame can pass for the header of a page.
+            var released = log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
             var bytes = new byte[PAGE_SIZE];
             for (var position = 0L; position + PAGE_SIZE <= log.Length; position += PAGE_SIZE)
             {
@@ -162,8 +183,9 @@ namespace LiteDB.Engine
                 log.ReadRequired(bytes, 0, bytes.Length);
                 var page = new BufferSlice(bytes, 0, PAGE_SIZE);
                 // One damaged or blank page does not hide the commits after it.
-                if (page[BasePage.P_PAGE_FORMAT] != PageChecksum.Legacy || !DiskService.IsWalPagePrefix(page) ||
-                    page.ReadUInt32(BasePage.P_TRANSACTION_ID) == 0) continue;
+                if (!IsReleasedPage(page)) continue;
+                if (!released && page.ReadUInt16(BasePage.P_NEXT_FREE_POSITION) != PAGE_HEADER_SIZE +
+                    page.ReadUInt16(BasePage.P_USED_BYTES) + page.ReadUInt16(BasePage.P_FRAGMENTED_BYTES)) continue;
                 if (page.ReadBool(BasePage.P_IS_CONFIRMED)) return true;
             }
             return false;
@@ -186,10 +208,33 @@ namespace LiteDB.Engine
             {
                 log.Position = i * WalChecksum.FrameSize + PAGE_SIZE;
                 log.ReadRequired(bytes, 0, bytes.Length);
-                if (WalChecksum.IsTrailer(new BufferSlice(bytes, 0, bytes.Length), i * PAGE_SIZE)) return true;
+                if (WalChecksum.IsTrailer(new BufferSlice(bytes, 0, bytes.Length), i * PAGE_SIZE) && !IsInReleasedPage(log, i)) return true;
             }
             return false;
         }
+
+        /// <summary>
+        /// Whether the trailer of this frame is content of a 5.x page: a document can hold the same bytes.
+        /// Only the first trailer (and each 128th) is where a 5.x page has its header, which no document controls.
+        /// </summary>
+        internal static bool IsInReleasedPage(Stream log, long frame)
+        {
+            var position = frame * WalChecksum.FrameSize + PAGE_SIZE;
+            return position % PAGE_SIZE != 0 && IsReleasedPage(log, position / PAGE_SIZE * PAGE_SIZE);
+        }
+
+        private static bool IsReleasedPage(Stream log, long position)
+        {
+            var bytes = new byte[BasePage.P_PAGE_FORMAT + 1];
+            log.Position = position;
+            log.ReadRequired(bytes, 0, bytes.Length);
+            return IsReleasedPage(new BufferSlice(bytes, 0, bytes.Length));
+        }
+
+        /// <summary>Whether this is the start of a page that a transaction of 5.x wrote.</summary>
+        private static bool IsReleasedPage(BufferSlice page) =>
+            (page.ReadInt64(0) != 0 || page.ReadInt64(8) != 0) && page[BasePage.P_PAGE_FORMAT] == PageChecksum.Legacy &&
+            DiskService.IsWalPagePrefix(page) && page.ReadUInt32(BasePage.P_TRANSACTION_ID) != 0;
 
         /// <summary>The last committed position of every page, or null when the chain does not verify to its end.</summary>
         private static Dictionary<uint, long> ReadCommitted(Stream log, byte[] salt, HeaderJournal footer, long length)
@@ -233,6 +278,14 @@ namespace LiteDB.Engine
             log.Position = index * WalChecksum.FrameSize;
             log.ReadRequired(bytes, 0, WalChecksum.FrameSize);
             return WalChecksum.IsFrame(bytes, index * PAGE_SIZE);
+        }
+
+        private static bool HoldsRetirementRoot(Stream log, long footer)
+        {
+            var header = new byte[PAGE_SIZE];
+            log.Position = footer;
+            log.ReadRequired(header, 0, header.Length);
+            return new BufferSlice(header, 0, PAGE_SIZE).ReadInt64(WalRetirement.RootPosition) != 0;
         }
 
         private static bool IsRetirementRecord(byte[] frame) =>

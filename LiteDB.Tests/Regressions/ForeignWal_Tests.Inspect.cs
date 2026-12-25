@@ -275,6 +275,7 @@ namespace LiteDB.Tests.Regressions
             page[BasePage.P_PAGE_FORMAT] = PageChecksum.Legacy;
             page.Write(5u, BasePage.P_TRANSACTION_ID);
             page.Write(confirmed, BasePage.P_IS_CONFIRMED);
+            page.Write((ushort)PAGE_HEADER_SIZE, BasePage.P_NEXT_FREE_POSITION);
             change?.Invoke(page);
             return bytes;
         }

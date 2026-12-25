@@ -14,24 +14,25 @@ namespace LiteDB.Engine
         private bool _logGenerationChecked;
 
         /// <summary>
-        /// What happens to such a log (D-44): the open fails and the user picks the files. Every refusal comes
-        /// from here, before the open has written anything; the caller still holds a reader of the log.
+        /// What happens to such a log (D-44): the open fails and the user picks the files. Every refusal of D-44
+        /// comes from here, before the open has written anything.
         /// </summary>
         private LiteException KeepLog(string reason, string advice = null, int code = LiteException.INVALID_DATABASE)
         {
             // Streams of the caller have no file name.
-            var name = _logFactory.Name;
-            var stream = name.StartsWith(":");
-            return new LiteException(code,
-                "Cannot open this database: {0} {1} would delete {2}. The log was not changed. {3}", reason,
-                _readOnly ? "Opening it for writing" : "Opening it", stream ? "the content of the log stream" : "the log file '" + name + "'",
+            var stream = _logFactory.Name.StartsWith(":");
+            var log = stream ? "the content of the log stream" : "the log file '" + _logFactory.Name + "'";
+            return new LiteException(code, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
+                // Without its content nothing would cut the log either.
+                code == LiteException.NOT_ENCRYPTED ? "This is about " + log + "." :
+                    (_readOnly ? "Opening it for writing" : "Opening it") + " would delete " + log + ".",
                 advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
-                    "these transactions, keep a copy of the log and open the data with an empty log stream." : PUT_BACK));
+                    "what is in the log, keep a copy of it and open the data with an empty log stream." : PUT_BACK));
         }
 
         private const string PUT_BACK =
             "Keep both files. If the data file was deleted, replaced or restored without its log, put back the one that " +
-            "belongs to this log. If you do not need these transactions, move the log to a safe place (do not delete it) " +
+            "belongs to this log. If you do not need what is in the log, move it to a safe place (do not delete it) " +
             "and open the database without it.";
 
         /// <summary>
@@ -112,7 +113,8 @@ namespace LiteDB.Engine
             try { return (ChecksummedWalStream)_logPool.Rent(); }
             catch (LiteException ex) when (ex.ErrorCode == LiteException.NOT_ENCRYPTED)
             {
-                throw this.KeepLog("its log is not encrypted, but the database is opened with a password.", code: ex.ErrorCode);
+                throw this.KeepLog("its log is not encrypted, or its first page is damaged, but " +
+                    "the database is opened with a password.", code: ex.ErrorCode);
             }
         }
     }

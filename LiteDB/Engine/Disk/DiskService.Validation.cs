@@ -62,8 +62,9 @@ namespace LiteDB.Engine
         /// an ordinary crash on storage honoring sync. Legacy rules would replay frames as pages at
         /// positions read from their trailers, so refuse the open; it changes neither file. A converted
         /// WAL starts over at its first frame, whose trailer lands on a legacy page's page ID, which
-        /// no document controls. Journal recovery also preflights every complete legacy slot before
-        /// its validated journal records, plus any tail after a confirmed footer.
+        /// no document controls. A later trailer counts only outside the pages of 5.x. Journal
+        /// recovery also preflights every complete legacy slot before its validated journal
+        /// records, plus any tail after a confirmed footer.
         /// </summary>
         private void RejectConvertedWal(long? legacyLength = null, ChecksummedWalStream existingReader = null)
         {
@@ -141,7 +142,9 @@ namespace LiteDB.Engine
                 {
                     log.Position = i * WalChecksum.FrameSize;
                     log.ReadRequired(frame, 0, frame.Length);
-                    converted = WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE);
+                    converted = WalChecksum.IsFrame(frame, i * PAGE_SIZE) ||
+                        (WalChecksum.IsTrailer(new BufferSlice(frame, PAGE_SIZE, WalChecksum.MetadataSize), i * PAGE_SIZE) &&
+                        !ForeignWal.IsInReleasedPage(log, i));
                 }
                 if (converted)
                     throw new LiteException(LiteException.INVALID_DATABASE, "Cannot open this database: its log file holds " +
