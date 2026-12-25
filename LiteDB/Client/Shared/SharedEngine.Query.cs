@@ -168,7 +168,7 @@ namespace LiteDB
                 return result;
             }
             catch (Exception error) { failure = error; throw; }
-            finally { this.EndSnapshotRead(snapshot, lease, use, closeDatabase, failure); }
+            finally { this.EndSnapshotRead(null, snapshot, lease, use, closeDatabase ? ReadEnd.Close : ReadEnd.Kept, failure); }
         }
 
         /// <summary>
@@ -246,6 +246,7 @@ namespace LiteDB
             IBsonDataReader reader = null;
             IDisposable lease = null;
             var release = true;
+            Exception failure = null;
             try
             {
                 if (_owner.OwnsDirectly || _settings.SharedOneFile)
@@ -319,26 +320,8 @@ namespace LiteDB
                 reader = null;
                 return result;
             }
-            finally
-            {
-                try { reader?.Dispose(); }
-                finally
-                {
-                    try { snapshot?.Dispose(); }
-                    finally
-                    {
-                        try { lease?.Dispose(); }
-                        finally
-                        {
-                            if (release)
-                            {
-                                this.ForgetEndedTransactionThread();
-                                this.ReleaseSnapshotUse(use);
-                            }
-                        }
-                    }
-                }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndSnapshotRead(reader, snapshot, lease, use, release ? ReadEnd.ReleaseAndForget : ReadEnd.Kept, failure); }
         }
 
         /// <summary>

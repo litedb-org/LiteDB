@@ -1,4 +1,5 @@
 using LiteDB.Engine;
+using LiteDB.Utils;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -20,6 +21,7 @@ namespace LiteDB
         private BsonValue _current = null;
         private bool _isFirst;
         private bool _disposed = false;
+        private Exception _failure;
 
 
         /// <summary>
@@ -61,6 +63,7 @@ namespace LiteDB
             }
             catch (Exception ex)
             {
+                _failure = ex;
                 try
                 {
                     this.Dispose();
@@ -116,6 +119,7 @@ namespace LiteDB
                     }
                     catch (Exception ex)
                     {
+                        _failure = ex;
                         _state.Handle(ex);
                         throw;
                     }
@@ -154,7 +158,9 @@ namespace LiteDB
 
             if (disposing)
             {
-                _source?.Dispose();
+                try { _source?.Dispose(); }
+                // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
+                catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.QueryRelease, cleanup); }
             }
         }
     }

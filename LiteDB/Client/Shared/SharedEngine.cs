@@ -161,7 +161,7 @@ namespace LiteDB
                         if (writing) this.ValidateMappedWriter();
                         else if (!_transactionRunning) _engine.RequireAdmittedFile(); // a write is checked at its commit
                     }
-                    catch { this.CloseDatabase(pin); throw; }
+                    catch (Exception error) { this.CloseAfter(error, pin); throw; }
                     return pin;
                 }
                 // Another thread needs the mutex: end the pin at its next idle moment.
@@ -187,7 +187,7 @@ namespace LiteDB
                 if (writing) tookTurn = this.EnterMappedWriter(recoveredAbandonedOwner);
                 this.AtOwnershipStage("before-admission");
             }
-            catch { this.GiveBack(tookTurn); throw; }
+            catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
 
             // Check, open and count under one lock. A reader disposed on another thread
             // closes the engine in CloseDatabase once the count reaches zero; between a
@@ -195,7 +195,7 @@ namespace LiteDB
             using (UninterruptedLock.Enter(_useLock))
             {
                 try { this.AdmitLocked(); }
-                catch { this.GiveBack(tookTurn); throw; }
+                catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
                 // Don't create a new engine while a transaction is running.
                 if (!_transactionRunning && _engine == null)
                 {
@@ -203,7 +203,7 @@ namespace LiteDB
                     {
                         this.OpenEngine(recoveredAbandonedOwner, writing: writing);
                     }
-                    catch { this.GiveBack(tookTurn); throw; }
+                    catch (Exception error) { this.GiveBack(tookTurn, error); throw; }
                 }
 #if DEBUG || TESTING
                 this.BeforeCountingUser?.Invoke();
@@ -211,16 +211,6 @@ namespace LiteDB
                 _databaseUsers++;
             }
             return null;
-        }
-
-        private void GiveBack(bool turn)
-        {
-            try { if (turn) this.ExitMappedWriter(false); }
-            finally
-            {
-                this.EndWriterPressure();
-                _owner.Exit();
-            }
         }
 
         private LiteEngine CreateEngine(bool recoveredAbandonedOwner, EngineSettings settings = null)

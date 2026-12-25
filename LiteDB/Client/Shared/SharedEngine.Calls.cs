@@ -81,16 +81,67 @@ namespace LiteDB
             catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
         }
 
-        /// <summary>The same for a read that may have opened its own snapshot of the file.</summary>
-        private void EndSnapshotRead(LiteEngine snapshot, IDisposable lease, SharedMutexPin use, bool closeDatabase, Exception failure)
+        /// <summary>End a use because of <paramref name="failure"/>, which the caller throws.</summary>
+        private void CloseAfter(Exception failure, SharedMutexPin use, bool hold = false)
+        {
+            try { this.CloseDatabase(use, hold); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>Give back an ownership whose open ended with <paramref name="failure"/>, which the caller throws.</summary>
+        private void GiveBack(bool turn, Exception failure)
         {
             try
             {
-                try { snapshot?.Dispose(); }
+                try { if (turn) this.ExitMappedWriter(false); }
                 finally
                 {
-                    try { lease?.Dispose(); }
-                    finally { if (closeDatabase) this.CloseDatabase(use); }
+                    this.EndWriterPressure();
+                    _owner.Exit();
+                }
+            }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>How a read ends its use of the database.</summary>
+        private enum ReadEnd
+        {
+            /// <summary>Not at all: that was done, or handed over with the result.</summary>
+            Kept,
+            /// <summary>It opened the database for the operation.</summary>
+            Close,
+            /// <summary>It only owns the mutex, or a pin.</summary>
+            Release,
+            /// <summary>The same, and an ended transaction of this thread is forgotten.</summary>
+            ReleaseAndForget
+        }
+
+        private void EndUse(SharedMutexPin use, ReadEnd end)
+        {
+            if (end == ReadEnd.Kept) return;
+            if (end == ReadEnd.Close) { this.CloseDatabase(use); return; }
+            if (end == ReadEnd.ReleaseAndForget) this.ForgetEndedTransactionThread();
+            this.ReleaseSnapshotUse(use);
+        }
+
+        /// <summary>
+        /// End a read that may have its own snapshot of the file: as <see cref="EndCall"/>, an error of this cleanup
+        /// is attached when the read failed.
+        /// </summary>
+        private void EndSnapshotRead(IBsonDataReader reader, LiteEngine snapshot, IDisposable lease, SharedMutexPin use,
+            ReadEnd end, Exception failure)
+        {
+            try
+            {
+                try { reader?.Dispose(); }
+                finally
+                {
+                    try { snapshot?.Dispose(); }
+                    finally
+                    {
+                        try { lease?.Dispose(); }
+                        finally { this.EndUse(use, end); }
+                    }
                 }
             }
             catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }

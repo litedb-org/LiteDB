@@ -79,11 +79,13 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// BeginTrans refuses while a cursor is open. When the database was disposed during the call, its end rolls
+        /// BeginTrans and Commit refuse while a cursor is open. When the database was disposed during the call, its end rolls
         /// the transaction back, and a failure there must not hide the refusal.
         /// </summary>
-        [Fact]
-        public void Refused_begin_of_a_disposed_database_reports_the_refusal()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_begin_or_commit_of_a_disposed_database_reports_the_refusal(bool commit)
         {
             using var file = new Database(null);
             file.Seed();
@@ -101,7 +103,7 @@ namespace LiteDB.Tests.Issues
                     ((TransactionMonitor)Field(engine, "_monitor")).Transactions.Single().AddCursor(new CursorInfo("rows", new Query()));
                     ready.Set();
                     go.Wait(Bound);
-                    failure = Record.Exception(() => engine.BeginTrans());
+                    failure = Record.Exception(() => commit ? engine.Commit() : engine.BeginTrans());
                 }) { IsBackground = true };
                 caller.Start();
                 ready.Wait(Bound).Should().BeTrue();

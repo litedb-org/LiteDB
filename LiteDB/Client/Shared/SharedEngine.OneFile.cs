@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -115,6 +116,7 @@ namespace LiteDB
             var retained = _pin;
             if (retained == null || !this.TryEnterPin(retained)) return null;
             var transferred = false;
+            Exception failure = null;
             try
             {
                 if (_engine.HasActiveTransaction) return null;
@@ -123,7 +125,12 @@ namespace LiteDB
                 transferred = true;
                 return this.QuerySnapshot(collection, query, snapshot, retained);
             }
-            finally { if (!transferred) this.CloseDatabase(retained); }
+            catch (Exception error) { failure = error; throw; }
+            finally
+            {
+                try { if (!transferred) this.CloseDatabase(retained); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            }
         }
 
         private void ReleaseSnapshotUse(SharedMutexPin use)

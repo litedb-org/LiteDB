@@ -18,6 +18,12 @@ namespace LiteDB.Utils
         /// <summary>The end of a Shared connection's ownership, after an operation that failed.</summary>
         internal const string SharedRelease = "LiteDB.SharedRelease";
 
+        /// <summary>The end of a query that failed.</summary>
+        internal const string QueryRelease = "LiteDB.QueryRelease";
+
+        /// <summary>The close of the file that a failed SELECT INTO wrote.</summary>
+        internal const string OutputFile = "LiteDB.OutputFile";
+
         /// <summary>
         /// Attach <paramref name="secondary"/> to <paramref name="primary"/>. Never throws: an exception type of
         /// the caller can refuse data, and .NET Framework takes only serializable values, which a LiteException

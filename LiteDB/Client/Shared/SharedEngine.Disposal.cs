@@ -21,7 +21,9 @@ namespace LiteDB
                 this.AdmitLocked();
                 _retainedReads++;
             }
+            System.Exception failure = null;
             try { return reader.Read(); }
+            catch (System.Exception error) { failure = error; throw; }
             finally
             {
                 try
@@ -31,6 +33,7 @@ namespace LiteDB
                     // waiting here would wait for our own finally to finish.
                     this.ReconcileTransaction(waitForStopped: false);
                 }
+                catch (System.Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 finally
                 {
                     using (UninterruptedLock.Enter(_useLock))

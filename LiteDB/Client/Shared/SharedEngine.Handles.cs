@@ -66,9 +66,9 @@ namespace LiteDB
                     held = true;
                     return _handleLease = new SharedHandleLease(this, pin, identity, local, context);
                 }
-                catch
+                catch (Exception error)
                 {
-                    if (pin != null) this.CloseDatabase(pin, hold: held);
+                    if (pin != null) this.CloseAfter(error, pin, held);
                     local?.Dispose();
                     throw;
                 }

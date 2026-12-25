@@ -51,6 +51,11 @@ namespace LiteDB
                 if (preserveExisting) _chunks.Update(Enumerable.Empty<BsonDocument>());
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 
+                // Until its new content is complete there is no file: the old record would describe chunks that are
+                // partly replaced, or gone, after a write that failed or never ended. In the caller's transaction
+                // of an Upload there are none here, and the record stays for a source stream that fails.
+                if (!preserveExisting) _files.Delete(_fileId);
+
                 // Replacement also repairs missing or orphaned chunks. Metadata may
                 // describe an interrupted upload, so its count is not an oracle.
                 if (!_staged) _chunks.DeleteMany(CHUNK_RANGE, _fileId, 0, int.MaxValue);

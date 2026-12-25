@@ -226,14 +226,14 @@ namespace LiteDB
                 lease = this.TryRegisterLease(engine.ReadVersion);
                 if (lease == null) return null;
             }
-            catch
+            catch (Exception error)
             {
-                try { engine.Dispose(); }
-                finally { this.ReleaseSnapshotUse(use); }
+                this.EndSnapshotRead(null, engine, null, use, ReadEnd.Release, error);
                 throw;
             }
             var snapshot = new CachedSharedSnapshot(engine, lease, status) { Readers = 1 };
             var installed = false;
+            Exception failure = null;
             try
             {
                 using (UninterruptedLock.Enter(_snapshotGate))
@@ -251,17 +251,19 @@ namespace LiteDB
                 }
                 return this.ReadCached(collection, query, snapshot);
             }
-            catch
+            catch (Exception error)
             {
+                failure = error;
                 if (!installed)
                 {
                     using (UninterruptedLock.Enter(_snapshotGate))
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
-                    snapshot.Close();
+                    try { snapshot.Close(); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 }
                 throw;
             }
-            finally { this.ReleaseSnapshotUse(use); }
+            finally { this.EndSnapshotRead(null, null, null, use, ReadEnd.Release, failure); }
         }
 
         private void RecordCachedWork(long ticks)
@@ -306,18 +308,22 @@ namespace LiteDB
                 GC.SuppressFinalize(snapshot.Lease);
                 return result;
             }
-            catch
+            catch (Exception error)
             {
-                try { reader?.Dispose(); }
-                finally
+                try
                 {
-                    using (UninterruptedLock.Enter(_snapshotGate))
+                    try { reader?.Dispose(); }
+                    finally
                     {
-                        snapshot.Retired = true;
-                        if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        using (UninterruptedLock.Enter(_snapshotGate))
+                        {
+                            snapshot.Retired = true;
+                            if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
+                        }
+                        if (!released) this.ReleaseCached(snapshot, local);
                     }
-                    if (!released) this.ReleaseCached(snapshot, local);
                 }
+                catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 throw;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }

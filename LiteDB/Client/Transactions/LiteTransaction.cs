@@ -168,7 +168,7 @@ namespace LiteDB
             }
             // Child lifetime misuse is an admission refusal, not a statement failure.
             try { validate?.Invoke(); }
-            catch { Exit(); throw; }
+            catch (Exception error) { Exit(error); throw; }
             return RunCore(state, action);
         }
 
@@ -335,7 +335,7 @@ namespace LiteDB
                 using var binding = TransactionContext.Enter(_transaction);
                 try { _readers.DisposeDeferred(); }
                 catch (Exception error) { failure = error; Abort(error); throw; }
-                if (_readers.Count != 0) throw new InvalidOperationException("Close transaction-bound readers before committing.");
+                if (_readers.Count != 0) throw failure = new InvalidOperationException("Close transaction-bound readers before committing.");
                 try
                 {
                     // An engine that has already stopped commits nothing.

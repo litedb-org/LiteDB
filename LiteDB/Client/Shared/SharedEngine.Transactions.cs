@@ -81,6 +81,7 @@ namespace LiteDB
                 // transaction; its caller owes no completion or mutex recursion.
                 else
                 {
+                    opened = false;
                     CloseDatabase(use);
                 }
                 return started;
@@ -115,6 +116,7 @@ namespace LiteDB
             }
 
             Exception failure = null;
+            var failed = false;
             try
             {
                 // Dispose ended the transaction with the connection; a rollback in a catch
@@ -131,7 +133,13 @@ namespace LiteDB
                 // back rolls back nothing. A commit of work a stopped core discarded
                 // throws that stop's failure, whoever ended the facade transaction and
                 // whenever: "my writes are gone" never reads as "nothing to commit".
-                this.ReconcileTransaction();
+                try { this.ReconcileTransaction(); }
+                catch (Exception cleanup) when (commit)
+                {
+                    try { ReportLost(this.TakeLostTransaction(), commit); }
+                    catch (Exception lost) { lost.Attach(SecondaryFailure.SharedRelease, cleanup); throw; }
+                    throw;
+                }
                 if (ReportLost(this.TakeLostTransaction(), commit)) return false;
                 if (!_transactionRunning || _engine == null) return this.NothingToComplete(commit);
                 // Read the core once: a retained result released on another thread can
@@ -148,6 +156,7 @@ namespace LiteDB
                 catch (Exception error)
                 {
                     failure = error;
+                    failed = true;
                     // A failed completion may leave an inner transaction alive.
                     // It must be rolled back by close before this tenure is reused.
                     pin?.RequestRelease(force: true);
@@ -161,6 +170,7 @@ namespace LiteDB
                     this.TakeLostTransaction();
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
                 try
@@ -168,7 +178,7 @@ namespace LiteDB
                     if (pinned)
                     {
                         this.CloseDatabase(pin);
-                        if (failure != null && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
+                        if (failed && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
                     }
                     else _owner.Exit();
                 }

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
 using LiteDB.Client.Shared;
+using LiteDB.Utils;
 
 namespace LiteDB
 {
@@ -20,6 +21,7 @@ namespace LiteDB
         private readonly SharedReaderCleanup _cleanup;
 
         private int _disposed;
+        private Exception _failure;
 
         public SharedDataReader(IBsonDataReader reader, Action dispose)
         {
@@ -58,8 +60,16 @@ namespace LiteDB
 
         public bool Read()
         {
-            if (_retains == null) return _reader.Read();
-            using (SharedCallFrames.Enter(_namespace, _connection, _retains)) return _read != null ? _read() : _reader.Read();
+            try
+            {
+                if (_retains == null) return _reader.Read();
+                using (SharedCallFrames.Enter(_namespace, _connection, _retains)) return _read != null ? _read() : _reader.Read();
+            }
+            catch (Exception error)
+            {
+                _failure = error;
+                throw;
+            }
         }
 
         public void Dispose()
@@ -82,9 +92,14 @@ namespace LiteDB
 
             if (disposing)
             {
-                if (_retains == null) this.Close();
-                // Ending the ownership can close its engine, which writes through caller streams.
-                else using (SharedCallFrames.Enter(_namespace, _connection, _retains)) this.Close();
+                try
+                {
+                    if (_retains == null) this.Close();
+                    // Ending the ownership can close its engine, which writes through caller streams.
+                    else using (SharedCallFrames.Enter(_namespace, _connection, _retains)) this.Close();
+                }
+                // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
+                catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
             else _cleanup?.Abandon();
         }

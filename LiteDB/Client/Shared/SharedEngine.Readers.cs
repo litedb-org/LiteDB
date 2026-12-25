@@ -116,7 +116,7 @@ namespace LiteDB
                 using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 return true;
             }
-            catch { this.CloseDatabase(pin); throw; }
+            catch (Exception error) { this.CloseAfter(error, pin); throw; }
         }
 
         /// <summary>
@@ -182,11 +182,12 @@ namespace LiteDB
                 }
                 return pin;
             }
-            catch
+            catch (Exception error)
             {
                 pin.Exit(hold: false);
                 pin.RequestRelease(force: false);
-                pin.WaitReleased();
+                try { pin.WaitReleased(); }
+                catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 throw;
             }
         }

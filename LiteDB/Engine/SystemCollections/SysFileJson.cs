@@ -47,6 +47,7 @@ namespace LiteDB.Engine
             var index = 0;
             FileStream fs = null;
             StreamWriter writer = null;
+            Exception failure = null;
             JsonWriter json = null;
 
             try
@@ -80,10 +81,14 @@ namespace LiteDB.Engine
                     writer.Flush();
                 }
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                if (writer != null) writer.Dispose();
-                if (fs != null) fs.Dispose();
+                CloseOutput(writer, fs, failure);
             }
 
             return index;

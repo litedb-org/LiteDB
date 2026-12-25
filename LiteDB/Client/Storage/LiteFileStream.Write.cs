@@ -9,7 +9,7 @@ namespace LiteDB
     {
         public override void Write(byte[] buffer, int offset, int count)
         {
-            this.ThrowIfFailed();
+            this.ThrowIfClosed();
             _streamPosition += count;
 
             _buffer.Write(buffer, offset, count);
@@ -22,14 +22,18 @@ namespace LiteDB
 
         public override void Flush()
         {
-            this.ThrowIfFailed();
+            // Nothing of a read stream is buffered.
+            if (this.CanRead) return;
+            this.ThrowIfClosed();
             // write last unsaved chunks
             this.WriteChunks(true);
         }
 
-        private void ThrowIfFailed()
+        private void ThrowIfClosed()
         {
+            if (!this.CanWrite) throw new NotSupportedException();
             if (_failure != null) throw new IOException("The file was not saved: an earlier write of this stream failed. " + _failure.Message, _failure);
+            if (_disposed) throw new ObjectDisposedException(nameof(LiteFileStream<TFileId>));
         }
 
         /// <summary>
@@ -40,7 +44,7 @@ namespace LiteDB
             try { this.InsertChunks(flush); }
             catch (Exception error)
             {
-                // The failed statement rolled back, so a chunk is missing. The Dispose of a using block must
+                // A chunk is missing now, and trying again would leave it out. The Dispose of a using block must
                 // neither save the file without it nor replace this error with one of its own (#2803).
                 this.Abort();
                 _failure = error;

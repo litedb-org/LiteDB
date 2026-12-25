@@ -18,11 +18,13 @@ namespace LiteDB.Tests.Issues
 
         /// <summary>The Dispose of the using block does not write again: neither its own error nor a file with a missing chunk.</summary>
         [Theory]
-        [InlineData(false, true)]
-        [InlineData(false, false)]
-        [InlineData(true, true)]
-        [InlineData(true, false)]
-        public void Failed_write_of_a_file_stream_is_what_the_using_block_throws(bool shared, bool rollbackFails)
+        [InlineData(false, true, false)]
+        [InlineData(false, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, true)]
+        public void Failed_write_of_a_file_stream_is_what_the_using_block_throws(bool shared, bool rollbackFails, bool replaces)
         {
             using var file = new Database(null);
             file.Seed();
@@ -31,7 +33,9 @@ namespace LiteDB.Tests.Issues
             using (engine)
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
-                BlockChunks(db);
+                // The replaced file has as many chunks as arrive before the failure: its record must not describe them.
+                if (replaces) db.FileStorage.Upload("b", "old.bin", new MemoryStream(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE]));
+                BlockChunks(db, replaces ? 1 : 0);
                 Exception written = null, again = null, flushed = null;
                 SharedOwnershipEvents.CoreStage = (connection, opened, stage) =>
                 {
@@ -265,11 +269,11 @@ namespace LiteDB.Tests.Issues
             return settings;
         }
 
-        /// <summary>The first chunk of every further file breaks a unique index.</summary>
-        private static void BlockChunks(LiteDatabase db)
+        /// <summary>This chunk of every further file breaks a unique index.</summary>
+        private static void BlockChunks(LiteDatabase db, int number = 0)
         {
-            db.FileStorage.Upload("a", "a.bin", new MemoryStream(new byte[10]));
-            db.GetCollection("_chunks").EnsureIndex("n", "$._id.n", unique: true);
+            db.FileStorage.Upload("a", "a.bin", new MemoryStream(new byte[LiteFileStream<string>.MAX_CHUNK_SIZE * number + 10]));
+            db.GetCollection("_chunks").EnsureIndex("n", "IIF($._id.n = " + number + ", 0, $._id)", unique: true);
         }
     }
 }
