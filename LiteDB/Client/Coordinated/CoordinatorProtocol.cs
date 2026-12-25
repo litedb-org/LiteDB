@@ -24,9 +24,20 @@ namespace LiteDB.Client.Coordinated
 
         /// <summary>
         /// Containers of a message around a document of the caller, with room to spare: the deepest document that a database
-        /// can hold passes, and the engine refuses a deeper one, as without a coordinator.
+        /// can read passes.
         /// </summary>
         private const int EnvelopeDepth = 8;
+
+        private const int MaxDepth = BufferReader.MAX_BSON_NESTING_DEPTH + EnvelopeDepth;
+
+        /// <summary>Whether a value has more than <paramref name="left"/> nested containers.</summary>
+        private static bool IsDeeper(BsonValue value, int left)
+        {
+            if (!value.IsDocument && !value.IsArray) return false;
+            if (left == 0) return true;
+            if (value.IsArray) return value.AsArray.Any(item => IsDeeper(item, left - 1));
+            return value.AsDocument.Values.Any(item => IsDeeper(item, left - 1));
+        }
 
         /// <summary>
         /// Longest Unix domain socket path, excluding the terminating NUL: sun_path is
@@ -89,8 +100,10 @@ namespace LiteDB.Client.Coordinated
         /// <summary>The bytes of a message. Fails before anything is sent, for example on text that is not valid UTF-16.</summary>
         internal static byte[] Frame(BsonDocument message)
         {
+            // The other side reads no deeper and no larger document. What is not sent fails alone.
+            if (IsDeeper(message, MaxDepth))
+                throw new LiteException(0, $"A message to or from the coordinator is nested more than {MaxDepth} levels deep.");
             var body = BsonSerializer.Serialize(message);
-            // The other side reads no larger document. What is not sent fails alone.
             if (body.Length > Constants.MAX_DOCUMENT_SIZE)
                 throw new LiteException(0, $"A message to or from the coordinator has {body.Length} bytes, more than the limit of {Constants.MAX_DOCUMENT_SIZE}.");
             var frame = new byte[4 + body.Length];

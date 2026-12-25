@@ -82,6 +82,8 @@ namespace LiteDB.Utils
                 this.Current = default;
                 var reader = _reader;
                 _reader = null;
+                // This result ends now, and those and the transaction handles around it next.
+                if (failure != null) (reader as ICallReports)?.Failed(failure);
                 try { reader?.Dispose(); }
                 catch (Exception cleanup) when (failure != null)
                 {
@@ -89,8 +91,6 @@ namespace LiteDB.Utils
                     if (_results._attached != null) _results._attached(failure, cleanup);
                     else (reader as IEndedReader)?.StopOnDamage(cleanup);
                 }
-                // The results and transaction handles around this one end next.
-                if (failure != null) (reader as ICallReports)?.Failed(failure);
             }
         }
     }

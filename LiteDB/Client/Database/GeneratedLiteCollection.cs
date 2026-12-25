@@ -373,10 +373,10 @@ namespace LiteDB
 
         public BsonValue Min(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Ascending);
         public BsonValue Min() => this.Min("_id");
-        public K Min<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
+        public K Min<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Min(_mapper.GetGeneratedExpression(keySelector)));
         public BsonValue Max(BsonExpression keySelector) => ExecuteExtreme(keySelector, LiteDB.Query.Descending);
         public BsonValue Max() => this.Max("_id");
-        public K Max<K>(Expression<Func<T, K>> keySelector) => GeneratedScalarConverter.Convert<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
+        public K Max<K>(Expression<Func<T, K>> keySelector) => this.ToAggregate<K>(this.Max(_mapper.GetGeneratedExpression(keySelector)));
 
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Generated query results use the statically registered deserializer.")]
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Generated query results use the statically registered deserializer.")]
@@ -385,6 +385,12 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
             return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true);
+        }
+
+        private K ToAggregate<K>(BsonValue value)
+        {
+            try { return GeneratedScalarConverter.Convert<K>(value); }
+            catch (Exception error) { _engine.Report(error); throw; }
         }
 
         private BsonValue ExecuteExtreme(BsonExpression keySelector, int order)

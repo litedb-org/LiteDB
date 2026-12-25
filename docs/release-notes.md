@@ -781,10 +781,12 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   attached to it. So does the error of a stopped engine, which every later call throws.
 - `Exception.ToString()` does not print `Data`. An application that logs only that text no longer sees the failed disk
   after such a statement: log the entries of `Data` too.
-- `db.Rollback()` in your `catch` block is a next call: on a Direct database it throws the rollback's error, which then
-  replaces the first one, unless you guard it. A Shared connection and a transaction handle do not throw there.
+- `Rollback()` in your `catch` block is a next call: when it fails, it throws its own error, which then replaces the
+  first one, unless you guard it. On a Shared connection and in a transaction handle it has nothing left to do when the failed
+  statement already rolled back. It has when the transaction is still active, as after a refused `Commit` or a document that
+  could not be mapped before its statement.
 - When a query fails, or a document of it cannot be mapped to your class, and its end fails too, that error is in
-  `Exception.Data["LiteDB.QueryRelease"]`. The end of the sequence that you passed to a failed `Insert`, `Update`,
+  `Exception.Data["LiteDB.QueryRelease"]`, or in `LiteDB.SharedRelease` for the end of a result of a Shared connection. The end of the sequence that you passed to a failed `Insert`, `Update`,
   `Upsert` or `Delete` is in `Exception.Data["LiteDB.InputRelease"]`, the end of a failed checkpoint in
   `Exception.Data["LiteDB.CheckpointRelease"]`, and the close of the file of a `SELECT ... INTO $file`, for example on
   a full disk, in `Exception.Data["LiteDB.OutputFile"]`.
@@ -800,7 +802,8 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   reader, or a statement of the database beside the handle: when the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
   first one, unless a later call succeeded. A document that cannot be mapped and SQL text that cannot be parsed count as a
   failed call. What your code or LiteDB throws outside of a statement does not: a `BsonExpression` that cannot be parsed,
-  a file that `FileStorage` does not have, or a source stream that fails. That is also so when the `Dispose` of the database ends the
+  a file that `FileStorage` does not have, or a source stream that fails. When a stream from `FileStorage.OpenWrite` ends in
+  between and saves its file, that is a later call that succeeded. That is also so when the `Dispose` of the database ends the
   handle. Two errors of a `Dispose` are always thrown, because they say more than the first one: a handle that another
   thread still uses stays open, and a Shared connection could not be closed.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,

@@ -26,10 +26,13 @@ namespace LiteDB
         public void Failed(Exception error) => _inner.Report(error);
         private T Call<T>(Func<T> action)
         {
-            if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
             // A transaction handle whose end fails has to know whether an error is on its way (#2803).
             T result;
-            try { result = TransactionContext.Unbound(action); }
+            try
+            {
+                if (_handles?.IsClosed == true) throw LiteException.EngineDisposed();
+                result = TransactionContext.Unbound(action);
+            }
             catch (Exception error) { _failures?.Failed(error); throw; }
             _failures?.Succeeded();
             return result;
@@ -109,6 +112,8 @@ namespace LiteDB
                         failed.Attach(SecondaryFailure.QueryRelease, cleanup);
                         this.StopOnDamage(cleanup);
                     }
+                    // This is the first error, for the ends around this one.
+                    catch (Exception error) { _failures?.Failed(error); throw; }
                 }
             }
             public void Failed(Exception error)

@@ -27,12 +27,7 @@ namespace LiteDB.Tests.Issues
             Exception first = null;
             using var engine = new LiteEngine(file.Settings());
             using var db = new LiteDatabase(engine, disposeOnClose: false);
-            IEnumerable<BsonDocument> Endless()
-            {
-                try { for (var id = 1; ; id++) yield return Row(id); }
-                finally { throw release; }
-            }
-            engine.RegisterSystemCollection("$endless", () => Endless());
+            RegisterEndless(engine, "$endless", release);
 
             var failure = Record.Exception(() =>
             {
@@ -50,6 +45,134 @@ namespace LiteDB.Tests.Issues
             failure.Should().BeSameAs(call == "handled" ? release : first);
             if (call == "handled") first.Data.Count.Should().Be(0);
             else Attached(first, release, "LiteDB.QueryRelease");
+        }
+
+        /// <summary>The end of a result finds damage, which is only attached to the error of a call: the engine stops all the same.</summary>
+        [Fact]
+        public void Damage_at_the_end_of_a_direct_result_stops_the_engine_behind_a_failed_call()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var damage = LiteException.InvalidDatafileState("injected damage");
+            using var engine = new LiteEngine(file.Settings());
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            RegisterEndless(engine, "$endless", damage);
+
+            var failure = Record.Exception(() =>
+            {
+                foreach (var row in db.GetCollection("$endless").FindAll()) db.GetCollection("rows").Insert(Row(1));
+            });
+
+            failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            Attached(failure, damage, "LiteDB.QueryRelease");
+            Record.Exception(() => db.GetCollection("rows").Insert(Row(3000))).Should().NotBeNull("the engine stopped");
+        }
+
+        private static void RegisterEndless(LiteEngine engine, string name, Exception release)
+        {
+            IEnumerable<BsonDocument> Endless()
+            {
+                try { for (var id = 1; ; id++) yield return Row(id); }
+                finally { throw release; }
+            }
+            engine.RegisterSystemCollection(name, () => Endless());
+        }
+
+        /// <summary>The first error is that of the end of a result, or of a call of a closed database.</summary>
+        [Theory]
+        [InlineData("result")]
+        [InlineData("handle")]
+        [InlineData("closed")]
+        public void Failed_end_around_a_failed_end_does_not_hide_it(string around)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var first = new InvalidOperationException("injected first end");
+            var second = new InvalidOperationException("injected second end");
+            var fault = new Fault(second);
+            using var engine = new LiteEngine(file.Settings());
+            RegisterEndless(engine, "$first", first);
+            RegisterEndless(engine, "$second", second);
+
+            var failure = Record.Exception(() =>
+            {
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                using var transaction = around == "handle" ? db.BeginTransaction() : null;
+                transaction?.GetCollection("rows").Insert(Row(10, 20000));
+                using var outer = around == "handle" ? null : db.Execute("SELECT $ FROM $second");
+                using var inner = around == "closed" ? null : db.Execute("SELECT $ FROM $first");
+                if (transaction != null) ((LiteTransaction)transaction).Storage.SimulateDiskWriteFail = fault.Hit;
+                if (around != "closed") return;
+                db.Dispose();
+                db.GetCollection("rows").Count();
+            });
+
+            if (around == "closed") failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+            else failure.Should().BeSameAs(first);
+            Attached(failure, second, around == "handle" ? "LiteDB.TransactionCleanupError" : "LiteDB.QueryRelease");
+        }
+
+        /// <summary>The same for two results of a Shared connection.</summary>
+        [Theory]
+        [SharedLayouts(false)]
+        [SharedLayouts(true)]
+        public void Failed_end_of_a_shared_result_does_not_hide_what_happened_inside(bool map, bool oneFile)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            Fill(file);
+            var release = new IOException("injected close failure");
+            Exception first = new IOException("injected first end");
+            using var db = new LiteDatabase(new SharedEngine(Sharing(file, oneFile)));
+
+            var failure = Record.Exception(() =>
+            {
+                using var open = db.Execute("SELECT $ FROM large");
+                open.Read().Should().BeTrue();
+                FailEnd((IBsonDataReader)Field(open, "_inner"), release);
+                if (map)
+                {
+                    // A small result, which was read at once.
+                    first = Record.Exception(() => db.GetCollection<Unfit>("rows").FindAll().ToList());
+                    throw first;
+                }
+                using var inner = db.Execute("SELECT $ FROM large");
+                inner.Read().Should().BeTrue();
+                FailEnd((IBsonDataReader)Field(inner, "_inner"), first);
+            });
+
+            failure.Should().BeSameAs(first);
+            Attached(first, release, ReleaseKey);
+        }
+
+        /// <summary>A callback of the mapper handles an error of its own call: the failed end belongs to the error of the callback.</summary>
+        [Fact]
+        public void Failed_end_is_attached_to_the_error_that_the_caller_gets()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var release = new InvalidOperationException("injected end");
+            var first = new InvalidOperationException("injected callback failure");
+            Exception handled = null;
+            using var engine = new LiteEngine(file.Settings());
+            RegisterEndless(engine, "$endless", release);
+            LiteDatabase db = null;
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Throws>(value => throw first, value =>
+            {
+                handled = Record.Exception(() => db.GetCollection("rows").Insert(Row(1)));
+                throw first;
+            });
+            db = new LiteDatabase(engine, mapper, disposeOnClose: false);
+            using (db)
+            {
+                var failure = Record.Exception(() => db.GetCollection<Throws>("$endless").FindAll().ToList());
+
+                failure.Should().BeSameAs(first);
+                Attached(first, release, "LiteDB.QueryRelease");
+                handled.Should().NotBeNull();
+                handled.Data.Count.Should().Be(0);
+            }
         }
 
         /// <summary>The same on a Shared connection, whose result ends with a failed close, for a document that does not fit.</summary>

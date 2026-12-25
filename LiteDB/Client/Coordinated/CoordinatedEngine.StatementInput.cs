@@ -56,10 +56,10 @@ namespace LiteDB.Engine
 
                 public void Dispose()
                 {
-                    var outer = _input._engine._statement.Value;
-                    if (_refuse) _input._engine._statement.Value = _input._client;
+                    var outer = _input._engine._refused.Value;
+                    if (_refuse) _input._engine._refused.Value = true;
                     try { _documents.Dispose(); }
-                    finally { _input._engine._statement.Value = outer; }
+                    finally { _input._engine._refused.Value = outer; }
                 }
             }
         }

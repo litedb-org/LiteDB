@@ -35,7 +35,14 @@ namespace LiteDB.Client.Shared
     /// </remarks>
     internal sealed class SharedConnectionLease : ILiteEngine, Utils.ICallReports
     {
-        void Utils.ICallReports.Failed(Exception error) => Utils.CallReports.Report(_engine, error);
+        // As a call: another database may have adopted the connection of a released lease.
+        void Utils.ICallReports.Failed(Exception error)
+        {
+            Interlocked.Increment(ref _inFlight);
+            if (Volatile.Read(ref _released) == 0) Utils.CallReports.Report(_engine, error);
+            this.Exit();
+        }
+
 
         private readonly SharedEngine _engine;
         // The settings the connection was constructed from; null: never parked (linger off, a caller

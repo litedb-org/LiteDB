@@ -33,6 +33,8 @@ namespace LiteDB.Engine
         private readonly ThreadLocal<int> _transaction = new ThreadLocal<int>();
         // The client of the statement whose documents this thread is enumerating.
         private readonly ThreadLocal<CoordinatorClient> _statement = new ThreadLocal<CoordinatorClient>();
+        // This thread ends the documents of a statement that failed.
+        private readonly ThreadLocal<bool> _refused = new ThreadLocal<bool>();
         private CoordinatorHost _host;
         private CoordinatorClient _client;
         private int _generation;
@@ -163,7 +165,7 @@ namespace LiteDB.Engine
                     throw new LiteException(0, "The coordinator exited; this thread's explicit transaction was aborted.");
                 }
                 // The documents went on after their statement failed or was cut off: nothing of theirs may be saved without it.
-                if (_statement.Value != null && (_statement.Value != client || !client.InStatement))
+                if (_refused.Value || _statement.Value != null && (_statement.Value != client || !client.InStatement))
                     throw new LiteException(0, "The statement whose documents make this call failed or was cut off.");
                 if (host != null) return host.Run(local);
                 try { return remote(client); }

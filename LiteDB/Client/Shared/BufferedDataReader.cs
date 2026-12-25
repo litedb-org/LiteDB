@@ -80,7 +80,12 @@ namespace LiteDB.Client.Shared
             _end = null;
             if (end == null) return;
             if (_calls?.Current is Exception failed) failed.Attach(SecondaryFailure.SharedRelease, end);
-            else ExceptionDispatchInfo.Capture(end).Throw();
+            else
+            {
+                // This is the first error, for the ends around this one.
+                _calls?.Failed(end);
+                ExceptionDispatchInfo.Capture(end).Throw();
+            }
         }
     }
 }

@@ -121,6 +121,8 @@ namespace LiteDB
                 catch (Exception cleanup) when (_failure != null && (_calls == null || _failedOn != Thread.CurrentThread)) { _failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 // A connection knows whether that was the last thing that happened on this thread, or a later call failed.
                 catch (Exception cleanup) when (_calls?.Current is Exception failed) { failed.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                // This is the first error, for the ends around this one.
+                catch (Exception error) { _calls?.Failed(error); throw; }
             }
             else _cleanup?.Abandon();
         }
