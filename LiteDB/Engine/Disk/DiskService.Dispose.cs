@@ -21,6 +21,7 @@ namespace LiteDB.Engine
             TryAction(() => delete = !_readOnly && this.IsLogEmpty(), errors);
             // A grouped commit syncs outside the writer's lock, which the look above waited for.
             TryAction(() => Volatile.Read(ref _commitGroup)?.WaitForSync(), errors);
+            if (!delete) TryAction(this.RewriteLogBeforeClose, errors);
             // One-file Shared with truncation next to attached processes: another process may hold
             // the emptied log open (a cached snapshot, a cached handle) or be attaching. Remove the
             // name only when nobody else is attached, and keep it that way across the delete.

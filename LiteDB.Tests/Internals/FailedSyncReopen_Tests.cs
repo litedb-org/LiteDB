@@ -69,6 +69,9 @@ namespace LiteDB.Internals
         [InlineData(null, 4)]
         [InlineData("secret", 4)]
         [InlineData(null, 2)]
+        [InlineData("secret", 2)]
+        [InlineData(null, 1)]
+        [InlineData("secret", 1)]
         public void Commits_after_a_failed_sync_and_a_reopen_survive_a_power_loss(string password, int syncs)
         {
             var problems = new List<string>();

@@ -726,7 +726,8 @@ The stop is terminal. A failure that reaches the commit or rollback path is reco
 operation, error, time, whether the log file was kept) before the stop; a torn WAL append,
 checkpoint or promotion failure stops the engine without a record in this change (recording
 for those paths arrives with the durability protocol change). After the stop the engine
-performs no further write or sync on its handles, no close-time checkpoint runs, and every later call, reads included,
+performs no further write or sync on its handles, except that after a failed sync it writes once more what
+that sync should have saved ([durable commits](#durable-commits-2818)); no close-time checkpoint runs, and every later call, reads included,
 throws `IOException("Engine closed after an I/O failure ...")` carrying the original failure
 as its inner exception. Dispose and reopen the database: recovery shows exactly the commits
 acknowledged before the failure.

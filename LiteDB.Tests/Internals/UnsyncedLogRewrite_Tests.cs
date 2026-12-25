@@ -26,7 +26,7 @@ namespace LiteDB.Tests.Internals
         {
             _engine = new LiteEngine(new EngineSettings { Filename = _file.Filename });
             _engine.Pragma(Pragmas.CHECKPOINT, 0);
-            _disk = (DiskService)typeof(LiteEngine).GetField("_disk", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(_engine);
+            _disk = Issues.Issue2821SavedCommit_Tests.Disk(_engine);
             _disk.LogRewritten = (position, all) =>
             {
                 if (all) _rest = Math.Min(_rest, position);
@@ -46,9 +46,9 @@ namespace LiteDB.Tests.Internals
         public void A_sync_of_the_writer_beside_a_failed_group_sync_confirms_nothing()
         {
             var first = this.End;
-            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
+            this.Locked(() => { _disk.SlotWritten(0); this.GroupSyncBegins(); });
             this.Locked(() => { _disk.SlotWritten(PAGE_SIZE); _disk.LogSynced(); });
-            this.Locked(() => _disk.GroupSyncEnded(synced: false));
+            this.GroupSyncFails();
             _frames.Should().Equal(0, PAGE_SIZE);
             _rest.Should().Be(first);
         }
@@ -56,7 +56,7 @@ namespace LiteDB.Tests.Internals
         [Fact]
         public void A_sync_of_the_writer_beside_a_group_sync_that_succeeds_is_confirmed_by_its_end()
         {
-            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
+            this.Locked(() => { _disk.SlotWritten(0); this.GroupSyncBegins(); });
             this.Locked(() => { _disk.SlotWritten(PAGE_SIZE); _disk.LogSynced(); });
             this.Locked(() => _disk.GroupSyncEnded(synced: true));
             this.FailedSync();
@@ -91,7 +91,7 @@ namespace LiteDB.Tests.Internals
             var end = this.End;
             this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
             this.Locked(() => _disk.LogCut(end));
-            this.Locked(() => _disk.GroupSyncEnded(synced: false));
+            this.GroupSyncFails();
             _frames.Should().Equal(0);
         }
 
@@ -108,20 +108,54 @@ namespace LiteDB.Tests.Internals
         }
 
         [Fact]
-        public void A_group_sync_that_never_ran_confirms_nothing_and_leaves_the_next_sync_alone()
+        public void A_group_sync_that_has_not_begun_takes_nothing_from_a_sync_of_the_writer()
         {
-            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); _disk.GroupSyncLeft(); });
-            this.FailedSync();
-            _frames.Should().Equal(0);
-            _frames.Clear();
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
             this.Locked(_disk.LogSynced);
             this.FailedSync();
             _frames.Should().BeEmpty();
+            _rest.Should().Be(this.End);
+        }
+
+        [Fact]
+        public void A_group_sync_that_never_ran_confirms_nothing()
+        {
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
+            this.Locked(_disk.GroupSyncStarts);
+            this.Locked(() => _disk.GroupSyncEnded(synced: true));
+            this.FailedSync();
+            _frames.Should().BeEmpty("the next one covered it");
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); _disk.GroupSyncEnded(synced: false); });
+            _frames.Should().BeEmpty("no sync failed");
+            this.FailedSync();
+            _frames.Should().Equal(0);
+        }
+
+        [Fact]
+        public void Storage_that_cannot_sync_confirms_nothing()
+        {
+            this.Locked(() => { _disk.SlotWritten(0); _disk.GroupSyncStarts(); });
+            typeof(DiskService).GetField("_logFlushDegraded", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, true);
+            this.Locked(() => _disk.GroupSyncEnded(synced: true));
+            this.FailedSync();
+            _frames.Should().Equal(0);
         }
 
         private long End => _disk.GetFileLength(FileOrigin.Log);
 
         private void FailedSync() => this.Locked(() => { _rest = long.MaxValue; _disk.RewriteUnsyncedLog(); });
+
+        private void GroupSyncBegins()
+        {
+            _disk.GroupSyncStarts();
+            typeof(DiskService).GetField("_groupSyncBegan", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, true);
+        }
+
+        private void GroupSyncFails()
+        {
+            typeof(DiskService).GetField("_logSyncFailure", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(_disk, new System.IO.IOException());
+            this.Locked(() => _disk.GroupSyncEnded(synced: false));
+        }
 
         private void Locked(Action action)
         {

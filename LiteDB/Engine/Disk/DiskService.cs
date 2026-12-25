@@ -139,6 +139,7 @@ namespace LiteDB.Engine
             }
             catch
             {
+                TryAction(this.RewriteLogBeforeClose, new List<Exception>());
                 TryDispose(_dataPool);
                 TryDispose(_logPool);
                 TryDispose(_dataFactory);

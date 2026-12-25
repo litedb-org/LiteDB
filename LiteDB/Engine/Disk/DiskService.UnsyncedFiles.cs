@@ -28,6 +28,13 @@ namespace LiteDB.Engine
         private long _groupConfirmation = -PAGE_SIZE;
         private HashSet<long> _groupSlots;
 
+        // The grouped sync has begun since its capture; it succeeded with no other one beside it.
+        private volatile bool _groupSyncBegan;
+        private volatile bool _groupSyncStoodAlone;
+
+        // A sync of the log failed, and what it covered was not written again since.
+        private volatile bool _logRewriteDue;
+
         private bool _dataHeaderUnproven;
 
 #if DEBUG || TESTING
@@ -44,17 +51,34 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: while a grouped
-        /// sync runs beside it, that one may get the failure, so its end decides about both.
+        /// sync runs beside it, that one may get the failure, so its end decides about both. One that has not begun,
+        /// or that succeeded before this one began, takes nothing away.
         /// </summary>
         internal void LogSynced()
         {
-            if (_groupSlots != null)
+            this.ConfirmGroupSync();
+            if (_groupSyncBegan && _groupSlots != null)
             {
                 _groupConfirmation = _checksums.LastConfirmedPosition;
                 _groupSlots.UnionWith(_unsyncedSlots);
             }
-            else _syncedConfirmation = _checksums.LastConfirmedPosition;
+            else
+            {
+                _syncedConfirmation = _checksums.LastConfirmedPosition;
+                _groupSlots?.Clear();
+            }
             _unsyncedSlots.Clear();
+        }
+
+        /// <summary>
+        /// The grouped sync succeeded for certain, and its thread still waits for the log writer lock to say so.
+        /// </summary>
+        private void ConfirmGroupSync()
+        {
+            if (!_groupSyncStoodAlone || _groupSlots == null) return;
+            _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
+            _groupSlots = null;
+            _groupSyncBegan = false;
         }
 
         /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows.</summary>
@@ -67,30 +91,26 @@ namespace LiteDB.Engine
         internal void GroupSyncStarts()
         {
             _groupConfirmation = _checksums.LastConfirmedPosition;
+            _groupSyncBegan = false;
+            _groupSyncStoodAlone = false;
+            // Left over when a stop or a Dispose came between the capture and the sync.
+            if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
             _groupSlots = _unsyncedSlots;
             _unsyncedSlots = new HashSet<long>();
         }
 
-        /// <summary>Caller holds the log writer lock.</summary>
+        /// <summary>
+        /// The grouped sync ended, without a failure of any sync of the log (<paramref name="synced"/>) or not. Not
+        /// synced and no failed sync: another failure stopped the engine first. Caller holds the log writer lock.
+        /// </summary>
         internal void GroupSyncEnded(bool synced)
         {
-            if (synced && !_logFlushDegraded)
-            {
-                _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
-                _groupSlots = null;
-            }
-            else if (!synced) this.RewriteUnsyncedLog();
-            this.GroupSyncLeft();
-        }
-
-        /// <summary>
-        /// No grouped sync runs any more, and none confirmed what the last one was to cover.
-        /// Caller holds the log writer lock.
-        /// </summary>
-        internal void GroupSyncLeft()
-        {
+            if (synced && !_logFlushDegraded) _groupSyncStoodAlone = true;
+            this.ConfirmGroupSync();
+            if (!synced && this.LogSyncFailed) this.RewriteUnsyncedLog();
             if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
             _groupSlots = null;
+            _groupSyncBegan = false;
         }
 
         /// <summary>
@@ -99,6 +119,8 @@ namespace LiteDB.Engine
         /// </summary>
         internal void RewriteUnsyncedLog()
         {
+            _logRewriteDue = false;
+            this.ConfirmGroupSync();
             try
             {
                 var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
@@ -107,22 +129,32 @@ namespace LiteDB.Engine
                 if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
                 foreach (var position in _unsyncedSlots)
                 {
-#if DEBUG || TESTING
-                    this.LogRewritten?.Invoke(position, false);
-#endif
                     var start = hidden + position / PAGE_SIZE * frame;
-                    Rewrite(log, start, start + frame);
+                    var written = Rewrite(log, start, start + frame);
+#if DEBUG || TESTING
+                    if (written) this.LogRewritten?.Invoke(position, false);
+#endif
                 }
                 var synced = ChecksumsEnabled ? _syncedConfirmation / PAGE_SIZE + 1 : 0;
+                var rest = Rewrite(log, synced == 0 ? 0 : hidden + synced * frame, long.MaxValue);
 #if DEBUG || TESTING
-                this.LogRewritten?.Invoke(_syncedConfirmation + PAGE_SIZE, true);
+                if (rest) this.LogRewritten?.Invoke(_syncedConfirmation + PAGE_SIZE, true);
 #endif
-                Rewrite(log, synced == 0 ? 0 : hidden + synced * frame, long.MaxValue);
             }
             catch (Exception ex)
             {
                 LOG($"writing the log again after a failed sync failed too: {ex.Message}", "ERROR");
             }
+        }
+
+        /// <summary>
+        /// The engine closes, or did not open. A sync that failed while a reader opened an encrypted log could not write anything
+        /// again, because its thread does not own the log's writer.
+        /// </summary>
+        private void RewriteLogBeforeClose()
+        {
+            if (!_logRewriteDue || _readOnly || _readOnlyStorage || _logFactory.GetLength() == 0) return;
+            using (UninterruptedLock.Enter(this.WalWriter)) this.RewriteUnsyncedLog();
         }
 
         /// <summary>
@@ -141,7 +173,16 @@ namespace LiteDB.Engine
         {
             if (!_dataHeaderUnproven) return;
             var data = _dataPool.Writer.Value;
-            using (UninterruptedLock.Enter(data)) this.SyncCreation(data);
+            try
+            {
+                using (UninterruptedLock.Enter(data)) this.SyncCreation(data);
+            }
+            catch (Exception ex)
+            {
+                // Without its header the database is lost, and every commit in the log with it.
+                System.Threading.Interlocked.CompareExchange(ref _logSyncFailure, WriteFailure.InFile(ex, FileOrigin.Data), null);
+                throw;
+            }
             _dataHeaderUnproven = false;
             _sharedDurability?.KeepHeader(_checksums.HeaderSalt);
         }

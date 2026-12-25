@@ -399,6 +399,9 @@ namespace LiteDB.Tests.Issues
             public void Dispose() => _sync?.Dispose();
         }
 
+        internal static DiskService Disk(LiteEngine engine) => (DiskService)typeof(LiteEngine)
+            .GetField("_disk", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(engine);
+
         internal sealed class SyncErrno : IDisposable
         {
             internal SyncErrno(Func<string, int> errno) => NativeFileSync.SimulateErrno = errno;

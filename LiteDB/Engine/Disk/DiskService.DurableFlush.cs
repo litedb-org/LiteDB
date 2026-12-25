@@ -59,7 +59,7 @@ namespace LiteDB.Engine
         // (see ProveLogSync).
         private volatile bool _logSyncProven;
 
-        // A device sync of the log failed: what no earlier sync covered may be lost, also when a later one succeeds.
+        // A device sync of the log, or of the data header that nothing else can restore, failed: what no earlier sync covered may be lost, also when a later one succeeds.
         private volatile Exception _logSyncFailure;
 
         // Syncs of the log or its name that are running, of the log's writer and of the commit group.
@@ -83,7 +83,7 @@ namespace LiteDB.Engine
             var failure = _logSyncFailure;
             if (failure == null) return;
             // The thread that got it records it only after it has the writer.
-            this.RecordWriteFailure("A device sync of the log", WriteFailure.InFile(failure, FileOrigin.Log));
+            this.RecordWriteFailure("A device sync", WriteFailure.InFile(failure, FileOrigin.Log));
             this.RequireNoWriteFailure();
         }
 
@@ -255,7 +255,7 @@ namespace LiteDB.Engine
             }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
-            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
+            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
         }
 
         /// <summary>
@@ -280,6 +280,7 @@ namespace LiteDB.Engine
         private bool NoteLogSyncFailure(Exception error)
         {
             Interlocked.CompareExchange(ref _logSyncFailure, error, null);
+            _logRewriteDue = true;
             return false;
         }
 
@@ -294,6 +295,7 @@ namespace LiteDB.Engine
         private bool ProveLogSync()
         {
             if (_logSyncProven) return true;
+            this.RequireNoLogSyncFailure();
             // An unverifiable sync proves nothing, and retrying it per allocation would only cost.
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
@@ -340,7 +342,7 @@ namespace LiteDB.Engine
             if (!this.LogDirectorySyncPending) return;
             this.SyncLogDirectory();
             if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
-            Volatile.Read(ref _commitGroup)?.LogSynced();
+            Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
         }
 
         /// <summary>
