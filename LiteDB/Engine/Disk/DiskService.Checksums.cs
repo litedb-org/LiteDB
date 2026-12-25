@@ -216,6 +216,7 @@ namespace LiteDB.Engine
                 using var structural = new StructuralScope(_signals);
                 SetLength(end, FileOrigin.Log);
                 SyncLogBarrier(this.WalWriter);
+                _logPool.DropReaders();
             }
             else _logLength = end - PAGE_SIZE;
             _logTrailingLength = 0;

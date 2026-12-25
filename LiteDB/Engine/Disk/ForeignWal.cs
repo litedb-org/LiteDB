@@ -101,7 +101,7 @@ namespace LiteDB.Engine
                 else current.Slots.Add(ReadSlot(bytes, i * PAGE_SIZE));
             }
             if (generations.Count == 0)
-                return footer == null && HoldsUnreadableCommits(log) ? Content.UnreadableCommits : Content.Ordinary;
+                return footer == null && HoldsUnreadableCommits(log, header) ? Content.UnreadableCommits : Content.Ordinary;
 
             // Damaged by the first, never acknowledged writes of the next generation, which a power loss tore
             // while the truncation before them was lost. Each frame that they hit can have held the newest
@@ -176,12 +176,12 @@ namespace LiteDB.Engine
         /// Commits that checksummed recovery cannot read: a 5.x log, which starts with a legacy page,
         /// an encrypted log beside a data file that is opened without a password, or a database of its own.
         /// </summary>
-        internal static bool HoldsUnreadableCommits(Stream log)
+        internal static bool HoldsUnreadableCommits(Stream log, BufferSlice own = null)
         {
             if (IsEncrypted(log)) return true;
             // Torn frames of this engine: read as 5.x pages, a trailer can pass for a commit.
             if (HoldsTrailer(log)) return false;
-            if (IsDatabase(log)) return true;
+            if (IsDatabase(log, own)) return true;
             // A 5.x log starts with a page of its own. If that one is damaged, the others have to prove more:
             // without any trailer, the content of a torn frame can pass for the header of a page.
             var released = log.Length >= PAGE_SIZE && IsReleasedPage(log, 0);
@@ -213,18 +213,24 @@ namespace LiteDB.Engine
         /// <summary>
         /// Whether a database has the name of this log, as "app-log.db" beside "app.db". No engine starts a log with
         /// an unconfirmed header and page 1 behind it: the header comes last in a transaction, and confirms it.
+        /// A header alone can also be what a crash left of the conversion records of <paramref name="own"/>, the header
+        /// of the data file. A database whose commits are all in its own log looks like that, too.
         /// </summary>
-        internal static bool IsDatabase(Stream log)
+        internal static bool IsDatabase(Stream log, BufferSlice own = null)
         {
-            if (log.Length < 2 * PAGE_SIZE) return false;
+            if (log.Length < PAGE_SIZE) return false;
             var bytes = new byte[2 * PAGE_SIZE];
             log.Position = 0;
-            log.ReadRequired(bytes, 0, bytes.Length);
+            // An encrypted log is read in blocks, and its end can be torn.
+            log.ReadRequired(bytes, 0, (int)Math.Min(log.Length / 16 * 16, bytes.Length));
             if (FileReaderV7.IsVersion(bytes)) return true;
             var header = new BufferSlice(bytes, 0, PAGE_SIZE);
+            if (header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) != HeaderPage.HEADER_INFO ||
+                header.ReadBool(BasePage.P_IS_CONFIRMED)) return false;
             var next = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);
-            return header.ReadString(HeaderPage.P_HEADER_INFO, HeaderPage.HEADER_INFO.Length) == HeaderPage.HEADER_INFO &&
-                !header.ReadBool(BasePage.P_IS_CONFIRMED) && next.ReadUInt32(BasePage.P_PAGE_ID) == 1;
+            if (next.ReadUInt32(BasePage.P_PAGE_ID) == 1) return true;
+            var created = header.ReadInt64(HeaderPage.P_CREATION_TIME);
+            return next.All(0) && !HeaderJournal.IsGarbage(created) && created != own?.ReadInt64(HeaderPage.P_CREATION_TIME);
         }
 
         private static bool HoldsTrailer(Stream log)

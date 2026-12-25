@@ -33,7 +33,7 @@ namespace LiteDB.Engine
         }
 
         // An AES block that was torn while it was written decrypts to garbage. No clock gives such a creation time.
-        private static bool IsGarbage(long created) =>
+        internal static bool IsGarbage(long created) =>
             created < new DateTime(2000, 1, 1).Ticks || created >= new DateTime(2200, 1, 1).Ticks;
 
         // The conversion changes only these bytes, besides the checksum in the place of the transaction ID. They

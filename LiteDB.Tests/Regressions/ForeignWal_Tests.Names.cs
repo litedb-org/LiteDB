@@ -32,6 +32,8 @@ namespace LiteDB.Tests.Regressions
             files.Open(connection).Message.Should().Contain(version == "encrypted" ?
                 "or it is encrypted and this data file is not" : "Rename one of the two databases");
             files.Install(null, database);
+            files.Open(connection).Message.Should().Match(x => connection == "read-only" || x.Contains(version == "encrypted" ?
+                "is encrypted and can hold" : "its log is a database of its own"));
             if (connection != "read-only") files.RefusesTwice(connection);
             File.ReadAllBytes(files.LogName).Should().Equal(database);
         }
@@ -59,6 +61,83 @@ namespace LiteDB.Tests.Regressions
                     files.RefusesTwice("direct");
                     files.Open("direct").Message.Should().Contain("its log is a database of its own");
                 }
+        }
+
+        [Theory]
+        [InlineData("commits in its own log")]
+        [InlineData("initial size")]
+        [InlineData("5.x")]
+        public void Database_of_a_single_page_is_kept(string kind)
+        {
+            // Everything it committed can be in "app-log-log.db".
+            byte[] database;
+            using (var other = new Pair(null))
+            {
+                using (var engine = new LiteEngine(new EngineSettings { Filename = other.Filename, InitialSize = kind == "initial size" ? 10 * PAGE_SIZE : 0 }))
+                    database = Pair.Read(other.Filename);
+            }
+            if (kind == "5.x") database = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db").Take(PAGE_SIZE).ToArray();
+            using var files = new Pair(null);
+            foreach (var data in new[] { Crash(null, 2).Data, ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "plain.db"), null })
+            {
+                files.Install(data, database);
+                files.RefusesTwice("direct");
+                files.Open("direct").Message.Should().Contain("its log is a database of its own");
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Passwords))]
+        public void Torn_start_of_the_own_conversion_records_is_no_database(string password)
+        {
+            var original = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", password == null ? "plain.db" : "encrypted.db");
+            var start = Preamble(password);
+            var records = LegacyRecords(original, new byte[0], password, confirmed: true)[0].Wal;
+            using var files = new Pair(password);
+            // Sectors, and a tear inside the time of the creation, with and without the length of the whole write.
+            foreach (var length in new[] { 66, 68, 512, 4096, PAGE_SIZE })
+                foreach (var size in new[] { length, PAGE_SIZE, PAGE_SIZE + 100, 2 * PAGE_SIZE })
+                {
+                    if (size < length) continue;
+                    var log = records.Take(start + length).Concat(new byte[size - length]).ToArray();
+                    files.Install(original, log);
+                    files.Open("direct").Should().BeNull("{0} of {1} bytes are written", length, size);
+                }
+        }
+
+        [Fact]
+        public void Log_of_5x_that_starts_with_a_commit_of_the_header_is_no_database()
+        {
+            var data = ConvertedWalFiles.Entry("LegacyWalLarge_5_0_21.zip", "closed-plain.db");
+            byte[] Commit(int page, uint transaction)
+            {
+                var bytes = data.Skip(page * PAGE_SIZE).Take(PAGE_SIZE).ToArray();
+                var slice = new BufferSlice(bytes, 0, PAGE_SIZE);
+                slice.Write(transaction, BasePage.P_TRANSACTION_ID);
+                slice.Write(true, BasePage.P_IS_CONFIRMED);
+                return bytes;
+            }
+            using var files = new Pair(null);
+            files.Install(data, Commit(0, 2).Concat(Commit(1, 3)).ToArray());
+            files.Open("direct").Should().BeNull();
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("wal-secret")]
+        public void Checkpoint_after_a_first_frame_was_cut_off_reads_the_new_one(string password)
+        {
+            var (data, wal) = Crash(password, 7);
+            using var files = new Pair(password);
+            // The check of the log read the page of this frame, and the open cut the log.
+            foreach (var length in new[] { PAGE_SIZE, PAGE_SIZE + 16 })
+            {
+                files.Install(data, wal.Take(Preamble(password) + length).ToArray());
+                using var db = files.Database("direct");
+                db.UserVersion = 3;
+                db.Checkpoint();
+                db.UserVersion.Should().Be(3);
+            }
         }
 
         [Theory]
