@@ -92,7 +92,10 @@ namespace LiteDB.Client.Coordinated
                 throw new IOException($"Invalid coordinator message length {length}.");
             var body = new byte[length];
             ReadExactly(stream, body, token);
-            return BsonSerializer.Deserialize(body);
+            // One request or document that is too large or damaged on its way: its code could stop the coordinator's engine.
+            // The message was read whole, so the connection stays in step.
+            try { return BsonSerializer.Deserialize(body); }
+            catch (Exception ex) { throw new LiteException(0, ex, "A message to or from the coordinator could not be read: " + ex.Message); }
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken token)

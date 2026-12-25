@@ -80,6 +80,12 @@ namespace LiteDB
             using (UninterruptedLock.Enter(_gate)) _active.Remove(transaction);
         }
 
+        /// <summary>The error of a refused call of this thread that left its handle active, or null.</summary>
+        internal Exception Refused
+        {
+            get { using (UninterruptedLock.Enter(_gate)) return _active.Select(transaction => transaction.Refused).FirstOrDefault(error => error != null); }
+        }
+
         /// <summary>
         /// Settle every handle. A call executing on another thread finishes first; closing from
         /// inside an executing handle call is rejected before any state changes.

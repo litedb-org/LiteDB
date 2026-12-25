@@ -116,19 +116,24 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>A document cannot be mapped, and the end of the query finds damage: the engine stops, as after a failed query.</summary>
-        [Fact]
-        public void Damage_found_behind_a_document_that_could_not_be_mapped_stops_the_engine()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damage_found_behind_a_document_that_could_not_be_mapped_stops_the_engine(bool handle)
         {
             using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = new MemoryStream() });
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.GetCollection("aged").Insert(new BsonDocument { ["_id"] = 1, ["Age"] = "bad" });
             var damage = LiteException.InvalidDatafileState("injected damage");
-            FailRelease(engine, damage);
+            using var transaction = handle ? db.BeginTransaction() : null;
+            var aged = handle ? transaction.GetCollection<Aged>("aged") : db.GetCollection<Aged>("aged");
+            var hits = FailRelease(engine, damage);
 
-            var failure = Record.Exception(() => db.GetCollection<Aged>("aged").FindAll().ToList());
+            var failure = Record.Exception(() => aged.FindAll().ToList());
 
+            hits().Should().BeGreaterThan(0);
             failure.Should().NotBeNull().And.NotBeSameAs(damage);
-            Attached(failure, damage, QueryKey);
+            if (!handle) Attached(failure, damage, QueryKey);
             Record.Exception(() => db.GetCollection("aged").Count()).Should().NotBeNull("the engine stopped");
         }
 

@@ -466,32 +466,21 @@ namespace LiteDB
             // the database stays open and usable (phase 4).
             _transactionHandles.ThrowIfClosingFromHandleCall();
             Exception failure = null;
+            var refused = _transactionHandles.Refused;
             // False past the close's bound: the thread that finishes the close then releases the engine.
             var settled = false;
             // An engine that stays open keeps its ordinary transactions: they are the engine owner's.
             var endOrdinary = _disposeOnClose && _engine is LiteEngine direct ? direct.EndOrdinaryTransactions : (Action)null;
             try { settled = _transactionHandles.Close(this.ReleaseAfterClose, _closeName, endOrdinary); }
-            catch (Exception error) { failure = error; settled = true; throw; }
-            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
-        }
-
-        private void ReleaseAfterClose(Exception failure)
-        {
-            if (_disposeOnClose) this.ReleaseEngine(failure);
-        }
-
-        // The engine is released even when settling the transaction handles threw (Shared linger design
-        // v2.3 section 8, D8). A Shared connection is then disposed for real and never parked for another
-        // database; the settling failure stays the one reported.
-        private void ReleaseEngine(Exception failure)
-        {
-            if (failure == null) { _engine.Dispose(); return; }
-            try
+            catch (Exception error)
             {
-                if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
-                else _engine.Dispose();
+                failure = error;
+                settled = true;
+                // As the Dispose of the handle: only a rollback failed, and the refused call can be why this using block ends (#2803).
+                if (refused == null) throw;
+                refused.Attach("LiteDB.TransactionCleanupError", error);
             }
-            catch (Exception cleanup) { failure.Attach("LiteDB.EngineDisposeError", cleanup); }
+            finally { if (settled && _disposeOnClose) this.ReleaseEngine(failure); }
         }
     }
 }

@@ -42,8 +42,11 @@ namespace LiteDB
                 first.Attach("LiteDB.TransactionCleanupError", error);
                 return;
             }
-            Exit();
+            Exit(first);
         }
+
+        /// <summary>The last failure of the handle on this thread, while it left the handle active.</summary>
+        internal Exception Refused => State == LiteTransactionState.Active ? _failures.Current : null;
 
         /// <summary>
         /// Close on behalf of the owning database: refuse new calls, wait for an executing call

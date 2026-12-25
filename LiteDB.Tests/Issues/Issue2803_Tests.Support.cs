@@ -148,8 +148,8 @@ namespace LiteDB.Tests.Issues
         private static void Attached(Exception failure, Exception rollback, string key = RollbackKey)
         {
 #if !NET8_0_OR_GREATER
-            // .NET Framework takes only serializable values, which a LiteException is not.
-            if (rollback is LiteException)
+            // .NET Framework takes only serializable values, which the exceptions of LiteDB are not.
+            if (!rollback.GetType().IsSerializable)
             {
                 failure.Data[key].Should().BeOfType<string>().Which.Should().Contain(rollback.Message);
                 return;

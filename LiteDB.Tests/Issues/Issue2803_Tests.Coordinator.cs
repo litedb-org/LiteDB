@@ -307,6 +307,56 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("target").Count().Should().Be(5);
         }
 
+        /// <summary>A file name belongs to the process that asks: the coordinator could have another working directory.</summary>
+        [Fact]
+        public void File_can_be_the_input_of_a_statement_of_a_client()
+        {
+            var export = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("n") + ".json").Replace('\\', '/');
+            File.WriteAllText(export, "[{\"_id\":1},{\"_id\":2}]");
+            try
+            {
+                using var file = new TempFile();
+                using var host = new CoordinatedEngine(file.Filename);
+                using var client = new CoordinatedEngine(file.Filename);
+                using var db = new LiteDatabase(client, disposeOnClose: false);
+                db.GetCollection("target").Insert(new BsonDocument { ["_id"] = 9 });
+                long remote = 0;
+
+                db.GetCollection("target").Insert(db.GetCollection("$file('" + export + "')").FindAll().Select(row =>
+                {
+                    remote = client.IpcReads;
+                    return row;
+                })).Should().Be(2);
+
+                remote.Should().Be(0);
+                db.GetCollection("target").Count().Should().Be(3);
+            }
+            finally { File.Delete(export); }
+        }
+
+        /// <summary>A request that the coordinator refuses to read fails alone.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Message_that_is_too_large_does_not_stop_the_coordinator(bool documents)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            var text = new string('x', 17 * 1024 * 1024);
+
+            var failure = Record.Exception(() => documents
+                ? client.Insert("rows", new[] { new BsonDocument { ["_id"] = 2 }, new BsonDocument { ["_id"] = 3, ["text"] = text } }, BsonAutoId.Int32)
+                : client.Delete("rows", new BsonValue[] { 1, text }));
+
+            failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("could not be read");
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
+            host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32).Should().Be(1);
+            using var db = new LiteDatabase(host, disposeOnClose: false);
+            db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
         private static Exception OnThread(Action action)
         {
             Exception failure = null;

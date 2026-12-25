@@ -79,6 +79,7 @@ namespace LiteDB.Utils
             private void End(Exception failure)
             {
                 _ended = true;
+                this.Current = default;
                 var reader = _reader;
                 _reader = null;
                 try { reader?.Dispose(); }
