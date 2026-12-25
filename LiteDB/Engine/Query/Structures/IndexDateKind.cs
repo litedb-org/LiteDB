@@ -33,6 +33,7 @@ namespace LiteDB.Engine
             "INT32", "INT64", "INT", "LONG", "DOUBLE", "DECIMAL", "BINARY", "OBJECTID", "GUID", "BOOLEAN", "BOOL",
             "DATETIME", "DATETIME_UTC", "DATE", "DATE_UTC", "TO_UTC",
             "LOWER", "UPPER", "LTRIM", "RTRIM", "TRIM", "INDEXOF", "SUBSTRING", "REPLACE", "LPAD", "RPAD", "SPLIT", "IS_MATCH", "MATCH",
+            "LIKE", "LIKE_ANY", "LIKE_ALL",
             "MULTIPLY", "DIVIDE", "MOD", "DOUBLE_NEGATE", "ABS", "ROUND", "POW"
         };
 

@@ -89,7 +89,7 @@ namespace LiteDB.Engine
                             }
                         }
                     }
-                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
+                    this.FindStaleMemberPathDocuments(snapshot, indexer, capacity, null);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
             }
@@ -122,8 +122,9 @@ namespace LiteDB.Engine
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer,
-                        this.FindStaleMemberPathDocuments(snapshot, indexer, null));
+                    var dates = new List<KeyValuePair<PageAddress, BsonValue>>();
+                    var stale = this.FindStaleMemberPathDocuments(snapshot, indexer, null, dates);
+                    this.RepairStaleMemberPathDocuments(snapshot, indexer, stale, dates);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))

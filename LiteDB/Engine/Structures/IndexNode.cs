@@ -48,7 +48,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// The object value that was indexed (max 255 bytes value)
         /// </summary>
-        public BsonValue Key { get; }
+        public BsonValue Key { get; private set; }
 
         /// <summary>
         /// Reference for a datablock address
@@ -188,6 +188,21 @@ namespace LiteDB.Engine
             this.NextNode = value;
 
             _segment.Write(value, P_NEXT_NODE);
+
+            _page.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Replace a date key by another date. All date keys have the same size, so the node keeps its place in the page.
+        /// The caller must put the node in the right order again
+        /// </summary>
+        public void SetDateKey(BsonValue key)
+        {
+            ENSURE(this.Key.IsDateTime && key.IsDateTime, "only a date can replace a date");
+
+            this.Key = key;
+
+            _segment.WriteIndexKey(key, P_KEY);
 
             _page.IsDirty = true;
         }

@@ -12,8 +12,8 @@ cannot be recognized or restored; compare with the `-backup` file if they matter
 write index keys that did not match the documents, or refuse a unique index with a false
 duplicate. Migration now also repairs such keys that 5.0.21 left in a 5.x file.
 
-**If you used a 6.0 prerelease** in a time zone that repeats hours, and dates are indexed or are
-part of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
+**If you used a 6.0 prerelease** on a machine that is not in UTC, and dates are indexed or are part
+of a document `_id`, run `Rebuild()` once. Those files are not migrated again, and their
 indexes can contain wrong keys or a wrong order.
 
 Reading a document with local dates (the default) and writing it back now also keeps an hour that
@@ -21,7 +21,8 @@ summer time repeats. Local time still cannot name a few instants: hours repeated
 changed its UTC offset (Moscow, 2014-10-26), and dates close to the ends of the range. With such
 dates use `UtcDate = true`. This also applies to SQL `UPDATE`, `UpdateMany` and `SELECT ... INTO`,
 and to filters, `ORDER BY` and `GROUP BY` that do not use an index on the date. Index expressions
-that compute with a date, such as `HOUR($.t)` or `DATEADD(...)`, always use local time.
+that compute with a date or make text, such as `HOUR($.t)`, `DATEADD(...)` or `STRING(...)`, read
+local dates when the index is built, whatever `UtcDate` says.
 
 ## Shared mode excludes processes with different named mutexes on Unix
 

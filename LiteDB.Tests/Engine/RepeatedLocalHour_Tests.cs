@@ -178,32 +178,55 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>
-        /// Keys of DateTime.MaxValue never equal the document outside UTC. Regenerating all of them would refuse a healthy
-        /// file with a tight LIMIT_SIZE. A file can also come from a machine in another zone.
+        /// The keys of DateTime.MinValue and MaxValue carry the offset of the zone that wrote them. In another zone they
+        /// must be corrected, and shifted dates always, even if LIMIT_SIZE leaves no room.
         /// </summary>
         [Theory]
-        [InlineData("Europe/Vienna", "Europe/Vienna")]
-        [InlineData("Europe/Vienna", "UTC")]
-        [InlineData("America/New_York", "UTC")]
-        [InlineData("America/New_York", "Europe/Vienna")]
-        public void Opening_an_older_file_with_minimum_and_maximum_dates_needs_no_extra_space(string written, string opened)
+        [InlineData("Europe/Vienna", "Europe/Vienna", false)]
+        [InlineData("Europe/Vienna", "Europe/Vienna", true)]
+        [InlineData("Europe/Vienna", "UTC", false)]
+        [InlineData("Europe/Vienna", "UTC", true)]
+        [InlineData("America/New_York", "UTC", false)]
+        [InlineData("America/New_York", "UTC", true)]
+        public void Opening_an_older_file_corrects_date_keys_without_extra_space(string written, string opened, bool textId)
         {
+            const int count = 2000;
+            var shifted = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+            BsonValue Id(int i) => textId ? new BsonValue("k" + i) : new BsonValue(i);
+            BsonDocument Document(int i, DateTime last) => new BsonDocument
+            {
+                ["_id"] = Id(i),
+                ["t"] = i == 0 ? last : i % 2 == 0 ? DateTime.MaxValue : DateTime.MinValue
+            };
+
             using var file = new TempFile();
             using (new LocalZone(written))
-            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
             {
-                var rows = db.GetCollection("rows");
-                rows.EnsureIndex("t", "$.t");
-                rows.Insert(Enumerable.Range(0, 2000).Select(i => new BsonDocument { ["_id"] = "k" + i, ["t"] = i % 2 == 0 ? DateTime.MaxValue : DateTime.MinValue }));
-                db.Checkpoint();
-                db.LimitSize = new FileInfo(file.Filename).Length + 5 * Constants.PAGE_SIZE;
+                using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, CompactStorage = CompactStorageMode.Legacy }))
+                {
+                    engine.EnsureIndex("rows", "t", BsonExpression.Create("$.t"), false);
+                    engine.Insert("rows", Enumerable.Range(0, count).Select(i => Document(i, shifted.AddHours(1))), BsonAutoId.ObjectId);
+                    IndexMigrationStaleKeys_Tests.RewriteDocument(engine, "rows", Id(0), Document(0, shifted));
+                    engine.Checkpoint();
+                    engine.Pragma(Pragmas.LIMIT_SIZE, new FileInfo(file.Filename).Length);
+                }
+                MakeFileOfVersion5(file.Filename, null);
             }
-            MakeFileOfVersion5(file.Filename, null);
 
             using (new LocalZone(opened))
             using (var db = new LiteDatabase(file.Filename))
             {
-                db.GetCollection("rows").Query().Where("$.t > @0", new DateTime(2020, 1, 1)).Count().Should().Be(1000);
+                var rows = db.GetCollection("rows");
+                int Count(string condition, DateTime value) => rows.Query().Where(BsonExpression.Create(condition, new BsonValue(value))).Count();
+
+                Count("$.t = @0", shifted).Should().Be(1);
+                Count("$.t = @0", shifted.AddHours(1)).Should().Be(0);
+                Count("$.t > @0", shifted).Should().Be(count / 2 - 1);
+                Count("$.t < @0", shifted).Should().Be(count / 2);
+                if (opened != "UTC") return; // elsewhere these two are never found
+
+                Count("$.t = @0", DateTime.MaxValue).Should().Be(count / 2 - 1);
+                Count("$.t = @0", DateTime.MinValue).Should().Be(count / 2);
             }
         }
 
@@ -389,7 +412,8 @@ namespace LiteDB.Tests.Engine
                 "IIF($.t > $.array[0], $.t, $.nested.t)", "IIF($.t = $.nested.t AND $._id > 1, $.t, 1)", "MAX($.list[*].t)", "FIRST($.array[*])",
                 "[$.t, $._id]", "ITEMS($.array)", "DISTINCT($.array[*])", "$.t = $.nested.t", "$.t BETWEEN $.t AND $.nested.t", "COUNT($.array[*])",
                 "{n:LENGTH($.array), t:$.t}", "IIF(IS_NULL($.t), 1, $.t)", "DATETIME($.t)", "DATETIME('2020-01-01T10:00:00')", "TO_UTC($.t)",
-                "BOOLEAN($.t)", "LOWER($.t)", "$.t * 2", "[ABS($._id), $.t]", "$.list[IS_DATETIME(@.t)].t", "LENGTH($.t)"
+                "BOOLEAN($.t)", "LOWER($.t)", "$.t * 2", "[ABS($._id), $.t]", "$.list[IS_DATETIME(@.t)].t", "LENGTH($.t)",
+                "['a' LIKE 'A%', $.t]", "IIF($.t LIKE '2%', 1, $.t)", "$.t = $.nested.t OR $._id > 100"
             }))
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeTrue(source);
@@ -399,7 +423,8 @@ namespace LiteDB.Tests.Engine
             foreach (var source in new[]
             {
                 "HOUR($.t)", "DAY($.t)", "MAP($.list[*] => HOUR(@.t))", "$.list[HOUR(@.t) = 0].t", "{h:HOUR($.t)}", "COALESCE(HOUR($.t), 1)",
-                "IIF(HOUR($.t) = 0, $.t, 1)", "HOUR(MAX($.array[*]))"
+                "IIF(HOUR($.t) = 0, $.t, 1)", "HOUR(MAX($.array[*]))",
+                "IIF($._id = 1, 1, HOUR($.t))", "IIF($._id = 7, HOUR($.t), 1)", "$._id > 0 AND HOUR($.t) = 0", "HOUR($.t) = 0 OR $._id = 1"
             })
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeFalse(source);
