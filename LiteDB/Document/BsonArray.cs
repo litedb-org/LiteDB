@@ -177,7 +177,7 @@ namespace LiteDB
                         index /= 10;
                         digits++;
                     }
-                    length += this.GetBytesCountElement(string.Empty, array[i]) + digits;
+                    length = checked(length + this.GetBytesCountElement(string.Empty, array[i]) + digits);
                 }
 
                 return _length = length;

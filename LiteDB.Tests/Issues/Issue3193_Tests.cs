@@ -52,6 +52,18 @@ namespace LiteDB.Tests.Issues
             rows.Exists("_id = 50").Should().BeTrue();
         }
 
+        // The writers refuse such a vector too, but only after the size check. A document that is also too
+        // large therefore shows which one came first: the check that runs before the engine changes anything.
+        [Theory]
+        [MemberData(nameof(Writes))]
+        public void Vector_is_refused_before_the_document_is_encoded(Write write, Place place)
+        {
+            using var db = new LiteDatabase(":memory:");
+            Fill(db);
+
+            ShouldRefuse(() => Execute(db, write, Vector(place, 5_000_000)), 5_000_000);
+        }
+
         [Theory]
         [MemberData(nameof(Writes))]
         public void Longest_vector_is_stored_and_read_back(Write write, Place place)
@@ -90,16 +102,28 @@ namespace LiteDB.Tests.Issues
             using (var db = new LiteDatabase(connection))
             {
                 var rows = Fill(db);
+                rows.Insert(Enumerable.Range(100, 50).Select(i => Repeated(i, 3)));
+                rows.Insert(Repeated(200, Limit));
                 if (transaction) db.BeginTrans();
-                ShouldRefuse(() => rows.Insert(new BsonDocument { ["_id"] = 9, ["v"] = Vector(Place.Array, Limit + 1) }));
+                ShouldRefuse(() => rows.Insert(Repeated(9, Limit + 1)));
                 if (transaction) db.Rollback();
 
-                rows.Insert(new BsonDocument { ["_id"] = 10, ["v"] = Vector(Place.Array, 3) });
+                rows.Insert(Repeated(10, 3));
                 expected = Dump(db);
-                expected.Should().HaveCount(4);
+                expected.Should().HaveCount(55);
             }
 
-            if (store != Store.Encrypted) File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+            if (store != Store.Encrypted)
+            {
+                var header = File.ReadAllBytes(file.Filename);
+                header[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+                (header[HeaderPage.P_FILE_VERSION] >= HeaderPage.COMPACT_FILE_VERSION).Should().Be(compact == CompactStorageMode.Compact);
+            }
+
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, Password = connection.Password }))
+            {
+                engine.InvalidDatafileState.Should().BeFalse();
+            }
 
             using (var db = new LiteDatabase(connection))
             {
@@ -183,12 +207,9 @@ namespace LiteDB.Tests.Issues
 
             void InsertAll(ILiteCollection<BsonDocument> rows, int length)
             {
-                // Compact storage starts once documents repeat their field names.
-                for (var i = 0; i < 50; i++)
+                for (var i = 100; i < 150; i++)
                 {
-                    var document = new BsonDocument { ["v"] = Vector(Place.Array, length) };
-                    for (var field = 0; field < 15; field++) document["RepeatedPropertyName" + field] = i;
-
+                    var document = Repeated(i, length);
                     if (length > Limit) ShouldRefuse(() => rows.Insert(document));
                     else rows.Insert(document);
                 }
@@ -217,11 +238,40 @@ namespace LiteDB.Tests.Issues
             });
         }
 
-        private static void ShouldRefuse(Action write)
+        // Values shared by reference count many times: the size wrapped around the integer range.
+        [Theory]
+        [InlineData(CompactStorageMode.Legacy, 8_193)]
+        [InlineData(CompactStorageMode.Legacy, 16_384)]
+        [InlineData(CompactStorageMode.Compact, 8_193)]
+        [InlineData(CompactStorageMode.Compact, 16_384)]
+        public void Document_of_more_than_2_GB_is_refused_as_too_large(CompactStorageMode compact, int count)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = compact });
+            var rows = Fill(db);
+            var before = Dump(db);
+            var vector = Vector(Place.Field, Limit);
+
+            Action insert = () => rows.Insert(new BsonDocument { ["_id"] = 9, ["v"] = new BsonArray(Enumerable.Repeat(vector, count)) });
+
+            insert.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            Dump(db).Should().Equal(before);
+            rows.Insert(new BsonDocument { ["_id"] = 10 });
+        }
+
+        // Compact storage starts once documents repeat their field names.
+        private static BsonDocument Repeated(int id, int length)
+        {
+            var document = new BsonDocument { ["_id"] = id, ["v"] = Vector(Place.Array, length) };
+            for (var field = 0; field < 15; field++) document["RepeatedPropertyName" + field] = id;
+            return document;
+        }
+
+        private static void ShouldRefuse(Action write, int length = Limit + 1)
         {
             var error = write.Should().Throw<LiteException>().Which;
             error.ErrorCode.Should().Be(LiteException.INVALID_DATA_TYPE);
-            error.Message.Should().Contain("65536").And.Contain("65535");
+            error.Message.Should().Contain(length.ToString()).And.Contain("65535");
         }
 
         private static ILiteCollection<BsonDocument> Fill(LiteDatabase db)

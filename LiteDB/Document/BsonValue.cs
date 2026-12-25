@@ -679,6 +679,7 @@ namespace LiteDB
         /// <summary>
         /// Returns how many bytes this BsonValue will consume when converted into binary BSON
         /// If recalc = false, use cached length value (from Array/Document only)
+        /// Throws OverflowException above 2 GB, which values shared by reference reach without using that memory
         /// </summary>
         internal virtual int GetBytesCount(bool recalc)
         {
@@ -718,12 +719,12 @@ namespace LiteDB
             // check if data type is variant
             var variant = value.Type == BsonType.String || value.Type == BsonType.Binary || value.Type == BsonType.Guid;
 
-            return
+            return checked(
                 1 + // element type
                 StringEncoding.UTF8.GetByteCount(key) + // CString
                 1 + // CString \0
                 value.GetBytesCount(true) +
-                (variant ? 5 : 0); // bytes.Length + 0x??
+                (variant ? 5 : 0)); // bytes.Length + 0x??
         }
 
         #endregion

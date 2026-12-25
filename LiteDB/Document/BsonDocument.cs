@@ -189,7 +189,7 @@ namespace LiteDB
 
                 foreach(var element in this.RawValue)
                 {
-                    length += this.GetBytesCountElement(element.Key, element.Value);
+                    length = checked(length + this.GetBytesCountElement(element.Key, element.Value));
                 }
 
                 return _length = length;

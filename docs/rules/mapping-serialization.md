@@ -40,7 +40,7 @@ One successful `FindById` does not establish compatibility.
 
 A stored document may nest at most `BufferReader.MAX_BSON_NESTING_DEPTH` documents and
 arrays, itself included. `DocumentWriteCheck` refuses more before `Insert`, `Update` or
-`Upsert` changes anything; add other rules about unstorable values there, and throw an
+`Upsert` changes anything; add other rules about unstorable values there (as for vectors of more than 65,535 values), and throw an
 ordinary `LiteException`, never `ENSURE`, which stops the engine. Released versions had no
 limit, so readers of stored documents set `AllowDeeperNesting`, decode without recursion,
 and rebuild copies such documents unchecked. New recursion over documents or arrays needs
