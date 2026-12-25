@@ -30,6 +30,8 @@ is still alive preserves that owner's transaction: `Commit` throws, `Rollback` r
 `Dispose` on another thread rolls the open transaction back. Its owner's `Commit` then throws
 (`ObjectDisposedException` or `LiteException` 137), also while that `Dispose` is still running and
 also when it is repeated. It never returns `false` for that work (#3212); `Rollback` may.
+In Shared mode the owner's thread is free for another database of the same file only once that
+`Dispose` has returned. Until then the other database refuses it, also after `Rollback` returned `false`.
 
 ## A storage failure that discards the transaction (Shared)
 

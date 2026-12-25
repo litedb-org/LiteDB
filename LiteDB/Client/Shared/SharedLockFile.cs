@@ -247,6 +247,7 @@ namespace LiteDB.Client.Shared
 
         private static void CreateFile(string path)
         {
+            DatabaseFileRights.Create(path, path.Substring(0, path.Length - "-lock".Length));
             using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
         }
 

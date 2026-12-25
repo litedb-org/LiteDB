@@ -83,7 +83,7 @@ namespace LiteDB.Client.Shared
         /// gets an unlocked entry, which only this process knows (<see cref="Unlocked"/>), with
         /// <see cref="EngineSettings.NativeAdmissionOff"/> set (D-23).</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
-            bool readOnlyFallback = false, bool allowUnqualified = false)
+            bool readOnlyFallback = false, bool allowUnqualified = false, bool protectedReads = false)
         {
             // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
             // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
@@ -102,7 +102,7 @@ namespace LiteDB.Client.Shared
             if (shared) RefuseUnqualifiedCreate(settings, create, allowUnqualified);
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
             NativeAdmission admission;
-            do admission = TryOpen(settings, shared, create, allowUnqualified, dataInodeFallback, pathGate);
+            do admission = TryOpen(settings, shared, create, allowUnqualified, dataInodeFallback, protectedReads, pathGate);
             while (admission == null);
             return admission;
         }
@@ -117,7 +117,7 @@ namespace LiteDB.Client.Shared
         /// replaced a database file meanwhile: the opened file may be the old one, so open again. (A creator needs no such
         /// look: it holds the path fence, which every creator and every replacement takes.)
         /// </summary>
-        private static NativeAdmission TryOpen(EngineSettings settings, bool shared, bool create, bool allowUnqualified, bool dataInodeFallback, PathFence pathGate)
+        private static NativeAdmission TryOpen(EngineSettings settings, bool shared, bool create, bool allowUnqualified, bool dataInodeFallback, bool protectedReads, PathFence pathGate)
         {
             var replacements = Volatile.Read(ref _replacements);
             RebuildRecovery.EnsureAvailable(settings);
@@ -146,7 +146,7 @@ namespace LiteDB.Client.Shared
                 using (UninterruptedLock.Enter(Gate))
                 {
                     // A refused file gives its locks back before another open of this process can meet them.
-                    try { return replacements == _replacements ? Register(settings, shared, create, dataInodeFallback, pathGate, directory, ref file) : null; }
+                    try { return replacements == _replacements ? Register(settings, shared, create, dataInodeFallback, protectedReads, pathGate, directory, ref file) : null; }
                     finally { file?.Dispose(); }
                 }
             }
@@ -171,7 +171,7 @@ namespace LiteDB.Client.Shared
 
         /// <summary>Under <see cref="Gate"/>: joins the entry of <paramref name="file"/>, or takes its locks and enters it
         /// (<paramref name="file"/> is null then). A missing file is created in the qualified <paramref name="directory"/>.</summary>
-        private static NativeAdmission Register(EngineSettings settings, bool shared, bool create, bool dataInodeFallback, PathFence pathGate, StorageVolume directory, ref DatabaseFileLock file)
+        private static NativeAdmission Register(EngineSettings settings, bool shared, bool create, bool dataInodeFallback, bool protectedReads, PathFence pathGate, StorageVolume directory, ref DatabaseFileLock file)
         {
             if (shared && !settings.SharedOneFile) FollowOldEntry(settings, pathGate, create);
             if (file == null)
@@ -188,7 +188,7 @@ namespace LiteDB.Client.Shared
             {
                 // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
                 // its first opener typed (D-33: a creator's path keeps the typed name).
-                if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
+                if (entry.Shared != shared || (shared && (entry.OneFile != settings.SharedOneFile || entry.ProtectedReads != protectedReads)) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
                     DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                     throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
                         { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
@@ -227,15 +227,28 @@ namespace LiteDB.Client.Shared
                     {
                         throw new AdmissionConflictException(error.Message);
                     }
-                    ClaimFamily(file, settings.SharedOneFile);
+                    // Under the database mutex both protocols are the same: such a reader belongs to neither.
+                    if (!protectedReads) ClaimFamily(file, settings.SharedOneFile);
                 }
                 RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
             }
-            entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
+            entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, ProtectedReads = protectedReads, References = 1, Candidate = candidate };
             Entries.Add(entry.Key, entry);
             if (file.FolderKeyed) Enter(entry);
             file = null;
             return new NativeAdmission(entry);
+        }
+
+        /// <summary>Whether connections of this process read the file without taking part in its coordination.</summary>
+        internal static bool HasProtectedReaders(string canonicalPath)
+        {
+            lock (Gate)
+            {
+                foreach (var entry in Entries.Values)
+                    if (entry.ProtectedReads && string.Equals(entry.Path, canonicalPath,
+                        DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+                return false;
+            }
         }
 
         private static void ClaimFamily(DatabaseFileLock file, bool oneFile)

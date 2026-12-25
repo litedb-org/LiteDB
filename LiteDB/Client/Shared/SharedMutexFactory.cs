@@ -90,6 +90,17 @@ namespace LiteDB
             }
         }
 
+        /// <summary>
+        /// Windows: an auto-reset event that every account and session of the machine can use, as the
+        /// mutexes here. Null when the system refuses it (an object of that name that denies this
+        /// account, a sandbox): events are only hints, so the caller goes on without one.
+        /// </summary>
+        internal static EventWaitHandle TryCreateEvent(string name)
+        {
+            try { return WindowsMutex.CreateEvent(MutexPrefix + name); }
+            catch (Win32Exception) { return null; }
+        }
+
 #if NET6_0_OR_GREATER
         private static bool IsWindows()
         {
@@ -109,13 +120,31 @@ namespace LiteDB
 
             public static Mutex Create(string name)
             {
+                var handle = WithWorldAccess(attributes =>
+                    NativeMethods.CreateMutexEx(ref attributes, name, 0, NativeMethods.MUTEX_ALL_ACCESS));
+                var mutex = new Mutex();
+                mutex.SafeWaitHandle = handle;
+                return mutex;
+            }
+
+            public static EventWaitHandle CreateEvent(string name)
+            {
+                var handle = WithWorldAccess(attributes => NativeMethods.CreateEventEx(ref attributes, name, 0,
+                    NativeMethods.SYNCHRONIZE | NativeMethods.EVENT_MODIFY_STATE));
+                var result = new EventWaitHandle(false, EventResetMode.AutoReset);
+                result.SafeWaitHandle = handle;
+                return result;
+            }
+
+            private static SafeWaitHandle WithWorldAccess(Func<NativeMethods.SECURITY_ATTRIBUTES, IntPtr> create)
+            {
                 IntPtr descriptor = IntPtr.Zero;
 
                 try
                 {
                     if (!NativeMethods.ConvertStringSecurityDescriptorToSecurityDescriptor(WorldAccessSecurityDescriptor, SddlRevision1, out descriptor, out _))
                     {
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create security descriptor for shared mutex.");
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create security descriptor for a shared object.");
                     }
 
                     var attributes = new NativeMethods.SECURITY_ATTRIBUTES
@@ -125,17 +154,14 @@ namespace LiteDB
                         lpSecurityDescriptor = descriptor
                     };
 
-                    var handle = NativeMethods.CreateMutexEx(ref attributes, name, 0, NativeMethods.MUTEX_ALL_ACCESS);
+                    var handle = create(attributes);
 
                     if (handle == IntPtr.Zero || handle == NativeMethods.InvalidHandleValue)
                     {
-                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create shared mutex with global access.");
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create a shared object with global access.");
                     }
 
-                    var mutex = new Mutex();
-                    mutex.SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true);
-
-                    return mutex;
+                    return new SafeWaitHandle(handle, ownsHandle: true);
                 }
                 finally
                 {
@@ -151,6 +177,8 @@ namespace LiteDB
         {
             public static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
             public const uint MUTEX_ALL_ACCESS = 0x001F0001;
+            public const uint SYNCHRONIZE = 0x00100000;
+            public const uint EVENT_MODIFY_STATE = 0x0002;
 
             [StructLayout(LayoutKind.Sequential)]
             public struct SECURITY_ATTRIBUTES
@@ -171,6 +199,13 @@ namespace LiteDB
             [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
             public static extern IntPtr CreateMutexEx(
                 ref SECURITY_ATTRIBUTES lpMutexAttributes,
+                string lpName,
+                uint dwFlags,
+                uint dwDesiredAccess);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            public static extern IntPtr CreateEventEx(
+                ref SECURITY_ATTRIBUTES lpEventAttributes,
                 string lpName,
                 uint dwFlags,
                 uint dwDesiredAccess);

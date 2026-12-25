@@ -214,6 +214,9 @@ namespace LiteDB.Engine
                 SimulateInstallFailure?.Invoke("before-source-backup");
 #endif
 
+                // the replacement keeps the rights of the file it replaces, whoever rebuilds
+                LiteDB.Client.Shared.DatabaseFileRights.Copy(tempFilename, _settings.Filename);
+
                 // rename source filename to backup name
                 FileHelper.Exec(5, () => File.Move(_settings.Filename, backupFilename));
                 movedSource = true;

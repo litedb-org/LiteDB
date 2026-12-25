@@ -114,6 +114,9 @@ namespace LiteDB.AotSmokeTests
             ("LIFTED_COMPARE~4", "LIFTED_COMPARE($.age, 30, '>', false)"),
             ("LIFTED_COMPARE~4", "LIFTED_COMPARE($.nothing, 30, '<', true)"),
 
+            // parsed text (LINQ parsers of captured text)
+            ("PARSED~3", "PARSED(INT32('30'), '30', 'INT32') = 30"),
+
             // strings
             ("LOWER~1", "LOWER($.name)"),
             ("UPPER~1", "UPPER($.name)"),

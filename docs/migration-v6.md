@@ -38,6 +38,7 @@ normal app is most likely to hit.
 | LINQ: `x.N < 5` on a nullable member | Rows where `N` is null no longer match, as in C# | `x.N < 5 \|\| x.N == null` if you want them |
 | LINQ range on an enum stored by name: `x.Level >= Level.Mid` | Throws `InvalidOperationException`. 5.0.21 compared the names as text and returned wrong rows | `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)` |
 | LINQ on something the engine cannot compute: `(x.End - x.Start) < limit`, `x.Length.TotalHours > 2`, `x.Offset.Year == 2024`, `x.Address.Host == "a"` | Throws `NotSupportedException`. 5.0.21 compared with null and returned wrong rows | Compare the stored value: `x.Start > DateTime.Now.AddDays(-30)`, `x.Length > TimeSpan.FromHours(2)`, or filter in memory. [All cases](release-notes.md#linq-changes) |
+| LINQ with text that cannot be parsed: `x.At > DateTime.Parse(text)`, also `int.Parse`, `Guid.Parse`, `Convert.ToInt32` | Throws `LiteException` when `text` is invalid or null. 5.0.21 compared with null: `>` returned every document, and `DeleteMany` deleted it | Check `text` first. `text == null \|\| x.At > DateTime.Parse(text)` works |
 | Compares a `decimal` member with a fractional `double`: `Find("Price = 31.6")`, `Query.EQ("Price", 31.6)`, `x.Price == (decimal)d`, `(double)x.Price == d` | No longer matches, and `>= 31.6` misses the boundary | `Query.EQ("Price", 31.6m)`, a `decimal` variable in LINQ, or `DECIMAL(31.6)` in SQL and string expressions |
 | Raw documents with a `ulong` above 2^53, such as a Discord or Twitter ID: `doc["_id"] = 175928847299117063UL`, `col.FindById(id)`, `Query.EQ("user", id)` | Documents that 5.0.21 wrote are no longer found: `FindById` returns null, `Update` returns `false`, `Upsert` inserts a second document. Classes with `ulong` members are not affected | `col.FindById((double)id)`, or [rewrite the keys once](#large-ulong-values-in-raw-documents) |
 | `var q = col.Query().Select(x => x.Name); q = q.Limit(10);` | Does not compile (CS0266) | `ILiteQueryableResult<string> q = …` |
@@ -487,6 +488,7 @@ and [commit-cut tests](../LiteDB.Tests/Internals/TransactionHandleReviewSafety_T
 | LINQ: a cast between `decimal` and `double` compares exactly too: `(double)x.Price == d` and `x.Price == (decimal)d` no longer match a stored `31.6m` for `d = 31.6` | Use a `decimal` variable: `x.Price == 31.6m`. In SQL and string expressions: `Price = DECIMAL(31.6)` | [Numeric comparison](release-notes.md#breaking-change-exact-numeric-comparison) |
 | LINQ range operators on an enum stored by name throw `InvalidOperationException`; 5.0.21 compared the names as text and returned wrong rows | List the values: `x.Level == Level.Mid \|\| x.Level == Level.High`, or `levels.Contains(x.Level)`. `BsonMapper.EnumAsInteger` makes ranges work for data stored that way from the start | [Release notes](release-notes.md#linq-changes) |
 | LINQ throws `NotSupportedException` for a member, operator or conversion that the engine cannot compute, also in `Select`, `OrderBy` and `EnsureIndex`; 5.0.21 got null for it, which sorts below every value, so `<` matched every row | Compare the stored value itself, or filter in memory. `mapper.RegisterType<T>` with your own stored form keeps members and operators of `T` available | [Release notes](release-notes.md#linq-changes), [tests](../LiteDB.Tests/Mapper/LinqUnsupported_Tests.cs) |
+| LINQ throws `LiteException` (`INVALID_FORMAT`) when a parser gets invalid or null text that does not come from the document: `Parse` of `DateTime`, `Guid`, `int`, `long`, `double` and `decimal`, `new Guid(text)`, `new ObjectId(text)`, `Convert.ToInt32` and its siblings, `Convert.FromBase64String`; 5.0.21 used null. The database still parses, with its own culture. Text of the document (`int.Parse(x.Text)`) gives null for that document, as before | Check the text before the query | [Release notes](release-notes.md#linq-changes), [tests](../LiteDB.Tests/Mapper/LinqParsedText_Tests.cs) |
 | LINQ: a `char` member equals a `char`: `x.Code == 'b'`. `Count` of a dictionary or a `BsonDocument` is its number of entries. 5.0.21 never matched the first and answered 1 for the second | Nothing | same |
 | LINQ honours the `StringComparison` argument of `StartsWith`, `EndsWith`, `Contains` and `Equals`; 5.0.21 ignored it and used the database collation | `StringComparison.OrdinalIgnoreCase`, or drop the argument to use the collation | [Release notes](release-notes.md#linq-changes) |
 | LINQ lifted `<`, `<=`, `>`, `>=` are false when either operand is null; 5.0.21 returned null rows for `x.N < 5` because BSON null sorts below numbers | Add `\|\| x.N == null` where the old rows were wanted. Nullable `==`/`!=`, SQL, raw `BsonExpression` text and stored index expressions keep total-order null comparison | [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons), [tests](../LiteDB.Tests/Mapper/LinqLiftedComparison_Tests.cs) |
@@ -507,10 +509,12 @@ Listed here until the tables above absorb them; details are in the release notes
 | A filename with a custom `TempStream` or `LogStream` goes through Direct host admission and must present the same stream instances as other openers of the file | Share the stream instances, or open with a custom `DataStream` for an independent engine | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
 | Shared mode with a filename and a custom `TempStream` or `LogStream` takes shared native admission and is refused next to a live Direct connection | Do not mix Direct and Shared on one file | [Release notes](release-notes.md#direct-process-host-admission-and-index-ensure-changes) |
 | A Shared explicit transaction discarded by a storage failure (also one another thread's read caused) makes the owner's `Commit` throw that failure; `Rollback` returns false | Treat the exception as "writes lost"; dispose and reopen before retrying | [Release notes](release-notes.md#shared-explicit-transactions-after-a-storage-failure-v6-migration-note) |
+| `new LiteDatabase` in the default Shared mode reads the file, so it waits while another process holds a transaction or one long write, or converts or recovers the file. 5.0.21 waited at the first call instead. Without an end it throws 120 (`LOCK_TIMEOUT`) after `TIMEOUT` (60 seconds by default); a conversion that goes on is waited for | None. For a file of several gigabytes, open it once alone after the upgrade | [How long an open waits](shared-one-file-ownership.md#how-long-an-open-waits) |
 | One-file Shared checkpoints empty the WAL next to attached processes; only an open read keeps it (`WalHeldByReader` event) | Dispose results and cursors promptly | [Release notes](release-notes.md#the-wal-while-several-processes-have-the-database-open) |
+| Unix: the log, the sort file and the files of Shared mode get the read and write bits, the group and the access list of the data file, and a rebuild keeps them. 5.0.21 left them to the umask, so with a data file of mode `0600` the log could be readable for everybody, and in v6 prereleases a second account could not open the database | None. After you change the rights of a data file, change those of the files beside it too (`chmod 660 test.db* test-log.db`, on macOS also `.litedb-admission/*`) | [Several accounts](shared-mode-safety.md#cross-process-exclusion-on-unix) |
 | Unix Shared mode takes an exclusive flock on a persistent empty `<database>-lock` with every mutex acquisition | Give every account read access (on Linux NFS also write access); move or delete it with the database only after all participants closed | [Cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix) |
 | <a id="unix-read-only-shared"></a>A Unix read-only Shared open in a directory the account cannot write, or on a read-only file system, is refused unless `<database>-lock` exists (5.0.21 and earlier v6 builds read there through the legacy read-only fallback without creating a file) | Pre-create an empty `<database>-lock` readable by every account, or grant create rights; on a read-only mount, pre-create it before mounting the file system read-only, or mount it writable | [Release notes](release-notes.md#shared-mode-excludes-processes-with-different-named-mutexes-on-unix) |
-| A default read-only Shared open whose one-file coordination files cannot be created or opened for lack of permission, or on a read-only file system, falls back to protected legacy reads (as dev did); any other one-file attach failure throws from the constructor, with no fallback | On Unix also provide `<database>-lock` (row above); otherwise fix the reported cause and reopen | [Mapped reads scope](shared-mapped-operations.md), [default policy](shared-one-file-prototype.md) |
+| A default read-only Shared open whose one-file coordination files cannot be created or opened for lack of permission, or on a read-only file system, reads under the database mutex, next to writers, as 5.0.21 did (D-41): writers wait while one of its results is open, and next to a writer that never pauses it can wait until `TIMEOUT`; any other one-file attach failure throws from the constructor, with no fallback | Dispose results promptly. On Unix also provide `<database>-lock` (row above); otherwise fix the reported cause and reopen | [Several accounts](shared-mode-safety.md#cross-process-exclusion-on-unix), [Mapped reads scope](shared-mapped-operations.md), [default policy](shared-one-file-prototype.md) |
 | A stopped 5.x database whose WAL is not empty converts on the first writable open, including the default Shared open when it is the only participant. It is refused with 120 (`LOCK_TIMEOUT`) while another connection may still read the WAL: a Shared connection in another process, or a query result or snapshot in the same one that is still open after a wait of about one second. In the default Shared mode a process that opens the file during that wait ends it with the same 120; nothing is lost, repeat the write after that process has closed the file. It is refused with 103 when the WAL is invalid or belongs to another database; neither file changes | Stop every 5.x process and keep the WAL beside the data file; dispose open readers before the first writable open; never delete the WAL to get past a refusal | [Legacy WAL conversion](release-notes.md#legacy-wal-conversion-5x-files) |
 
 ### API, mapper and package changes since 5.0.21
@@ -539,7 +543,7 @@ binaries compiled against 5.0.21 can fail with `MissingMethodException`.
 | Use after `Dispose`, and a Direct call that is running when another thread disposes its database, throw `LiteException` 137 (5.0.21: mostly `ObjectDisposedException`). The call's uncommitted work is rolled back; other open databases of the file go on. If the message says that a commit was running, the commit may have been saved: look before you repeat it. In Shared mode `Commit()` on a disposed database throws too; 5.0.21 returned `false`, although the work was lost; a missing file opened read-only throws `LiteException` 101 (5.0.21: `FileNotFoundException`) | Change the `catch` | same |
 | `Thread.Interrupt` no longer ends a commit, rollback, release or `Dispose` that has begun: the call finishes, and the next wait of that thread throws. A wait for another writer still ends with `ThreadInterruptedException`, and other threads are never affected. In 5.0.21 such a call failed, and it could leave a transaction or a lock behind | Expect the interrupt also after a database call that succeeded | [Decision D-39](v6-decisions.md) |
 | A write in a `BeginTrans` on a read-only connection throws `IOException` when it is made; 5.0.21 accepted it and threw at `Commit`: `FileNotFoundException` without a log file, `NotSupportedException` with one. Transactions that only read work as before | Nothing | same |
-| New files beside the database: on Unix a `.litedb-admission` folder, in Shared mode also `<database>-lock` and `<database>-shm`, or `<database>-readers` in the two-file protocol. They stay after closing | `Directory.Delete(folder, recursive: true)` | same |
+| New files beside the database: on Unix a `.litedb-admission` folder, in Shared mode also `<database>-lock` and `<database>-shm`, or `<database>-readers` in the two-file protocol. They stay after closing. They hold no data: you can move or copy the database with or without them, but always with its log | `Directory.Delete(folder, recursive: true)` | same |
 | LINQ on a `BsonDocument` collection or on `FileStorage` throws `NotSupportedException` when a lambda captures one of your own objects as a value: `col.Find(x => owners.Contains(x["owner"]))` with `Person` objects. 5.0.21 mapped them through reflection. Typed collections are not affected | `mapper.RegisterType<Person>(…)`, or convert the objects to `BsonDocument` before the query | same, and [AOT guide](AOT.md) |
 | Trimmed and Native AOT apps get new warnings (IL2026, IL3050) from typed collections. 5.0.21 gave none, though it was no safer | [AOT guide](AOT.md) | same |
 | Typed dictionary keys use the invariant culture; 5.0.21 keys written in a decimal-comma culture (`"9,9"`) fail with 221 `MAPPING_ERROR` when the dictionary is an entity member, and with `ArgumentException` when it is deserialized directly. `DateTimeOffset` keys, which 5.0.21 could write but not read back into an entity, are written in the round-trip format (`2024-04-03T10:20:30.0000000+02:00`). Keys written by earlier versions are read with the current culture, that is, correctly under the culture that wrote them | Rewrite those keys to the invariant spelling before upgrading | same |
@@ -562,6 +566,14 @@ Not affected: `ulong` members of mapped classes, which both versions store as In
 values that a Double holds exactly, such as everything up to 2^53. Field values above
 `long.MaxValue` become negative Int64s in v6, so `n > 0` and sorting change for them.
 
+To see whether a file has such keys, count them. Do the same for each other field that may
+hold a large `ulong`. Doubles that your application stored as Doubles are counted too:
+
+```csharp
+const double limit = 9007199254740992; // 2^53
+var affected = col.FindAll().Count(doc => doc["_id"].IsDouble && doc["_id"].AsDouble >= limit);
+```
+
 `(double)id` is the value 5.0.21 used. It finds the old documents, and
 `doc["_id"] = (double)id` keeps writing them as before:
 
@@ -570,8 +582,13 @@ var doc = col.FindById((double)id);
 var mine = col.Find(Query.EQ("user", (double)id));
 ```
 
+v6 does not look for the rounded value by itself: two IDs can round to the same Double, and
+an `Update` or `Delete` could then change the wrong document. So rewrite the keys once, or
+keep using `(double)id`.
+
 The file does not contain the exact ID, so a rewrite needs the IDs from your application.
-This loop gives each known ID its exact key. It can run again, also for IDs you learn later:
+**Run it on a copy of the database first**, and check the result there. This loop gives each
+known ID its exact key. It can run again, also for IDs you learn later:
 
 ```csharp
 var twice = new List<ulong>();
@@ -589,10 +606,19 @@ foreach (ulong id in knownIds)
 db.Commit();
 ```
 
+Then count again: what is left has an ID that was not in `knownIds`. `twice` lists the IDs
+that have an old and a new document; the loop changes neither.
+
 For another field, also one that refers to such a key, look the documents up with
-`(double)id`, assign `doc["user"] = id` and `Update` them. IDs that round to the same Double shared one document in 5.0.21, where the
-last write won: the loop gives it to the first of them, so check a field that tells them
-apart if your IDs can be that close (IDs around 10^18 round to steps of 128).
+`(double)id`, assign `doc["user"] = id` and `Update` them.
+
+**Two IDs that round to the same Double** shared one document in 5.0.21, where the last write
+won. IDs around 10^18 round to steps of 128. The loop gives that document to the first of the
+two in `knownIds`, which can be the wrong one, and the other ID finds nothing. In another
+field, the documents of both IDs hold the same number, and `(double)id` finds them all. The
+file cannot tell the two apart: if your IDs can be that close, compare a field that can
+before you rewrite.
+
 [Tests](../LiteDB.Tests/Document/UnsignedKeyMigration_Tests.cs) run the loop as it stands here.
 
 ### Compiled packages
@@ -667,7 +693,7 @@ Use the exception message as well as its type/code; admission errors often have
 | 103 `INVALID_DATABASE` ("its log file holds a page (ID ...) that is not a valid page of its type", "commits the header of another database", "a committed page (ID ...) beyond any page") | A 5.x log that is damaged, or that belongs to another data file. Neither file changes | Keep both files: the log can hold commits that the data file does not have, so do not delete it or go on without it. Put the data file and log that belong together back side by side. For a damaged page, let 5.0.21 open and close copies of both files, check their data, and open the copies with v6. [Legacy WAL validation](release-notes.md#legacy-wal-conversion-5x-files) |
 | 0 (message-specific) | Read-only open of an unmigrated file with `legacy index scan=false`, or migration capacity exceeds LIMIT_SIZE | Open writable once, remove that setting, or raise the explicit migration budget as the message directs. [Migration admission](../LiteDB/Engine/Engine/IndexMigration.cs), [capacity](../LiteDB/Engine/Engine/IndexMigrationCapacity.cs) |
 | 110 `INDEX_DUPLICATE_KEY` | Corrected ordering reveals unique collisions | Correct source keys using a compatible workflow before migration. [Preflight](../LiteDB.Tests/Engine/IndexMigrationPreflight_Tests.cs) |
-| 120 `LOCK_TIMEOUT` | Held Shared writer/handle, or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
+| 120 `LOCK_TIMEOUT` | Held Shared writer/handle, also while opening; a process that hangs while it opens or closes the database; or legacy WAL still needed by readers | Finish/dispose holders; close readers before offline retry. [Handles](transaction-handles.md), [legacy WAL](release-notes.md#legacy-wal-conversion-5x-files) |
 | 138 `UNSUPPORTED_FILE_VERSION` | Unsupported data-file version | Preserve files and use an engine supporting that version; do not force a downgrade. [Formats](rules/compatibility.md) |
 | 139 `REBUILD_INCOMPLETE` | Interrupted replacement/rebuild | Keep every file the marker names. The original is the data file **and** its log, each at its live or its backup name; put both back before you remove the marker. [Recovering a guarded database](rebuild-recovery.md) |
 | 140 `CHECKSUM_MISMATCH` | Damaged checksummed data | Preserve evidence and restore a verified backup; do not suppress integrity validation. [Checksums](page-and-wal-checksums.md) |

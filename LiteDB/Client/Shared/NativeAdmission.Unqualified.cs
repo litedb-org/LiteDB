@@ -125,14 +125,15 @@ namespace LiteDB.Client.Shared
         // Storage that cannot hold native admission is refused, unless the settings opt in: legacy Shared then
         // opens with an unlocked entry (D-23). Shared one-file requires native admission: an explicit request
         // refuses there, before creating a file, and the default selection falls back to legacy.
-        internal static NativeAdmission OpenShared(EngineSettings settings, bool readOnlyFallback = false)
+        /// <param name="protectedReads">A reader that takes no part in either protocol (<see cref="SharedProtectedReaders"/>).</param>
+        internal static NativeAdmission OpenShared(EngineSettings settings, bool readOnlyFallback = false, bool protectedReads = false)
         {
             if (!IsFile(settings)) return null;
             var explicitOneFile = settings.SharedOneFile && settings.SharedOneFileOverride == true;
             if (settings.NativeAdmissionOff != null && explicitOneFile)
                 throw new System.PlatformNotSupportedException("SharedOneFile requires native database admission: " + settings.NativeAdmissionOff + ". " + OneFileRemedy);
             var admission = settings.NativeAdmissionOff != null ? OpenPlatformUnlocked(settings, settings.NativeAdmissionOff, shared: true)
-                : Open(settings, shared: true, readOnlyFallback: readOnlyFallback, allowUnqualified: !explicitOneFile);
+                : Open(settings, shared: true, readOnlyFallback: readOnlyFallback, allowUnqualified: !explicitOneFile, protectedReads: protectedReads);
             settings.NativeAdmitted = !admission.Unlocked;
             if (admission.Unlocked) settings.SharedOneFile = false;
             ReportUnsafeStorage(admission._entry);

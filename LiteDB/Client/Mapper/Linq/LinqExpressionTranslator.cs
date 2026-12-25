@@ -251,7 +251,7 @@ namespace LiteDB
             if (node.NodeType == ExpressionType.Coalesce && IsUnsupportedCoalesce(node))
                 return EvaluateOrRefuse(node, $"{TypeName(node.Left.Type)} ?? {TypeName(node.Type)}");
             if (node.NodeType == ExpressionType.Coalesce)
-                return Call("COALESCE", new[] { Translate(node.Left), Translate(node.Right) }, _context, _parameters);
+                return TranslateCoalesce(node);
             if (node.NodeType == ExpressionType.ArrayIndex)
             {
                 ValidateIndexAccess(node.Left, new[] { node.Right });

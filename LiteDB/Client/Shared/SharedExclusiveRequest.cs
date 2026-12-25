@@ -93,7 +93,7 @@ namespace LiteDB.Client.Shared
             {
                 Outcome("unsupported");
                 throw Annotate(refusal.SourceException, "On Unix without dynamic code (Native AOT, Mono full AOT) a process that " +
-                    "only lingers on this database in Shared mode is not asked to leave; retry once it closes (after its linger time).");
+                    "only lingers on this database in Shared mode is not asked to leave; retry once it closes (after its linger time). " + NativeAdmission.MovedFileHint);
             }
             Stage("refused");
             var clock = Stopwatch.StartNew();

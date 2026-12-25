@@ -1,4 +1,7 @@
 using System;
+#if NET
+using System.Diagnostics.CodeAnalysis;
+#endif
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -14,6 +17,10 @@ namespace LiteDB.Tests
     {
         private readonly string _previous = Environment.GetEnvironmentVariable("TZ");
 
+#if NET
+        // Native AOT removes the metadata of the private field that Windows needs below.
+        [DynamicDependency(DynamicallyAccessedMemberTypes.NonPublicFields, "System.TimeZoneInfo.CachedData", "System.Private.CoreLib")]
+#endif
         internal LocalTimeZoneScope(TimeSpan offset)
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))

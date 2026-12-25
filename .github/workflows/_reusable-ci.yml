@@ -80,6 +80,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Fetch the pinned released databases
+        uses: ./.github/actions/pinned-fixtures
+        with:
+          set: released
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -88,7 +93,7 @@ jobs:
             8.0.x
 
       - name: Verify every stable v5 and v4 database
-        run: python scripts/test-release-compatibility.py
+        run: python scripts/test-release-compatibility.py --artifacts .pinned-fixtures/released/compatibility/released
 
   build-linux:
     name: Build (Linux)
@@ -99,6 +104,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
@@ -196,6 +204,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -301,6 +312,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDKs
         uses: actions/setup-dotnet@v4
         with:
@@ -356,12 +370,15 @@ jobs:
 
     steps:
       - name: Install Native AOT prerequisites
-        run: apk add --no-cache bash clang build-base zlib-dev icu-libs icu-data-full
+        run: apk add --no-cache bash git clang build-base zlib-dev icu-libs icu-data-full
 
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Compare regular, trimmed, and Native AOT feature coverage
         if: matrix.shard == 1
@@ -436,6 +453,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -556,6 +576,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -704,6 +727,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -799,6 +825,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
         uses: actions/setup-dotnet@v4
@@ -917,6 +946,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -979,6 +1011,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4

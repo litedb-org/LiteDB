@@ -104,10 +104,10 @@ namespace LiteDB.Internals
 
         [OneFileTheory]
         [InlineData(false)] [InlineData(true)]
-        public void Alone_keeps_main_WRITE_and_the_same_core_across_transactions_and_idle(bool explicitTransactions)
+        public void Alone_keeps_main_WRITE_and_the_same_core_across_transactions(bool explicitTransactions)
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var engine = new SharedEngine(files.Settings))
+            using (var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 var table = engine.MappedReaderTable;
                 var initialLocks = table.Authority.Locks.WriteAcquisitions;
@@ -125,8 +125,6 @@ namespace LiteDB.Internals
                 }
                 var core = Core(engine);
                 var pin = engine.Pin;
-                // Longer than the old idle/total pin deadlines; no throughput measurement.
-                Thread.Sleep(1100);
                 Field<SharedMutexTurnstile>(engine, "_turnstile").MainAcquisitions.Should().Be(1);
                 Core(engine).Should().BeSameAs(core);
                 engine.Pin.Should().BeSameAs(pin);
@@ -134,7 +132,7 @@ namespace LiteDB.Internals
                 table.Authority.Locks.WriteAcquisitions.Should().Be(initialLocks + 1);
                 using var probe = new SharedRangeLocks(files.Filename + "-shm");
                 Action acquire = probe.EnterWrite;
-                acquire.Should().Throw<IOException>("the idle core still owns actual WRITE");
+                acquire.Should().Throw<IOException>("the core still owns actual WRITE between two calls");
                 using var main = SharedMutexFactory.Create(SharedMutexNameFactory.Create(files.Filename, files.Settings.SharedMutexNameStrategy));
                 main.WaitOne(0).Should().BeFalse("the dedicated holder still owns main");
             }
@@ -147,7 +145,7 @@ namespace LiteDB.Internals
         public void Idle_tenure_can_move_to_another_application_thread_without_reopening()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using (var engine = new SharedEngine(files.Settings))
+            using (var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle })
             {
                 engine.Update("docs", new[] { Row(1, 1) });
                 var core = Core(engine);

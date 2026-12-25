@@ -1,0 +1,117 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace LiteDB.Client.Shared
+{
+    /// <summary>
+    /// Unix: a file that LiteDB creates beside a database (log, sort file, coordination and lock files) gets
+    /// the read and write rights of the data file, so whoever may use the data file may use these too, and
+    /// nobody else may read a log. By itself a new file belongs to the account that creates it, with what its
+    /// umask leaves: the first account to open a database would lock all others out for good.
+    /// Only a file created here is changed, never one that is already there. Windows files inherit the access
+    /// list of the directory, as the data file does.
+    /// </summary>
+    internal static class DatabaseFileRights
+    {
+        private const uint Unchanged = uint.MaxValue; // (uid_t)-1
+        private const int Regular = 0x8000, Kind = 0xf000;
+
+#if DEBUG || TESTING
+        /// <summary>Observer: the file exists and does not have its rights yet (path).</summary>
+        [ThreadStatic] internal static Action<string> Created;
+#endif
+
+        /// <summary>What to do when this account may not use a file beside the database.</summary>
+        /// <param name="database">The data file, or its coordination file, which has a lock file of its own on macOS.</param>
+        internal static string Advice(string database)
+        {
+            var text = "This account needs the same rights to the files beside a database as to the data file. " +
+                "After a change of the rights of the data file, change theirs too";
+            if (DatabaseFileIdentity.Windows) return text + ".";
+            if (database.EndsWith("-shm", StringComparison.Ordinal)) database = database.Substring(0, database.Length - 4);
+            text += ", for example: chmod 660 '" + database + "'* '" + FileHelper.GetLogFile(database) + "'";
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) text += " '" + Path.Combine(Path.GetDirectoryName(database), ".litedb-admission") + "/'*";
+            return text;
+        }
+
+        /// <summary>
+        /// Creates the file, empty, when it is missing. Best effort: without the right to create it, or
+        /// without a data file, nothing happens here and the open that follows creates it or reports the cause.
+        /// </summary>
+        internal static void Create(string path, string database)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported || File.Exists(path)) return;
+            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            if (data.IsInvalid) return;
+            var source = Rights.Of(data);
+            if ((source.Mode & Kind) != Regular) return;
+            // Exclusive, so this never follows a link at the name and never changes a file made by somebody else.
+            var bits = source.Mode & 0x1b6 | 0x180; // read and write bits, and always those of the owner
+            using var file = Open(path, AdmissionDirectory.CreateNewFlags, bits);
+            if (file.IsInvalid) return;
+#if DEBUG || TESTING
+            Created?.Invoke(path);
+#endif
+            Apply(file, data, source, bits);
+        }
+
+        /// <summary>Gives a file that this process has just created the rights of the data file it will replace.</summary>
+        internal static void Copy(string path, string database)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            using var file = Open(path, AdmissionDirectory.ReadOnlyFlags, 0);
+            if (data.IsInvalid || file.IsInvalid) return;
+            var source = Rights.Of(data);
+            Apply(file, data, source, source.Mode & 0x1ff | 0x180);
+        }
+
+        // Best effort throughout: what the system refuses to this account stays as the system made it.
+        private static void Apply(SafeFileHandle file, SafeFileHandle data, Rights source, int bits)
+        {
+            var acl = AdmissionDirectory.ReadAccessAcl(data);
+            if (!GiveTo(file, source))
+            {
+                // The group of the new file is not the one of the data file: it gets what everybody gets.
+                bits = bits & ~0x38 | (bits & 7) << 3;
+                acl = null;
+            }
+            DatabaseUnixNative.Api.ChangeMode(file, bits);
+            if (acl != null) AdmissionDirectory.WriteAcl(file, acl);
+        }
+
+        /// <summary>
+        /// Root: a file or directory just created gets the owner and group of the other one. Any other account
+        /// may only hand it to a group that it is a member of.
+        /// </summary>
+        internal static void GiveToOwnerOf(SafeFileHandle created, SafeFileHandle other) => GiveTo(created, Rights.Of(other));
+
+        // Whether it has the group now.
+        private static bool GiveTo(SafeFileHandle created, Rights source)
+        {
+            var target = Rights.Of(created);
+            if (target.Owner == source.Owner && target.Group == source.Group) return true;
+            var api = DatabaseUnixNative.Api;
+            api.ChangeOwner(created, api.EffectiveUser() == 0 ? source.Owner : Unchanged, source.Group);
+            return Rights.Of(created).Group == source.Group;
+        }
+
+        private static SafeFileHandle Open(string path, int flags, int mode) =>
+            new SafeFileHandle((IntPtr)DatabaseUnixNative.Api.Open(path, flags, mode), true);
+
+        private struct Rights
+        {
+            internal int Mode;
+            internal uint Owner, Group;
+
+            internal static Rights Of(SafeFileHandle handle)
+            {
+                var stat = new byte[256];
+                if (DatabaseUnixNative.Stat(handle, stat) != 0) throw DatabaseFileLock.Error("Reading the rights of a database file");
+                return new Rights { Mode = DatabaseUnixNative.StatMode(stat), Owner = DatabaseUnixNative.StatOwner(stat), Group = DatabaseUnixNative.StatGroup(stat) };
+            }
+        }
+    }
+}

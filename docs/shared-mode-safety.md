@@ -190,20 +190,43 @@ namespace. Within one mutex domain the lock is always free when the mutex is
 acquired, so it adds two system calls and no waiting. Windows keeps its
 machine-wide `Global\` mutex with a world-accessible ACL and creates no lock file.
 The mapped one-file path takes the database mutex outside an operation for its
-open-time validation (the first opener directly, an attaching opener queued at
-the turnstile), its final close and mapped rebuild recovery; those acquisitions
-take the same lock file in the same order within their existing timeouts, so a
+open-time validation (queued at the turnstile), its final close and mapped rebuild
+recovery; those acquisitions
+take the same lock file in the same order within their timeouts, so a
 peer in another mutex domain makes them wait or time out exactly like a peer
 holding the mutex.
 
 Deployment requirements on Unix:
 
+- **Several accounts.** Every file that LiteDB creates beside a database (`-shm`,
+  `-lock`, the log, the sort file, and on macOS the lock files in
+  `.litedb-admission`) gets the read and write bits, the group and, on Linux, the
+  access list of the data file, whatever the umask of the account that comes first.
+  Root also hands it to the owner of the data file. So:
+  - To **write**, an account needs read and write access to the data file and the
+    right to create files in its directory.
+  - To **read** next to a writer without waiting for it, an account needs the same:
+    such a reader publishes its snapshot in `-shm`. An account that may only read the
+    data file can use a connection with `readonly=true`. Each of its reads then holds
+    the writer lock until the result is complete, as every Shared read did in 5.0.21:
+    writers wait for it (dispose results promptly), and it waits for a transaction or a
+    writer without pauses. It needs read access to the log and to `<database>-lock`.
+    `-shm` is never opened to such accounts, because whoever may write it can disturb
+    the writers.
+  - An account cannot give a file to a group that it is not a member of. The group of
+    the new file then gets no more than everybody gets. Let the accounts share the
+    group of the data file, or use a directory with the setgid bit.
+  - Only new files are touched. After you change the rights of a data file, change
+    those of the files beside it too, for example `chmod 660 test.db* test-log.db`,
+    on macOS also `.litedb-admission/*`. That also helps with files that an earlier v6
+    prerelease has left behind.
+  - A rebuild keeps the rights of the data file.
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its
   directory. Every participating account needs **read** access to the file; flock
   needs no write access (except on Linux NFS, where the lock is the server's: there every
-  account needs write access to it too), and an existing file is opened without `O_CREAT`, so the
-  default `0644` file of another account is enough, including in a sticky
+  account needs write access to it too), and an existing file is opened without `O_CREAT`, so a
+  `0644` file of another account is enough, including in a sticky
   world-writable directory under `fs.protected_regular` (a concurrent creator that
   wins the race is accepted the same way). If the file is missing and cannot be
   created, or cannot be opened for reading, operations refuse with an
@@ -225,9 +248,12 @@ Deployment requirements on Unix:
 - `<database>-lock` is **persistent**: Shared mode on Unix creates it as an empty
   file next to the database with the first mutex acquisition (also by an open that
   is then refused) and never deletes it, like the `-readers` directory. It holds no
-  data and never needs a backup. When you delete, move or rename a database, do the
-  same with its `-lock` (and `-log`, `-readers`) once every participant has closed;
-  a missing lock file is recreated on the next open. LiteDB itself has no API that
+  data and never needs a backup. Close every participant before you delete, move,
+  rename or copy a database, and always take the log (`name-log.db`) along if there
+  is one: it can hold committed data. `-lock`, `-shm` and `-readers` hold no data.
+  You may move them along or leave them out; a missing one is recreated on the next
+  open, and a `-shm` from another path is reset by the first process that opens the
+  database. LiteDB itself has no API that
   deletes a database, so it never removes the file.
 - The database directory must be on a file system that supports `flock` (local
   ext4, XFS, Btrfs, APFS and similar). A `flock` failure other than "held" refuses

@@ -156,9 +156,9 @@ namespace LiteDB.Client.Shared
 
 #if NET8_0_OR_GREATER
         internal static SharedMutexPin AcquireTenure(Mutex mutex, SharedMutexTurnstile turnstile,
-            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure, Func<bool> cancelled = null)
+            Func<bool> localWaiters, Action<SharedMutexPin, bool> close, SharedWriterTenure tenure, TimeSpan idleLimit, Func<bool> cancelled = null)
         {
-            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, IdleLimit, HoldLimit) { _tenure = tenure, _cancelled = cancelled };
+            var pin = new SharedMutexPin(mutex, turnstile, localWaiters, close, idleLimit, HoldLimit) { _tenure = tenure, _cancelled = cancelled };
             var holder = new Thread(pin.Hold) { IsBackground = true, Name = "LiteDB mapped writer holder" };
             pin._holder = holder;
             try { SharedBackground.Start(holder); }
@@ -478,7 +478,13 @@ namespace LiteDB.Client.Shared
             if (_holds > 0) return false;
             if (_requested || !this.Counted || _localWaiters()) return true;
 #if NET8_0_OR_GREATER
-            if (_tenure != null) return _tenure.ShouldEnd(idle: _clock.Elapsed - _lastUse);
+            if (_tenure != null)
+            {
+                // Also without contention: a process that is paused afterwards (a debugger, a frozen
+                // container) could not answer a request, and must not keep the writer from all others.
+                var idle = _clock.Elapsed - _lastUse;
+                return idle >= _idle || _tenure.ShouldEnd(idle: idle);
+            }
 #endif
             var now = _clock.Elapsed;
             if (_waiterSeen && now - _readyAt >= _yield) return true;
