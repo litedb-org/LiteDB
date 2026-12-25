@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using LiteDB.Client.Direct;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using Xunit;
 using static LiteDB.Tests.InterruptedWait;
 
@@ -23,7 +24,11 @@ namespace LiteDB.Tests.Engine
     {
         private readonly TempFile _file = new TempFile();
 
-        public void Dispose() => _file.Dispose();
+        public void Dispose()
+        {
+            UninterruptedLock.EntryInterrupted = null;
+            _file.Dispose();
+        }
 
         [Theory]
         [InlineData("lease")]
@@ -281,24 +286,62 @@ namespace LiteDB.Tests.Engine
             }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             tearingDown.Wait(Bound).Should().BeTrue();
 
-            InterruptedWait interrupted = null;
-            Exception outcome = null;
-            var closer = new Thread(() => outcome = Record.Exception(() =>
+            Exception outcome = null, after = null;
+            var closer = new Thread(() =>
             {
-                interrupted = Arm();
-                engine.Dispose();
-                interrupted.ReturnedToCaller();
-            })) { IsBackground = true };
+                outcome = Record.Exception(engine.Dispose);
+                after = Record.Exception(() => Thread.Sleep(1));
+            }) { IsBackground = true };
+            using var goesOn = new ManualResetEventSlim();
+            UninterruptedLock.EntryInterrupted = () => { if (Thread.CurrentThread == closer) goesOn.Set(); };
             closer.Start();
-            SpinWait.SpinUntil(() => interrupted?.Reached == true || !closer.IsAlive, Bound).Should().BeTrue();
+            // Interrupted from here: .NET Framework can lose sight of an interrupt that came before the wait.
+            SpinWait.SpinUntil(() =>
+            {
+                if ((closer.ThreadState & ThreadState.WaitSleepJoin) != 0) closer.Interrupt();
+                return goesOn.IsSet || !closer.IsAlive;
+            }, Bound).Should().BeTrue("the closing thread is in state {0}", closer.ThreadState);
             var stillWaiting = closer.IsAlive;
             goOn.Set();
 
             stillWaiting.Should().BeTrue("the files still belong to the old engine");
             closer.Join(Bound).Should().BeTrue();
             failing.Wait(Bound).Should().BeTrue();
-            interrupted.Dispose();
+            UninterruptedLock.EntryInterrupted = null;
             this.ColdRows().Should().Equal(1);
+            outcome.Should().BeNull();
+            after.Should().BeOfType<ThreadInterruptedException>("the caller gets its interrupt back");
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void An_interrupt_does_not_break_a_write_to_a_file(string password)
+        {
+            // On Windows the log is open for overlapped writes. FileStream waits for those like for a lock.
+            using var engine = new LiteEngine(new EngineSettings { Filename = _file.Filename, Password = password });
+            Insert(engine, 1);
+            var acknowledged = new List<int> { 1 };
+            var failures = new List<Exception>();
+
+            var outcome = Outcome(() =>
+            {
+                for (var id = 2; id < 20; id++)
+                {
+                    Thread.CurrentThread.Interrupt();
+                    var error = Record.Exception(() => Insert(engine, id));
+                    if (error == null) acknowledged.Add(id); else failures.Add(error);
+                    Thread.CurrentThread.Interrupt();
+                    if (id % 3 == 0 && Record.Exception(() => { engine.Checkpoint(); }) is Exception failed) failures.Add(failed);
+                }
+                Record.Exception(() => Thread.Sleep(1));
+            });
+
+            failures.Where(error => !(error is ThreadInterruptedException)).Select(error => error.ToString()).Should().BeEmpty();
+            OnThread(() => Insert(engine, 20));
+            engine.Dispose();
+            using var db = new LiteDatabase(new ConnectionString { Filename = _file.Filename, Password = password });
+            db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).Should().Contain(acknowledged).And.Contain(20);
             outcome.Should().BeNull();
         }
 

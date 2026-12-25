@@ -8,6 +8,16 @@ namespace LiteDB
     internal static class StreamExtensions
     {
         /// <summary>
+        /// A file as the engine opens it, without a wrapper and without a caller's overrides: what is written
+        /// has left the process, and the handle stands for the file.
+        /// </summary>
+        internal static bool IsPlainFile(this Stream stream) => stream.GetType() == typeof(FileStream)
+#if NET8_0_OR_GREATER
+            || stream.GetType() == typeof(WalFileStream)
+#endif
+            ;
+
+        /// <summary>
         /// Fill a buffer across short reads, stopping only at the requested count or EOF.
         /// </summary>
         public static int ReadFully(this Stream stream, byte[] buffer, int offset, int count)

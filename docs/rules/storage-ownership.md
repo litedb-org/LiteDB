@@ -56,6 +56,9 @@ stop unsafe continuation, and make detected corruption visible.
     `UninterruptedLock` for its locks, waits, `Join`, `Set` and `Release`: the last two can throw as well. If one
     release needs a lock, take it that way everywhere, except to enter a wait that is long on purpose.
   - A handler that ends every exception hands the interrupt back (`UninterruptedLock.HandBack`).
+  - Never read or write a file opened with `FileOptions.Asynchronous` through plain `FileStream`: it waits like for a
+    lock, and an interrupt ends that wait while the system still uses the buffer. On Windows the log's writer is such
+    a file; `WalFileStream` waits in the system instead.
 - Cursors retain all snapshots they use, including referenced collections through
   INCLUDE. Upgrading a collection snapshot for writing must not dispose a snapshot
   still reachable by an active cursor or replay pipeline.
