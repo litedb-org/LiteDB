@@ -52,6 +52,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_2949_LateGlobalMapper",
                           "Issue_2821_FailedCheckpointAfterCommit",
                           "Issue_3047_SilentFailedClose",
+                          "Issue_2803_FailedRollbackHidesError",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",

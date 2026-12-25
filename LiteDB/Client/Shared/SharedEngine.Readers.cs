@@ -92,6 +92,7 @@ namespace LiteDB
             var use = this.TryEnterPin(pin) ? pin
                 : this.CanPin() ? this.StartPin()
                 : this.OpenDatabase(scoped && this.CanScope, writing: true);
+            Exception failure = null;
             try
             {
                 // Reused pins still validate the live authority before every
@@ -102,11 +103,8 @@ namespace LiteDB
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
-            {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
         });
 
         // Every use of an existing pin is a new facade admission. Taking the
@@ -119,7 +117,7 @@ namespace LiteDB
                 using (UninterruptedLock.Enter(_useLock)) this.AdmitLocked();
                 return true;
             }
-            catch { this.CloseDatabase(pin); throw; }
+            catch (Exception error) { this.CloseAfter(error, pin); throw; }
         }
 
         /// <summary>
@@ -185,11 +183,12 @@ namespace LiteDB
                 }
                 return pin;
             }
-            catch
+            catch (Exception error)
             {
                 pin.Exit(hold: false);
                 using var waiting = pin.BeginRelease(force: false);
-                pin.WaitReleased();
+                try { pin.WaitReleased(); }
+                catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 throw;
             }
         }
@@ -201,6 +200,7 @@ namespace LiteDB
             this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
+            Exception failure = null;
             try
             {
                 if (abandoned) _databaseUsers = 0;
@@ -244,17 +244,19 @@ namespace LiteDB
                     _lastPinClose = close.Elapsed;
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                if (abandoned)
+                try
                 {
                     // A forced end of a live owner's pin is terminal in either
                     // Shared mode. Only a dead legacy owner retains its diagnostic
                     // marker; its foreign-facade refusal lease still ends here.
-                    if (_localTransactions != null || _transactionThread?.IsAlive != false)
+                    if (abandoned && (_localTransactions != null || _transactionThread?.IsAlive != false))
                         this.EndTransaction(releaseHold: false);
-                    else this.ReleaseTransactionLease();
+                    else if (abandoned) this.ReleaseTransactionLease();
                 }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 
@@ -445,30 +447,10 @@ namespace LiteDB
         /// Returns null when it exceeds the budget; the caller then streams it
         /// from a leased snapshot of the same committed state.
         /// </summary>
-        private IBsonDataReader TryBufferResult(string collection, Query query)
+        private BufferedDataReader TryBufferResult(string collection, Query query)
         {
-            var values = new List<BsonValue>();
-            var bytes = 0;
-            using (var reader = _engine.Query(collection, query))
-            {
-                try
-                {
-                    while (reader.Read())
-                    {
-                        if (values.Count == BUFFERED_RESULT_VALUES) return null;
-                        bytes += reader.Current.GetBytesCount(true);
-                        if (bytes > BUFFERED_RESULT_BYTES) return null;
-                        values.Add(reader.Current);
-                    }
-                }
-                catch (Exception ex) when (values.Count > 0)
-                {
-                    // A streaming reader fails at the row that cannot be produced,
-                    // after yielding the rows before it. Keep that contract.
-                    return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
-                }
-                return new BufferedDataReader(values, reader.Collection);
-            }
+            // The reader itself attaches an error of its end to the one that ended the reading.
+            using (var reader = _engine.Query(collection, query)) return this.TryBuffer(reader, out _);
         }
     }
 }

@@ -54,7 +54,7 @@ namespace LiteDB
                 // operation engine, a pure read opens the read-only snapshot engine instead.
                 var recoveredAbandonedOwner = this.EnterOwner(scoped: this.CanScope && _leaseState == LEASES_AVAILABLE);
                 try { RejectAbandonedTransaction(); }
-                catch { _owner.Exit(); throw; }
+                catch (Exception error) { this.GiveBack(false, error); throw; }
                 // As in OpenDatabase, an open engine is checked and counted under one lock,
                 // so a reader disposed on another thread cannot close it in between. Only
                 // this owner opens an engine, so a null engine stays null until it does.
@@ -62,7 +62,7 @@ namespace LiteDB
                 using (UninterruptedLock.Enter(_useLock))
                 {
                     try { this.AdmitLocked(); }
-                    catch { _owner.Exit(); throw; }
+                    catch (Exception error) { this.GiveBack(false, error); throw; }
                     needsEngine = !_transactionRunning && _engine == null;
 #if DEBUG || TESTING
                     if (!needsEngine) this.BeforeCountingUser?.Invoke();
@@ -82,7 +82,7 @@ namespace LiteDB
                             this.EnterMappedWriter();
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
                         }
-                        catch { this.ExitMappedWriter(false); _owner.Exit(); throw; }
+                        catch (Exception error) { this.GiveBack(true, error); throw; }
                         _databaseUsers++;
                     }
                 }
@@ -99,6 +99,8 @@ namespace LiteDB
             LiteEngine snapshot = null;
             IDisposable lease = null;
             var closeDatabase = true;
+            Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 // A direct owner must establish protection before executing the query: a
@@ -122,7 +124,9 @@ namespace LiteDB
                     var buffered = this.TryBufferResult(collection, query);
                     if (buffered != null)
                     {
-                        this.ProbeLeases(_engine.ReadVersion);
+                        partial = buffered;
+                        try { this.ProbeLeases(_engine.ReadVersion); }
+                        catch (Exception error) when (buffered.TakeEnd(error)) { }
                         return buffered;
                     }
                 }
@@ -152,13 +156,12 @@ namespace LiteDB
                 var owner = this.AddLocalReader();
                 var result = new SharedDataReader(reader, () =>
                 {
-                    try { ownedSnapshot.Dispose(); }
-                    finally
-                    {
-                        try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
-                    }
-                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                    var ends = new CleanupSteps();
+                    ends.Run(ownedSnapshot.Dispose);
+                    ends.Run(ownedLease.Dispose);
+                    ends.Run(() => this.RemoveLocalReader(owner, ownedSnapshot));
+                    ends.ThrowFirst();
+                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
@@ -166,15 +169,8 @@ namespace LiteDB
                 lease = null;
                 return result;
             }
-            finally
-            {
-                try { snapshot?.Dispose(); }
-                finally
-                {
-                    try { lease?.Dispose(); }
-                    finally { if (closeDatabase) this.CloseDatabase(use); }
-                }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndSnapshotRead(null, snapshot, lease, use, closeDatabase ? ReadEnd.Close : ReadEnd.Kept, failure, partial); }
         }
 
         /// <summary>
@@ -191,10 +187,9 @@ namespace LiteDB
                 var generation = use == null ? _owner.Generation : -1;
                 return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
             }
-            catch
+            catch (Exception error)
             {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
+                this.EndCall(use, error);
                 throw;
             }
         }
@@ -253,6 +248,8 @@ namespace LiteDB
             IBsonDataReader reader = null;
             IDisposable lease = null;
             var release = true;
+            Exception failure = null;
+            BufferedDataReader partial = null;
             try
             {
                 if (_owner.OwnsDirectly || _settings.SharedOneFile)
@@ -277,12 +274,17 @@ namespace LiteDB
                 // snapshot streams in one pass, as before.
                 if (_settings.ReadTransform == null)
                 {
-                    var buffered = TryBuffer(reader, out prefix);
+                    var buffered = this.TryBuffer(reader, out prefix);
                     if (buffered != null)
                     {
-                        this.ProbeLeases(snapshot.ReadVersion);
-                        // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
-                        if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
+                        partial = buffered;
+                        try
+                        {
+                            this.ProbeLeases(snapshot.ReadVersion);
+                            // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
+                            if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
+                        }
+                        catch (Exception error) when (buffered.TakeEnd(error)) { }
                         return buffered;
                     }
                 }
@@ -302,8 +304,10 @@ namespace LiteDB
                     release = false;
                     return this.RetainingReader(continued, () =>
                     {
-                        try { this.CloseMutexSnapshot(locked); }
-                        finally { _owner.Exit(generation); }
+                        var ends = new CleanupSteps();
+                        ends.Run(() => this.CloseMutexSnapshot(locked));
+                        ends.Run(() => _owner.Exit(generation));
+                        ends.ThrowFirst();
                     }, null, generation);
                 }
 
@@ -312,13 +316,12 @@ namespace LiteDB
                 var owner = this.AddLocalReader();
                 var result = new SharedDataReader(continued, () =>
                 {
-                    try { ownedSnapshot.Dispose(); }
-                    finally
-                    {
-                        try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
-                    }
-                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles);
+                    var ends = new CleanupSteps();
+                    ends.Run(ownedSnapshot.Dispose);
+                    ends.Run(ownedLease.Dispose);
+                    ends.Run(() => this.RemoveLocalReader(owner, ownedSnapshot));
+                    ends.ThrowFirst();
+                }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
                 GC.SuppressFinalize(ownedLease);
@@ -327,26 +330,8 @@ namespace LiteDB
                 reader = null;
                 return result;
             }
-            finally
-            {
-                try { reader?.Dispose(); }
-                finally
-                {
-                    try { snapshot?.Dispose(); }
-                    finally
-                    {
-                        try { lease?.Dispose(); }
-                        finally
-                        {
-                            if (release)
-                            {
-                                this.ForgetEndedTransactionThread();
-                                this.ReleaseSnapshotUse(use);
-                            }
-                        }
-                    }
-                }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndSnapshotRead(reader, snapshot, lease, use, release ? ReadEnd.ReleaseAndForget : ReadEnd.Kept, failure, partial); }
         }
 
         /// <summary>
@@ -446,7 +431,7 @@ namespace LiteDB
         /// then holds the buffered values and the reader is positioned on the first value
         /// that did not fit.
         /// </summary>
-        private static IBsonDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
+        private BufferedDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
         {
             var values = new List<BsonValue>();
             var bytes = 0;
@@ -465,9 +450,9 @@ namespace LiteDB
             {
                 // A streaming reader fails at the row that cannot be produced,
                 // after yielding the rows before it. Keep that contract.
-                return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
+                return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex), _callFailure);
             }
-            return new BufferedDataReader(values, reader.Collection);
+            return new BufferedDataReader(values, reader.Collection, calls: _callFailure);
         }
     }
 }

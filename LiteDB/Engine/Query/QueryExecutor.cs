@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using LiteDB.Utils;
 
 using static LiteDB.Constants;
 
@@ -68,6 +69,7 @@ namespace LiteDB.Engine
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
             TransactionService transaction = null;
+            Exception failure = null;
 
             try
             {
@@ -77,13 +79,15 @@ namespace LiteDB.Engine
                 // return new BsonDataReader with IEnumerable source; this reads the first document
                 return new BsonDataReader(this.RunQuery(transaction, isNew, executionPlan), _collection, _state);
             }
-            catch (Exception ex) when (_state.ClosedUnderCall(ex))
+            catch (Exception ex)
             {
-                throw LiteException.CallCutOff(ex);
+                failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
+                if (!ReferenceEquals(failure, ex)) throw failure;
+                throw;
             }
             finally
             {
-                transaction?.ExitCall();
+                transaction?.ExitCall(failure);
             }
         }
 
@@ -97,56 +101,15 @@ namespace LiteDB.Engine
 
             try
             {
-                // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
-                // make Commit write a commit record to the log of a file that is open for reading only.
-                var forUpdate = _query.ForUpdate && !_disk.IsReadOnly;
-                var snapshot = transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+                var enumerator = this.Open(transaction, executionPlan, out var single, out var hasSingle)?.GetEnumerator();
 
-                // Standalone FOR UPDATE queries release rather than commit their
-                // transaction. Cover its pending view before exposing any result.
-                if (forUpdate && transaction.QueryOnly)
-                    _disk.CompleteCommitTicket(transaction.Pages.CommitTicket);
-
-                // no collection, no documents
-                if (snapshot.CollectionPage == null && _source == null)
+                if (enumerator == null)
                 {
-                    // if query use Source (*) need runs with empty data source
-                    if (_query.Select.UseSource)
-                    {
-                        call.Pause(transaction);
-                        yield return _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
-                    }
-
-                    yield break;
-                }
-
-                // execute optimization before run query (will fill missing _query properties instance)
-                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered);
-
-                var queryPlan = optimizer.ProcessQuery();
-
-                // if execution is just to get explan plan, return as single document result
-                if (executionPlan)
-                {
-                    var plan = this.ExplainPlan(queryPlan, snapshot);
+                    if (!hasSingle) yield break;
                     call.Pause(transaction);
-                    yield return plan;
+                    yield return single;
                     yield break;
                 }
-
-                // get node list from query - distinct by dataBlock (avoid duplicate)
-                // a query that did not ask for update still reads the write snapshot when this
-                // transaction already has one; the snapshot chosen here is kept until the query ends
-                queryPlan.Index.OnWriteSnapshot = snapshot.Mode == LockMode.Write;
-                var nodes = queryPlan.Index.Run(snapshot.CollectionPage, new IndexService(snapshot, _pragmas.Collation, _disk.MAX_ITEMS_COUNT));
-
-                // get current query pipe: normal or groupby pipe
-                var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
-
-                // start cursor elapsed timer which stops on dispose
-                _cursor.Elapsed.Start();
-
-                var enumerator = pipe.Pipe(nodes, queryPlan).GetEnumerator();
 
                 try
                 {
@@ -163,8 +126,8 @@ namespace LiteDB.Engine
                         call.Pause(transaction);
                         yield return current;
 
-                        if (!call.Resume(transaction)) throw LiteException.CallCutOff();
-                        if (transaction.State != TransactionState.Active) throw new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
+                        if (!call.Resume(transaction)) throw _failure = LiteException.CallCutOff();
+                        if (transaction.State != TransactionState.Active) throw _failure = new LiteException(0, $"There is no more active transaction for this cursor: {_cursor.Query.ToSQL(_cursor.Collection)}");
 
                         _cursor.Elapsed.Start();
 
@@ -180,6 +143,7 @@ namespace LiteDB.Engine
                         call.Resume(transaction);
                         enumerator.Dispose();
                     }
+                    catch (Exception cleanup) when (_failure != null) { this.AttachRelease(cleanup); }
                     finally
                     {
                         _cursor.Elapsed.Stop();
@@ -200,12 +164,88 @@ namespace LiteDB.Engine
                     {
                         if (entered && isNew) _monitor.ReleaseTransaction(transaction);
                     }
+                    catch (Exception cleanup) when (_failure != null) { this.AttachRelease(cleanup); }
                     finally
                     {
-                        call.Pause(transaction);
+                        call.Pause(transaction, _failure);
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Take the snapshot and plan the query. Returns its documents, or null when there are none or only the
+        /// one in <paramref name="single"/>.
+        /// </summary>
+        private IEnumerable<BsonDocument> Open(TransactionService transaction, bool executionPlan, out BsonDocument single, out bool hasSingle)
+        {
+            single = null;
+            hasSingle = false;
+            try
+            {
+                // Nothing can be written here, so there is no writer to keep out either. A write snapshot would
+                // make Commit write a commit record to the log of a file that is open for reading only.
+                var forUpdate = _query.ForUpdate && !_disk.IsReadOnly;
+                var snapshot = transaction.CreateSnapshot(forUpdate ? LockMode.Write : LockMode.Read, _collection, false);
+
+                // Standalone FOR UPDATE queries release rather than commit their
+                // transaction. Cover its pending view before exposing any result.
+                if (forUpdate && transaction.QueryOnly)
+                    _disk.CompleteCommitTicket(transaction.Pages.CommitTicket);
+
+                // no collection, no documents
+                if (snapshot.CollectionPage == null && _source == null)
+                {
+                    // if query use Source (*) need runs with empty data source
+                    hasSingle = _query.Select.UseSource;
+                    if (hasSingle) single = _query.Select.ExecuteScalar(_pragmas.Collation).AsDocument;
+                    return null;
+                }
+
+                // execute optimization before run query (will fill missing _query properties instance)
+                var optimizer = new QueryOptimization(snapshot, _query, _source?.Invoke(transaction), _pragmas.Collation, _pragmas.IndexesOrdered);
+
+                var queryPlan = optimizer.ProcessQuery();
+
+                // if execution is just to get explan plan, return as single document result
+                if (executionPlan)
+                {
+                    single = this.ExplainPlan(queryPlan, snapshot);
+                    hasSingle = true;
+                    return null;
+                }
+
+                // get node list from query - distinct by dataBlock (avoid duplicate)
+                // a query that did not ask for update still reads the write snapshot when this
+                // transaction already has one; the snapshot chosen here is kept until the query ends
+                queryPlan.Index.OnWriteSnapshot = snapshot.Mode == LockMode.Write;
+                var nodes = queryPlan.Index.Run(snapshot.CollectionPage, new IndexService(snapshot, _pragmas.Collation, _disk.MAX_ITEMS_COUNT));
+
+                // get current query pipe: normal or groupby pipe
+                var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
+
+                // start cursor elapsed timer which stops on dispose
+                _cursor.Elapsed.Start();
+
+                return pipe.Pipe(nodes, queryPlan);
+            }
+            catch (Exception ex)
+            {
+                _failure = ex;
+                throw;
+            }
+        }
+
+        /// <summary>The failure that ended the query: what its release fails with is attached to it (#2803).</summary>
+        private Exception _failure;
+
+        /// <summary>The reader sees only the failure of the query: a file that turned out damaged stops the engine here.</summary>
+        private void AttachRelease(Exception cleanup)
+        {
+            // The first error comes first here, too: later calls name what stopped the engine.
+            _state.Handle(_failure);
+            _state.Handle(cleanup);
+            _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
         }
 
         private bool MoveNext(IEnumerator<BsonDocument> enumerator)
@@ -217,7 +257,8 @@ namespace LiteDB.Engine
             catch (Exception ex)
             {
                 _state.Handle(ex);
-                if (_state.ClosedUnderCall(ex)) throw LiteException.CallCutOff(ex);
+                _failure = _state.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex;
+                if (!ReferenceEquals(_failure, ex)) throw _failure;
                 throw;
             }
         }
@@ -232,11 +273,12 @@ namespace LiteDB.Engine
 
             private Phase _phase;
 
-            public void Pause(TransactionService transaction)
+            /// <summary>The call ends, with <paramref name="failure"/> when reading failed.</summary>
+            public void Pause(TransactionService transaction, Exception failure = null)
             {
                 var entered = _phase == Phase.Entered;
                 _phase = Phase.Paused;
-                if (entered) transaction.ExitCall();
+                if (entered) transaction.ExitCall(failure);
             }
 
             /// <summary>
@@ -271,13 +313,25 @@ namespace LiteDB.Engine
         /// </summary>
         internal BsonDataReader ExecuteQueryInto(string into, BsonAutoId autoId)
         {
-            IEnumerable<BsonDocument> GetResultset()
+            IEnumerable<BsonDocument> GetResultset(bool export)
             {
-                using (var reader = this.ExecuteQuery(false))
+                var reader = this.ExecuteQuery(false);
+                try
                 {
                     while (reader.Read())
                     {
                         yield return reader.Current.AsDocument;
+                    }
+                }
+                finally
+                {
+                    try { reader.Dispose(); }
+                    catch (Exception cleanup) when (export)
+                    {
+                        // After a failed write of the file this is only attached: a damaged file stops the engine here.
+                        // Insert does that itself, after the error that ended it.
+                        _state.Handle(cleanup);
+                        throw;
                     }
                 }
             }
@@ -291,13 +345,13 @@ namespace LiteDB.Engine
 
                 var sys = _engine.GetSystemCollection(name);
 
-                result = sys.Output(GetResultset(), options);
+                result = sys.Output(GetResultset(export: true), options);
             }
             // otherwise insert as normal collection
             else
             {
                 using var dispatch = TransactionContext.Dispatch(_engine);
-                result = _engine.Insert(into, GetResultset(), autoId);
+                result = _engine.Insert(into, GetResultset(export: false), autoId);
             }
 
             return new BsonDataReader(result);

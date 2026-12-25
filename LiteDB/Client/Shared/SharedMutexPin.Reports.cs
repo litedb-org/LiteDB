@@ -42,7 +42,9 @@ namespace LiteDB.Client.Shared
         public void WaitReleased()
         {
             using (new Waiting(this)) UninterruptedLock.Wait(_released);
-            if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
+            if (_error == null) return;
+            _reported = true;
+            ExceptionDispatchInfo.Capture(_error).Throw();
         }
 
         /// <summary>

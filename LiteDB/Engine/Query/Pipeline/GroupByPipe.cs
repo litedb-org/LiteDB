@@ -234,6 +234,11 @@ namespace LiteDB.Engine
                         }
                     }
                 }
+                catch (Exception error)
+                {
+                    cache.Abandon(error);
+                    throw;
+                }
                 finally
                 {
                     cache.Dispose();

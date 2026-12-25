@@ -589,6 +589,18 @@
       ]
     },
     {
+      "repro": "Issue_2803_FailedRollbackHidesError",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2803_Tests.cs#Failed_rollback_does_not_hide_why_the_statement_failed",
+        "LiteDB.Tests/Issues/Issue2803_Tests.cs#First_error_survives_when_it_cannot_carry_the_second",
+        "LiteDB.Tests/Issues/Issue2803_Tests.Cleanup.cs#Commit_after_a_failed_safepoint_names_that_failure_when_the_rollback_fails"
+      ]
+    },
+    {
       "repro": "Issue_3047_SilentFailedClose",
       "knownBad": {
         "kind": "package",

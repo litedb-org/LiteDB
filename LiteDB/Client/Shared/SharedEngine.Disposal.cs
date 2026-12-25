@@ -1,4 +1,7 @@
+using System;
+using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 using LiteDB.Utils;
 
 namespace LiteDB
@@ -21,7 +24,9 @@ namespace LiteDB
                 this.AdmitLocked();
                 _retainedReads++;
             }
+            System.Exception failure = null;
             try { return reader.Read(); }
+            catch (System.Exception error) { failure = error; throw; }
             finally
             {
                 try
@@ -31,6 +36,7 @@ namespace LiteDB
                     // waiting here would wait for our own finally to finish.
                     this.ReconcileTransaction(waitForStopped: false);
                 }
+                catch (System.Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                 finally
                 {
                     using (UninterruptedLock.Enter(_useLock))
@@ -47,7 +53,8 @@ namespace LiteDB
         private void DisposeOwnedResources()
         {
             var closed = false;
-            try
+            var ends = new CleanupSteps();
+            ends.Run(() =>
             {
                 this.AtOwnershipStage("before-connection-close");
                 using (this.OwnershipFrame(() => _owner.IsHeld))
@@ -55,44 +62,43 @@ namespace LiteDB
                 {
                     var engine = _engine;
                     _engine = null;
-                    try
+                    if (engine != null)
                     {
-                        if (engine != null)
-                        {
-                            closed = true;
-                            this.CloseRetainedCore(engine, final: true);
-                        }
+                        closed = true;
+                        ends.Run(() => this.CloseRetainedCore(engine, final: true));
                     }
-                    finally
-                    {
-                        try { this.CloseMutexSnapshotsLocked(); }
-                        finally { _databaseUsers = 0; }
-                    }
+                    ends.Run(this.CloseMutexSnapshotsLocked);
+                    _databaseUsers = 0;
                 }
-            }
-            finally
+            });
+            var ended = false;
+            ends.Run(() =>
             {
-                try
-                {
-                    this.EndTransaction(releaseHold: false);
-                    _owner.ReleaseAll();
-                    if (!closed) this.CheckpointOnDispose();
-                }
-                finally
-                {
-                    try { _handles?.Dispose(); }
-                    finally
-                    {
-                        try { _readers.Dispose(); }
-                        finally
-                        {
-                            _owner.WaitForRelease();
-                            try { this.DisposeCoordination(); }
-                            finally { _admission?.Dispose(); }
-                        }
-                    }
-                }
+                this.EndTransaction(releaseHold: false);
+                ended = true;
+            });
+            ends.Run(() =>
+            {
+                _owner.ReleaseAll();
+                if (!closed && ended) this.CheckpointOnDispose();
+            });
+            ends.Run(() => _handles?.Dispose());
+            ends.Run(_readers.Dispose);
+            ends.Run(_owner.WaitForRelease);
+            ends.Run(this.DisposeCoordination);
+            ends.Run(() => _admission?.Dispose());
+            ends.ThrowFirst();
+        }
+
+        /// <summary>The rest of a Dispose whose first step failed with <paramref name="failure"/>, which the caller throws.</summary>
+        private void DisposeAfter(Exception failure)
+        {
+            try
+            {
+                this.WaitForAdmittedCalls();
+                this.DisposeOwnedResources();
             }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
         }
     }
 }

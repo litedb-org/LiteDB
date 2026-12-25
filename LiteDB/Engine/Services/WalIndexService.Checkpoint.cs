@@ -181,6 +181,7 @@ namespace LiteDB.Engine
             }
             // A rationed waiting attempt that leaves the WAL in place pays for itself (see Completed).
             var costed = peers && rationed && wait;
+            Exception failure = null;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
             var exclusive = this.TryEnterExclusive(readerWait, out var mustExit, ref refused);
@@ -331,7 +332,7 @@ namespace LiteDB.Engine
                 if (whole && _disk.LogIsVolatile) _disk.CommitsSaved();
                 return pages.Count;
             }
-            catch (Exception error) when (writer.Taken)
+            catch (Exception error) when ((failure = error) != null && writer.Taken)
             {
                 // Stop before the WAL writer is released (see DiskService.BeginCheckpointStop).
                 stopBegun = _disk.BeginCheckpointStop(error, closing, out stopOwned);
@@ -343,15 +344,23 @@ namespace LiteDB.Engine
                 index.Dispose();
                 commit.Dispose();
                 if (mustExit) _locker.ExitExclusive();
-                try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
-                finally
+                try
                 {
-                    try { truncate?.Dispose(); }
+                    try { if (structural) _signals.StructuralEnd(_currentReadVersion); }
                     finally
                     {
-                        if (costed && outcome != "truncated") _backoff.Completed(started);
-                        _disk.ReportCheckpoint(outcome);
+                        try { truncate?.Dispose(); }
+                        finally
+                        {
+                            if (costed && outcome != "truncated") _backoff.Completed(started);
+                            _disk.ReportCheckpoint(outcome);
+                        }
                     }
+                }
+                // The failure stopped the engine, so these refuse too, usually with an error that wraps it (#2803).
+                catch (Exception cleanup) when (failure != null)
+                {
+                    if (!ReferenceEquals(cleanup.InnerException, failure)) failure.Attach(SecondaryFailure.CheckpointRelease, cleanup);
                 }
             }
         }
