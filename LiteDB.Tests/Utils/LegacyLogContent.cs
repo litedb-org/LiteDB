@@ -130,7 +130,8 @@ namespace LiteDB.Tests
             ["tags"] = new BsonArray { "tag" + id % 3, state },
             ["group"] = id % 5,
             ["price"] = id * 1.5m,
-            ["at"] = new DateTime(2020, 10, 24, 0, 0, 0, DateTimeKind.Utc).AddHours(id),
+            // In June: LiteDB reads local times, and an hour that a time zone repeats in autumn is ambiguous.
+            ["at"] = new DateTime(2020, 6, 10, 0, 0, 0, DateTimeKind.Utc).AddHours(id),
             // 11 gives a document over several pages, which only exists in the log.
             ["pad"] = new string('x', state == "updated" && id == 11 ? 20000 : id * 10)
         };
