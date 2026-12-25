@@ -152,14 +152,16 @@ namespace LiteDB.Tests.Engine
             using var file = Create();
             CheckpointEveryCommit(file, null);
             var failed = 0;
-            NativeFileSync.SimulateErrno = name => name == file.Filename && failed++ == 0 ? (Windows ? 19 : 30) : 0;
+            // .NET Framework expands a short folder name such as RUNNER~1 in the name of the stream.
+            var data = Path.GetFileName(file.Filename);
+            NativeFileSync.SimulateErrno = name => Path.GetFileName(name) == data && failed++ == 0 ? (Windows ? 19 : 30) : 0;
             try
             {
                 using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename });
                 using var db = new LiteDatabase(shared, disposeOnClose: false);
-                Action read = () => db.GetCollection("rows").Count("$.Name = 'n2'");
-                read.Should().Throw<IOException>();
+                var error = Record.Exception(() => db.GetCollection("rows").Count("$.Name = 'n2'"));
                 failed.Should().BeGreaterThan(0);
+                error.Should().BeAssignableTo<IOException>();
             }
             finally { NativeFileSync.SimulateErrno = null; }
         }
