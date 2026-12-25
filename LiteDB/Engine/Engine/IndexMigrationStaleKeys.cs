@@ -24,11 +24,12 @@ namespace LiteDB.Engine
         /// Primary-key positions of documents whose primary or member-path keys no longer
         /// equal their document under the current comparer. Migration reuses member-path
         /// nodes by their stored keys, so these must be regenerated from the document.
-        /// If only dates differ, <paramref name="dates"/> gets the nodes and their right
-        /// keys instead: they are corrected in place and need no space.
+        /// If the right keys have the size of the stored ones, as with a wrong date,
+        /// <paramref name="sameLength"/> gets the nodes and those keys instead: they are
+        /// corrected in place and need no space.
         /// </summary>
         private List<PageAddress> FindStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, IndexMigrationCapacity capacity,
-            List<KeyValuePair<PageAddress, BsonValue>> dates)
+            List<KeyValuePair<PageAddress, BsonValue>> sameLength)
         {
             var collation = _header.Pragmas.Collation;
             var memberPaths = snapshot.CollectionPage.GetCollectionIndexes()
@@ -54,7 +55,7 @@ namespace LiteDB.Engine
                     var changed = new List<KeyValuePair<PageAddress, BsonValue>>();
                     if (keys.All(x => TryMatchKeys(stored.Where(s => s.Slot == x.Key.Slot).ToArray(), x.Value, collation, changed)))
                     {
-                        dates?.AddRange(changed);
+                        sameLength?.AddRange(changed);
                     }
                     else
                     {
@@ -77,22 +78,23 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Pairs the stored keys of one document in one index with the keys it should have. A date that has to become
-        /// another date is added to <paramref name="dates"/>. False: the nodes must be replaced.
+        /// Pairs the stored keys of one document in one index with the keys it should have. A key that can be
+        /// overwritten is added to <paramref name="sameLength"/>. False: the nodes must be replaced.
         /// </summary>
-        private static bool TryMatchKeys(IndexNode[] stored, BsonValue[] expected, Collation collation, List<KeyValuePair<PageAddress, BsonValue>> dates)
+        private static bool TryMatchKeys(IndexNode[] stored, BsonValue[] expected, Collation collation, List<KeyValuePair<PageAddress, BsonValue>> sameLength)
         {
             if (stored.Length != expected.Length) return false;
             var left = stored.OrderBy(x => x.Key, collation).ToArray();
             var right = expected.OrderBy(x => x, collation).ToArray();
             for (var i = 0; i < left.Length; i++)
             {
-                if (left[i].Key.IsDateTime && right[i].IsDateTime)
-                {
-                    if (!IsSameMillisecond(left[i].Key.AsDateTime, right[i].AsDateTime))
-                        dates.Add(new KeyValuePair<PageAddress, BsonValue>(left[i].Position, right[i]));
-                }
-                else if (left[i].Key.CompareTo(right[i], collation) != 0) return false;
+                var key = left[i].Key;
+                if (key.IsDateTime && right[i].IsDateTime && IsSameMillisecond(key.AsDateTime, right[i].AsDateTime)) continue;
+                if (key.CompareTo(right[i], collation) == 0) continue;
+                // not valid as keys: the caller refuses them
+                if (right[i].IsMinValue || right[i].IsMaxValue) return false;
+                if (IndexNode.GetKeyLength(key, true) != IndexNode.GetKeyLength(right[i], true)) return false;
+                sameLength.Add(new KeyValuePair<PageAddress, BsonValue>(left[i].Position, right[i]));
             }
             return true;
         }
@@ -105,16 +107,16 @@ namespace LiteDB.Engine
             left.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond == right.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond;
 
         /// <summary>
-        /// Corrects the date keys in place, then replaces every primary and member-path node of the stale documents with keys
+        /// Overwrites the keys whose size stays the same, then replaces every primary and member-path node of the stale documents with keys
         /// generated from the document. Other indexes are regenerated later. Nodes are
         /// linked into the still-unordered lists here; <see cref="ReorderIndex"/> orders them.
         /// </summary>
         private void RepairStaleMemberPathDocuments(Snapshot snapshot, IndexService indexer, List<PageAddress> stale,
-            List<KeyValuePair<PageAddress, BsonValue>> dates)
+            List<KeyValuePair<PageAddress, BsonValue>> sameLength)
         {
-            foreach (var date in dates)
+            foreach (var item in sameLength)
             {
-                indexer.GetNode(date.Key).SetDateKey(date.Value);
+                indexer.GetNode(item.Key).SetKeyOfSameLength(item.Value);
                 snapshot.Safepoint();
             }
             if (stale.Count == 0) return;

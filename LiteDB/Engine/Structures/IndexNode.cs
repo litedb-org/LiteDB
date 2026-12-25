@@ -193,12 +193,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Replace a date key by another date. All date keys have the same size, so the node keeps its place in the page.
-        /// The caller must put the node in the right order again
+        /// Replace the key by another one of the same size, so the node keeps its place in the page. The caller must put
+        /// the node in the right order again
         /// </summary>
-        public void SetDateKey(BsonValue key)
+        public void SetKeyOfSameLength(BsonValue key)
         {
-            ENSURE(this.Key.IsDateTime && key.IsDateTime, "only a date can replace a date");
+            ENSURE(GetKeyLength(this.Key, true) == GetKeyLength(key, true), "the new key must fit exactly");
 
             this.Key = key;
 

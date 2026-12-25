@@ -122,9 +122,9 @@ namespace LiteDB.Engine
                 {
                     var snapshot = transaction.CreateSnapshot(LockMode.Write, collection.Key, false);
                     var indexer = new IndexService(snapshot, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT);
-                    var dates = new List<KeyValuePair<PageAddress, BsonValue>>();
-                    var stale = this.FindStaleMemberPathDocuments(snapshot, indexer, null, dates);
-                    this.RepairStaleMemberPathDocuments(snapshot, indexer, stale, dates);
+                    var sameLength = new List<KeyValuePair<PageAddress, BsonValue>>();
+                    var stale = this.FindStaleMemberPathDocuments(snapshot, indexer, null, sameLength);
+                    this.RepairStaleMemberPathDocuments(snapshot, indexer, stale, sameLength);
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
                         if (index.IndexType == 0 && IndexExpressionIdentity.IsMemberPath(index.BsonExpr))
