@@ -39,6 +39,15 @@ internal static class GeneratedMappingCheck
                 $"Source-generated object for {row.Id} differed from the runtime mapper's object.");
         }
 
+        // Both ways to store an enum are read, whichever the mapper writes.
+        var changed = stored[rows[0].Id];
+        foreach (var state in new BsonValue[] { (int)rows[0].State, rows[0].State.ToString() })
+        {
+            changed["State"] = state;
+            generatedDb.GetCollection("generated").Update(changed);
+            context.Check(generatedRows.FindById(rows[0].Id).State == rows[0].State, $"Source-generated mapping did not read the enum value {state}.");
+        }
+
         var threshold = random.NextInt64(-1000, 1000);
         context.Check(generatedRows.Count(record => record.Score > threshold) == rows.Count(record => record.Score > threshold),
             "Source-generated LINQ count differed from LINQ to objects.");

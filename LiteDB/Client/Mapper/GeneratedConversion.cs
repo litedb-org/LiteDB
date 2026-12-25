@@ -112,32 +112,44 @@ namespace LiteDB
         /// <param name="field">The position of the value.</param>
         /// <exception cref="InvalidCastException">The value is not a number, or it would change.</exception>
         /// <exception cref="OverflowException">The number is out of range.</exception>
-        public static int ToInt32(GeneratedDocumentReader reader, int field) =>
-            reader.Has(field, BsonType.Int32) ? reader.ReadInt32(field) : ToInt32(reader.ReadValue(field));
+        public static int ToInt32(GeneratedDocumentReader reader, int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedConversion.ToInt32");
+            return reader.Has(field, BsonType.Int32) ? reader.ReadInt32(field) : ToInt32(reader.ReadValue(field));
+        }
 
         /// <summary>Reads a number that has no fraction and is in the range of <see cref="long"/>.</summary>
         /// <param name="reader">The stored values of the document.</param>
         /// <param name="field">The position of the value.</param>
         /// <exception cref="InvalidCastException">The value is not a number, or it would change.</exception>
         /// <exception cref="OverflowException">The number is out of range.</exception>
-        public static long ToInt64(GeneratedDocumentReader reader, int field) =>
-            reader.Has(field, BsonType.Int64) ? reader.ReadInt64(field) : ToInt64(reader.ReadValue(field));
+        public static long ToInt64(GeneratedDocumentReader reader, int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedConversion.ToInt64");
+            return reader.Has(field, BsonType.Int64) ? reader.ReadInt64(field) : ToInt64(reader.ReadValue(field));
+        }
 
         /// <summary>Reads a number that <see cref="double"/> can hold without a change.</summary>
         /// <param name="reader">The stored values of the document.</param>
         /// <param name="field">The position of the value.</param>
         /// <exception cref="InvalidCastException">The value is not a number, or it would change.</exception>
         /// <exception cref="OverflowException">The number is out of range.</exception>
-        public static double ToDouble(GeneratedDocumentReader reader, int field) =>
-            reader.Has(field, BsonType.Double) ? reader.ReadDouble(field) : ToDouble(reader.ReadValue(field));
+        public static double ToDouble(GeneratedDocumentReader reader, int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedConversion.ToDouble");
+            return reader.Has(field, BsonType.Double) ? reader.ReadDouble(field) : ToDouble(reader.ReadValue(field));
+        }
 
         /// <summary>Reads a number that <see cref="decimal"/> can hold without a change.</summary>
         /// <param name="reader">The stored values of the document.</param>
         /// <param name="field">The position of the value.</param>
         /// <exception cref="InvalidCastException">The value is not a number, or it would change.</exception>
         /// <exception cref="OverflowException">The number is out of range.</exception>
-        public static decimal ToDecimal(GeneratedDocumentReader reader, int field) =>
-            reader.Has(field, BsonType.Decimal) ? reader.ReadDecimal(field) : ToDecimal(reader.ReadValue(field));
+        public static decimal ToDecimal(GeneratedDocumentReader reader, int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedConversion.ToDecimal");
+            return reader.Has(field, BsonType.Decimal) ? reader.ReadDecimal(field) : ToDecimal(reader.ReadValue(field));
+        }
 
         /// <summary>Reads a value like the runtime mapper, which rounds a number to the nearest <see cref="float"/>.</summary>
         /// <param name="value">The stored value.</param>
@@ -150,8 +162,11 @@ namespace LiteDB
         /// <summary>Reads a value like the runtime mapper, which rounds a number to the nearest <see cref="float"/>.</summary>
         /// <param name="reader">The stored values of the document.</param>
         /// <param name="field">The position of the value.</param>
-        public static float ToSingle(GeneratedDocumentReader reader, int field) =>
-            reader.Has(field, BsonType.Double) ? (float)reader.ReadDouble(field) : ToSingle(reader.ReadValue(field));
+        public static float ToSingle(GeneratedDocumentReader reader, int field)
+        {
+            Utils.Reachability.Sometimes("api:GeneratedConversion.ToSingle");
+            return reader.Has(field, BsonType.Double) ? (float)reader.ReadDouble(field) : ToSingle(reader.ReadValue(field));
+        }
 
         private static InvalidCastException Inexact(BsonValue value, string type) =>
             new InvalidCastException($"The stored {value.Type} cannot be read as {type} without a change.");
