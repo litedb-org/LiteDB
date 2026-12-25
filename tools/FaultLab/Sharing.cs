@@ -137,7 +137,7 @@ namespace FaultLab
         internal static void RebuildHold()
         {
             foreach (var share in new[] { FileShare.ReadWrite, FileShare.ReadWrite | FileShare.Delete })
-                foreach (var names in new[] { "t-temp.db", "t-backup.db", "t-rebuild.db", "t-log.db" }.Concat(Enumerable.Repeat("t-temp.db+t-backup.db", 8))))
+                foreach (var names in new[] { "t-temp.db", "t-backup.db", "t-rebuild.db", "t-log.db" }.Concat(Enumerable.Repeat("t-temp.db+t-backup.db", 8)))
                 {
                     var db = Fresh(out var file, out var k); var dir = Path.GetDirectoryName(file); var got = new List<string>(); var stop = false; var log = new List<string>();
                     var threads = names.Split('+').Select(name => new Thread(() =>
