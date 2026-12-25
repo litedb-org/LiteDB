@@ -26,11 +26,12 @@ namespace LiteDB.Engine
         // What the running grouped sync covers, or null (these fields change under the WAL writer lock).
         private long _groupConfirmation = -PAGE_SIZE;
         private HashSet<long> _groupSlots;
+        private long _groupBase; // _syncedConfirmation when it began
 
-        // Held during the device call of a grouped sync, which runs without the WAL writer lock. The system reports an
-        // error to one sync only: another one right after it succeeds without the frames that were lost.
-        private readonly object _groupSync = new object();
-        private bool _groupSyncFailed;
+        // The device call of the grouped sync, which runs without the WAL writer lock. The system reports an error to one
+        // sync only: another one beside it, or right after it, can succeed without the frames that were lost.
+        private enum GroupSync { Captured, Running, Synced, Failed }
+        private volatile GroupSync _groupSync;
 
         private bool _dataHeaderUnproven;
 
@@ -45,16 +46,19 @@ namespace LiteDB.Engine
             if (position <= _syncedConfirmation || (_groupSlots != null && position <= _groupConfirmation)) _unsyncedSlots.Add(position);
         }
 
-        /// <summary>A sync of the log succeeded. Throws when a grouped sync beside it failed: it may have got the error of both.</summary>
+        /// <summary>A sync of the log succeeded.</summary>
         private void LogSynced()
         {
-            using (UninterruptedLock.Enter(_groupSync))
+            if (_groupSlots != null)
             {
-                if (_groupSlots != null && _groupSyncFailed) throw new IOException("The device sync of a commit that ran beside this one failed.");
+                var group = _groupSync;
+                if (group == GroupSync.Failed) throw new IOException("The device sync of a commit that ran beside this one failed.");
+                // Its result says whether this success holds: until then everything that it can have lost is remembered.
+                if (group == GroupSync.Running) _groupSlots.UnionWith(_unsyncedSlots);
+                else _groupSlots = null;
             }
             _syncedConfirmation = _checksums.LastConfirmedPosition;
             _unsyncedSlots.Clear();
-            _groupSlots = null;
         }
 
         /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows the cut.</summary>
@@ -62,33 +66,34 @@ namespace LiteDB.Engine
         {
             if (_syncedConfirmation >= length) _syncedConfirmation = length - PAGE_SIZE;
             if (_groupConfirmation >= length) _groupConfirmation = length - PAGE_SIZE;
+            if (_groupBase >= length) _groupBase = length - PAGE_SIZE;
         }
 
         private void GroupSyncStarts()
         {
             _groupConfirmation = _checksums.LastConfirmedPosition;
             _groupSlots = _unsyncedSlots;
-            _groupSyncFailed = false;
+            _groupBase = _syncedConfirmation;
+            _groupSync = GroupSync.Captured;
             _unsyncedSlots = new HashSet<long>();
         }
 
         private void SyncGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
-            using (UninterruptedLock.Enter(_groupSync))
+            var result = GroupSync.Failed;
+            _groupSync = GroupSync.Running;
+            try
             {
-                try
-                {
-                    _groupSyncFailed = true;
-                    NativeFileSync.FlushDevice(handle, path);
-                    _groupSyncFailed = false;
-                    _logSyncProven = true;
-                }
-                catch (Exception error) when (IsDurableFlushUnsupported(error))
-                {
-                    _groupSyncFailed = false;
-                    MarkLogFlushDegraded(error);
-                }
+                NativeFileSync.FlushDevice(handle, path);
+                _logSyncProven = true;
+                result = GroupSync.Synced;
             }
+            catch (Exception error) when (IsDurableFlushUnsupported(error))
+            {
+                MarkLogFlushDegraded(error);
+                result = GroupSync.Synced;
+            }
+            finally { _groupSync = result; }
         }
 
         /// <summary>
@@ -97,7 +102,11 @@ namespace LiteDB.Engine
         /// </summary>
         internal void GroupSyncEnded()
         {
-            if (_groupSyncFailed) this.RewriteUnsyncedLog();
+            if (_groupSync == GroupSync.Failed)
+            {
+                if (_groupSlots != null) _syncedConfirmation = Math.Min(_syncedConfirmation, _groupBase);
+                this.RewriteUnsyncedLog();
+            }
             // Null: another sync has covered the same frames since.
             else if (_groupSlots != null) _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
             _groupSlots = null;

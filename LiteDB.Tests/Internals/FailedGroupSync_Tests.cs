@@ -104,9 +104,10 @@ namespace LiteDB.Tests.Internals
 
         /// <summary>A grouped sync gets the EIO; the barrier of a checkpoint that ran beside it got 0 (the error is reported once).</summary>
         [Theory]
-        [InlineData(false)] // control: no checkpoint beside it
-        [InlineData(true)]
-        public void Barrier_succeeds_while_the_grouped_sync_fails(bool checkpoint)
+        [InlineData(false, false)] // control: no checkpoint beside it
+        [InlineData(true, false)]  // the grouped sync returns after the whole checkpoint
+        [InlineData(true, true)]   // it returns first, and the committer waits for the log, which the checkpoint holds
+        public void Barrier_succeeds_while_the_grouped_sync_fails(bool checkpoint, bool known)
         {
             using var tmp = new TempFile();
             var file = tmp.Filename; var log = NativeFileSyncCollection.LogPath(file);
@@ -124,8 +125,16 @@ namespace LiteDB.Tests.Internals
                 NativeFileSync.SimulateErrno = p =>
                 {
                     if (p != log) return 0;
-                    // The checkpoint's sync succeeds first; only then the grouped one returns its error.
-                    if (Interlocked.Exchange(ref leader, 1) != 0) { model.Synced(); go.Set(); return 0; }
+                    if (Interlocked.Exchange(ref leader, 1) != 0)
+                    {
+                        model.Synced();
+                        if (known)
+                        {
+                            go.Set();
+                            Assert.True(SpinWait.SpinUntil(() => GroupSyncState(engine) == "Failed", Bound));
+                        }
+                        return 0;
+                    }
                     model.WritebackFails();
                     failed.Set(); go.Wait(Bound);
                     return 5;
@@ -137,8 +146,8 @@ namespace LiteDB.Tests.Internals
                 go.Set();
                 Assert.True(commit.Wait(Bound));
                 _out.WriteLine($"commit: {commit.Result?.Message}; checkpoint: {cp?.Message ?? "ok"}");
-                // It must not build on a log that has lost frames.
-                Assert.Equal(checkpoint, cp != null);
+                // It must not build on a log that is known to have lost frames.
+                Assert.Equal(known, cp != null);
                 Assert.NotNull(commit.Result);
                 engine.Dispose();
                 ReopenCommitPowerLoss(file, log, model);
@@ -165,6 +174,12 @@ namespace LiteDB.Tests.Internals
             File.WriteAllBytes(file, Model.Read(source.Filename));
             File.WriteAllBytes(NativeFileSyncCollection.LogPath(file), Model.Read(NativeFileSyncCollection.LogPath(source.Filename)));
             end.Set(); pin.Wait(Bound);
+        }
+
+        private static string GroupSyncState(LiteEngine e)
+        {
+            var disk = typeof(LiteEngine).GetField("_disk", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(e);
+            return typeof(DiskService).GetField("_groupSync", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(disk).ToString();
         }
 
         private static int Free(LiteEngine e)
