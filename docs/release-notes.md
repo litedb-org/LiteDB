@@ -363,7 +363,9 @@ and in a collection with a vector index, documents without a clear owner are cou
 
 A `BsonVector` can now be an `_id` or a key of an ordinary index (up to 255 values, as keys are limited to 1,023 bytes),
 a mapped `BsonVector` member can be read back, and `new BsonVector(null)` is a BSON null.
-In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself.
+In a LINQ expression, `Values` of such a member is now refused instead of matching nothing; compare the member itself
+with a `BsonVector`. `Query.EQ`, `Query.Not`, `Query.In` and the other `Query` and `Query.Any()` helpers now compare
+with a vector that is passed to them; before, they compared with an array of its rounded values and selected wrong documents.
 
 ## Shared mode on Unix: long and non-ASCII database paths
 

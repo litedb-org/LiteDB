@@ -115,12 +115,14 @@ namespace LiteDB.Tests.Engine
             errors.Should().NotBeEmpty();
             // Without index pages nothing confirms the documents, and the user is told so.
             errors.Any(x => x.Message.StartsWith("10 document(s) of 'rows' were recovered")).Should().Be(pageType == (byte)PageType.Index);
+            errors.Should().NotContain(x => x.Message.Contains("no vector index of their size"));
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Older_copy_does_not_replace_a_document_when_the_vector_pages_are_damaged(bool collectionToo)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Older_copy_does_not_replace_a_document_when_the_vector_pages_are_damaged(bool collectionToo, bool validChecksum)
         {
             using (var engine = new LiteEngine(Filename))
             {
@@ -131,16 +133,43 @@ namespace LiteDB.Tests.Engine
             }
 
             Damage(PageType.VectorIndex);
-            if (collectionToo) Damage(PageType.Collection);
+            if (collectionToo) Damage(PageType.Collection, validChecksum);
 
             Read(out _).Single(x => x["_id"] == 1)["n"].AsInt32.Should().Be(1);
         }
 
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(true, false)]
-        [InlineData(false, true)]
-        public void Outdated_vector_pages_lose_no_document(bool outdatedIndex, bool damagedIndex)
+        [InlineData(false, false, 7_000)]
+        [InlineData(true, false, 7_000)]
+        [InlineData(false, true, 7_000)]
+        [InlineData(true, false, 6_976)] // shorter than an external vector
+        [InlineData(true, false, 8_001)] // not a whole number of values
+        [InlineData(false, true, External * sizeof(float))] // exactly as the vectors
+        [InlineData(false, true, 8_028)] // as a vector, but not as those of the index
+        [InlineData(true, false, 9_000)] // two blocks
+        public void Outdated_vector_pages_lose_no_document(bool outdatedIndex, bool damagedIndex, int bytes)
+        {
+            ReplaceTwoVectors(bytes, outdatedIndex);
+            if (damagedIndex) Damage(PageType.Index);
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Any().Should().Be(outdatedIndex || damagedIndex);
+        }
+
+        [Fact]
+        public void Document_that_equals_a_vector_for_all_outdated_pages_is_reported()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+
+            var ids = Read(out var errors).Select(x => x["_id"].AsInt32).ToList();
+
+            var missing = new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 }.Except(ids).Count();
+            missing.Should().BeGreaterThan(0, "else this test shows nothing");
+            errors.Should().ContainSingle(x => x.Message.StartsWith($"{missing} data block(s) of 'rows' were left out as vectors, because"));
+        }
+
+        /// <summary>New documents of this size take the blocks of deleted vectors, then older pages come back.</summary>
+        private void ReplaceTwoVectors(int bytes, bool outdatedIndex)
         {
             using (var db = new LiteDatabase(Filename))
             {
@@ -157,22 +186,43 @@ namespace LiteDB.Tests.Engine
                 var rows = db.GetCollection("rows");
                 rows.Delete(2);
                 rows.Delete(3);
-                for (var i = 100; i < 106; i++) rows.Insert(new BsonDocument { ["_id"] = i, ["text"] = new string('x', 7_000) });
+                for (var i = 100; i < 106; i++) rows.Insert(Sized(i, bytes));
             }
 
             Restore(before, x => x == PageType.VectorIndex || outdatedIndex && (x == PageType.Index || x == PageType.Collection));
-            if (damagedIndex) Damage(PageType.Index);
-
-            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
-            errors.Any().Should().Be(outdatedIndex || damagedIndex);
         }
 
         [Fact]
-        public void Vectors_without_an_index_of_their_size_are_left_out_and_reported()
+        public void Block_without_owner_beside_a_document_adds_no_other_error()
         {
-            using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").Insert(Enumerable.Range(1, 10).Select(i => Row(i, External)));
+            using (var engine = new LiteEngine(Filename))
+            {
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                Fill(db);
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 60 });
+                InsertWithoutIndex(engine, "rows", new BsonDocument { ["_id"] = 50 });
+            }
+
+            Read(out var errors).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Enumerable.Range(1, 10).Concat(new[] { 50, 60 }));
+            errors.Should().ContainSingle().Which.Message.Should().StartWith("1 document(s) of 'rows' were recovered");
+        }
+
+        [Theory]
+        [InlineData(External, 0)]
+        [InlineData(External, External + 1)]
+        [InlineData(External, 5_000)]
+        [InlineData(5_000, External)]
+        public void Vectors_without_an_index_of_their_size_are_left_out_and_reported(int dimensions, int otherIndex)
+        {
+            using (var db = new LiteDatabase(Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Insert(Enumerable.Range(1, 10).Select(i => Row(i, dimensions)));
+                if (otherIndex > 0) rows.EnsureIndex("other", "$.other", new VectorIndexOptions((ushort)otherIndex));
+            }
+
             var before = File.ReadAllBytes(Filename);
-            using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").EnsureIndex("v", "$.v", new VectorIndexOptions(External));
+            using (var db = new LiteDatabase(Filename)) db.GetCollection("rows").EnsureIndex("v", "$.v", new VectorIndexOptions((ushort)dimensions));
 
             Restore(before, x => x == PageType.Collection);
 
@@ -188,10 +238,7 @@ namespace LiteDB.Tests.Engine
 
             using (var engine = new LiteEngine(Filename))
             {
-                var document = new BsonDocument { ["_id"] = 11, ["text"] = "" };
-                document["text"] = new string('x', External * sizeof(float) - BsonSerializer.Serialize(document).Length);
-                BsonSerializer.Serialize(document).Length.Should().Be(External * sizeof(float));
-                engine.Insert("rows", new[] { document }, BsonAutoId.Int32);
+                engine.Insert("rows", new[] { Sized(11, External * sizeof(float)) }, BsonAutoId.Int32);
 
                 Change(engine, "rows", snapshot =>
                 {
@@ -258,6 +305,15 @@ namespace LiteDB.Tests.Engine
             ["w"] = new BsonVector(Values(id + offset + 1, dimensions)),
             ["text"] = new string((char)('a' + id), id * 1_500) // some documents need more than one page
         };
+
+        /// <summary>A document of exactly this many bytes.</summary>
+        private static BsonDocument Sized(int id, int bytes)
+        {
+            var document = new BsonDocument { ["_id"] = id, ["text"] = "" };
+            document["text"] = new string('x', bytes - BsonSerializer.Serialize(document).Length);
+            BsonSerializer.Serialize(document).Length.Should().Be(bytes);
+            return document;
+        }
 
         private static float[] Values(int seed, int dimensions)
         {
@@ -327,8 +383,8 @@ namespace LiteDB.Tests.Engine
             File.WriteAllBytes(Filename, bytes);
         }
 
-        /// <summary>Breaks the checksum of every page of this type and returns their number.</summary>
-        private int Damage(PageType type)
+        /// <summary>Breaks the checksum, or else the content, of every page of this type and returns their number.</summary>
+        private int Damage(PageType type, bool validChecksum = false)
         {
             var bytes = File.ReadAllBytes(Filename);
             var count = 0;
@@ -337,6 +393,13 @@ namespace LiteDB.Tests.Engine
             {
                 if (bytes[page + BasePage.P_PAGE_TYPE] != (byte)type) continue;
                 bytes[page + PAGE_SIZE / 2] ^= 0xff;
+
+                if (validChecksum)
+                {
+                    for (var i = PAGE_HEADER_SIZE; i < PAGE_SIZE; i++) bytes[page + i] = 0xff;
+                    PageChecksum.Write(new BufferSlice(bytes, page, PAGE_SIZE));
+                }
+
                 count++;
             }
 

@@ -36,6 +36,13 @@ internal static class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+        finally
+        {
+            if (context.SharedDatabaseRoot == null)
+            {
+                try { Directory.Delete(directory, true); } catch (IOException) { }
+            }
+        }
     }
 
     /// <summary>

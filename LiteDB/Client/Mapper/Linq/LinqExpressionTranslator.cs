@@ -98,15 +98,19 @@ namespace LiteDB
 
         private BsonExpression TranslateMember(MemberExpression node)
         {
+            // Values of a captured vector is an ordinary array; that of a stored vector has no translation.
+            ITypeResolver resolver = null;
+            var hasResolver = (node.Member.DeclaringType != typeof(BsonVector) || ParameterExpressionVisitor.Test(node)) &&
+                TryGetResolver(node.Member.DeclaringType, out resolver);
             if (!ParameterExpressionVisitor.Test(node) && ContainsServerRuntime(node) &&
-                !TryGetResolver(node.Member.DeclaringType, out _) && ContainsClosedElement(node))
+                !hasResolver && ContainsClosedElement(node))
                 throw new NotSupportedException("Captured element members containing server runtime expressions are not supported.");
             // Date constructs a new server-local value from components. Reduce a
             // closed chain first so its original DateTime kind is not discarded.
             if (node.Member.DeclaringType == typeof(DateTime) && node.Member.Name == nameof(DateTime.Date) &&
                 !ParameterExpressionVisitor.Test(node) && !ContainsServerRuntime(node))
                 return Bind(Evaluate(node), node);
-            if (TryGetResolver(node.Member.DeclaringType, out var resolver))
+            if (hasResolver)
             {
                 if (resolver is GroupingResolver && !ParameterExpressionVisitor.Test(node))
                     return Bind(Evaluate(node), node);

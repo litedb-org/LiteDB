@@ -39,10 +39,11 @@ namespace LiteDB.Engine
         public PageAddress ExternalVector { get; }
 
         /// <summary>
-        /// Reads where a node keeps a vector that is too long to be stored inside it.
+        /// Reads where a node keeps a vector that is too long to be stored inside it, and the document of the vector.
         /// </summary>
-        public static bool TryReadExternalVector(BufferSlice segment, out PageAddress address)
+        public static bool TryReadExternalVector(BufferSlice segment, out PageAddress address, out PageAddress document)
         {
+            document = segment.ReadPageAddress(P_DATA_BLOCK);
             address = segment.ReadUInt16(P_VECTOR) == 0 ? segment.ReadPageAddress(P_VECTOR_POINTER) : PageAddress.Empty;
 
             return !address.IsEmpty;

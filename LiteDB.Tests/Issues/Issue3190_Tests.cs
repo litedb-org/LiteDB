@@ -86,6 +86,17 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Stored_max_value_is_greater_than_a_vector_without_an_index()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var docs = db.GetCollection("docs");
+            docs.Insert(Row(1, BsonValue.MaxValue));
+
+            docs.Count("$.Vec > @0", Vector(1f)).Should().Be(1);
+            docs.Count("$.Vec < @0", Vector(1f)).Should().Be(0);
+        }
+
+        [Fact]
         public void Vector_sorts_between_min_value_and_max_value()
         {
             BsonValue vector = Vector(1f);

@@ -148,13 +148,68 @@ namespace LiteDB.Tests.Issues
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection<Model>("rows");
             var target = Vector(1f, 2f);
+            var values = target.Values;
             rows.Insert(new Model { Id = 1, Vector = target });
 
             // $.Vector.Values does not exist and matched nothing
-            rows.Invoking(x => x.Count(m => m.Vector.Values == target.Values)).Should().Throw<NotSupportedException>();
+            rows.Invoking(x => x.Count(m => m.Vector.Values == values)).Should().Throw<NotSupportedException>();
             rows.Invoking(x => x.Count(m => m.Vector.Values.Length == 2)).Should().Throw<NotSupportedException>();
             rows.Invoking(x => x.Query().Select(m => m.Vector.Values).ToList()).Should().Throw<NotSupportedException>();
             rows.Count(m => m.Vector == target).Should().Be(1);
+        }
+
+        [Fact]
+        public void Values_of_a_captured_vector_are_an_array_in_expressions()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Model>("rows");
+            rows.Insert(new Model { Id = 2, Raw = new[] { 1f, 2f } });
+            rows.Insert(new Model { Id = 3, Raw = new[] { 3f, 4f, 5f } });
+
+            // the second and the third use the cached translation of the first
+            foreach (var target in new[] { Vector(1f, 2f), Vector(3f, 4f, 5f), Vector(1f, 2f) })
+            {
+                rows.Query().Where(m => m.Raw == target.Values).Single().Id.Should().Be(target.Values.Length);
+                rows.Query().Where(m => m.Id == target.Values.Length).Single().Raw.Should().Equal(target.Values);
+                rows.Query().Where(m => m.Id == 2).Select(m => new { m.Id, Values = target.Values }).Single().Values.Should().Equal(target.Values);
+            }
+        }
+
+        [Fact]
+        public void Query_helpers_find_vectors_and_not_arrays()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            // more digits than the text of a vector shows
+            var ids = new[] { Vector(1.00001f, 2f), Vector(1.00002f, 2f), Vector(5f, 6f) };
+            for (var i = 0; i < 3; i++) rows.Insert(new BsonDocument { ["_id"] = ids[i], ["n"] = i, ["a"] = new BsonArray { ids[i] }, ["d"] = new BsonDocument { ["v"] = ids[i] } });
+
+            void Check(BsonExpression query, params int[] expected) => rows.Find(query).Select(x => x["n"].AsInt32).Should().BeEquivalentTo(expected, query.Source);
+
+            Check(Query.EQ("_id", ids[1]), 1);
+            Check(Query.EQ("d", new BsonDocument { ["v"] = ids[1] }), 1);
+            Check(Query.EQ("a", new BsonArray { ids[1] }), 1);
+            Check(Query.Not("_id", ids[1]), 0, 2);
+            Check(Query.LT("_id", ids[1]), 0);
+            Check(Query.LTE("_id", ids[1]), 0, 1);
+            Check(Query.GT("_id", ids[1]), 2);
+            Check(Query.GTE("_id", ids[1]), 1, 2);
+            Check(Query.Between("_id", ids[1], ids[2]), 1, 2);
+            Check(Query.In("_id", ids[0], ids[2]), 0, 2);
+            Check(Query.Any().EQ("a", ids[1]), 1);
+            Check(Query.Any().Not("a", ids[1]), 0, 2);
+            Check(Query.Any().LT("a", ids[1]), 0);
+            Check(Query.Any().LTE("a", ids[1]), 0, 1);
+            Check(Query.Any().GT("a", ids[1]), 2);
+            Check(Query.Any().GTE("a", ids[1]), 1, 2);
+            Check(Query.Any().Between("a", ids[1], ids[2]), 1, 2);
+            Check(Query.And(Query.GT("_id", ids[0]), Query.LT("_id", ids[2])), 1);
+
+            Query.EQ("x", null).Source.Should().Be("$.x=null");
+            Query.EQ("x", new BsonVector(null)).Source.Should().Be("$.x=null");
+            Query.In("x", 1, "a").Source.Should().Be("$.x IN [1,\"a\"]");
+            rows.DeleteMany(Query.Not("_id", ids[1])).Should().Be(2);
+            rows.Count().Should().Be(1);
         }
 
         [Fact]
