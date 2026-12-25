@@ -78,6 +78,22 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void CreateLockFile(string path)
         {
+            // Another account can have created the directory just now, and it has its rights only a moment later.
+            var parent = new DirectoryInfo(Path.GetDirectoryName(path));
+            for (var attempt = 0; !TryCreateLockFile(path, mayRetry: attempt < 100 && IsNewAndEmpty(parent)); attempt++) System.Threading.Thread.Sleep(5);
+        }
+
+        private static bool IsNewAndEmpty(DirectoryInfo directory)
+        {
+            directory.Refresh();
+            if (!directory.Exists || !DatabaseFileRights.IsNew(directory)) return false;
+            try { return directory.GetFileSystemInfos().Length == 0; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
+        // False: access was denied, and mayRetry.
+        private static bool TryCreateLockFile(string path, bool mayRetry)
+        {
             var directoryMode = 0x1ed; // 0755
             byte[] acl = null;
             using var directory = Open(Path.GetDirectoryName(path));
@@ -91,6 +107,7 @@ namespace LiteDB.Client.Shared
             if (file.IsInvalid)
             {
                 var errno = Marshal.GetLastWin32Error();
+                if (errno == EACCES && mayRetry) return false;
                 if (errno == EACCES || errno == EPERM) throw new UnauthorizedAccessException("Access to the path '" + path + "' is denied.");
                 if (errno == (Darwin ? 62 : 40)) throw new IOException("Database admission lock file '" + path + "' must not be a symbolic link.");
                 throw new IOException("Creating '" + path + "' failed with errno " + errno + ".", errno == EROFS ? EROFS : -1);
@@ -100,12 +117,13 @@ namespace LiteDB.Client.Shared
             if (!directory.IsInvalid && Links(file) == 1)
             {
                 DatabaseFileRights.GiveToOwnerOf(file, directory);
-                if (ReadAttribute(directory, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(file, directory, 4, 6)) return;
+                if (ReadAttribute(directory, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(file, directory, 4, 6)) return true;
             }
             // Best effort: the umask removed bits; a foreign file keeps its own. With a directory ACL the
             // group bits are a mask, so the file starts private and the read-only copy of the ACL grants reads.
             DatabaseUnixNative.Api.ChangeMode(file, acl == null ? mode : 0x180);
             if (acl != null) WriteAcl(file, acl);
+            return true;
         }
 
         private const string AccessAcl = "system.posix_acl_access";

@@ -228,6 +228,7 @@ namespace LiteDB.Engine
         private void SyncLogBarrier(Stream log)
         {
             this.RequireNoLogSyncFailure();
+            this.SyncCreatedHeader();
             this.FlushLogBuffer(log);
             Interlocked.Increment(ref _logSyncsRunning);
             try
@@ -238,6 +239,7 @@ namespace LiteDB.Engine
                     _logSyncProven = true;
                     if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
                 }
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -245,7 +247,12 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            catch (Exception ex)
+            {
+                this.NoteLogSyncFailure(ex);
+                this.RewriteUnsyncedLog();
+                throw;
+            }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
             if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
@@ -291,19 +298,26 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.SyncCreatedHeader();
             this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 raw.FlushToDisk();
                 _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            catch (Exception ex)
+            {
+                this.NoteLogSyncFailure(ex);
+                this.RewriteUnsyncedLog();
+                throw;
+            }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             return _logSyncProven;
         }

@@ -1,0 +1,237 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using LiteDB.Utils;
+using static LiteDB.Constants;
+
+namespace LiteDB.Engine
+{
+    /// <summary>
+    /// After a sync failed, the operating system may count the written bytes as clean though they never reached the
+    /// device: a reopen still reads them from its cache, recovery accepts them, and a later sync succeeds without
+    /// writing them. A power loss then takes every later commit behind them, though each was synced. Only the engine
+    /// whose sync failed knows that it did and what it covered, so it writes those bytes again before it stops: the
+    /// next sync, of whatever engine or process, covers them or fails too. Frames that an earlier sync confirmed are
+    /// not touched, because a write that is cut off may damage what it overwrites.
+    /// </summary>
+    internal partial class DiskService
+    {
+        private const int REWRITE_CHUNK = 16 * PAGE_SIZE;
+
+        // Protected by the WAL writer lock, except during single-threaded open. The last confirmation that a sync of
+        // this engine covered, and the slots before it that were written since.
+        private long _syncedConfirmation = -PAGE_SIZE;
+        private HashSet<long> _unsyncedSlots = new HashSet<long>();
+
+        // What the running grouped sync covers (its fields change under the WAL writer lock). The slots are null
+        // when none runs.
+        private long _groupConfirmation = -PAGE_SIZE;
+        private HashSet<long> _groupSlots;
+
+        private bool _dataHeaderUnproven;
+
+#if DEBUG || TESTING
+        /// <summary>Test hook: a failed sync writes this frame, or everything from it on (true), again.</summary>
+        internal Action<long, bool> LogRewritten;
+#endif
+
+        internal void SlotWritten(long position)
+        {
+            // Also a slot that the running grouped sync is about to confirm: it may not have seen this write.
+            if (position <= (_groupSlots == null ? _syncedConfirmation : Math.Max(_syncedConfirmation, _groupConfirmation)))
+                _unsyncedSlots.Add(position);
+        }
+
+        /// <summary>
+        /// A sync by the log's writer succeeded. The system reports lost writes to one sync only: while a grouped
+        /// sync runs beside it, that one may get the failure, so its end decides about both.
+        /// </summary>
+        internal void LogSynced()
+        {
+            if (_groupSlots != null)
+            {
+                _groupConfirmation = _checksums.LastConfirmedPosition;
+                _groupSlots.UnionWith(_unsyncedSlots);
+            }
+            else _syncedConfirmation = _checksums.LastConfirmedPosition;
+            _unsyncedSlots.Clear();
+        }
+
+        /// <summary>The log was cut: a grouped sync that is still running says nothing about what follows.</summary>
+        internal void LogCut(long length)
+        {
+            if (_syncedConfirmation >= length) _syncedConfirmation = length - PAGE_SIZE;
+            if (_groupConfirmation >= length) _groupConfirmation = length - PAGE_SIZE;
+        }
+
+        internal void GroupSyncStarts()
+        {
+            _groupConfirmation = _checksums.LastConfirmedPosition;
+            _groupSlots = _unsyncedSlots;
+            _unsyncedSlots = new HashSet<long>();
+        }
+
+        /// <summary>Caller holds the log writer lock.</summary>
+        internal void GroupSyncEnded(bool synced)
+        {
+            if (synced && !_logFlushDegraded)
+            {
+                _syncedConfirmation = Math.Max(_syncedConfirmation, _groupConfirmation);
+                _groupSlots = null;
+            }
+            else if (!synced) this.RewriteUnsyncedLog();
+            this.GroupSyncLeft();
+        }
+
+        /// <summary>
+        /// No grouped sync runs any more, and none confirmed what the last one was to cover.
+        /// Caller holds the log writer lock.
+        /// </summary>
+        internal void GroupSyncLeft()
+        {
+            if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
+            _groupSlots = null;
+        }
+
+        /// <summary>
+        /// A sync of the log failed: write again what no sync of this engine covered. Best effort: the failure that is
+        /// being reported comes first, and the engine stops in any case. Caller holds the log writer lock.
+        /// </summary>
+        internal void RewriteUnsyncedLog()
+        {
+            try
+            {
+                var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
+                var hidden = log is AesStream ? PAGE_SIZE : 0;
+                var frame = ChecksumsEnabled ? WalChecksum.FrameSize : PAGE_SIZE;
+                if (_groupSlots != null) _unsyncedSlots.UnionWith(_groupSlots);
+                foreach (var position in _unsyncedSlots)
+                {
+#if DEBUG || TESTING
+                    this.LogRewritten?.Invoke(position, false);
+#endif
+                    var start = hidden + position / PAGE_SIZE * frame;
+                    Rewrite(log, start, start + frame);
+                }
+                var synced = ChecksumsEnabled ? _syncedConfirmation / PAGE_SIZE + 1 : 0;
+#if DEBUG || TESTING
+                this.LogRewritten?.Invoke(_syncedConfirmation + PAGE_SIZE, true);
+#endif
+                Rewrite(log, synced == 0 ? 0 : hidden + synced * frame, long.MaxValue);
+            }
+            catch (Exception ex)
+            {
+                LOG($"writing the log again after a failed sync failed too: {ex.Message}", "ERROR");
+            }
+        }
+
+        /// <summary>
+        /// Until its first checkpoint a data file is only the header that its creation wrote, and the log cannot
+        /// restore that one. A process that ended before the sync of its creation leaves it in the cache only, and
+        /// commits sync the log alone: the first engine after it syncs the data file too.
+        /// </summary>
+        private void ExpectUnsyncedHeader(HeaderPage header)
+        {
+            _dataHeaderUnproven = !_readOnly && !_readOnlyStorage && !LogIsVolatile && header.LastPageID == 0 &&
+                !(_sharedDurability?.KnowsHeader(_checksums.HeaderSalt) ?? false);
+        }
+
+        /// <summary>Caller holds the log writer lock, or opens the engine.</summary>
+        private void SyncCreatedHeader()
+        {
+            if (!_dataHeaderUnproven) return;
+            var data = _dataPool.Writer.Value;
+            using (UninterruptedLock.Enter(data)) this.SyncCreation(data);
+            _dataHeaderUnproven = false;
+            _sharedDurability?.KeepHeader(_checksums.HeaderSalt);
+        }
+
+        private void SyncCreation(Stream data)
+        {
+            try
+            {
+                data.FlushToDisk();
+            }
+            catch (Exception ex) when (_dataHeaderUnproven && IsDurableFlushUnsupported(ex))
+            {
+                data.Flush();
+            }
+            catch (Exception)
+            {
+                RewriteQuietly(data, 0, data is AesStream ? 2 * PAGE_SIZE : PAGE_SIZE);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// A header that was written over the old one under its journal. The next open trusts a published header that it
+        /// can read and removes the journal, so after a failed sync the header is written again.
+        /// </summary>
+        private static void SyncPublishedHeader(Stream data)
+        {
+            try
+            {
+                data.FlushToDisk();
+            }
+            catch (Exception)
+            {
+                var hidden = data is AesStream ? PAGE_SIZE : 0;
+                RewriteQuietly(data, hidden, hidden + PAGE_SIZE);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// A creation that ended after its hidden page: a header must not reach the device without the salt in it.
+        /// </summary>
+        private static void ResumeEncryptedCreation(Stream data)
+        {
+            if (data is AesStream && Rewrite(data, 0, PAGE_SIZE)) data.FlushToDisk();
+        }
+
+        internal static void RewriteQuietly(Stream stream, long start, long end)
+        {
+            try { Rewrite(stream, start, end); }
+            catch (Exception ex) { LOG($"writing a file again after a failed sync failed too: {ex.Message}", "ERROR"); }
+        }
+
+        /// <summary>
+        /// Write the stored bytes from <paramref name="start"/> again, encrypted ones as they are.
+        /// False for a stream that has no device behind it.
+        /// </summary>
+        private static bool Rewrite(Stream stream, long start, long end)
+        {
+            var stored = stream is AesStream encrypted ? encrypted.Stored : stream;
+            if (stored is ConcurrentStream concurrent) stored = concurrent.Stored;
+            if (!HasDevice(stored)) return false;
+            using var callers = UninterruptedLock.Enter(stored);
+            var before = stored.Position;
+            var buffer = _bufferPool.Rent(REWRITE_CHUNK);
+            try
+            {
+                end = Math.Min(end, stored.Length);
+                while (start < end)
+                {
+                    stored.Position = start;
+                    var count = stored.ReadFully(buffer, 0, (int)Math.Min(REWRITE_CHUNK, end - start));
+                    if (count == 0) break;
+                    stored.Position = start;
+                    stored.Write(buffer, 0, count);
+                    start += count;
+                }
+            }
+            finally
+            {
+                _bufferPool.Return(buffer, true);
+                stored.Position = before;
+            }
+            return true;
+        }
+
+        private static bool HasDevice(Stream stream) => stream is FileStream
+#if DEBUG || TESTING
+            || stream is IDurableStream
+#endif
+            ;
+    }
+}

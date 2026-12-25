@@ -7,5 +7,12 @@ namespace LiteDB.Engine
     internal sealed class SharedDurabilityState
     {
         internal volatile bool Degraded;
+
+        // Salt of a data file without a checkpoint whose header an earlier engine of this connection synced.
+        private volatile byte[] _header;
+
+        internal void KeepHeader(byte[] salt) => _header = salt;
+
+        internal bool KnowsHeader(byte[] salt) => salt != null && _header != null && WalGeneration.Equal(salt, _header);
     }
 }

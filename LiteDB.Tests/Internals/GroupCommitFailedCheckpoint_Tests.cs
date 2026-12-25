@@ -183,6 +183,9 @@ namespace LiteDB.Tests.Internals
             {
                 Thread waiter = null;
                 int failed = 0, covered = 0;
+                long before = 0, rewritten = long.MaxValue;
+                var disk = (DiskService)typeof(LiteEngine).GetField("_disk", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+                disk.LogRewritten = (position, all) => { if (all) rewritten = Math.Min(rewritten, position); };
                 var waiting = GroupCommitBarrierGate.Run(() =>
                 {
                     waiter = Thread.CurrentThread;
@@ -210,6 +213,7 @@ namespace LiteDB.Tests.Internals
                 engine.CheckpointStage = stage =>
                 {
                     if (stage != "before-commit-lock" || commit.IsSet) return;
+                    before = disk.GetFileLength(FileOrigin.Log);
                     commit.Set();
                     held.Wait(Bound).Should().BeTrue("the second commit is in the log and syncs it");
                 };
@@ -223,6 +227,8 @@ namespace LiteDB.Tests.Internals
                     first = await Ends(checkpointing);
                     second = await Ends(waiting);
                     failed.Should().Be(1);
+                    if (checkpointFails) rewritten.Should().BeLessThanOrEqualTo(before,
+                        "the failure was for the second commit too, so it is written again for the next sync");
                 }
                 finally
                 {

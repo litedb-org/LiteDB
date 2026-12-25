@@ -126,6 +126,8 @@ namespace LiteDB.Engine
             Exception failure = null;
             var ownsFailure = false;
             var saved = false;
+            var captured = false;
+            var syncing = false;
             using (UninterruptedLock.Enter(_sync))
             {
                 try
@@ -150,6 +152,7 @@ namespace LiteDB.Engine
                             ((Stream)_disk.WalWriterLock).Flush();
                             // The SafeFileHandle getter itself flushes FileStream buffers.
                             // Capture it while writes are excluded, never during the sync.
+                            captured = true;
                             handle = _disk.CaptureCommitHandle(out path);
                         }
                         catch (Exception error)
@@ -166,7 +169,9 @@ namespace LiteDB.Engine
 #endif
                     // Another appender can have stopped the engine since target capture.
                     _state.Validate();
+                    syncing = true;
                     var certain = _disk.FlushCommitGroup(handle, path);
+                    syncing = false;
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
@@ -177,6 +182,8 @@ namespace LiteDB.Engine
                         // damaged file, and another sync of the log that failed beside this one. The system reports lost
                         // writes once, so this sync may have succeeded without them.
                         if (!certain) _disk.RequireNoLogSyncFailure();
+                        _disk.GroupSyncEnded(synced: true);
+                        captured = false;
                         if (EngineState.ShowsDamage(_state.Failure)) _state.ThrowIfStopped();
                         _durable = target;
                         var remove = 0;
@@ -196,9 +203,17 @@ namespace LiteDB.Engine
                     if (failure == null)
                     {
                         failure = AsWriteFailure(error);
-                        using (UninterruptedLock.Enter(_disk.WalWriterLock)) ownsFailure = BeginStop(failure);
+                        using (UninterruptedLock.Enter(_disk.WalWriterLock))
+                        {
+                            if (syncing) _disk.GroupSyncEnded(synced: false);
+                            ownsFailure = BeginStop(failure);
+                        }
                     }
                     saved = this.Saved(ticket);
+                }
+                finally
+                {
+                    if (captured) using (UninterruptedLock.Enter(_disk.WalWriterLock)) _disk.GroupSyncLeft();
                 }
             }
             if (failure != null)

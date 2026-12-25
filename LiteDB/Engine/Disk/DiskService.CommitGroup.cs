@@ -71,6 +71,8 @@ namespace LiteDB.Engine
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
+            this.SyncCreatedHeader();
+            this.GroupSyncStarts();
             var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
