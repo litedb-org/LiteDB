@@ -149,6 +149,12 @@ publication completed. Never discard damaged redo needed by partial data writes.
 Keep the last nonempty recovery report across SharedEngine reopenings; distinguish
 invalid/partial WAL tails from intact unconfirmed tails in `$database` diagnostics.
 
+## Upgrades from v4
+
+A v4 upgrade keeps or reports every document. For duplicate keys see
+[the rules](../v4-upgrade-duplicates.md): the v7 reader must return documents in the order of the v4 `_id` index, because
+the first copy is kept, and chunks must follow the file id that was kept. A rebuild of a v5 file still fails on a duplicate.
+
 ## Compact Document Storage
 `CompactStorageMode.Auto` writes compact documents when beneficial and lazily
 promotes v11 files to v12. Earlier writable formats first migrate checksums and indexes.

@@ -258,6 +258,21 @@ The current engine is expected to behave as follows:
 
 Consumer: `PrereleaseVectorFile_Tests`.
 
+### DuplicateKeys_4_1_4.zip (#2823)
+
+LiteDB v4 files (file version 7) with keys that a v5 file cannot hold twice.
+
+- **`issue2405.db`:** the file attached to issue #2405, unchanged. `ItemInfo` has 31 documents; five string `_id`
+  values are stored twice, and only `.MeasPointChartSettings` has two different contents.
+- **`collisions.db` and `collisions-encrypted.db`** (password `v4-secret`): written by the LiteDB 4.1.4 package with
+  `dotnet run --project tools/DuplicateKeysFixture -- <empty directory>` on .NET 8. `rows` has `_id` values that differ
+  only in case, `users` has a unique index `Email` with such keys and a unique index `Code` without, `tagged` has a
+  unique index with several keys per document. Only `collisions.db` has stored files, in two pairs of ids that differ
+  in case; once the kept file has more chunks, once the other one. Nothing was patched.
+
+The current engine is expected to upgrade each file, to keep one copy per key and to report the others in
+`_rebuild_errors`. Consumers: `Issue2823_Tests` and the ReproRunner proof `Issue_2823_UpgradeDuplicateKeys`.
+
 ## Pinned bytes
 
 | Archive (SHA-256) | Entry | Bytes | SHA-256 |
@@ -275,6 +290,9 @@ Consumer: `PrereleaseVectorFile_Tests`.
 | `Vectors_6_0_0_prerelease_114.zip` `419ac1e867e8af98354f826137fa4dd7ee31df81ff5017b71f15600db745ffa1` | `vectors.db` | 90,112 | `538abeb144036eece8068af2543b0ee22140fcd17af53fc29d633d09afce4f5c` |
 | | `vectors-encrypted.db` | 98,304 | `605ec25fd7c257af74d2c9bd9de19e8b5d9441cf0a7fccbe7154608c94e6bcf2` |
 | | `vector-salvage.db` | 40,960 | `9dd0174b37712814fff89468b31c58cd64c61275b0581983c8bfba20da55d5e2` |
+| `DuplicateKeys_4_1_4.zip` `a67961b710c54e8e40a9e35032833c9d704a6f85004fd7f5a0de5949e57126bf` | `issue2405.db` | 32,768 | `65891347e8e8c87ff2ff4ab90f47c2b87884dd22d2c80cfe36affafe171752f4` |
+| | `collisions.db` | 3,186,688 | `5e6ac91a566055c199a7743b325031bfd3be901b5162e9f15d0dc3d480112b6c` |
+| | `collisions-encrypted.db` | 98,304 | `6f4c27f1320db8db260f31224439b9bb7d675ded1ecc7156064818c9fcd06851` |
 
 ## Provenance limits
 

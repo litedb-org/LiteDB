@@ -537,6 +537,19 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_2823_UpgradeDuplicateKeys",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2823_Tests.cs#Reported_file_keeps_each_id_once_and_reports_every_other_copy",
+        "LiteDB.Tests/Issues/Issue2823_Tests.cs#Ids_that_differ_in_case_only_keep_the_first_and_report_the_other_with_its_content",
+        "LiteDB.Tests/Issues/Issue2823_Tests.cs#Stored_files_keep_their_own_chunks_only_and_the_other_file_is_complete_in_the_report",
+        "LiteDB.Tests/Issues/Issue2823_Tests.cs#Duplicate_secondary_keys_drop_no_document_and_make_the_index_ordinary"
+      ]
     }
   ]
 }

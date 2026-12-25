@@ -1,5 +1,11 @@
 # Release notes
 
+## v4 files with duplicate keys can be upgraded
+
+`Upgrade=true` no longer fails when a v4 file holds an `_id` twice, or keys that are equal in the collation of the new
+file. One copy is imported and every other copy is stored in `_rebuild_errors`. A unique index on another field that has
+duplicates becomes an ordinary index. See [duplicate keys in a v4 upgrade](v4-upgrade-duplicates.md).
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and
