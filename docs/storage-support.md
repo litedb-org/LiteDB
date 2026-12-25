@@ -176,8 +176,8 @@ than one process, host or VM writes the file:
   open and close databases themselves.
 - `$database.nativeAdmission` is `off`, and `nativeAdmissionOff` gives the
   reason, for example `unsafe-shared-storage: network storage (nfs4), network`.
-- Legacy Shared keeps its named mutex and `-lock` file; they do not reach other
-  hosts or VMs either. Shared one-file (`Shared One File=true`) is refused even
+- Legacy Shared keeps its named mutex and `-lock` file; do not count on them
+  across hosts or VMs either. On Linux NFS every account needs write access to `-lock`. Shared one-file (`Shared One File=true`) is refused even
   with the opt-in: its memory-mapped coordination needs one kernel.
 - Checkpoint modes 2 and 1 (experimental, D-03) are refused under the opt-in: they
   rely on write ordering that such storage does not guarantee.

@@ -201,7 +201,8 @@ Deployment requirements on Unix:
 - The first connection creates `<database>-lock` (it is never deleted), so the
   first account to open the database needs permission to create files in its
   directory. Every participating account needs **read** access to the file; flock
-  needs no write access, and an existing file is opened without `O_CREAT`, so the
+  needs no write access (except on Linux NFS, where the lock is the server's: there every
+  account needs write access to it too), and an existing file is opened without `O_CREAT`, so the
   default `0644` file of another account is enough, including in a sticky
   world-writable directory under `fs.protected_regular` (a concurrent creator that
   wins the race is accepted the same way). If the file is missing and cannot be

@@ -25,8 +25,10 @@ namespace LiteDB.Client.Shared
         private const int LOCK_UN = 8;
         private const int ENOENT = 2;
         private const int EINTR = 4;
+        private const int EBADF = 9;
         private const int EROFS = 30; // Linux and macOS
         private const int O_RDONLY = 0;
+        private const int O_RDWR = 2;
         private static readonly TimeSpan MaxPoll = TimeSpan.FromMilliseconds(20);
 
         private readonly object _sync = new object();
@@ -98,7 +100,8 @@ namespace LiteDB.Client.Shared
             }
 
             Bind(out var open, out var flock, out var close);
-            var descriptor = this.OpenDescriptor(open);
+            var descriptor = this.OpenDescriptor(open, O_RDONLY);
+            var writable = false;
             var wait = TimeSpan.FromMilliseconds(1);
             var waited = System.Diagnostics.Stopwatch.StartNew();
             try
@@ -108,6 +111,16 @@ namespace LiteDB.Client.Shared
                     if (flock(descriptor, LOCK_EX | LOCK_NB) == 0) break;
                     var errno = Marshal.GetLastWin32Error();
                     if (errno == EINTR) continue;
+                    if (errno == EBADF && !writable && !_strict)
+                    {
+                        // Linux NFS makes flock a byte-range lock of the server: an exclusive one needs a descriptor
+                        // open for writing. (The path fence does without a lock there, NativeAdmission.EnterPathLock.)
+                        var reopened = this.OpenDescriptor(open, O_RDWR);
+                        close(descriptor);
+                        descriptor = reopened;
+                        writable = true;
+                        continue;
+                    }
                     if (errno != WouldBlock) throw this.Failure("flock", errno);
                     var left = timeout == Timeout.InfiniteTimeSpan ? TimeSpan.MaxValue : timeout - waited.Elapsed;
                     if (left <= TimeSpan.Zero)
@@ -153,18 +166,18 @@ namespace LiteDB.Client.Shared
             close(descriptor);
         }
 
-        private int OpenDescriptor(NativeLibc.OpenCall open)
+        private int OpenDescriptor(NativeLibc.OpenCall open, int access)
         {
             var created = false;
             while (true)
             {
-                var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : O_RDONLY | CloseOnExec);
+                var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : access | CloseOnExec);
                 if (descriptor >= 0) return _strict ? this.RequirePlainFile(descriptor) : descriptor;
                 var errno = Marshal.GetLastWin32Error();
                 if (errno == EINTR) continue;
                 if (_strict && errno == (_darwin ? 62 : 40))
                     throw new IOException(this.Requirement() + " The lock file must not be a symbolic link.");
-                if (errno != ENOENT || created) throw this.Failure("open", errno);
+                if (errno != ENOENT || created) throw this.Failure(access == O_RDWR ? "open for writing, which flock needs here (NFS)," : "open", errno);
                 this.Create();
                 created = true;
             }
@@ -186,7 +199,7 @@ namespace LiteDB.Client.Shared
             throw new IOException(this.Requirement() + " The lock file must be " + problem + ".");
         }
 
-        // Read access suffices for flock, so another account can share a 0644 file.
+        // Read access suffices for flock (except on NFS), so another account can share a 0644 file.
         // Never deleted: a replaced inode would split the participants.
         private void Create()
         {
