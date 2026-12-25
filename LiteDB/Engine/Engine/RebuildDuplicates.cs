@@ -38,6 +38,7 @@ namespace LiteDB.Engine
         private readonly List<KeyValuePair<IndexInfo, BsonExpression>> _indexes = new List<KeyValuePair<IndexInfo, BsonExpression>>();
 
         private BsonValue _highestId = BsonValue.MinValue;
+        private bool _hasLastDate;
 
         // the document that was compared last: its other copies mostly follow
         private PageAddress _comparedBlock;
@@ -198,16 +199,7 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            // documents mostly come in the order of their _id, so most of them need no search
-            var key = GetKey(id);
-
-            if (key.CompareTo(_highestId, _collation) > 0)
-            {
-                _highestId = key;
-                return true;
-            }
-
-            var node = _indexer.Find(_snapshot.CollectionPage.PK, key, false, Query.Ascending);
+            var node = this.FindKept(id);
 
             if (node == null) return true;
 
@@ -227,12 +219,35 @@ namespace LiteDB.Engine
             return false;
         }
 
-        /// <summary>
-        /// An index returns the first and the last date without a kind. In a time zone other than UTC they are equal only
-        /// to the same value without a kind.
-        /// </summary>
-        private static BsonValue GetKey(BsonValue id) =>
-            id.IsDateTime && (id.AsDateTime == DateTime.MinValue || id.AsDateTime == DateTime.MaxValue) ? DateTime.SpecifyKind(id.AsDateTime, DateTimeKind.Unspecified) : id;
+        private IndexNode FindKept(BsonValue id)
+        {
+            var isLastDate = id.IsDateTime && id.AsDateTime == DateTime.MaxValue;
+
+            // an index returns the last date without a kind. In a time zone other than UTC it is equal only to such a value.
+            var key = isLastDate ? new BsonValue(DateTime.MaxValue) : id;
+
+            // Documents mostly come in the order of their _id, so most of them need no search. In documents and arrays, the
+            // index compares dates in local time, where the first and the last ones can be equal or in another order.
+            if (key.CompareTo(_highestId, _collation) > 0 && (_highestId.IsMinValue || (key.IsDocument || key.IsArray) == false))
+            {
+                _highestId = key;
+                _hasLastDate |= isLastDate;
+                return null;
+            }
+
+            var pk = _snapshot.CollectionPage.PK;
+            var node = _indexer.Find(pk, key, false, Query.Ascending);
+
+            // east of UTC the last date is not in its place if another date of the last day is there
+            if (node == null && _hasLastDate && isLastDate)
+            {
+                node = _indexer.FindAll(pk, Query.Descending).FirstOrDefault(x => x.Key.IsDateTime && x.Key.AsDateTime == DateTime.MaxValue);
+            }
+
+            _hasLastDate |= isLastDate;
+
+            return node;
+        }
 
         /// <summary>
         /// Make an index unique that was created as an ordinary one. If the documents do not allow it the index stays

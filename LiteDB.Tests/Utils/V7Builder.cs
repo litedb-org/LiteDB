@@ -245,9 +245,7 @@ namespace LiteDB.Tests
                 case BsonType.Double: return BitConverter.GetBytes(key.AsDouble);
                 case BsonType.String: return Encoding.UTF8.GetBytes(key.AsString);
                 case BsonType.Document: return BsonSerializer.Serialize(key.AsDocument);
-                case BsonType.DateTime:
-                    var isLimit = key.AsDateTime == DateTime.MinValue || key.AsDateTime == DateTime.MaxValue;
-                    return BitConverter.GetBytes((isLimit ? key.AsDateTime : key.AsDateTime.ToUniversalTime()).Ticks);
+                case BsonType.DateTime: return BitConverter.GetBytes(key.AsDateTime.ToUniversalTime().Ticks);
                 default: throw new NotSupportedException(key.Type.ToString());
             }
         }

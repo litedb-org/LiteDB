@@ -98,7 +98,7 @@ namespace LiteDB.Engine
             if (token.Value == ")" && brackets.Count > 0 && (level.IsCheck || (level.IsGroup && level.IsBoolean)))
             {
                 brackets.Peek().IsBoolean = true;
-                brackets.Peek().HasValue |= level.IsCheck || level.HasValue;
+                brackets.Peek().HasValue |= level.IsGroup && level.HasValue;
             }
 
             return token.Groups["close"].Value + (!isElement && fields.StartsWith(".[", StringComparison.Ordinal) ? ".@" : "") + fields;
@@ -110,8 +110,10 @@ namespace LiteDB.Engine
         /// </summary>
         private sealed class Level
         {
-            // a comparison with a literal. If a field is missing next to it, && and || fail in v4 too.
-            private static readonly Regex _literal = new Regex(@"(^|[=<>])\s*(-?\.?\d|'|(true|false)\b)", RegexOptions.IgnoreCase);
+            // A comparison with a literal. If a field is missing next to it, && and || fail in v4 too. A comparison of
+            // fields, IS_NULL(field) and a calculation have no value in v4 if all fields are missing.
+            private const string LITERAL = @"(-?\d*\.?\d+|'[^']*'|true|false)";
+            private static readonly Regex _literal = new Regex(@"^\s*" + LITERAL + @"\s*([=!<>]|$)|[=<>]\s*" + LITERAL + @"\s*$", RegexOptions.IgnoreCase);
 
             private readonly bool _isCondition;
             private int _operand;
@@ -137,7 +139,7 @@ namespace LiteDB.Engine
             // the current operand is a comparison
             public bool IsBoolean { get; set; }
 
-            // one of the operands can never be null
+            // one of the operands is a comparison with a literal
             public bool HasValue { get; set; }
 
             public void EndOperand(string expression, Match token)

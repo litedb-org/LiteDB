@@ -314,6 +314,12 @@ namespace LiteDB.Engine
             var milliseconds = Convert.ToInt64((new DateTime(ticks, DateTimeKind.Utc) - BsonValue.UnixEpoch).TotalMilliseconds);
             var last = (DateTime.MaxValue.Ticks - BsonValue.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
 
+            // the document has the first and the last date as they are, and v4 converts them to UTC for the index only
+            foreach (var limit in new[] { DateTime.MinValue, DateTime.MaxValue })
+            {
+                if (Math.Abs(ticks - limit.ToUniversalTime().Ticks) < TimeSpan.TicksPerMillisecond) return DateTime.SpecifyKind(limit, DateTimeKind.Utc);
+            }
+
             // the maximum is a value of its own, also in the document
             return milliseconds > last ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
         }

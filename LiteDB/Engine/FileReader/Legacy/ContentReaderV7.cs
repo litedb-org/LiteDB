@@ -65,8 +65,11 @@ namespace LiteDB.Engine
 
                 if (length > MAX_INDEX_KEY_LENGTH) throw PageV7.Damaged($"its _id has {length} bytes, more than an index key can have");
 
-                // the first and the last date come without a kind: the new index would shift them by the time zone
-                if (id.IsDateTime) content.Document["_id"] = id = DateTime.SpecifyKind(id.AsDateTime, DateTimeKind.Utc);
+                // the first and the last date come without a kind, but the keys of the index are in UTC
+                if (id.IsDateTime) id = DateTime.SpecifyKind(id.AsDateTime, DateTimeKind.Utc);
+
+                // the new index shifts a date without a kind by the time zone, and would not find the last one again
+                if (id.IsDateTime && id.AsDateTime == DateTime.MaxValue) content.Document["_id"] = id;
 
                 content.Id = id;
 
@@ -145,6 +148,9 @@ namespace LiteDB.Engine
         public static bool IsSameKey(BsonValue key, BsonValue id)
         {
             if (key is null || id is null) return false;
+
+            // the file can come from another time zone
+            if (key.IsDateTime && id.IsDateTime && (id.AsDateTime == DateTime.MinValue || id.AsDateTime == DateTime.MaxValue)) return Math.Abs((key.AsDateTime - id.AsDateTime).TotalDays) < 1;
 
             return (key.Type == id.Type || (key.IsNumber && id.IsNumber)) && key.CompareTo(id, Collation.Binary) == 0;
         }

@@ -182,7 +182,7 @@ namespace LiteDB.Tests.Issues
             translate.Should().Throw<LiteException>();
 
             // a document without the field could not be inserted any more
-            foreach (var source in new[] { "$.l[@.a && @.b]", "$.l[@.a = @.b || @.c]", "$.l[(@.a) && @.b = @.c]", "[$.a = 1, $.b && $.c, $.d = 7]", "IIF($.a, $.b, 1 = 1)", "$.l[LOWER(@.a) && @.b].c" })
+            foreach (var source in new[] { "$.l[@.a && @.b]", "$.l[@.a = @.b || @.c]", "$.l[(@.a) && @.b = @.c]", "[$.a = 1, $.b && $.c, $.d = 7]", "IIF($.a, $.b, 1 = 1)", "$.l[LOWER(@.a) && @.b].c", "$.l[@.a && IS_NULL(@.b)]", "$.l[@.a && @.b > 2 * @.c]" })
             {
                 translate = () => ExpressionV7.Translate(source);
                 translate.Should().Throw<LiteException>().WithMessage("*is*a comparison*");
