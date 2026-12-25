@@ -39,6 +39,19 @@ namespace LiteDB.Internals
             stream.DisposeCount.Should().Be(1);
         }
 
+        /// <summary>A close beside a read of another thread: the crypto stream fails with an error of its buffers.</summary>
+        [Fact]
+        public void A_read_of_a_stream_that_is_closed_meanwhile_says_so()
+        {
+            var stream = new TrackingStream();
+            var encrypted = new AesStream("password", stream);
+            encrypted.Write(new byte[8192], 0, 8192);
+            encrypted.Position = 0;
+            stream.BeforeRead = () => { stream.BeforeRead = null; encrypted.Dispose(); };
+            Action read = () => encrypted.Read(new byte[8192], 0, 8192);
+            read.Should().Throw<ObjectDisposedException>();
+        }
+
         private static CryptoStream GetCryptoStream(AesStream stream, string field)
         {
             return (CryptoStream)typeof(AesStream).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(stream);
@@ -49,6 +62,21 @@ namespace LiteDB.Internals
             public int DisposeCount { get; private set; }
             public bool FailDispose { get; set; }
             public bool FailLength { get; set; }
+            public Action BeforeRead { get; set; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                var read = base.Read(buffer, offset, count);
+                this.BeforeRead?.Invoke();
+                return read;
+            }
+#if NETCOREAPP
+            public override int Read(Span<byte> buffer)
+            {
+                var read = base.Read(buffer);
+                this.BeforeRead?.Invoke();
+                return read;
+            }
+#endif
             public override long Length => this.FailLength ? throw new IOException("length failed") : base.Length;
             protected override void Dispose(bool disposing)
             {
