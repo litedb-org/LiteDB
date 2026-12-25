@@ -83,10 +83,9 @@ namespace LiteDB.Engine
         }
 
         // More than one write can tear. Garbage has next to nothing in common with the block before, unlike the names
-        // and numbers of another copy. The block with the end of the signature is intact.
+        // and numbers of another copy.
         private static bool IsGarbageBlock(byte[] primary, byte[] header, int block)
         {
-            if (block <= HeaderPage.P_FILE_VERSION / AES_BLOCK) return false;
             var changed = 0;
             var high = 0;
             for (var i = block * AES_BLOCK; i < (block + 1) * AES_BLOCK; i++)

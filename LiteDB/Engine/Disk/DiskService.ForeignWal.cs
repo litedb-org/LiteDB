@@ -23,7 +23,7 @@ namespace LiteDB.Engine
             var stream = !((ChecksummedWalFactory)_logFactory).IsFile;
             var log = stream ? "the content of the log stream" : "the log file '" + _logFactory.Name + "'";
             return new LiteException(unread?.ErrorCode ?? LiteException.INVALID_DATABASE, "Cannot open this database: {0} {1} The log was not changed. {2}", reason,
-                // No open cuts a log that it cannot read, and one with nothing but copied commits is no loss.
+                // No open would delete it: it cannot be read, or the data file stops the open before that.
                 unread != null ? "This is about " + log + "." :
                     (_readOnly ? "Opening it for writing" : "Opening it") + " would delete " + log + ".",
                 advice ?? (stream ? "Keep both streams, and open the log with the data that belongs to it. If you do not need " +
@@ -107,12 +107,13 @@ namespace LiteDB.Engine
                 if (!ForeignWal.HoldsCommits(log.RawStream)) return;
                 Reachability.Sometimes("refusal:orphaned-wal");
                 throw this.KeepLog("its data file is missing, empty or cut off, but its log " + (ForeignWal.IsEncrypted(log.RawStream) ?
-                    "is encrypted and can hold committed transactions." : "holds committed transactions."));
+                    "is encrypted and can hold committed transactions." : ForeignWal.IsDatabase(log.RawStream) ?
+                    "is a database of its own." : "holds committed transactions."));
             }
             finally { _logPool.Return(log); }
         }
 
-        // The length without frames as unit: a 5.x log can be shorter than one frame.
+        // Raw bytes, not whole frames: a 5.x log can be shorter than one frame.
         private bool HasLogContent() => _logFactory.Exists() &&
             _logFactory.GetLength() + ((ChecksummedWalFactory)_logFactory).TrailingBytes >= PAGE_SIZE;
 
@@ -120,7 +121,7 @@ namespace LiteDB.Engine
         {
             Reachability.Sometimes("refusal:foreign-wal");
             return this.KeepLog("its log does not belong to this data file. It holds the transactions of a LiteDB 5.x " +
-                "database or records of its conversion, or it is encrypted and this data file is not.");
+                "database or records of its conversion, it is encrypted and this data file is not, or it is a database of its own.");
         }
 
         private ChecksummedWalStream RentLogToCheck()

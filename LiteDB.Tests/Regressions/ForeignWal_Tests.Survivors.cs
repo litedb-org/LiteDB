@@ -140,6 +140,20 @@ namespace LiteDB.Tests.Regressions
         }
 
         [Fact]
+        public void Torn_time_while_the_converted_header_is_written_is_no_other_file()
+        {
+            // The time of the creation and the last page share an AES block, so both are garbage.
+            const string password = "wal-secret";
+            var original = ConvertedWalFiles.Entry("LegacyWal_5_0_21.zip", "encrypted.db");
+            var image = LegacyRecords(original, new byte[0], password, confirmed: true)
+                .First(x => !x.Data.Skip(PAGE_SIZE).Take(PAGE_SIZE).SequenceEqual(original.Skip(PAGE_SIZE).Take(PAGE_SIZE)));
+            image.Data[PAGE_SIZE + HeaderPage.P_CREATION_TIME] ^= 1;
+            using var files = new Pair(password);
+            files.Install(image.Data, image.Wal);
+            files.Open("direct").Should().BeNull();
+        }
+
+        [Fact]
         public void Blank_sector_of_a_header_that_was_being_copied_is_replaced()
         {
             // Bytes behind the list of the collections: released engines copy them as they are.

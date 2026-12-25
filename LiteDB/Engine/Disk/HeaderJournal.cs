@@ -180,8 +180,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal static long? FindFooter(Stream stream)
         {
+            var bytes = new byte[Size];
             for (var position = stream.Length / PAGE_SIZE * PAGE_SIZE - Size; position >= 0; position -= PAGE_SIZE)
-                if (IsFooter(stream, position) && !HoldsFrame(stream, position)) return position;
+                if (IsFooter(stream, position, bytes) && !HoldsFrame(stream, position)) return position;
             return null;
         }
 
@@ -198,9 +199,8 @@ namespace LiteDB.Engine
             return false;
         }
 
-        private static bool IsFooter(Stream stream, long position)
+        private static bool IsFooter(Stream stream, long position, byte[] bytes)
         {
-            var bytes = new byte[Size];
             stream.Position = position;
             stream.ReadRequired(bytes, 0, bytes.Length);
             var descriptor = new BufferSlice(bytes, PAGE_SIZE, PAGE_SIZE);

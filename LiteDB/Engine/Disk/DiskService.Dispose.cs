@@ -38,13 +38,19 @@ namespace LiteDB.Engine
 #endif
             if (delete) TryAction(() =>
             {
-                if (_state == null) _logFactory.Delete();
-                else _state.DeleteEmptyLog(_logFactory.Delete);
+                if (_state == null) this.DeleteEmptyLog();
+                else _state.DeleteEmptyLog(this.DeleteEmptyLog);
             }, errors);
             if (sole != null) TryAction(() => sole.Dispose(), errors);
             TryAction(() => _cache.Dispose(), errors);
 
             if (errors.Count > 0) throw new AggregateException(errors);
+        }
+
+        // On Unix, another log can have taken the name of the one this engine had open: look at what goes.
+        private void DeleteEmptyLog()
+        {
+            if (!this.HasLogContent()) _logFactory.Delete();
         }
 
         /// <summary>
