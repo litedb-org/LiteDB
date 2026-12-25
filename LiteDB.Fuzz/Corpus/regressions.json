@@ -117,9 +117,9 @@
       "target": "checksum-crash",
       "seed": 4058733,
       "count": 111,
-      "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md.",
-      "inputHash": "0530C40379A2A21E5FB4C49B8EB705CDC9ABFBE57D702C5732E1F5D4BB6130B9",
-      "traceHash": "7D8C607DA6CAA9CCF56EAB76E43E941635E8D0FE13486230A79F0D074879F44C",
+      "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md. Re-pinned after opening an encrypted stream for reading stopped issuing a device sync; see docs/encrypted-reader-sync-corpus-disposition.md.",
+      "inputHash": "B9184A7091AEE3C407DAA044417CAD759C74310D599C3E8FD93FD5A9BB1A6CB9",
+      "traceHash": "F9869F7753C261EE66D7B566B00BFFB14889AB155FA441053106B8B28E5047B5",
       "previousHashes": [
         {
           "inputHash": "C04738E2544CCBD56F44A46AD610BC9CC08ACB5A45D31C6C10BB1F89C85DB352",
@@ -145,6 +145,11 @@
           "inputHash": "76D03C6250BC2CAA506D5545F400D85F01FF55AA788998A35B12C21DD8C84921",
           "traceHash": "A3F383F23429D97C7E24B9D1D59AB6941DCB3B4D48196F3C4EB098AA2826B1B7",
           "reason": "Equal-length WalPadding.Pad now skips SetLength (525b34397), removing modeled before/after-truncate events and changing random-word consumption; complete payload/index and repeated-recovery oracles passed before hash comparison. See docs/wal-padding-corpus-disposition.md."
+        },
+        {
+          "inputHash": "0530C40379A2A21E5FB4C49B8EB705CDC9ABFBE57D702C5732E1F5D4BB6130B9",
+          "traceHash": "7D8C607DA6CAA9CCF56EAB76E43E941635E8D0FE13486230A79F0D074879F44C",
+          "reason": "Before an encrypted stream opened for reading stopped issuing a device sync (ce246637), which removed modeled before/after-sync events and changed random-word consumption; with that sync restored both hashes match again. See docs/encrypted-reader-sync-corpus-disposition.md."
         }
       ]
     },
@@ -152,9 +157,9 @@
       "target": "checksum-crash",
       "seed": 3163459,
       "count": 201,
-      "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md.",
-      "inputHash": "5B7286BB4816D39C5B3FD7177B95D21819513F9F25569CA8DD0629288FF5B083",
-      "traceHash": "748A958FA18BDB3FB6E96E583511E7D8AC5513FBDDAD368D55B73CCD119CF07F",
+      "reason": "Second crash during recovery of an unsealed conversion intent must not tear an unprotected header rewrite. Replayed with the additional v11 index-migration I/O stages. Replayed with journal durability barriers and split compact publication writes. Replayed with v13 retirement and aligned WAL/header-journal padding; original hashes retained in previousHashes. Replayed after synchronizing padding before footer publication. Revalidated against truthful legacy ordering metadata on the final integrated stack; full-model runs and recorded-byte replays agree on .NET 8 and .NET 10. Re-pinned after equal-length padding stopped issuing redundant SetLength calls; modeled crash-event sampling changed. See docs/wal-padding-corpus-disposition.md. Re-pinned after opening an encrypted stream for reading stopped issuing a device sync; see docs/encrypted-reader-sync-corpus-disposition.md.",
+      "inputHash": "DBC2B8A13B6AC809F0DEE38A3E36D5440B0B0A57E7C9E55BDB2A88080E71D6BA",
+      "traceHash": "627AF51E5125C2C5ADF263668BDB4293999AE51606B55B23A3BC690922D25BFC",
       "previousHashes": [
         {
           "inputHash": "1FAD764125FB05B8C92315BF60ADC2D3B0AC7543EADEC8BAB3E3461508E48E98",
@@ -180,6 +185,11 @@
           "inputHash": "9B8F44BBE4E6A62D0A424BEE719F53E347F5216FD1F1BD583F43CEBF4B638499",
           "traceHash": "ECD2CDDA0F28EF8D481B90AB98AE8E1397C4131C73B98DE9786B1CDC9E85C0D8",
           "reason": "Equal-length WalPadding.Pad now skips SetLength (525b34397), removing modeled before/after-truncate events and changing random-word consumption; complete payload/index and repeated-recovery oracles passed before hash comparison. See docs/wal-padding-corpus-disposition.md."
+        },
+        {
+          "inputHash": "5B7286BB4816D39C5B3FD7177B95D21819513F9F25569CA8DD0629288FF5B083",
+          "traceHash": "748A958FA18BDB3FB6E96E583511E7D8AC5513FBDDAD368D55B73CCD119CF07F",
+          "reason": "Before an encrypted stream opened for reading stopped issuing a device sync (ce246637), which removed modeled before/after-sync events and changed random-word consumption; with that sync restored both hashes match again. See docs/encrypted-reader-sync-corpus-disposition.md."
         }
       ]
     },
