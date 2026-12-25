@@ -101,6 +101,8 @@ namespace LiteDB.Engine
                 using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     created = true;
+                    // Whoever may use the database must be able to read what blocks it.
+                    LiteDB.Client.Shared.DatabaseFileRights.Copy(marker, filename);
                     var bytes = Encoding.UTF8.GetBytes("LiteDB rebuild recovery\n" +
                         "Data: " + Path.GetFullPath(filename) + "\n" +
                         "WAL: " + Path.GetFullPath(FileHelper.GetLogFile(filename)) + "\n" +

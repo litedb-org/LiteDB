@@ -44,6 +44,28 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(file)) db.GetCollection("c").Count().Should().Be(1);
         }
 
+        // Windows: the whole path counts, and .NET Framework ends at 259 characters.
+        [Theory]
+        [InlineData(250)]
+        [InlineData(255)]
+        [InlineData(256)]
+        [InlineData(259)]
+        public void A_database_on_Windows_that_opens_can_be_written(int length)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+            var file = this.Name(length - _directory.Length - 1);
+            file.Length.Should().Be(length);
+            LiteDatabase db;
+            try { db = new LiteDatabase(file); }
+            catch (PathTooLongException)
+            {
+                length.Should().BeGreaterThan(255);
+                return;
+            }
+
+            using (db) db.GetCollection("c").Insert(new BsonDocument { ["_id"] = 1 });
+        }
+
         private string Name(int length) => Path.Combine(_directory, new string('n', length - 3) + ".db");
     }
 }

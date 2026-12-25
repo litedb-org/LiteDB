@@ -28,6 +28,7 @@ namespace LiteDB.Engine
         private readonly Lazy<Stream> _dataStream;
         private readonly Lazy<Stream> _logStream;
         private int _disposed;
+        private readonly object _end = new object();
         private volatile bool _abandoned;
         private readonly DataChecksumPolicy _checksums;
 
@@ -115,6 +116,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void Dispose()
         {
+            using var end = UninterruptedLock.Enter(_end);
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             if (_abandoned)
             {
@@ -138,6 +140,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal void Abandon()
         {
+            using var end = UninterruptedLock.Enter(_end);
+            // A call that is just ending returned the streams already: they belong to the pools again.
+            if (_disposed != 0) return;
             _abandoned = true;
             this.CloseStreams();
         }

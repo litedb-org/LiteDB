@@ -85,10 +85,11 @@ namespace LiteDB.Engine
 
         // Dispose drains this facade's executing handle calls. From inside one of them,
         // including a nested ordinary call (which masks the binding but keeps the frame),
-        // that drain would wait for its own caller forever.
+        // that drain would wait for its own caller forever. Another engine of the same owner, such as the
+        // read snapshot of a Shared connection whose reader ends here, has no such calls.
         private void RefuseDisposeInsideHandleCall()
         {
-            if (_monitor != null && TransactionContext.IsExecutingFacade(_monitor.Owner))
+            if (_monitor != null && TransactionContext.IsExecuting(this))
                 throw new InvalidOperationException("A Direct engine cannot be disposed from inside one of its own transaction handle operations.");
         }
     }

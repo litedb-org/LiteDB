@@ -170,7 +170,7 @@ namespace LiteDB.Client.Shared
                         LiteEngine core = null;
                         var publish = false;
                         var validated = false;
-                        if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0, abandonedOwner: abandoned);
+                        if (writable) table._writer.Enter(borrowedWrite: current.Slot < 0);
                         try
                         {
                             if (writable)
@@ -326,7 +326,7 @@ namespace LiteDB.Client.Shared
         internal long WriterTenure => _writer.Tenure;
         public void BindState(EngineState state, long tenure) => _writer.BindState(state, tenure);
         public void Stopped(long tenure) => _writer.Stopped(tenure);
-        internal void EnterWriter(bool abandonedOwner = false) => _writer.Enter(abandonedOwner: abandonedOwner);
+        internal void EnterWriter() => _writer.Enter();
         internal void ValidateWriter() => RequireHeader(Authority);
         internal void ExitWriter(bool publish, bool unopened = false) => _writer.Exit(publish, unopened);
         internal void BeginOpenRecovery() => _writer.BeginOpenRecovery();
