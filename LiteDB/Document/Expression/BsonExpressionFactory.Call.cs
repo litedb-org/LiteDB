@@ -64,7 +64,8 @@ namespace LiteDB
                 IsScalar = method.ReturnType.IsEnumerable() == false,
                 Fields = fields,
                 Expression = Expression.Call(method, args.ToArray()),
-                Source = source
+                Source = source,
+                ExactSource = pars.All(x => x.IsSourceExact) ? null : BsonExpressionFormatter.Call(name, pars, exact: true)
             };
         }
     }
