@@ -221,7 +221,10 @@ Deployment requirements on Unix:
     log has another group than the data file, it gets the group of the data file, with
     no more than everybody could do before. Root also returns a log that everybody could
     read to the owner of the data file. Only the owner of the log or root may change its
-    rights; for any other account the log stays as it is and the database still opens. A
+    rights; for any other account the log stays as it is. The database still opens if
+    that account may write the log. If it may not, a writable open is refused
+    (`UnauthorizedAccessException`, Direct and Shared) until the owner of the log or root
+    opens the database first or runs `chmod`; `readonly=true` still reads. A
     symbolic link, or a log with a second hard link, is left alone, and so is everything
     on a read-only open.
   - No other existing file is touched, and rights are never added to one. After you

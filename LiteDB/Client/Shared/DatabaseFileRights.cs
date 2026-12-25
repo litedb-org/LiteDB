@@ -18,6 +18,7 @@ namespace LiteDB.Client.Shared
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
         private const int OwnerReadWrite = 0x180, Group = 0x38, Others = 7; // 0600, 0070, 0007
+        private const int AccessDenied = 13; // EACCES
 
 #if DEBUG || TESTING
         /// <summary>Observer: the file exists and does not have its rights yet (path).</summary>
@@ -76,6 +77,21 @@ namespace LiteDB.Client.Shared
             if (data.IsInvalid || file.IsInvalid) return;
             var source = Rights.Of(data);
             Apply(file, data, source, source.Mode & 0x1ff | OwnerReadWrite);
+        }
+
+        /// <summary>
+        /// Whether this account may only read the data file, and the file is not its own: then a file that it creates
+        /// beside the database, which only its creator is sure to be able to write, would lock out the accounts that write.
+        /// </summary>
+        internal static bool IsReaderOnly(string database)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return false;
+            using (var writable = Open(database, AdmissionDirectory.ReadOnlyFlags | 2, 0))
+            {
+                if (!writable.IsInvalid || Marshal.GetLastWin32Error() != AccessDenied) return false;
+            }
+            using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
+            return !data.IsInvalid && Rights.Of(data).Owner != DatabaseUnixNative.Api.EffectiveUser();
         }
 
         // Best effort throughout: what the system refuses to this account stays as the system made it.
