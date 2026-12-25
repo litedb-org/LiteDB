@@ -84,8 +84,9 @@ namespace LiteDB.Engine
                 LOG($"create index `{collection}.{name}`", "COMMAND");
 
                 // create index head
-                // the stored text decides the keys of later writes, so it must mean what this build evaluates
-                var index = indexer.CreateIndex(name, expression.ExactSource, unique);
+                var index = indexer.CreateIndex(name, IndexExpressionIdentity.StoredText(expression), unique);
+                // later writes evaluate the stored text, so the first keys must come from it too
+                var stored = index.BsonExpr;
                 var count = 0u;
 
                 // read all objects (read from PK index)
@@ -100,7 +101,7 @@ namespace LiteDB.Engine
                         IndexNode first = null;
 
                         // get values from expression in document
-                        var keys = expression.GetIndexKeys(doc, _header.Pragmas.Collation);
+                        var keys = stored.GetIndexKeys(doc, _header.Pragmas.Collation);
 
                         // adding index node for each value
                         foreach (var key in keys)
@@ -168,7 +169,7 @@ namespace LiteDB.Engine
 
                 if (existing != null && existingMetadata != null)
                 {
-                    if (existing.Expression != expression.Source)
+                    if (!IndexExpressionIdentity.WasStoredFor(existing.Expression, expression))
                     {
                         throw LiteException.IndexAlreadyExist(name);
                     }
@@ -184,7 +185,7 @@ namespace LiteDB.Engine
                 LOG($"create vector index `{collection}.{name}`", "COMMAND");
 
                 snapshot.RequireVectorVersion();
-                var tuple = collectionPage.InsertVectorIndex(name, expression.Source, options.Dimensions, options.Metric);
+                var tuple = collectionPage.InsertVectorIndex(name, IndexExpressionIdentity.StoredText(expression), options.Dimensions, options.Metric);
 
                 foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                 {

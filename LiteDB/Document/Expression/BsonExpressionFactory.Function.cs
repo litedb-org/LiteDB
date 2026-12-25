@@ -12,8 +12,6 @@ namespace LiteDB
             ExpressionContext context, BsonDocument parameters,
             bool convertScalarLeftToEnumerable = true, bool isScalarResult = false)
         {
-            // The function converts a scalar input again when its text is parsed.
-            var written = left;
             if (convertScalarLeftToEnumerable && left.IsScalar) left = ConvertToEnumerable(left);
             var args = new List<Expression> { context.Root, context.Collation, context.Parameters, left.Expression };
             var fields = new HashSet<string>(left.Fields, StringComparer.OrdinalIgnoreCase);
@@ -39,6 +37,7 @@ namespace LiteDB
                 throw new LiteException(LiteException.UNEXPECTED_TOKEN, "VECTOR_SIM requires exactly two arguments.");
             }
             var method = BsonExpression.GetFunction(name, args.Count - 5);
+            var isExactAfterInput = right?.IsSourceExact != false && arguments.All(x => x.IsSourceExact);
             return new BsonExpression
             {
                 Type = type,
@@ -47,8 +46,9 @@ namespace LiteDB
                 Parameters = parameters, IsImmutable = isImmutable, UseSource = useSource, IsVolatile = isVolatile,
                 IsScalar = isScalarResult, Fields = fields,
                 Expression = Expression.Call(method, args), Source = BsonExpressionFormatter.Function(name, left, right, arguments),
-                ExactSource = IsExact(left, right) && arguments.All(x => x.IsSourceExact) ? null :
-                    BsonExpressionFormatter.Function(name, written, right, arguments, exact: true)
+                ExactSource = left.IsSourceExact && isExactAfterInput ? null :
+                    BsonExpressionFormatter.Function(name, left, right, arguments, exact: true),
+                ConvertsOnlyInput = left.ConvertsOnlyInput && isExactAfterInput
             };
         }
 

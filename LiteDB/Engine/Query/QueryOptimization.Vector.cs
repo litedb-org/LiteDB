@@ -113,7 +113,7 @@ namespace LiteDB.Engine
             }
 
             var field = expression.Left;
-            if (field == null || string.IsNullOrEmpty(field.Source) || expression.Right?.IsValue != true)
+            if (field == null || string.IsNullOrEmpty(field.ExactSource) || expression.Right?.IsValue != true)
             {
                 return false;
             }
@@ -125,7 +125,7 @@ namespace LiteDB.Engine
                 return false;
             }
 
-            fieldExpression = field.Source;
+            fieldExpression = field.ExactSource;
             return true;
         }
 
@@ -201,7 +201,7 @@ namespace LiteDB.Engine
             // Prefix only a legacy leading-dot path, never a computed expression such as COALESCE(...).
             try
             {
-                return BsonExpression.Create(field.StartsWith(".", StringComparison.Ordinal) ? "$" + field : field).Source;
+                return BsonExpression.Create(field.StartsWith(".", StringComparison.Ordinal) ? "$" + field : field).ExactSource;
             }
             catch (LiteException)
             {

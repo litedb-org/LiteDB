@@ -143,6 +143,7 @@ namespace LiteDB
             var result = Copy(inner);
             result.Source = "(" + inner.Source + ")";
             result.ExactSource = inner.IsSourceExact ? null : "(" + inner.ExactSource + ")";
+            result.ConvertsOnlyInput = inner.ConvertsOnlyInput;
             return result;
         }
 

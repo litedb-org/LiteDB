@@ -39,7 +39,9 @@ namespace LiteDB
                 Expression = Expression.Call(_itemsMethod, expr.Expression),
                 Source = src,
                 ExactSource = expr.Type == BsonExpressionType.Path || !expr.IsSourceExact ?
-                    "ITEMS(" + expr.ExactSource + ")" : null
+                    "ITEMS(" + expr.ExactSource + ")" : null,
+                OperandText = expr.Type == BsonExpressionType.Path ? expr.ExactSource : null,
+                ConvertsOnlyInput = expr.Type == BsonExpressionType.Path && expr.IsSourceExact
             };
         }
 

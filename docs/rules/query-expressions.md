@@ -68,8 +68,10 @@ that converts a path into a sequence shows it as `path[*]`: `Tags ALL > 1` and
 `Tags[*] ALL > 1` share a `Source`, but only the first one tests the value itself where
 `Tags` is no array. `ExactSource` keeps the form that was written and parses back to the
 same expression, so use it wherever text is a key, is stored or is parsed again (caches,
-index definitions, query composition, the coordinator). A factory that builds `Source`
-from children must build `ExactSource` too.
+index definitions, query composition, vector queries, the coordinator, the conversion of
+an expression to a string). A factory that builds `Source` from children must build
+`ExactSource` too. Where an operand reads differently inside its operator than on its
+own, set `OperandText`: `1 AND 2` is a range only inside `BETWEEN`.
 
 ## SQL aliases
 

@@ -32,11 +32,13 @@ namespace LiteDB
         // Each composite text comes in two forms: Source, and with exact the ExactSource.
         private static string Text(BsonExpression expression, bool exact) => exact ? expression.ExactSource : expression.Source;
 
+        private static string Operand(BsonExpression expression, bool exact) => exact ? expression.OperandText : expression.Source;
+
         internal static string Call(string name, IEnumerable<BsonExpression> arguments, bool exact = false) =>
             name.ToUpperInvariant() + "(" + string.Join(",", arguments.Select(x => Text(x, exact))) + ")";
 
         internal static string Binary(string operation, BsonExpression left, BsonExpression right, bool exact = false) =>
-            Text(left, exact) + operation + Text(right, exact);
+            Operand(left, exact) + operation + Operand(right, exact);
 
         internal static string Array(IEnumerable<BsonExpression> values, bool exact = false) =>
             "[" + string.Join(",", values.Select(x => Text(x, exact))) + "]";
@@ -46,7 +48,7 @@ namespace LiteDB
 
         internal static string Function(string name, BsonExpression left, BsonExpression right, IEnumerable<BsonExpression> arguments,
             bool exact = false) =>
-            name + "(" + Text(left, exact) + (right == null ? "" : "=>" + Text(right, exact)) +
+            name + "(" + Operand(left, exact) + (right == null ? "" : "=>" + Text(right, exact)) +
             string.Concat(arguments.Select(x => "," + Text(x, exact))) + ")";
     }
 }

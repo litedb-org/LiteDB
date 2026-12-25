@@ -24,6 +24,8 @@ namespace LiteDB.Tests.Expressions
         [InlineData("$.a[*].b", "MAP($.a[*]=>@.b)", "MAP($.a[*]=>@.b)")]
         [InlineData("ITEMS(a) ANY = 1", "ITEMS($.a) ANY=1", "ITEMS($.a) ANY=1")]
         [InlineData("UPPER(a) ANY = 'X'", "ITEMS(UPPER($.a)) ANY=\"X\"", "ITEMS(UPPER($.a)) ANY=\"X\"")]
+        [InlineData("a BETWEEN 1 AND 2", "$.a BETWEEN 1 AND 2", "$.a BETWEEN 1 AND 2")]
+        [InlineData("a ANY BETWEEN 1 AND 2", "$.a[*] ANY BETWEEN 1 AND 2", "$.a ANY BETWEEN 1 AND 2")]
         [InlineData("COUNT(a)", "COUNT($.a)", "COUNT($.a)")]
         [InlineData("a = 1 AND b.c LIKE 'x%'", "$.a=1 AND $.b.c LIKE \"x%\"", "$.a=1 AND $.b.c LIKE \"x%\"")]
         public void Both_texts_of_an_expression(string text, string source, string exact)

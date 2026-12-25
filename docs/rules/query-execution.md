@@ -23,11 +23,16 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
 - `CollectionIndex.BsonExpr` is lazy for persisted indexes: ordinary reads use
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
-- An index stores the `ExactSource` of its expression, so later writes and a reopened
-  file evaluate what was asked for. A scalar expression may use only an index with that
-  same text. `Tags ANY = 1` may also use the index on `Tags[*]`, although that has no key
-  where `Tags` is no array. Files from before this rule hold the ambiguous `Source`:
-  their text keeps its parsed meaning, and `EnsureIndex` still recognizes such an index.
+- The stored text of an index decides its keys, for the first build as for later writes.
+  It is `IndexExpressionIdentity.StoredText`: the `ExactSource`, except for a sequence
+  such as `Tags` or `MAP(Tags => @.Name)`, which is stored as `[*]` and holds array items
+  only. Both forms of an `ANY` predicate search that index, so where the path is no array
+  an indexed `Tags ANY = 5` misses a row that a scan finds. Every other expression may use
+  only an index with its exact text.
+- Earlier versions always stored the ambiguous `Source`. `EnsureIndex` still recognizes
+  such an index. A computed scalar expression with the implicit form, such as
+  `COUNT(MAP(Tags => @))`, no longer uses it, because its keys may belong to either form:
+  drop the index and create it again. For the `[*]` form `Rebuild` repairs such keys.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the

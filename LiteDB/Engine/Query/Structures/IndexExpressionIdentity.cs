@@ -10,7 +10,7 @@ namespace LiteDB.Engine
             return expression != null && (MatchesExactly(indexSource, expression) ||
                 // `Tags ANY = 1` searches the index on `Tags[*]`. That index has no key for a document whose Tags is no
                 // array, so this selects only array items, as in every earlier version.
-                (!expression.IsScalar && indexSource == expression.Source));
+                (expression.ConvertsOnlyInput && indexSource == expression.Source));
         }
 
         /// <summary>
@@ -22,13 +22,20 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The text of an existing index was written for this expression. Earlier versions stored Source, so the check
-        /// that an index already exists must not tell expressions with the same Source apart.
+        /// The text that defines an index on this expression. An index on a sequence holds array items, so its text says
+        /// `[*]` whichever form was given: both forms search it.
+        /// </summary>
+        internal static string StoredText(BsonExpression expression)
+        {
+            return expression.ConvertsOnlyInput ? expression.Source : expression.ExactSource;
+        }
+
+        /// <summary>
+        /// The text of an existing index was written for this expression. Earlier versions always stored Source.
         /// </summary>
         internal static bool WasStoredFor(string indexSource, BsonExpression expression)
         {
-            return indexSource == expression.ExactSource || indexSource == expression.Source ||
-                BsonExpression.Create(indexSource).Source == expression.Source;
+            return indexSource == StoredText(expression) || indexSource == expression.Source;
         }
 
         private static bool MatchesMemberPath(string indexSource, BsonExpression expression)
