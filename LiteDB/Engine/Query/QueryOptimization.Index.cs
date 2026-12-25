@@ -64,8 +64,8 @@ namespace LiteDB.Engine
             {
                 var orderByExpr = _query.OrderBy.Count > 0 ? _query.OrderBy[0].Expression : null;
                 var index =
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, _query.GroupBy)) ??
-                    indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, orderByExpr)) ??
+                    this.FindStoredIndex(indexes, _query.GroupBy) ??
+                    this.FindStoredIndex(indexes, orderByExpr) ??
                     indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, orderByExpr)) ??
                     indexes.FirstOrDefault(x => preferred != null && string.Equals(x.Expression, preferred, StringComparison.OrdinalIgnoreCase));
 

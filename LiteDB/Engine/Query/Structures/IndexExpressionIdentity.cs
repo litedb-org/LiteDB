@@ -23,11 +23,14 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The index on `MAP(Tags => @.Name)` has every key of `MAP(Tags[*] => @.Name)`, and others where Tags is no
-        /// array. It serves the second form if the filter still runs on the documents, and gives its order.
+        /// array. It serves the second form if the filter still runs on the documents. It also gives the order of the
+        /// documents with items; ordering by an index returns the others too, at their own key.
         /// </summary>
         internal static bool HoldsMore(string indexSource, BsonExpression expression)
         {
-            if (expression == null || expression.IsScalar || !expression.IsSourceExact || !AddsOneSelector(indexSource, expression.Source)) return false;
+            // A system collection has no index expression.
+            if (indexSource == null || expression == null || expression.IsScalar || !expression.IsSourceExact) return false;
+            if (!AddsOneSelector(indexSource, expression.Source)) return false;
             var indexed = BsonExpression.Create(indexSource);
             return indexed.ConvertsOnlyInput && indexed.Source == expression.Source;
         }

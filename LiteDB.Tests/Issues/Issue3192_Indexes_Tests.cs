@@ -229,6 +229,49 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        [Theory]
+        [InlineData("items", "values")]
+        [InlineData("values", "items")]
+        public void Ordering_prefers_the_index_on_the_written_form(string first, string second)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["T"] = new BsonArray { new BsonDocument { ["x"] = 1 } } });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["T"] = new BsonDocument { ["x"] = 2 } });
+            rows.Insert(new BsonDocument { ["_id"] = 3, ["T"] = new BsonArray { new BsonDocument { ["x"] = 3 } } });
+            var texts = new Dictionary<string, string> { ["items"] = "MAP($.T[*] => @.x)", ["values"] = "MAP($.T => @.x)" };
+            int[] Ordered(string name) => rows.Query().OrderBy(texts[name]).ToEnumerable().Select(x => x["_id"].AsInt32).ToArray();
+            rows.EnsureIndex(first, texts[first]).Should().BeTrue();
+            rows.EnsureIndex(second, texts[second]).Should().BeTrue();
+
+            Ordered("items").Should().Equal(1, 3);
+            Ordered("values").Should().Equal(1, 2, 3);
+
+            // An index that holds more returns more: a sequence is ordered by the keys of its index.
+            rows.DropIndex("items");
+            Ordered("items").Should().Equal(1, 2, 3);
+        }
+
+        [Fact]
+        public void A_system_collection_has_no_index_to_order_by()
+        {
+            using var db = new LiteDatabase(":memory:");
+            db.Execute("SELECT $ FROM $indexes ORDER BY $.x[*]").ToEnumerable().Should().BeEmpty();
+        }
+
+        [Fact]
+        public void An_index_text_that_begins_the_other_one_is_compared_to_its_end()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("field", "$.a");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["a"] = new BsonArray { 1 } });
+            rows.Count("$.a[*] ANY = 1").Should().Be(1);
+
+            rows.EnsureIndex("condition", "$.a ANY = 1").Should().BeTrue();
+            rows.EnsureIndex("condition", "$.a[*] ANY = 1").Should().BeFalse();
+        }
+
         public class Order
         {
             public int Id { get; set; }

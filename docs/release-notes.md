@@ -392,6 +392,7 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
   or binary. One that an earlier version created may cover only arrays, and does so after `Rebuild`;
   `ANY` queries still use it, so drop it and create it again if the path can be anything else.
 - An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
-  version created from a text of the first form (other than a plain field) or with `- -1`, and its
-  `Rebuild` can fail on the latter. If it writes to the file, it may give an index the keys of the
-  other form; run `Rebuild` with this version afterwards.
+  version created from a text whose first and second form differ, such as `MAP($.Tags => @.Name)`, or
+  with `- -1`, and its `Rebuild` can fail on the latter. If it writes to the file, it may give an index
+  the keys of the other form; run `Rebuild` with this version afterwards. If it rebuilds the file, it
+  turns such indexes into those of the second form; drop them and create them again.
