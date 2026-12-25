@@ -22,8 +22,9 @@ namespace LiteDB.Engine
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
             @"(?<close>[\)\}])|" +
             @"(?<minus>-)(?=-)|" +
+            @"(?<point>(?<![\w\]\)\}'\$@])\.(?=\d))|" +
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
-            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+            @"(?<end>&&|\|\||[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
 
         /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
@@ -56,6 +57,13 @@ namespace LiteDB.Engine
 
             // two of them start a comment in the current version
             if (token.Groups["minus"].Success) return "- ";
+
+            // .5 is a number in v4
+            if (token.Groups["point"].Success) return "0.";
+
+            // the only spelling of these operators in v4
+            if (token.Value == "&&") return " AND ";
+            if (token.Value == "||") return " OR ";
 
             if (token.Groups["dot"].Success) throw new LiteException(0, "A dot without a field name is not supported in an expression.");
 

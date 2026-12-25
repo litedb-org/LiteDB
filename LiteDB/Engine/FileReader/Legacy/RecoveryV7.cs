@@ -18,6 +18,7 @@ namespace LiteDB.Engine
         private readonly Func<IEnumerable<IndexNodeV7>> _readEntries;
 
         private Dictionary<BsonValue, int> _keys;
+        private readonly List<DataBlockV7> _repeated = new List<DataBlockV7>();
         private Dictionary<BsonValue, DataBlockV7> _unnamed;
 
         public RecoveryV7(string collection, PageReaderV7 reader, IndexMapV7 indexes, DataReaderV7 data, ContentReaderV7 contents, Func<IEnumerable<IndexNodeV7>> readEntries)
@@ -74,7 +75,7 @@ namespace LiteDB.Engine
         {
             this.LoadUnnamed();
 
-            return _unnamed.Values.Where(x => x != null && _indexes.GetOwner(_collection, x.Position.PageID, true) == DataOwnerV7.Same);
+            return _unnamed.Values.Where(x => x != null).Concat(_repeated).Where(x => _indexes.GetOwner(_collection, x.Position.PageID, true) == DataOwnerV7.Same);
         }
 
         private void LoadUnnamed()
@@ -109,8 +110,16 @@ namespace LiteDB.Engine
 
                     if (content.Error != null || content.Id is null || content.Bytes.IsDoubtful) continue;
 
+                    if (_unnamed.TryGetValue(content.Id, out var other) == false)
+                    {
+                        _unnamed[content.Id] = block;
+                        continue;
+                    }
+
                     // two documents with the same _id: nothing tells which one is right
-                    _unnamed[content.Id] = _unnamed.ContainsKey(content.Id) ? null : block;
+                    if (other != null) _repeated.Add(other);
+                    _repeated.Add(block);
+                    _unnamed[content.Id] = null;
                 }
             }
         }

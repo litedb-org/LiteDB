@@ -154,6 +154,11 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.l[0] .a", "$.l[0]")]
         [InlineData("$.d. a", "$.d")]
         [InlineData("$.a[@.b like 'x' and @.c != 1].d", "$.a[@.b like 'x' and @.c != 1].d")]
+        [InlineData("$.l[@ > 1 && @ < 4]", "$.l[@ > 1  AND  @ < 4]")]
+        [InlineData("$.l[@>4||@=1].x", "$.l[@>4 OR @=1].x")]
+        [InlineData("$.l[@ = '&&']", "$.l[@ = '&&']")]
+        [InlineData("$.x + .5", "$.x + 0.5")]
+        [InlineData("$.x+.5-1.5", "$.x+0.5-1.5")]
         public void Expressions_keep_their_v4_meaning(string source, string expected)
         {
             var translated = ExpressionV7.Translate(source);
@@ -295,6 +300,17 @@ namespace LiteDB.Tests.Issues
         [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[@>0])>0])>0])", true)]
         [InlineData("$.a[*].[\"x-y\"] IN (1, 2)", false)]
         [InlineData("LPAD([$.a, {b:($.c)}][0], 999, '0')", false)]
+        [InlineData("COUNT($.l[COUNT($.l[$.l[-1] > 1]) > 0])", false)]
+        [InlineData("COUNT($.a[COUNT($.a[COUNT($.a[*])>0])>0])", true)]
+        [InlineData("COUNT($.a[COUNT($.a[COUNT(ITEMS($.a))>0])>0])", true)]
+        [InlineData("COUNT($.a[COUNT($.b[*])>0])", false)]
+        [InlineData("JOIN($.a[*])", false)]
+        [InlineData("JOIN($.a[*], ', ')", false)]
+        [InlineData("JOIN($.a[*],JOIN($.a[*],'x'))", true)]
+        [InlineData("{a:[$.b, 1]}", false)]
+        [InlineData("[[[$.a]]]", true)]
+        [InlineData("''+{a:''+{a:''+{a:$.a}}}", true)]
+        [InlineData("STRING(ARRAY(STRING(ARRAY(STRING(ARRAY($.a))))))", true)]
         [InlineData("\"\\u\"000\"+STRING(MATCH($.a,\"x\",\"y\"))", true)]
         public void Only_expressions_that_could_run_too_long_are_refused(string expression, bool isRefused)
         {

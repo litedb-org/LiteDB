@@ -33,7 +33,10 @@ namespace LiteDB.Engine
 
             while (tokenizer.LookAhead().Type != TokenType.EOF) tokens.Add(tokenizer.ReadToken());
 
-            if (GetDepth(tokens) > MAX_DEPTH) return "its filters are nested too deeply";
+            GetDepth(tokens, out var loops, out var values);
+
+            if (loops > MAX_DEPTH) return "its filters are nested too deeply";
+            if (values > MAX_DEPTH) return "its documents or arrays are nested too deeply";
 
             for (var i = 0; i < tokens.Count - 1; i++)
             {
@@ -48,6 +51,11 @@ namespace LiteDB.Engine
                     return $"the length in {name} is not a plain number below {MAX_LENGTH}";
                 }
 
+                if (name == "JOIN" && IsShortText(GetSecondArgument(tokens, i + 2)) == false)
+                {
+                    return $"the separator in JOIN is not a plain text below {MAX_LENGTH} characters";
+                }
+
                 if (name == "FORMAT" && IsPlainFormat(GetSecondArgument(tokens, i + 2)) == false)
                 {
                     return "the format in FORMAT is not a plain text, or has a number of more than three digits";
@@ -58,30 +66,66 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Count the levels of filters inside filters: each one multiplies the time by the length of its array
+        /// Count the levels of loops inside loops: each one multiplies the time by the length of its array. Count the
+        /// levels of documents and arrays too: as a text, each one doubles the escape characters of the inner ones.
         /// </summary>
-        private static int GetDepth(List<Token> tokens)
+        private static void GetDepth(List<Token> tokens, out int loops, out int values)
         {
-            var brackets = new Stack<bool>();
-            var result = 0;
+            var brackets = new Stack<Bracket>();
+
+            loops = values = 0;
 
             for (var i = 0; i < tokens.Count; i++)
             {
-                if (tokens[i].Type == TokenType.OpenBracket)
-                {
-                    // [0], [*] and ["name"] are no filters
-                    var isSimple = i + 2 < tokens.Count && tokens[i + 2].Type == TokenType.CloseBracket && tokens[i + 1].Type != TokenType.Word;
+                var bracket = GetBracket(tokens, i);
 
-                    brackets.Push(isSimple == false);
-                    result = Math.Max(result, brackets.Count(x => x));
-                }
-                else if (tokens[i].Type == TokenType.CloseBracket && brackets.Count > 0)
+                if (bracket != Bracket.None) brackets.Push(bracket);
+
+                // [*] and ITEMS are loops that nothing can be nested in
+                var isLoop = bracket == Bracket.All || (tokens[i].Type == TokenType.Word && string.Equals(tokens[i].Value, "ITEMS", StringComparison.OrdinalIgnoreCase));
+
+                loops = Math.Max(loops, brackets.Count(x => x == Bracket.Filter) + (isLoop ? 1 : 0));
+                values = Math.Max(values, brackets.Count(x => x == Bracket.Value));
+
+                if (tokens[i].Type == TokenType.CloseBracket || tokens[i].Type == TokenType.CloseBrace || tokens[i].Type == TokenType.CloseParenthesis)
                 {
-                    brackets.Pop();
+                    if (brackets.Count > 0) brackets.Pop();
                 }
             }
+        }
 
-            return result;
+        private enum Bracket { None, Other, All, Filter, Value }
+
+        private static Bracket GetBracket(List<Token> tokens, int position)
+        {
+            var previous = position > 0 ? tokens[position - 1] : null;
+
+            switch (tokens[position].Type)
+            {
+                case TokenType.OpenBrace:
+                    return Bracket.Value;
+
+                case TokenType.OpenParenthesis:
+                    return previous?.Type == TokenType.Word && string.Equals(previous.Value, "ARRAY", StringComparison.OrdinalIgnoreCase) ? Bracket.Value : Bracket.Other;
+
+                case TokenType.OpenBracket:
+                    // .["name"]
+                    if (previous?.Type == TokenType.Period) return Bracket.Other;
+
+                    var isPath = previous != null && (previous.Type == TokenType.CloseBracket || previous.Type == TokenType.CloseParenthesis || previous.Type == TokenType.Dollar || previous.Type == TokenType.At ||
+                        (previous.Type == TokenType.Word && position > 1 && tokens[position - 2].Type == TokenType.Period));
+
+                    if (isPath == false) return Bracket.Value;
+
+                    var content = tokens.Skip(position + 1).TakeWhile(x => x.Type != TokenType.CloseBracket).Take(3).Select(x => x.Type).ToList();
+
+                    if (content.Count == 1 && content[0] == TokenType.Asterisk) return Bracket.All;
+
+                    return content.LastOrDefault() == TokenType.Int && (content.Count == 1 || (content.Count == 2 && content[0] == TokenType.Minus)) ? Bracket.Other : Bracket.Filter;
+
+                default:
+                    return Bracket.None;
+            }
         }
 
         private static List<Token> GetSecondArgument(List<Token> tokens, int position)
@@ -107,6 +151,10 @@ namespace LiteDB.Engine
 
         private static bool IsSmallNumber(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.Int &&
             int.TryParse(argument[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length < MAX_LENGTH;
+
+        // the separator can be missing
+        private static bool IsShortText(List<Token> argument) => argument.Count == 0 ||
+            (argument.Count == 1 && argument[0].Type == TokenType.String && argument[0].Value.Length < MAX_LENGTH);
 
         private static bool IsPlainFormat(List<Token> argument) => argument.Count == 1 && argument[0].Type == TokenType.String &&
             Regex.IsMatch(argument[0].Value, @"[{}]|\d{4}") == false;

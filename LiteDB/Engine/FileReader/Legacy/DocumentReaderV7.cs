@@ -30,7 +30,7 @@ namespace LiteDB.Engine
             _contents = new ContentReaderV7(_data);
             _account = new AccountV7(reader, _contents, report) { HasGaps = hasLostCollection };
             _nodes = new IndexReaderV7(reader, indexes);
-            _matcher = new LinkMatcherV7(reader, indexes, _data, _contents, _account);
+            _matcher = new LinkMatcherV7(reader, _nodes, indexes, _data, _contents, _account);
         }
 
         /// <summary>
@@ -107,10 +107,10 @@ namespace LiteDB.Engine
 
             if (state.IsChunks && !(key is null) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
             {
-                foreach (var block in page?.FindBlocks(address.Index).Where(x => _indexes.IsContested(x.Position) == false) ?? Enumerable.Empty<DataBlockV7>())
-                {
-                    _account.Blocks.Add(block.Place);
-                }
+                var chunks = page?.FindBlocks(address.Index);
+
+                // of two blocks with the same index, one can be an intact chunk
+                if (chunks?.Count == 1 && _indexes.IsContested(chunks[0].Position) == false) _account.Blocks.Add(chunks[0].Place);
 
                 state.AddLoss(node, true, "its _id is not the id of a file chunk");
                 return null;
@@ -145,7 +145,7 @@ namespace LiteDB.Engine
 
             if (first.Error != null)
             {
-                foreach (var block in candidates) _account.Blocks.Add(block.Place);
+                foreach (var block in candidates.Where(x => _contents.GetKnown(x)?.Id is null)) _account.Blocks.Add(block.Place);
 
                 return this.ReadUnnamed(state, node, key, first.Error.Message, first.Error);
             }
@@ -295,6 +295,7 @@ namespace LiteDB.Engine
             var candidates = page.FindBlocks(address.Index);
 
             if (candidates.Count > 0 && candidates.All(x => _account.Blocks.Contains(x.Place))) return null;
+            if (candidates.Any(x => state.Returned.Contains(x.Place))) return null;
 
             if (candidates.Count == 0)
             {

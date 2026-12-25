@@ -39,6 +39,10 @@ namespace LiteDB.Engine
 
         private BsonValue _highestId = BsonValue.MinValue;
 
+        // the document that was compared last: its other copies mostly follow
+        private PageAddress _comparedBlock;
+        private byte[] _comparedBytes;
+
         public RebuildDuplicates(TransactionService transaction, Snapshot snapshot, IndexService indexer, DataService data,
             Collation collation, uint maxItemsCount, IEnumerable<IndexInfo> indexes, Action<FileReaderError> report)
         {
@@ -158,7 +162,7 @@ namespace LiteDB.Engine
 
                 return null;
             }
-            catch (Exception ex) when (ex is OutOfMemoryException == false)
+            catch (Exception ex)
             {
                 return ex;
             }
@@ -294,13 +298,17 @@ namespace LiteDB.Engine
 
         private bool IsStored(PageAddress dataBlock, BsonDocument doc)
         {
-            // in local time, two dates in the repeated hour at the end of daylight saving would become equal
-            using (var reader = new BufferReader(_data.Read(dataBlock), true))
+            if (_comparedBytes == null || _comparedBlock != dataBlock)
             {
-                var stored = _data.ReadDocument(reader, null, true, dataBlock).GetValue();
-
-                return BsonSerializer.Serialize(stored).SequenceEqual(BsonSerializer.Serialize(doc));
+                // in local time, two dates in the repeated hour at the end of daylight saving would become equal
+                using (var reader = new BufferReader(_data.Read(dataBlock), true))
+                {
+                    _comparedBytes = BsonSerializer.Serialize(_data.ReadDocument(reader, null, true, dataBlock).GetValue());
+                    _comparedBlock = dataBlock;
+                }
             }
+
+            return _comparedBytes.SequenceEqual(BsonSerializer.Serialize(doc));
         }
 
         private void Report(BsonValue id, BsonValue keptId, BsonDocument doc, string message)

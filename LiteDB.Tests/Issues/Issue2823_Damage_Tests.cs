@@ -68,19 +68,7 @@ namespace LiteDB.Tests.Issues
         [Fact]
         public void Document_that_another_index_names_comes_last_if_its_id_is_repeated()
         {
-            var builder = new V7Builder { SecondIndex = "name=$.from" };
-            var rows = builder.Add("rows", Document(1, "ann"), Document(2, "bob"), Document(3, "cid"));
-            var temp = builder.Add("temp", Document("ann", "x"), Document("bob", "x"), Document("cid", "x"));
-            builder.Build();
-
-            // the _id index of "temp" becomes the second index of "rows"
-            for (var i = 0; i < 3; i++) builder.Relink(temp[i], rows[i]);
-            var first = 25 + 4 + 4 + 8 + 4 + 4 + "_id".Length + 1;
-            var second = 25 + 4 + 4 + 8 + 4 + 24 + 4 + builder.SecondIndex.Length + 1;
-            Buffer.BlockCopy(builder[builder.CollectionPage(1)], first, builder[builder.CollectionPage(0)], second, 12);
-            Array.Clear(builder[builder.CollectionPage(1)], 0, 4096);
-            builder[0][GetCountOffset(builder[0], "rows")] = 1;
-
+            var builder = BuildWithSecondIndex(out var rows);
             SetId(builder, rows[2], 1);
             builder.Set(rows[2].NodePage, rows[2].LinkOffset, uint.MaxValue);
             builder.Set(rows[2].NodePage, rows[2].LinkOffset + 4, ushort.MaxValue);
@@ -384,7 +372,25 @@ namespace LiteDB.Tests.Issues
             messages.Should().OnlyHaveUniqueItems().And.Contain(x => x.Contains("unknown type 77"));
         }
 
-        private static BsonDocument Document(BsonValue id, string from, int size = 20) =>
+        internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int size = 20)
+        {
+            var builder = new V7Builder { SecondIndex = "name=$.from" };
+            rows = builder.Add("rows", Document(1, "ann", size), Document(second, "bob", size), Document(3, "cid", size));
+            var temp = builder.Add("temp", Document("ann", "x"), Document("bob", "x"), Document("cid", "x"));
+            builder.Build();
+
+            // the _id index of "temp" becomes the second index of "rows"
+            for (var i = 0; i < 3; i++) builder.Relink(temp[i], rows[i]);
+            var source = 25 + 4 + 4 + 8 + 4 + 4 + "_id".Length + 1;
+            var target = 25 + 4 + 4 + 8 + 4 + 24 + 4 + builder.SecondIndex.Length + 1;
+            Buffer.BlockCopy(builder[builder.CollectionPage(1)], source, builder[builder.CollectionPage(0)], target, 12);
+            Array.Clear(builder[builder.CollectionPage(1)], 0, 4096);
+            builder[0][GetCountOffset(builder[0], "rows")] = 1;
+
+            return builder;
+        }
+
+        internal static BsonDocument Document(BsonValue id, string from, int size = 20) =>
             new BsonDocument { ["_id"] = id, ["from"] = from, ["data"] = new byte[size] };
 
         // the number of collections stands before the length of the first name
@@ -392,9 +398,9 @@ namespace LiteDB.Tests.Issues
             Enumerable.Range(0, 4000).First(x => System.Text.Encoding.ASCII.GetString(header, x, first.Length) == first) - 5;
 
         // the document starts with its length and the name of the _id
-        private static void SetId(V7Builder builder, V7Builder.Entry entry, uint id) => builder.Set(entry.Page, entry.BlockOffset + 8 + 4 + 5, id);
+        internal static void SetId(V7Builder builder, V7Builder.Entry entry, uint id) => builder.Set(entry.Page, entry.BlockOffset + 8 + 4 + 5, id);
 
-        private static (Dictionary<string, List<string>> Documents, List<string> Errors) Read(V7Builder builder)
+        internal static (Dictionary<string, List<string>> Documents, List<string> Errors) Read(V7Builder builder)
         {
             var errors = new List<FileReaderError>();
 

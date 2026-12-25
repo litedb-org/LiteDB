@@ -14,10 +14,12 @@ namespace LiteDB.Engine
         private readonly DataReaderV7 _data;
         private readonly ContentReaderV7 _contents;
         private readonly AccountV7 _account;
+        private readonly IndexReaderV7 _nodes;
 
-        public LinkMatcherV7(PageReaderV7 reader, IndexMapV7 indexes, DataReaderV7 data, ContentReaderV7 contents, AccountV7 account)
+        public LinkMatcherV7(PageReaderV7 reader, IndexReaderV7 nodes, IndexMapV7 indexes, DataReaderV7 data, ContentReaderV7 contents, AccountV7 account)
         {
             _reader = reader;
+            _nodes = nodes;
             _indexes = indexes;
             _data = data;
             _contents = contents;
@@ -99,12 +101,15 @@ namespace LiteDB.Engine
             var misled = new Candidates(state.Misled.Where(x => x.Loss == null && keys.Contains(x.Id) && this.IsMisled(state, x.Block, true) && places.Add(x.Block.Place)));
             var undecided = new HashSet<LossV7>(state.Misled.Where(x => x.Loss != null).Select(x => x.Loss));
 
+            var known = undecided.Count > 0 ? this.GetIdsOfOtherIndexes(state, keys) : null;
+
             foreach (var first in state.Misses.Where(x => undecided.Contains(x) == false && this.IsLinkWrong(x)))
             {
                 // the entry that led to the found document has a wrong link too
                 for (var loss = first; loss != null; loss = loss.Match?.Loss)
                 {
-                    var late = lates.Find(loss);
+                    // the _id of a document that comes late can be the damaged part
+                    var late = known?.Contains(loss.Node.ReadKey()) == true ? null : lates.Find(loss);
                     var other = misled.Find(loss);
 
                     loss.Match = late == null || other?.Order < late.Order ? other : late;
@@ -123,6 +128,34 @@ namespace LiteDB.Engine
                 var documents = new Queue<LateDocumentV7>(group.Select(x => x.Match).OrderBy(x => x.Order).ToList());
 
                 foreach (var loss in group.ToList()) loss.Match = documents.Dequeue();
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Get those of the ids whose document was not read yet, although an entry of another index leads to it
+        /// </summary>
+        private HashSet<BsonValue> GetIdsOfOtherIndexes(CollectionStateV7 state, HashSet<BsonValue> ids)
+        {
+            var result = new HashSet<BsonValue>();
+            var misled = new BlockSetV7();
+
+            foreach (var document in state.Misled) misled.Add(document.Block.Place);
+
+            foreach (var node in _nodes.ReadSecondary(state.Collection))
+            {
+                var blocks = _reader.ReadPage(node.DataBlock.PageID, PageV7.TYPE_DATA, out _)?.FindBlocks(node.DataBlock.Index);
+
+                if (blocks?.Count != 1 || misled.Contains(blocks[0].Place) || _account.Blocks.Contains(blocks[0].Place)) continue;
+
+                var owner = _indexes.GetOwner(state.Collection, node.DataBlock.PageID, true);
+
+                if (owner != DataOwnerV7.Same && owner != DataOwnerV7.Likely) continue;
+
+                var content = _contents.GetKnown(blocks[0]) ?? _contents.Read(blocks[0], null);
+
+                if (content.Error == null && content.Id is object && ids.Contains(content.Id)) result.Add(content.Id);
             }
 
             return result;
