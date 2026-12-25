@@ -187,9 +187,11 @@ namespace LiteDB.Tests.Issues
                 signals.Begin = new IOException("injected begin failure");
                 signals.Release = new IOException("injected end failure");
 
+                signals.Ended = 0;
                 var failure = Record.Exception(() => engine.Rebuild(new RebuildOptions()));
 
                 failure.Should().BeSameAs(signals.Begin);
+                signals.Ended.Should().Be(0);
                 Attached(failure, release, ReleaseKey);
                 signals.Begin = signals.Release = null;
             }

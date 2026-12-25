@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -82,12 +83,25 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
         internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
         {
+            var e = documents.GetEnumerator();
+            Exception failure = null;
+            try { return this.Stream(header, e); }
+            catch (Exception error) { failure = (error as CoordinatorLostException)?.Statement ?? error; throw; }
+            finally
+            {
+                try { e.Dispose(); }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.InputRelease, cleanup); }
+            }
+        }
+
+        private int Stream(BsonDocument header, IEnumerator<BsonDocument> e)
+        {
             var session = this.GetSession(null);
             var stream = session.Stream;
+            Exception failure = null;
             try
             {
                 Write(stream, header);
-                using var e = documents.GetEnumerator();
                 BsonDocument previous = null;
                 while (true)
                 {
@@ -99,9 +113,10 @@ namespace LiteDB.Client.Coordinated
                     catch (Exception ex)
                     {
                         // Let the engine roll the operation back, then report the caller's error.
+                        failure = ex;
                         Write(stream, new BsonDocument { ["abort"] = ex.Message });
                         Read(stream);
-                        throw;
+                        break;
                     }
                     if (!more)
                     {
@@ -115,10 +130,12 @@ namespace LiteDB.Client.Coordinated
             catch (Exception ex) when (IsPipeFailure(ex))
             {
                 session.Dispose();
-                throw new CoordinatorLostException(ex);
+                throw new CoordinatorLostException(ex) { Statement = failure };
             }
             // The answer still comes: the next request on this session would take it for its own.
             catch (ThreadInterruptedException) { session.Dispose(); throw; }
+            ExceptionDispatchInfo.Capture(failure).Throw();
+            return 0;
         }
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)

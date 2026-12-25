@@ -74,8 +74,9 @@ namespace LiteDB
             // When the new content is never completed, the record must not describe the chunks that did arrive: a
             // length without chunks makes every read refuse the file. Its name and metadata stay for the next
             // attempt. An empty file has no content to lose, and its record stays true. The stored record decides:
-            // the info object can be older, or changed by an attempt that was rolled back.
-            _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND length > 0", _fileId));
+            // the info object can be older, or changed by an attempt that was rolled back. A count that a converter
+            // of the caller stores as something else is left alone: the zero would not go through that converter.
+            _files.UpdateMany("{ chunks: 0 }", BsonExpression.Create("_id = @0 AND length > 0 AND IS_INT32(chunks) = true", _fileId));
             yield break;
         }
 

@@ -1,0 +1,93 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+
+namespace LiteDB.Utils
+{
+    /// <summary>
+    /// The results of a query, each through a map of the caller's types. The reader does not see that the map failed, so
+    /// the failure of its end is attached here (#2803). As with a LINQ Select, a caller that drives the enumerator can
+    /// go on behind a result that could not be mapped, which an iterator method does not allow.
+    /// </summary>
+    internal sealed class QueryResults<T> : IEnumerable<T>
+    {
+        private readonly Func<IBsonDataReader> _open;
+        private readonly Func<BsonValue, T> _map;
+        private readonly Action<Exception> _attached;
+
+        /// <param name="open">Runs the query, for each enumeration.</param>
+        /// <param name="map">Makes the result.</param>
+        /// <param name="attached">Told of an error of the end that is only attached to another one.</param>
+        internal QueryResults(Func<IBsonDataReader> open, Func<BsonValue, T> map, Action<Exception> attached = null)
+        {
+            _open = open;
+            _map = map;
+            _attached = attached;
+        }
+
+        public IEnumerator<T> GetEnumerator() => new Enumerator(this);
+
+        IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+        private sealed class Enumerator : IEnumerator<T>
+        {
+            private readonly QueryResults<T> _results;
+            private IBsonDataReader _reader;
+            private Exception _failure;
+            private bool _ended;
+
+            internal Enumerator(QueryResults<T> results) => _results = results;
+
+            public T Current { get; private set; }
+
+            object IEnumerator.Current => this.Current;
+
+            public bool MoveNext()
+            {
+                if (_ended) return false;
+                bool read;
+                try
+                {
+                    if (_reader == null) _reader = _results._open();
+                    read = _reader.Read();
+                }
+                catch (Exception error)
+                {
+                    this.End(error);
+                    throw;
+                }
+                if (!read)
+                {
+                    this.End(null);
+                    return false;
+                }
+                try { this.Current = _results._map(_reader.Current); }
+                catch (Exception error)
+                {
+                    _failure = error;
+                    throw;
+                }
+                // The caller went on after a failed result: that error is history when the reading ends.
+                _failure = null;
+                return true;
+            }
+
+            public void Dispose() => this.End(_failure);
+
+            public void Reset() => throw new NotSupportedException();
+
+            private void End(Exception failure)
+            {
+                _ended = true;
+                var reader = _reader;
+                _reader = null;
+                try { reader?.Dispose(); }
+                catch (Exception cleanup) when (failure != null)
+                {
+                    failure.Attach(SecondaryFailure.QueryRelease, cleanup);
+                    _results._attached?.Invoke(cleanup);
+                }
+            }
+        }
+    }
+}

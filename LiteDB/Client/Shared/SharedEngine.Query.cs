@@ -123,6 +123,7 @@ namespace LiteDB
                     var buffered = this.TryBufferResult(collection, query);
                     if (buffered != null)
                     {
+                        failure = buffered.Failure;
                         this.ProbeLeases(_engine.ReadVersion);
                         return buffered;
                     }
@@ -271,9 +272,10 @@ namespace LiteDB
                 // snapshot streams in one pass, as before.
                 if (_settings.ReadTransform == null)
                 {
-                    var buffered = TryBuffer(reader, out prefix);
+                    var buffered = this.TryBuffer(reader, out prefix);
                     if (buffered != null)
                     {
+                        failure = buffered.Failure;
                         this.ProbeLeases(snapshot.ReadVersion);
                         // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
                         if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
@@ -421,7 +423,7 @@ namespace LiteDB
         /// then holds the buffered values and the reader is positioned on the first value
         /// that did not fit.
         /// </summary>
-        private static IBsonDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
+        private BufferedDataReader TryBuffer(IBsonDataReader reader, out List<BsonValue> prefix)
         {
             var values = new List<BsonValue>();
             var bytes = 0;
@@ -440,9 +442,9 @@ namespace LiteDB
             {
                 // A streaming reader fails at the row that cannot be produced,
                 // after yielding the rows before it. Keep that contract.
-                return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
+                return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex), _callFailure);
             }
-            return new BufferedDataReader(values, reader.Collection);
+            return new BufferedDataReader(values, reader.Collection, calls: _callFailure);
         }
     }
 }

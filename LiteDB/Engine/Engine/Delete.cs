@@ -59,7 +59,7 @@ namespace LiteDB.Engine
                     transaction.Safepoint();
 
                     count++;
-                });
+                }, this.StopOnDamage);
 
                 return count;
             });
@@ -114,7 +114,7 @@ namespace LiteDB.Engine
 
                 using (TransactionContext.Dispatch(this))
                 {
-                    foreach (var value in SecondaryFailure.ReadAll(() => this.Query(collection, query), current => current["i"]))
+                    foreach (var value in new QueryResults<BsonValue>(() => this.Query(collection, query), current => current["i"], this.StopOnDamage))
                     {
                         if (value != BsonValue.Null)
                         {

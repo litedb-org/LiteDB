@@ -1,4 +1,7 @@
+using System;
+using System.Runtime.ExceptionServices;
 using LiteDB.Client.Shared;
+using LiteDB.Engine;
 using LiteDB.Utils;
 
 namespace LiteDB
@@ -50,7 +53,8 @@ namespace LiteDB
         private void DisposeOwnedResources()
         {
             var closed = false;
-            try
+            var ends = new CleanupSteps();
+            ends.Run(() =>
             {
                 this.AtOwnershipStage("before-connection-close");
                 using (this.OwnershipFrame(() => _owner.IsHeld))
@@ -58,43 +62,58 @@ namespace LiteDB
                 {
                     var engine = _engine;
                     _engine = null;
-                    try
+                    if (engine != null)
                     {
-                        if (engine != null)
-                        {
-                            closed = true;
-                            this.CloseRetainedCore(engine, final: true);
-                        }
+                        closed = true;
+                        ends.Run(() => this.CloseRetainedCore(engine, final: true));
                     }
-                    finally
-                    {
-                        try { this.CloseMutexSnapshotsLocked(); }
-                        finally { _databaseUsers = 0; }
-                    }
+                    ends.Run(this.CloseMutexSnapshotsLocked);
+                    _databaseUsers = 0;
+                }
+            });
+            ends.Run(() =>
+            {
+                this.EndTransaction(releaseHold: false);
+                _owner.ReleaseAll();
+                if (!closed) this.CheckpointOnDispose();
+            });
+            ends.Run(() => _handles?.Dispose());
+            ends.Run(_readers.Dispose);
+            ends.Run(_owner.WaitForRelease);
+            ends.Run(this.DisposeCoordination);
+            ends.Run(() => _admission?.Dispose());
+            ends.ThrowFirst();
+        }
+
+        /// <summary>The rest of a Dispose whose first step failed with <paramref name="failure"/>, which the caller throws.</summary>
+        private void DisposeAfter(Exception failure)
+        {
+            try
+            {
+                this.WaitForAdmittedCalls();
+                this.DisposeOwnedResources();
+            }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>Steps that all run. The first error is thrown at the end, and carries the last of the others (#2803).</summary>
+        private sealed class CleanupSteps
+        {
+            private Exception _first;
+
+            internal void Run(Action step)
+            {
+                try { step(); }
+                catch (Exception error)
+                {
+                    if (_first == null) _first = error;
+                    else _first.Attach(SecondaryFailure.SharedRelease, error);
                 }
             }
-            finally
+
+            internal void ThrowFirst()
             {
-                try
-                {
-                    this.EndTransaction(releaseHold: false);
-                    _owner.ReleaseAll();
-                    if (!closed) this.CheckpointOnDispose();
-                }
-                finally
-                {
-                    try { _handles?.Dispose(); }
-                    finally
-                    {
-                        try { _readers.Dispose(); }
-                        finally
-                        {
-                            _owner.WaitForRelease();
-                            try { this.DisposeCoordination(); }
-                            finally { _admission?.Dispose(); }
-                        }
-                    }
-                }
+                if (_first != null) ExceptionDispatchInfo.Capture(_first).Throw();
             }
         }
     }

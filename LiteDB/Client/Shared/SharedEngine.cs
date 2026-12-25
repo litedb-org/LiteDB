@@ -265,11 +265,13 @@ namespace LiteDB
                 // The holder itself, in a callback of its close, cannot wait for its own end.
                 var current = Thread.CurrentThread;
                 if (stopped && waitForStopped && !use.IsHolder(current) && use.CanWaitFrom(current) &&
-                    // The end of a result, or of a transaction, does not wait long for a close that already runs.
-                    (stopping || !hold || use.WaitEnded(DisposeCallWait))) use.WaitReleased();
+                    // The end of a result, or of a transaction, does not wait long for a close that already runs, nor
+                    // does it report again what a call has reported.
+                    (!hold || !use.Reported && (stopping || use.WaitEnded(DisposeCallWait)))) use.WaitReleased();
                 return;
             }
 
+            Exception failure = null;
             try
             {
                 using (UninterruptedLock.Enter(_useLock))
@@ -285,12 +287,17 @@ namespace LiteDB
                     }
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                this.ForgetEndedTransactionThread();
-                // Every OpenDatabase call acquires a recursion, even when it borrows.
-                // Any thread may end it, for example when disposing a reader.
-                _owner.Exit(generation);
+                try
+                {
+                    this.ForgetEndedTransactionThread();
+                    // Every OpenDatabase call acquires a recursion, even when it borrows.
+                    // Any thread may end it, for example when disposing a reader.
+                    _owner.Exit(generation);
+                }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 
@@ -469,12 +476,7 @@ namespace LiteDB
                     return true;
                 }
                 try { pin.WaitReleased(); }
-                catch
-                {
-                    this.WaitForAdmittedCalls();
-                    this.DisposeOwnedResources();
-                    throw;
-                }
+                catch (Exception error) { this.DisposeAfter(error); throw; }
             }
 
             if (this.AdmittedDepth() != 0)

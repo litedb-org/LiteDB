@@ -60,9 +60,11 @@ namespace LiteDB.Client.Coordinated
         /// pulling the next document, the previous one's final <c>_id</c> goes back,
         /// so the client's generated-ID handoff runs before its enumerator advances,
         /// exactly as with a local engine. Every client message is solicited, so an
-        /// engine error simply replaces the next solicitation.
+        /// engine error simply replaces the next solicitation. A sequence that calls the
+        /// engine itself, as the file storage does, sends that request where a document is
+        /// due: it runs here, inside the statement, as with a local engine.
         /// </summary>
-        private static IEnumerable<BsonDocument> Pull(Stream stream)
+        private IEnumerable<BsonDocument> Pull(Stream stream)
         {
             BsonDocument previous = null;
             while (true)
@@ -72,6 +74,12 @@ namespace LiteDB.Client.Coordinated
                 {
                     Write(stream, new BsonDocument { ["next"] = true, ["id"] = previous?["_id"] ?? BsonValue.Null });
                     message = Read(stream);
+                    while (message.ContainsKey("op"))
+                    {
+                        var reply = this.Dispatch(stream, message);
+                        if (reply != null) Write(stream, reply);
+                        message = Read(stream);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is TimeoutException)
                 {
@@ -92,6 +100,9 @@ namespace LiteDB.Client.Coordinated
             : base("The coordinator connection was lost.", inner)
         {
         }
+
+        /// <summary>What the statement had failed with before, if anything: the caller gets that (#2803).</summary>
+        internal Exception Statement { get; set; }
     }
 }
 #endif

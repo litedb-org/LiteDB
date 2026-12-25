@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 
@@ -13,19 +14,30 @@ namespace LiteDB.Client.Shared
         private readonly ExceptionDispatchInfo _failure;
         private int _index = -1;
 
-        internal BufferedDataReader(IReadOnlyList<BsonValue> values, string collection, ExceptionDispatchInfo failure = null)
+        private readonly SharedCallFailure _calls;
+
+        /// <param name="values">The rows.</param>
+        /// <param name="collection">Where they are from.</param>
+        /// <param name="failure">What ended the query behind them.</param>
+        /// <param name="calls">Told of that failure when the caller reaches it.</param>
+        internal BufferedDataReader(IReadOnlyList<BsonValue> values, string collection, ExceptionDispatchInfo failure = null,
+            SharedCallFailure calls = null)
         {
+            _calls = calls;
             _values = values;
             _failure = failure;
             this.Collection = collection;
         }
+
+        /// <summary>What the caller gets behind the rows, or null: an error of the end of the query is attached to it.</summary>
+        internal Exception Failure => _failure?.SourceException;
 
         public string Collection { get; }
 
         public bool HasValues => _values.Count > 0;
 
         // Like BsonDataReader, the first value is current before the first Read.
-        public BsonValue Current => _values.Count == 0 ? null : _values[System.Math.Max(_index, 0)];
+        public BsonValue Current => _values.Count == 0 ? null : _values[Math.Max(_index, 0)];
 
         public BsonValue this[string field] => this.Current.AsDocument[field] ?? BsonValue.Null;
 
@@ -33,10 +45,12 @@ namespace LiteDB.Client.Shared
         {
             if (_index + 1 >= _values.Count)
             {
-                _failure?.Throw();
-                return false;
+                if (_failure == null) return false;
+                _calls?.Failed(_failure.SourceException);
+                _failure.Throw();
             }
             _index++;
+            _calls?.Succeeded();
             return true;
         }
 

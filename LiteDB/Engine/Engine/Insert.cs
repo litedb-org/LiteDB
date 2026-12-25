@@ -40,7 +40,7 @@ namespace LiteDB.Engine
                     this.InsertDocument(snapshot, doc, autoId, indexer, data, vectorService);
 
                     count++;
-                });
+                }, this.StopOnDamage);
 
                 return count;
             });

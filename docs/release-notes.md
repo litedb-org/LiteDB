@@ -781,7 +781,8 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   closed after ..." around it.
 - When a Shared connection also fails to give the database back after a failed call, that error is in
   `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error. The same holds for a result that is
-  disposed after a call failed on this thread, for example by the end of a loop around that call. LiteDB cannot see
+  disposed after a call, a read of another result or a transaction handle failed on this thread, for example by the end
+  of a loop around that call. LiteDB cannot see
   whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
   count) does the `Dispose` throw its own error again.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
@@ -792,7 +793,8 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
 - `OpenWrite` on an existing file removes the old content when it opens, as before. Until the stream is flushed or
   disposed, and after a write that failed, a file that had content keeps its old name and metadata, but `OpenRead`
   throws; before, the old record could describe a mix of old and new chunks. Write the file again from the start, or
-  delete it. What an earlier `Flush` saved stays readable up to there; a `BufferedStream` around the stream flushes on its own.
+  delete it. (A `BsonMapper` that stores `int` as another type, or renames `Chunks` or `Length`, keeps the old behaviour
+  here.) What an earlier `Flush` saved stays readable up to there; a `BufferedStream` around the stream flushes on its own.
   In a transaction, a failed write rolls back and brings the old file back. `Upload` keeps the old file when it fails.
 - The stream does not see that another statement in its `using` block failed: its `Dispose` still saves what was
   written, as before. When that statement stopped the engine, the `Dispose` throws the "Engine closed after ..." error in

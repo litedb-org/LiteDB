@@ -254,7 +254,8 @@ namespace LiteDB.Tests.Issues
         {
             internal Exception Release, Begin;
             public void StructuralBegin() { if (Begin != null) throw Begin; }
-            public void StructuralEnd(int readVersion) { if (Release != null) throw Release; }
+            public int Ended;
+            public void StructuralEnd(int readVersion) { Ended++; if (Release != null) throw Release; }
             public void SlotReused() { }
             public void Committed(int readVersion) { }
         }

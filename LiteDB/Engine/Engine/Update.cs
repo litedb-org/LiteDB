@@ -39,7 +39,7 @@ namespace LiteDB.Engine
                     {
                         count++;
                     }
-                });
+                }, this.StopOnDamage);
 
                 return count;
             });
@@ -68,7 +68,7 @@ namespace LiteDB.Engine
 
                 using (TransactionContext.Dispatch(this))
                 {
-                    foreach (var result in SecondaryFailure.ReadAll(() => this.Query(collection, q), extended)) yield return result;
+                    foreach (var result in new QueryResults<BsonDocument>(() => this.Query(collection, q), extended, this.StopOnDamage)) yield return result;
                 }
 
                 BsonDocument extended(BsonValue current)

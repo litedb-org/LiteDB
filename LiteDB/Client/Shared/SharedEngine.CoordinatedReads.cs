@@ -249,7 +249,9 @@ namespace LiteDB
                     _readCache.StartExpiry();
                     installed = true;
                 }
-                return this.ReadCached(collection, query, snapshot);
+                var result = this.ReadCached(collection, query, snapshot);
+                failure = (result as BufferedDataReader)?.Failure;
+                return result;
             }
             catch (Exception error)
             {
@@ -275,6 +277,7 @@ namespace LiteDB
         {
             IBsonDataReader reader = null;
             Thread local = null;
+            BufferedDataReader buffered = null;
             var released = false;
             try
             {
@@ -282,7 +285,7 @@ namespace LiteDB
                 CoordinationStage?.Invoke("admitted");
 #endif
                 reader = snapshot.Engine.Query(collection, query);
-                var buffered = TryBuffer(reader, out var prefix);
+                buffered = this.TryBuffer(reader, out var prefix);
                 if (buffered != null)
                 {
                     reader.Dispose();
@@ -324,7 +327,10 @@ namespace LiteDB
                     }
                 }
                 catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
-                throw;
+                // The rows and what ended them are the result: this is only the end behind it.
+                if (buffered?.Failure == null) throw;
+                buffered.Failure.Attach(SecondaryFailure.SharedRelease, error);
+                return buffered;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
         }

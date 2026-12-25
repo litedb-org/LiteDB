@@ -33,9 +33,10 @@ namespace LiteDB.Utils
 
         /// <summary>
         /// A foreach whose <paramref name="each"/> is what the caller hears of when it fails: the end of
-        /// <paramref name="source"/>, which can be a query, is attached to it under <paramref name="key"/> then.
+        /// <paramref name="source"/>, which can be a query, is attached to it under <paramref name="key"/> then, and
+        /// <paramref name="attached"/> is told.
         /// </summary>
-        internal static void Consume<T>(this IEnumerable<T> source, string key, Action<T> each)
+        internal static void Consume<T>(this IEnumerable<T> source, string key, Action<T> each, Action<Exception> attached = null)
         {
             var items = source.GetEnumerator();
             Exception failure = null;
@@ -51,40 +52,11 @@ namespace LiteDB.Utils
             finally
             {
                 try { items.Dispose(); }
-                catch (Exception cleanup) when (failure != null) { failure.Attach(key, cleanup); }
-            }
-        }
-
-        /// <summary>
-        /// The results of a query, each through <paramref name="map"/>. The reader does not see that this failed, so
-        /// the failure of its end is attached here.
-        /// </summary>
-        internal static IEnumerable<T> ReadAll<T>(Func<IBsonDataReader> open, Func<BsonValue, T> map)
-        {
-            var reader = open();
-            Exception failure = null;
-            try
-            {
-                while (true)
+                catch (Exception cleanup) when (failure != null)
                 {
-                    T item;
-                    try
-                    {
-                        if (!reader.Read()) break;
-                        item = map(reader.Current);
-                    }
-                    catch (Exception error)
-                    {
-                        failure = error;
-                        throw;
-                    }
-                    yield return item;
+                    failure.Attach(key, cleanup);
+                    attached?.Invoke(cleanup);
                 }
-            }
-            finally
-            {
-                try { reader.Dispose(); }
-                catch (Exception cleanup) when (failure != null) { failure.Attach(QueryRelease, cleanup); }
             }
         }
 

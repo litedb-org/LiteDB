@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Coordinated;
 using LiteDB.Vector;
@@ -161,9 +162,16 @@ namespace LiteDB.Engine
                 }
                 if (host != null) return host.Run(local);
                 try { return remote(client); }
-                catch (CoordinatorLostException)
+                catch (CoordinatorLostException lost)
                 {
                     this.Lost(client);
+                    if (lost.Statement != null)
+                    {
+                        // The statement had failed before. The lost coordinator rolled it back, with its transaction.
+                        _transaction.Value = 0;
+                        lost.Statement.Attach(SecondaryFailure.StatementRollback, lost);
+                        ExceptionDispatchInfo.Capture(lost.Statement).Throw();
+                    }
                     if (_transaction.Value != 0)
                     {
                         _transaction.Value = 0;

@@ -367,12 +367,12 @@ namespace LiteDB.Client.Shared
                 }
             }
             try { _close(this, abandoned); }
-            catch (Exception ex) { error = error ?? ex; }
+            catch (Exception ex) { error = Add(error, ex); }
             _coreStopped = this.CoreStopped;
             _retainedCore = null;
             SharedOwnershipEvents.Release(_mutex);
             try { _turnstile.Release(_mutex); }
-            catch (Exception ex) { error = error ?? ex; }
+            catch (Exception ex) { error = Add(error, ex); }
 #if NET8_0_OR_GREATER
             // The tenure's participant reference can be the last one: its release then runs the final close here.
             if (_tenure != null) SharedMemoryFinalClose.Stage("tenure-releasing");
@@ -381,10 +381,17 @@ namespace LiteDB.Client.Shared
                 try { if (_tenure != null) TenureReleasing(); }
                 finally { _tenure?.Dispose(); }
             }
-            catch (Exception ex) { error = error ?? ex; }
+            catch (Exception ex) { error = Add(error, ex); }
 #endif
             _error = error;
             UninterruptedLock.Set(_released);
+        }
+
+        // The first error is what the waiters get, and it carries the later one (#2803).
+        private static Exception Add(Exception first, Exception error)
+        {
+            first?.Attach(SecondaryFailure.SharedRelease, error);
+            return first ?? error;
         }
 
         /// <summary>Returns true for an owner that exited or a forced end.</summary>

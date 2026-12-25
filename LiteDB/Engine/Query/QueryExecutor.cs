@@ -313,11 +313,22 @@ namespace LiteDB.Engine
         {
             IEnumerable<BsonDocument> GetResultset()
             {
-                using (var reader = this.ExecuteQuery(false))
+                var reader = this.ExecuteQuery(false);
+                try
                 {
                     while (reader.Read())
                     {
                         yield return reader.Current.AsDocument;
+                    }
+                }
+                finally
+                {
+                    try { reader.Dispose(); }
+                    catch (Exception cleanup)
+                    {
+                        // After a failed write of an export this is only attached: a damaged file stops the engine here.
+                        _state.Handle(cleanup);
+                        throw;
                     }
                 }
             }

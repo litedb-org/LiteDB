@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -163,6 +164,57 @@ namespace LiteDB.Tests.Issues
             using var download = new MemoryStream();
             db.FileStorage.Download("b", download).Length.Should().Be(10);
             download.Length.Should().Be(10);
+        }
+
+        /// <summary>
+        /// A stream that is older than the transaction it writes in takes the file before the chunks, as other writers do:
+        /// they wait for each other in turn.
+        /// </summary>
+        [Fact]
+        public void Stream_opened_before_a_transaction_locks_the_file_first()
+        {
+            using var db = new LiteDatabase(new MemoryStream());
+            db.Timeout = TimeSpan.FromSeconds(5);
+            db.FileStorage.Upload("other", "other.bin", new MemoryStream(new byte[10]));
+            using var opening = new ManualResetEventSlim();
+            Task other;
+            using (var stream = db.FileStorage.OpenWrite("b", "b.bin"))
+            {
+                db.BeginTrans().Should().BeTrue();
+                stream.Write(Content, 0, Content.Length);
+                other = Task.Run(() =>
+                {
+                    opening.Set();
+                    using var second = db.FileStorage.OpenWrite("other", "second.bin");
+                    second.Write(Content, 0, Content.Length);
+                });
+                opening.Wait(Bound).Should().BeTrue();
+                other.Wait(200).Should().BeFalse("the transaction has the locks");
+            }
+            db.Commit().Should().BeTrue();
+            other.Wait(Bound).Should().BeTrue();
+
+            foreach (var id in new[] { "b", "other" })
+            {
+                using var download = new MemoryStream();
+                db.FileStorage.Download(id, download);
+                download.ToArray().Should().Equal(Content);
+            }
+        }
+
+        /// <summary>A converter that stores numbers as text: a zero that does not go through it would make the record unreadable.</summary>
+        [Fact]
+        public void Failed_write_leaves_a_readable_record_with_a_number_converter()
+        {
+            var mapper = new BsonMapper();
+            mapper.RegisterType<int>(value => value.ToString(), value => int.Parse(value.AsString));
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.FileStorage.Upload("b", "old.bin", new MemoryStream(Content));
+
+            db.FileStorage.OpenWrite("b", "new.bin").Abort();
+
+            db.FileStorage.FindAll().Select(x => x.Id).Should().Equal("b");
+            db.FileStorage.Upload("b", "new.bin", new MemoryStream(Content)).Filename.Should().Be("new.bin");
         }
     }
 }

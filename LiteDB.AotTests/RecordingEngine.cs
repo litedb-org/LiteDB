@@ -10,7 +10,10 @@ internal sealed class RecordingEngine : ILiteEngine
 {
     public int DataAccessCount { get; private set; }
 
-    public IBsonDataReader Query(string collection, Query query) => Access<IBsonDataReader>();
+    /// <summary>The result of each query.</summary>
+    public IBsonDataReader Reader { get; set; }
+
+    public IBsonDataReader Query(string collection, Query query) => Reader ?? Access<IBsonDataReader>();
     public int Insert(string collection, IEnumerable<BsonDocument> docs, BsonAutoId autoId) => Access<int>();
     public int Update(string collection, IEnumerable<BsonDocument> docs) => Access<int>();
     public int UpdateMany(string collection, BsonExpression transform, BsonExpression predicate) => Access<int>();

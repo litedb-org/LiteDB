@@ -371,7 +371,7 @@ namespace LiteDB
             return this.ReadDocuments(doc => doc);
         }
 
-        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map) => SecondaryFailure.ReadAll(this.ExecuteReader, value =>
+        private IEnumerable<K> ReadDocuments<K>(Func<BsonDocument, K> map) => new QueryResults<K>(this.ExecuteReader, value =>
         {
             var doc = value as BsonDocument;
             doc.IsProjectionValue = false;
@@ -401,7 +401,7 @@ namespace LiteDB
             }
             else
             {
-                return SecondaryFailure.ReadAll(this.ExecuteReader, x => _mapper.ToObject<T>(x as BsonDocument));
+                return new QueryResults<T>(this.ExecuteReader, x => _mapper.ToObject<T>(x as BsonDocument));
             }
         }
 

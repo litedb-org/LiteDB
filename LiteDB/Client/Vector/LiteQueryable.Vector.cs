@@ -187,7 +187,7 @@ namespace LiteDB
         {
             if (_deserialize is null) this.EnsureRuntimeMappingAllowed();
 
-            foreach (var found in SecondaryFailure.ReadAll(() => _engine.Query(_collection, query), this.ReadVectorResult)) yield return found;
+            foreach (var found in new QueryResults<VectorSearchResult<T>>(() => _engine.Query(_collection, query), this.ReadVectorResult)) yield return found;
         }
 
         private VectorSearchResult<T> ReadVectorResult(BsonValue current)

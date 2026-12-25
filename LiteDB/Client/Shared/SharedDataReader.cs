@@ -76,6 +76,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 _failure = error;
+                _calls?.Failed(error);
                 throw;
             }
         }

@@ -200,31 +200,29 @@ namespace LiteDB
         /// </summary>
         private void ClosePin(SharedMutexPin pin, bool abandoned)
         {
+            var ends = new CleanupSteps();
             using (this.OwnershipFrame(HolderRetains))
-            try
             {
-                this.AtOwnershipStage("before-tenure-close");
-                using (UninterruptedLock.Enter(_useLock))
+                ends.Run(() =>
                 {
-                    // ReadTransform may run in a retained result after Query has
-                    // returned. Its admission must drain before forced/owner-exit
-                    // close, just like operations counted inside the pin itself.
-                    while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
-                    this.ClosePinEngine(pin, abandoned);
-                }
-            }
-            finally
-            {
+                    this.AtOwnershipStage("before-tenure-close");
+                    using (UninterruptedLock.Enter(_useLock))
+                    {
+                        // ReadTransform may run in a retained result after Query has
+                        // returned. Its admission must drain before forced/owner-exit
+                        // close, just like operations counted inside the pin itself.
+                        while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
+                        this.ClosePinEngine(pin, abandoned);
+                    }
+                });
                 if (Volatile.Read(ref _disposed) != 0 && _releaseNativeAfterPin)
                 {
-                    try { _readers.Dispose(); }
-                    finally
-                    {
-                        try { this.DisposeCoordination(); }
-                        finally { _admission?.Dispose(); }
-                    }
+                    ends.Run(_readers.Dispose);
+                    ends.Run(this.DisposeCoordination);
+                    ends.Run(() => _admission?.Dispose());
                 }
             }
+            ends.ThrowFirst();
         }
 
         private void ClosePinEngine(SharedMutexPin pin, bool abandoned)
@@ -234,6 +232,7 @@ namespace LiteDB
             this.NoteEndingPin(pin);
             if (!pin.Counted) return;
 
+            Exception failure = null;
             try
             {
                 if (abandoned) _databaseUsers = 0;
@@ -277,17 +276,19 @@ namespace LiteDB
                     _lastPinClose = close.Elapsed;
                 }
             }
+            catch (Exception error) { failure = error; throw; }
             finally
             {
-                if (abandoned)
+                try
                 {
                     // A forced end of a live owner's pin is terminal in either
                     // Shared mode. Only a dead legacy owner retains its diagnostic
                     // marker; its foreign-facade refusal lease still ends here.
-                    if (_localTransactions != null || _transactionThread?.IsAlive != false)
+                    if (abandoned && (_localTransactions != null || _transactionThread?.IsAlive != false))
                         this.EndTransaction(releaseHold: false);
-                    else this.ReleaseTransactionLease();
+                    else if (abandoned) this.ReleaseTransactionLease();
                 }
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 
@@ -458,30 +459,10 @@ namespace LiteDB
         /// Returns null when it exceeds the budget; the caller then streams it
         /// from a leased snapshot of the same committed state.
         /// </summary>
-        private IBsonDataReader TryBufferResult(string collection, Query query)
+        private BufferedDataReader TryBufferResult(string collection, Query query)
         {
-            var values = new List<BsonValue>();
-            var bytes = 0;
-            using (var reader = _engine.Query(collection, query))
-            {
-                try
-                {
-                    while (reader.Read())
-                    {
-                        if (values.Count == BUFFERED_RESULT_VALUES) return null;
-                        bytes += reader.Current.GetBytesCount(true);
-                        if (bytes > BUFFERED_RESULT_BYTES) return null;
-                        values.Add(reader.Current);
-                    }
-                }
-                catch (Exception ex) when (values.Count > 0)
-                {
-                    // A streaming reader fails at the row that cannot be produced,
-                    // after yielding the rows before it. Keep that contract.
-                    return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
-                }
-                return new BufferedDataReader(values, reader.Collection);
-            }
+            // The reader itself attaches an error of its end to the one that ended the reading.
+            using (var reader = _engine.Query(collection, query)) return this.TryBuffer(reader, out _);
         }
     }
 }

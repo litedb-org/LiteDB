@@ -131,6 +131,12 @@ namespace LiteDB.Engine
         /// </summary>
         private T AutoTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, true);
 
+        /// <summary>
+        /// The end of a statement's input failed, and the statement throws an earlier error: a file that turned out damaged
+        /// stops the engine all the same.
+        /// </summary>
+        private void StopOnDamage(Exception cleanup) => _state.Handle(cleanup);
+
         private T AutoReadTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, false);
 
         private T ExecuteAutoTransaction<T>(Func<TransactionService, T> fn, bool write)

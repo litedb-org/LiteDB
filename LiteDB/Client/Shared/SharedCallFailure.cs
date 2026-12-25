@@ -4,7 +4,7 @@ using System.Threading;
 namespace LiteDB.Client.Shared
 {
     /// <summary>
-    /// The error that the last failed call of a Shared connection threw, until a call of the connection succeeds. While
+    /// The error that the last failed call or read of a Shared connection threw, until one of them succeeds. While
     /// it leaves a loop or using block, the results of that block end: what their end fails with must not replace it
     /// (#2803). One is kept, for the thread that got it: a result that ends on another thread reports its own error.
     /// </summary>

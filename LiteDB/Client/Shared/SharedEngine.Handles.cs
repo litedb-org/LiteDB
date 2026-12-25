@@ -144,6 +144,8 @@ namespace LiteDB
             private readonly long _tenure;
 #endif
             internal readonly TransactionContext Context;
+            /// <summary>What the last call of the connection failed with.</summary>
+            internal SharedCallFailure CallFailure => _shared._callFailure;
 
             internal SharedHandleLease(SharedEngine shared, SharedMutexPin pin, TransactionLease identity,
                 SharedLocalTransactionOwner.Lease local, TransactionContext context)

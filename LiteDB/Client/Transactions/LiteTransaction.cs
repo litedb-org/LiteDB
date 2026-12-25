@@ -13,8 +13,8 @@ namespace LiteDB
     {
         private readonly object _gate = new object();
         private TransactionContext _transaction;
-        private SharedEngine.SharedHandleLease _shared;
-        private SharedEngine.SharedHandleLease _sharedOperation;
+        private SharedEngine.SharedHandleLease _shared, _sharedOperation;
+        private readonly Client.Shared.SharedCallFailure _sharedFailure;
         private bool _sharedEntered;
         private volatile LiteTransactionState _outcome;
         private LiteDatabaseContext _client;
@@ -38,6 +38,7 @@ namespace LiteDB
             _readers = new HandleReaders(_gate);
             _handles = handles;
             _shared = shared;
+            _sharedFailure = shared.CallFailure;
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -131,9 +132,10 @@ namespace LiteDB
             _sharedEntered = true;
         }
 
-        /// <param name="failure">What the call throws: an error of leaving it is attached (#2803).</param>
-        private void Exit(Exception failure = null)
+        /// <summary>An error of leaving is attached to what the call throws (#2803). A completed one ends the way of an earlier error.</summary>
+        private void Exit(Exception failure = null, bool completed = false)
         {
+            if (failure != null) _sharedFailure?.Failed(failure); else if (completed) _sharedFailure?.Succeeded();
             try { if (_sharedEntered) { _sharedEntered = false; var operation = _sharedOperation; _sharedOperation = null; operation.Exit(); } }
             catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             finally
@@ -167,7 +169,7 @@ namespace LiteDB
             // Child lifetime misuse is an admission refusal, not a statement failure.
             try { validate?.Invoke(); }
             catch (Exception error) { Exit(error); throw; }
-            return RunCore(state, action);
+            return RunCore(state, action, true);
         }
 
         /// <summary>
@@ -194,7 +196,7 @@ namespace LiteDB
             RunCore(release, HandleCallScope.Invoke);
         }
 
-        private T RunCore<TState, T>(TState state, Func<TState, T> action)
+        private T RunCore<TState, T>(TState state, Func<TState, T> action, bool statement = false)
         {
             Exception failure = null;
             try
@@ -222,7 +224,7 @@ namespace LiteDB
                     throw;
                 }
             }
-            finally { Exit(failure); }
+            finally { Exit(failure, statement); }
         }
 
         // The handle's engine transaction is still current and active: nothing completed it.
@@ -382,7 +384,7 @@ namespace LiteDB
                 }
                 finally { if (_transaction.Outcome != LiteTransactionState.Active) ReleaseResources(failure); }
             }
-            finally { Exit(failure); }
+            finally { Exit(failure, true); }
         }
 
         public void Rollback()

@@ -72,7 +72,7 @@ namespace LiteDB
             var query = new Query { Limit = 1 };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
-            return SecondaryFailure.ReadAll(() => _engine.Query(_collection, query), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
+            return new QueryResults<T>(() => _engine.Query(_collection, query), found => _map.Deserialize(found.AsDocument, options)).FirstOrDefault();
         }
 
         public bool Delete(BsonValue id)
@@ -98,9 +98,10 @@ namespace LiteDB
                 BsonAutoId.ObjectId;
         }
 
-        // Unlike a foreach, these leave the end of the entities to the statement, which knows when a conversion failed (#2803).
+        // These leave the end of the entities to the statement, so that it does not hide why one could not be converted (#2803).
         private IEnumerable<BsonDocument> SerializeForInsert(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
-            entities.SelectMany(entity => CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId));
+            new ConvertedInput<T, BsonDocument>(entities, entity =>
+                CollectionOperations.WithGeneratedId(entity, _map.Serialize(entity, options), _id, _autoId));
 
         private IEnumerable<BsonDocument> SerializeForUpdate(IEnumerable<T> entities, GeneratedExecutionOptions options) =>
             entities.Select(entity => _map.Serialize(entity, options));

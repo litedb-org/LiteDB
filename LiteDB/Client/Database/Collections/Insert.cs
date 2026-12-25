@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -58,10 +58,11 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Convert each T document in a BsonDocument, setting autoId for each one. Unlike a foreach, SelectMany leaves
-        /// the end of the documents to the statement, which knows when a conversion failed (#2803).
+        /// Convert each T document in a BsonDocument, setting autoId for each one. The end of the documents is left
+        /// to the statement, so that it does not hide why one could not be converted (#2803).
         /// </summary>
         private IEnumerable<BsonDocument> GetBsonDocs(IEnumerable<T> documents) =>
-            documents.SelectMany(document => CollectionOperations.WithGeneratedId(document, _mapper.ToDocument(document), _id, _autoId));
+            new ConvertedInput<T, BsonDocument>(documents, document =>
+                CollectionOperations.WithGeneratedId(document, _mapper.ToDocument(document), _id, _autoId));
     }
 }

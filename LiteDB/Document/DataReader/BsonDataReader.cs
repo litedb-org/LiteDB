@@ -163,7 +163,12 @@ namespace LiteDB
             {
                 try { _source?.Dispose(); }
                 // The caller has the error that ended the reading: the end of its using block does not replace it (#2803).
-                catch (Exception cleanup) when (_failure != null) { _failure.Attach(SecondaryFailure.QueryRelease, cleanup); }
+                catch (Exception cleanup) when (_failure != null)
+                {
+                    _failure.Attach(SecondaryFailure.QueryRelease, cleanup);
+                    // Nobody else hears that the file turned out damaged.
+                    _state?.Handle(cleanup);
+                }
             }
         }
     }

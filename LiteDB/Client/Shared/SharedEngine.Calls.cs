@@ -159,17 +159,14 @@ namespace LiteDB
             var readers = default(ConversionTurns);
             while (true)
             {
-                this.ThrowIfTeardownReentry();
-                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
-                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
-                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+                this.RefuseUnusable();
                 var depth = this.AdmittedDepth();
                 var frame = this.OwnershipFrame(this.CallRetains);
                 Exception failure = null;
                 try
                 {
                     var result = call();
-                    if (depth == 0 && !recovers) _callFailure.Succeeded();
+                    if (!recovers) _callFailure.Succeeded();
                     return result;
                 }
                 // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
@@ -179,14 +176,14 @@ namespace LiteDB
                     failure = error;
                     if (!readers.Next())
                     {
-                        if (depth == 0) _callFailure.Failed(error);
+                        _callFailure.Failed(error);
                         throw;
                     }
                 }
                 catch (Exception error)
                 {
                     failure = error;
-                    if (depth == 0) _callFailure.Failed(error);
+                    _callFailure.Failed(error);
                     throw;
                 }
                 finally
@@ -202,6 +199,19 @@ namespace LiteDB
                 }
                 readers.Pause();
             }
+        }
+
+        /// <summary>Refuse a call before it reaches the connection.</summary>
+        private void RefuseUnusable()
+        {
+            try
+            {
+                this.ThrowIfTeardownReentry();
+                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
+                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+            }
+            catch (Exception error) { _callFailure.Failed(error); throw; }
         }
 
         private Func<bool> CallRetains => _callRetains ?? (_callRetains = this.RetainsOwnershipOnCurrentThread);
@@ -298,11 +308,12 @@ namespace LiteDB
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));
                     return errors;
                 }
-                catch
+                catch (Exception error)
                 {
                     // Leave an odd mapped fence for the next protected opener. A
                     // partial close must never make its state look committed.
-                    this.ExitMappedWriter(false);
+                    try { this.ExitMappedWriter(false); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     throw;
                 }
             }

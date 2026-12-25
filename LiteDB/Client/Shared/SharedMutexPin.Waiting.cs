@@ -40,11 +40,18 @@ namespace LiteDB.Client.Shared
         /// </summary>
         public bool WaitEnded(TimeSpan timeout) => UninterruptedLock.Wait(_released, timeout);
 
+        /// <summary>Whether <see cref="WaitReleased"/> threw the close error, so that the caller of an operation has it.</summary>
+        public bool Reported => _reported;
+
+        private volatile bool _reported;
+
         /// <summary>Wait until the holder closed the engine and released the mutex.</summary>
         public void WaitReleased()
         {
             UninterruptedLock.Wait(_released);
-            if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
+            if (_error == null) return;
+            _reported = true;
+            ExceptionDispatchInfo.Capture(_error).Throw();
         }
 
         [ThreadStatic] private static bool t_onHolder;

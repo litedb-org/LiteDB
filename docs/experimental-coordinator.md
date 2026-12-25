@@ -49,6 +49,11 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   pulling the next document, the coordinator returns the previous document's final `_id`, so the
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
+- **Nested calls:** documents that call the engine while they are enumerated, as the file storage does to
+  write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
+  under its locks and in its transaction, as with a local engine.
+- **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
+  lost before it has answered.
 - **Closed sessions:** a closed session rolls back its transaction on the coordinator.
 
 ## Reads
