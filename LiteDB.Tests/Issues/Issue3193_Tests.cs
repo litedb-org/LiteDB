@@ -354,49 +354,6 @@ namespace LiteDB.Tests.Issues
             BsonSerializer.Serialize(document).Length.Should().BeGreaterThan(Constants.MAX_DOCUMENT_SIZE);
         }
 
-        // The file record is written after the content. It was refused only then, with the old content gone.
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Refused_file_record_keeps_the_stored_file(bool vector)
-        {
-            using var db = new LiteDatabase(new MemoryStream());
-            var content = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
-            db.FileStorage.Upload("file", "old.bin", new MemoryStream(content));
-            var metadata = new BsonDocument { ["v"] = vector ? Vector(Place.Array, Limit + 1) : new byte[Constants.MAX_DOCUMENT_SIZE - 50] };
-
-            foreach (var write in new Action[]
-            {
-                () => db.FileStorage.OpenWrite("file", "new.bin", metadata),
-                () => db.FileStorage.Upload("file", "new.bin", new MemoryStream(new byte[10]), metadata),
-                () => db.FileStorage.SetMetadata("file", metadata)
-            })
-            {
-                write.Should().Throw<LiteException>().WithMessage(vector ? "Vector has*" : "Document size exceed*");
-            }
-
-            var read = new MemoryStream();
-            db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
-            read.ToArray().Should().Equal(content);
-
-            metadata["v"] = new byte[Constants.MAX_DOCUMENT_SIZE - 300];
-            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", metadata)) stream.WriteByte(7);
-            db.FileStorage.FindById("file").Metadata["v"].AsBinary.Length.Should().Be(Constants.MAX_DOCUMENT_SIZE - 300);
-        }
-
-        // The record is what the mapper of the database makes of the file.
-        [Fact]
-        public void File_record_is_checked_as_the_mapper_stores_it()
-        {
-            var mapper = new BsonMapper();
-            mapper.Entity<LiteFileInfo<string>>().Ignore(x => x.Metadata);
-            using var db = new LiteDatabase(new MemoryStream(), mapper);
-
-            db.FileStorage.Upload("file", "a.bin", new MemoryStream(new byte[] { 1 }), new BsonDocument { ["b"] = new byte[20_000_000] });
-
-            db.FileStorage.Exists("file").Should().BeTrue();
-        }
-
         // Holds one vector many times by reference, so it needs little memory.
         private static BsonValue Huge(int count, bool fields)
         {

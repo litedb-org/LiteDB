@@ -105,6 +105,13 @@ namespace LiteDB.Client.Coordinated
                                 previous = source.Current;
                                 frame = Frame(new BsonDocument { ["doc"] = previous });
                             }
+                            else
+                            {
+                                // Before "end", which commits: a source that fails here has failed the operation.
+                                var finished = source;
+                                source = null;
+                                finished.Dispose();
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -126,6 +133,10 @@ namespace LiteDB.Client.Coordinated
                 catch (Exception ex) when (IsPipeFailure(ex))
                 {
                     session.Dispose();
+                    // The engine must learn of the loss, whatever the source reports now.
+                    try { source?.Dispose(); }
+                    catch (Exception) { }
+                    source = null;
                     throw new CoordinatorLostException(ex);
                 }
                 // Outside the pipe's error handling: an IOException of the source is not a lost coordinator.

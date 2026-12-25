@@ -94,13 +94,14 @@ UPDATE`, `INTO`). IPC results are materialized on the coordinator and sent in ch
 so a result of many rows does not exceed the message limit.
 
 Every message is one BSON document and has the size limit of a stored document (16,683,050 bytes),
-including the fields around its content. A client therefore cannot insert a document that is only a
-few bytes below that limit, and cannot read one inside a transaction. The parameters of a statement
-are sent once with each of its expressions, and all of them together must fit; a value that cannot
-be stored, such as a vector of more than 65,535 values, cannot be sent either. The client reports
-an error ("Document size exceed" for the size) and stays connected. A statement that could not be
-sent has changed nothing, and an open transaction goes on. A refused document of an insert, update
-or upsert rolls the transaction back, as on the coordinator.
+including the fields around its content. A client therefore cannot insert a document that is only
+a few bytes below that limit, and can read one only from a direct snapshot, so not over IPC as in
+the cases above. The parameters of a statement are sent once with each of its expressions, and all
+of them together must fit; a value that cannot be stored, such as a vector of more than 65,535
+values, cannot be sent either. The client reports an error ("Document size exceed" for the size)
+and stays connected. A statement that could not be sent has changed nothing, and an open
+transaction goes on. A refused document of an insert, update or upsert, or an error of the
+document source, rolls the transaction back, as on the coordinator.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the

@@ -70,25 +70,34 @@ namespace LiteDB.Tests.Engine
             hostDb.GetCollection("docs").Count().Should().Be(4);
         }
 
-        public static IEnumerable<object[]> SourceErrors() => new[]
+        public enum SourceError { LongText, TextThatCannotBeEncoded, File, Timeout, Disposed, Pipe }
+
+        public static IEnumerable<object[]> SourceErrors() =>
+            from error in Enum.GetValues(typeof(SourceError)).Cast<SourceError>()
+            from step in Enum.GetValues(typeof(SourceStep)).Cast<SourceStep>()
+            select new object[] { error, step };
+
+        // Created in the test: a test name contains the text of its arguments.
+        private static Exception Create(SourceError error) => error switch
         {
-            new object[] { "long text", new InvalidOperationException(new string('x', 20_000_000)) },
+            SourceError.LongText => new InvalidOperationException(new string('x', 20_000_000)),
             // Half of a surrogate pair cannot be encoded.
-            new object[] { "text that cannot be encoded", new InvalidOperationException("x\uD800") },
-            // These look like a broken connection, but the connection is fine.
-            new object[] { "file", new FileNotFoundException("source") },
-            new object[] { "timeout", new TimeoutException("source") },
-            new object[] { "disposed", new ObjectDisposedException("source") },
-            new object[] { "pipe", new InvalidOperationException("my pipeline failed") }
-        }.SelectMany(x => Enum.GetValues(typeof(SourceStep)).Cast<SourceStep>().Select(step => new[] { x[0], step, x[1] }));
+            SourceError.TextThatCannotBeEncoded => new InvalidOperationException("x\uD800"),
+            // The others look like a broken connection, but the connection is fine.
+            SourceError.File => new FileNotFoundException("source"),
+            SourceError.Timeout => new TimeoutException("source"),
+            SourceError.Disposed => new ObjectDisposedException("source"),
+            _ => new InvalidOperationException("my pipeline failed")
+        };
 
         public enum SourceStep { GetEnumerator, FirstDocument, SecondDocument, Dispose }
 
         // The coordinator waits for the client's next message, so the client must always tell it to stop.
         [Theory]
-        [MemberData(nameof(SourceErrors), DisableDiscoveryEnumeration = true)]
-        public void Failing_source_of_a_client_blocks_nobody_and_reports_its_own_error(string name, SourceStep step, Exception expected)
+        [MemberData(nameof(SourceErrors))]
+        public void Failing_source_of_a_client_blocks_nobody_and_reports_its_own_error(SourceError kind, SourceStep step)
         {
+            var expected = Create(kind);
             using var file = new TempFile();
             using var host = new CoordinatedEngine(file.Filename);
             using var client = new CoordinatedEngine(file.Filename);
@@ -98,15 +107,12 @@ namespace LiteDB.Tests.Engine
 
             // The engine directly: a collection wraps the source in an enumerable of its own.
             var error = Record.Exception(() => client.Insert("docs", new FailingSource(step, expected), BsonAutoId.ObjectId));
-            ReferenceEquals(error, expected).Should().BeTrue("the caller gets its own error: " + name);
+            ReferenceEquals(error, expected).Should().BeTrue("the caller gets its own error");
 
             var write = System.Threading.Tasks.Task.Run(() => hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 }));
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the failed write released the coordinator");
             clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
-
-            // Only a source that fails after its last document has been stored.
-            var stored = step == SourceStep.Dispose ? new[] { 1, 2, 3, 10, 11 } : new[] { 1, 2, 3 };
-            hostDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(stored);
+            hostDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 2, 3);
         }
 
         [Fact]
@@ -126,6 +132,37 @@ namespace LiteDB.Tests.Engine
 
             clientDb.Commit().Should().BeTrue();
             clientDb.GetCollection("mine").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void Lost_coordinator_ends_the_transaction_even_if_the_source_fails_too()
+        {
+            using var file = new TempFile();
+            using var first = new CoordinatedEngine(file.Filename);
+            using var second = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(second, disposeOnClose: false);
+            db.BeginTrans().Should().BeTrue();
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+
+            IEnumerable<BsonDocument> Source()
+            {
+                try
+                {
+                    yield return new BsonDocument { ["_id"] = 2 };
+                    first.CrashCoordinator();
+                    yield return new BsonDocument { ["_id"] = 3 };
+                }
+                finally
+                {
+                    throw new InvalidOperationException("source");
+                }
+            }
+
+            Action insert = () => second.Insert("docs", Source(), BsonAutoId.ObjectId);
+            insert.Should().Throw<LiteException>().WithMessage("*explicit transaction was aborted*");
+
+            db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 4 });
+            db.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(4);
         }
 
         [Fact]
@@ -215,7 +252,7 @@ namespace LiteDB.Tests.Engine
             // A peer without this check may still send one: the reader does not try to decode it.
             var header = BitConverter.GetBytes(Constants.MAX_DOCUMENT_SIZE + 1);
             Action read = () => CoordinatorProtocol.Read(new MemoryStream(header));
-            read.Should().Throw<IOException>();
+            read.Should().Throw<IOException>().WithMessage("Invalid coordinator message length*");
         }
 
         [Fact]

@@ -17,7 +17,7 @@ namespace LiteDB
         /// Largest file record. The reserve is for the message around the record in the experimental
         /// coordinated mode, which would otherwise be refused after the old content is deleted.
         /// </summary>
-        private const int MAX_RECORD_SIZE = Constants.MAX_DOCUMENT_SIZE - 64;
+        private const int MAX_RECORD_SIZE = MAX_DOCUMENT_SIZE - 64;
 
         private readonly ILiteCollection<LiteFileInfo<TFileId>> _files;
         private readonly ILiteCollection<BsonDocument> _chunks;
