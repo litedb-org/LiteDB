@@ -2625,6 +2625,39 @@
         "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_journal_sync_publishes_the_new_format_without_a_power_loss_claim",
         "LiteDB.Tests/Engine/IndexPromotionDurability_Tests.cs#Unsupported_sync_still_rejects_a_new_encrypted_log"
       ]
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
+    },
+    {
+      "id": "v6-failed-sync-compact-crash-2937",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "compact-crash:2937:64"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; compact interruption exposes only whole original/new transactions with stable membership through checkpoint.",
+      "reason": "AesStream syncs only what its constructor wrote, and the recovery of a header journal syncs the journal and writes a published header again. Both change the modeled device events and with them the recorded PRNG words. Seeds, counts and oracles are unchanged, every oracle completed, and .NET 8 and .NET 10 give the same hashes. With both changes undone the former hashes come back.",
+      "decision": "docs/failed-sync-corpus-disposition.md"
     }
   ]
 }
