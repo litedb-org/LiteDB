@@ -85,6 +85,7 @@ namespace LiteDB.Engine
                     if (journal.Prepared)
                         this.RejectPreparedForeignTail(reader.RawStream, journal.Position + PAGE_SIZE);
                 }
+                var obsolete = this.RefuseForeignWal(journal, published ? header : journal.Header, published, reader.RawStream, primary);
                 // An intent-only journal proves the primary still matches the
                 // legacy header. Keep those exact bytes: rewriting the intent
                 // metadata here can tear an AES block without sealed redo to
@@ -130,7 +131,9 @@ namespace LiteDB.Engine
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
                 var writer = ((ChecksummedWalStream)_writer.Value).RawStream;
-                writer.SetLength(journal.Legacy ? 0 : WalPadding.AlignedLength(journal.Position));
+                // The frames of an obsolete generation go with the footer that proves they were copied.
+                if (obsolete) RecoveryReport = new WalRecoveryReport(journal.Position / WalChecksum.FrameSize * WalChecksum.FrameSize, true);
+                writer.SetLength(journal.Legacy || obsolete ? 0 : WalPadding.AlignedLength(journal.Position));
                 SyncLogBarrier(writer);
                 _checksums.JournalBytes = 0;
                 _recoveredHeader = null;

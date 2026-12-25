@@ -188,6 +188,20 @@
       "reason": "Q2: a connection that opted out of durable commits goes idle next to the WAL its tenure synced and published; the stamp covers that WAL."
     },
     {
+      "name": "refusal:foreign-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_of_another_database_is_kept_and_refused"
+      ],
+      "doc": "docs/page-and-wal-checksums.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "reason": "A log whose commits belong to another file or copy, and are not in this data file, rejects the open."
+    },
+    {
       "name": "refusal:linger-log-stamp-mismatch",
       "kind": "refusal",
       "paths": ["LiteDB/Client/Shared/SharedIdleStamp.cs"],
@@ -222,6 +236,20 @@
       ],
       "doc": "docs/shared-one-file-prototype.md",
       "reason": "A mapped writer whose fence only its opted-out commits set syncs its WAL and directory and publishes, at tenure end or before a checkpoint (Q1)."
+    },
+    {
+      "name": "refusal:orphaned-wal",
+      "kind": "refusal",
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "targets": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_without_its_data_file_is_kept_and_no_database_is_created"
+      ],
+      "doc": "docs/page-and-wal-checksums.md",
+      "gate": "advisory",
+      "gateReason": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "reason": "A missing or empty data file beside a log with commits is not replaced by a new database."
     },
     {
       "name": "refusal:shared-opt-out-repair-declined",

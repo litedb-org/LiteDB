@@ -567,6 +567,10 @@ and commit order. Missing, torn, or stale frames discard the incomplete transact
 and its dependent tail; `$database.recoveryDiscardedWalBytes` reports excluded bytes
 and `$database.recoveryInvalidWalTail` distinguishes invalid/partial frames from
 intact unconfirmed tails. Shared mode retains the report across internal reopenings.
+A log that belongs to another database or another copy of this one is no longer cut
+when it holds commits that the data file does not have: the open is refused with
+`INVALID_DATABASE` and both files stay as they are (#2785). The same holds for a missing
+or empty data file beside such a log. To go on without the log, move it to a safe place.
 Checkpointed data pages also have checksums and fail explicitly when damaged.
 Checkpoint uses a temporary header journal to recover torn header writes.
 Automatic conversion keeps verified legacy redo until v10 publication is durable,

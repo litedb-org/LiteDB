@@ -86,6 +86,15 @@ namespace LiteDB.Engine
             return published;
         }
 
+        /// <summary>
+        /// Whether these legacy records are what the conversion of <paramref name="header"/>'s own file
+        /// leaves in the log: they carry its creation time and nothing else was appended. A footer that
+        /// confirms no backup is from a checkpoint of a 5.x log and follows real commits.
+        /// </summary>
+        internal bool IsConversionOf(BufferSlice header, long length) =>
+            (IntentOnly || ConfirmsLegacyBackup) && (IntentOnly || Prepared || Position + Size == length) &&
+            new BufferSlice(Header, 0, PAGE_SIZE).ReadInt64(HeaderPage.P_CREATION_TIME) == header.ReadInt64(HeaderPage.P_CREATION_TIME);
+
         internal static HeaderJournal Read(Stream stream)
         {
             return ReadComplete(stream) ?? ReadPrepared(stream) ?? ReadIntent(stream);

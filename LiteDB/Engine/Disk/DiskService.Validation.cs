@@ -170,7 +170,7 @@ namespace LiteDB.Engine
             ex is FileNotFoundException || ex is DirectoryNotFoundException ||
             (ex is LiteException lite && lite.ErrorCode == LiteException.FILE_NOT_FOUND);
 
-        private static bool IsWalPagePrefix(BufferSlice page)
+        internal static bool IsWalPagePrefix(BufferSlice page)
         {
             if (page.ReadInt64(0) == 0 && page.ReadInt64(8) == 0) return true;
             var type = page.ReadByte(BasePage.P_PAGE_TYPE);

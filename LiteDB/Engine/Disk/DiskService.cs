@@ -98,6 +98,7 @@ namespace LiteDB.Engine
                             "Database '{0}' is empty and cannot be initialized in read-only mode.",
                             settings.Filename ?? _dataFactory.Name);
                     }
+                    if (!settings.RebuildCandidate) this.RefuseOrphanedWal();
                     LOG($"creating new database: '{Path.GetFileName(_dataFactory.Name)}'", "DISK");
 
                     using var structural = new StructuralScope(_signals);

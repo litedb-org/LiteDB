@@ -53,7 +53,7 @@ namespace LiteDB.Engine
             RefusePrimary();
         }
 
-        private static bool HasEncryptedPreamble(byte[] header)
+        internal static bool HasEncryptedPreamble(byte[] header)
         {
             if (header[0] != 1) return false;
             // The raw encrypted header reserves bytes outside the salt and

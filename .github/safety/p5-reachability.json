@@ -468,6 +468,18 @@
       "workload": "explicit commit foreign thread"
     },
     {
+      "marker": "refusal:foreign-wal",
+      "hook": false,
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "tests": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_of_another_database_is_kept_and_refused"
+      ],
+      "whyFuzzMisses": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "workload": "foreign wal"
+    },
+    {
       "marker": "refusal:index-migration-duplicate-key",
       "hook": false,
       "paths": [
@@ -540,6 +552,18 @@
       ],
       "whyFuzzMisses": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
       "workload": "mapper root not document"
+    },
+    {
+      "marker": "refusal:orphaned-wal",
+      "hook": false,
+      "paths": [
+        "LiteDB/Engine/Disk/DiskService.ForeignWal.cs"
+      ],
+      "tests": [
+        "LiteDB.Tests/Regressions/ForeignWal_Tests.cs#Log_without_its_data_file_is_kept_and_no_database_is_created"
+      ],
+      "whyFuzzMisses": "No PR smoke target reaches it yet; reached by the listed xUnit tests, which do not record markers.",
+      "workload": "orphaned wal"
     },
     {
       "marker": "refusal:rebuild-incomplete-marker",
