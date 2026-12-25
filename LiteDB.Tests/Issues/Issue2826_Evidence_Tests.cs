@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using FluentAssertions;
 using LiteDB.Engine;
@@ -342,6 +343,55 @@ namespace LiteDB.Tests.Issues
             ids.Select(IdComparerV7.Instance.GetHashCode).Distinct().Should().HaveCountGreaterThan(990);
             IdComparerV7.Instance.GetHashCode(1).Should().Be(IdComparerV7.Instance.GetHashCode(1.0)).And.Be(IdComparerV7.Instance.GetHashCode(1m)).And.Be(IdComparerV7.Instance.GetHashCode(1L));
             IdComparerV7.Instance.GetHashCode(0.0).Should().Be(IdComparerV7.Instance.GetHashCode(-0.0));
+        }
+
+        /// <summary>
+        /// A document with values that differ only in the case of their names, inside of nested documents. Built from the inside out.
+        /// </summary>
+        private static byte[] DeepDocument(int id, int depth)
+        {
+            var bytes = new List<byte>();
+            var inner = new byte[] { 0x10, (byte)'a', 0, 1, 0, 0, 0, 0x10, (byte)'A', 0, 2, 0, 0, 0 };
+            var length = 5 + inner.Length;
+
+            // { d: { d: ... } } : each level has a length, a type, a name and an end
+            for (var i = 1; i < depth; i++) length += 8;
+
+            bytes.AddRange(BitConverter.GetBytes(length + 9));
+            bytes.AddRange(new byte[] { 0x10, (byte)'_', (byte)'i', (byte)'d', 0 });
+            bytes.AddRange(BitConverter.GetBytes(id));
+
+            for (var i = 1; i < depth; i++)
+            {
+                bytes.AddRange(new byte[] { 0x03, (byte)'d', 0 });
+                length -= 8;
+                bytes.AddRange(BitConverter.GetBytes(length));
+            }
+
+            bytes.AddRange(inner);
+            bytes.AddRange(new byte[depth]);
+
+            return bytes.ToArray();
+        }
+
+        /// <summary>
+        /// v4 has no nesting limit. No document may end the process.
+        /// </summary>
+        [Theory]
+        [InlineData(300, true)]
+        [InlineData(20_000, true)]
+        [InlineData(1_500_000, false)]
+        public void Deeply_nested_document_is_copied_or_reported(int depth, bool isCopied)
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 3).Select(i => new V7Builder.Entry { Key = i, Document = DeepDocument(i, i == 2 ? depth : 2) }).ToArray());
+            builder.Build().Set(rows[2].NodePage, rows[2].LinkOffset + 6, Nowhere);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result.Ids("rows").Should().Equal(isCopied ? new[] { 1, 2, 3 } : new[] { 1, 3 });
+            result.Messages().Should().ContainSingle(x => x.StartsWith($"{(isCopied ? 3 : 2)} document(s) of collection `rows` have fields whose names differ only in case"));
+            result.Messages().Count(x => x.Contains("(_id 2) at ") && x.Contains("cannot be read: Documents and arrays are nested too deeply")).Should().Be(isCopied ? 0 : 1);
         }
     }
 }

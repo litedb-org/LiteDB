@@ -106,5 +106,16 @@ namespace LiteDB
                 return reader.ReadDocument(fields).GetValue();
             }
         }
+
+        /// <summary>
+        /// Deserialize a document that an engine stored, possibly an older version without a nesting limit
+        /// </summary>
+        internal static BsonDocument DeserializeStored(byte[] buffer, bool utcDate = false)
+        {
+            using (var reader = new BufferReader(buffer, utcDate) { AllowDeeperNesting = true })
+            {
+                return reader.ReadDocument().GetValue();
+            }
+        }
     }
 }

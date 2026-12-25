@@ -121,6 +121,8 @@ Some losses cannot be avoided:
   not numbers or give 1000 or more together, filters with a path from the root (`$`), `*`
   as a value, more than 3 arrays or documents inside each other, more than 10 paths, and
   the operators `&&` and `||`. Create such an index again in the syntax of this version.
+- A document with more than 100,000 nested documents and arrays is reported, not copied. v4
+  itself could only write one on a thread with a very large stack.
 - If the header is an old copy, the collections created later are not read, because an
   interrupted write looks the same. A row names each of them.
 - One changed bit in the number of writes in the header, together with a write that

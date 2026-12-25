@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace LiteDB.Engine
@@ -11,6 +10,8 @@ namespace LiteDB.Engine
     /// </summary>
     internal static class FieldNamesV7
     {
+        private const byte TYPE_DOCUMENT = 3;
+        private const byte TYPE_ARRAY = 4;
         private const byte TYPE_VECTOR = 100;
 
         /// <summary>
@@ -23,71 +24,109 @@ namespace LiteDB.Engine
         {
             id = null;
 
-            var position = 0;
-
-            if (Count(bytes, ref position) == Count(document)) return null;
-
-            position = 0;
-
-            var names = new List<string>();
-
-            FindRepeated(bytes, ref position, false, names);
+            if (Count(bytes) == Count(document)) return null;
 
             id = GetId(bytes);
 
-            return names.FirstOrDefault();
+            return FindRepeated(bytes);
         }
 
-        private static int Count(BsonValue value)
+        /// <summary>
+        /// Count the values in a document. v4 has no nesting limit, so this and all methods below do not call themselves.
+        /// </summary>
+        private static int Count(BsonDocument document)
         {
-            if (value.IsDocument) return value.AsDocument.Values.Sum(x => 1 + Count(x));
-            if (value.IsArray) return value.AsArray.Sum(x => 1 + Count(x));
-
-            return 0;
-        }
-
-        private static int Count(byte[] bytes, ref int position)
-        {
+            var walk = new ContainerWalk(document);
             var count = 0;
 
-            position += 4;
+            do
+            {
+                while (walk.Next(out _, out var value))
+                {
+                    count++;
 
-            while (bytes[position] != 0)
+                    if (value.IsDocument || value.IsArray) walk.Enter(value);
+                }
+            }
+            while (walk.Leave());
+
+            return count;
+        }
+
+        private static int Count(byte[] bytes)
+        {
+            var position = 4;
+            var count = 0;
+
+            for (var depth = 1; depth > 0;)
             {
                 var type = bytes[position++];
+
+                if (type == 0)
+                {
+                    depth--;
+                    continue;
+                }
 
                 count++;
 
                 while (bytes[position++] != 0) { }
 
-                if (type == 3 || type == 4) count += Count(bytes, ref position);
-                else Skip(bytes, type, ref position);
+                if (IsContainer(type))
+                {
+                    position += 4;
+                    depth++;
+                }
+                else
+                {
+                    Skip(bytes, type, ref position);
+                }
             }
-
-            position++;
 
             return count;
         }
 
-        private static void FindRepeated(byte[] bytes, ref int position, bool isArray, List<string> result)
+        /// <summary>
+        /// Get the first name that a document has twice
+        /// </summary>
+        private static string FindRepeated(byte[] bytes)
         {
+            var position = 4;
+            var parents = new Stack<HashSet<string>>();
+
+            // null for an array
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            position += 4;
-
-            while (bytes[position] != 0)
+            while (true)
             {
                 var type = bytes[position++];
+
+                if (type == 0)
+                {
+                    if (parents.Count == 0) return null;
+
+                    names = parents.Pop();
+                    continue;
+                }
+
                 var name = ReadName(bytes, ref position);
 
-                if (isArray == false && names.Add(name) == false) result.Add(name);
+                if (names != null && names.Add(name) == false) return name;
 
-                if (type == 3 || type == 4) FindRepeated(bytes, ref position, type == 4, result);
-                else Skip(bytes, type, ref position);
+                if (IsContainer(type))
+                {
+                    position += 4;
+                    parents.Push(names);
+                    names = type == TYPE_ARRAY ? null : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    Skip(bytes, type, ref position);
+                }
             }
-
-            position++;
         }
+
+        private static bool IsContainer(byte type) => type == TYPE_DOCUMENT || type == TYPE_ARRAY;
 
         private static BsonValue GetId(byte[] bytes)
         {
@@ -99,7 +138,7 @@ namespace LiteDB.Engine
                 var type = bytes[position++];
                 var name = ReadName(bytes, ref position);
 
-                if (type == 3 || type == 4) position += BitConverter.ToInt32(bytes, position);
+                if (IsContainer(type)) position += BitConverter.ToInt32(bytes, position);
                 else Skip(bytes, type, ref position);
 
                 if (name != "_id") continue;

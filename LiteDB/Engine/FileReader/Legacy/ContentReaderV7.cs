@@ -66,7 +66,7 @@ namespace LiteDB.Engine
                     return content;
                 }
 
-                content.Document = BsonSerializer.Deserialize(content.Bytes.Data, utcDate: true);
+                content.Document = BsonSerializer.DeserializeStored(content.Bytes.Data, utcDate: true);
 
                 content.LostField = FieldNamesV7.FindLost(content.Bytes.Data, content.Document, out var exactId);
 
@@ -100,7 +100,7 @@ namespace LiteDB.Engine
             {
                 content.Document = null;
 
-                // The original exception of a deeply nested document has a stack trace of 100 KB, for each document
+                // the original exception of nested content can have a long stack trace, for each document
                 content.Error = PageV7.Damaged(ReportV7.Shorten(ex.Message, 300));
             }
 
