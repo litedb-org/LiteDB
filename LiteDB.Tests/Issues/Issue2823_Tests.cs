@@ -241,10 +241,11 @@ namespace LiteDB.Tests.Issues
             System.Text.Encoding.ASCII.GetBytes("BIG").CopyTo(bytes, key);
             file.Write(bytes);
 
+            // "big" has no intact entry, so the other copy is kept
             using var db = file.Open();
-            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 2, 4, 5 });
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 2, 3, 5 });
             Errors(db).Where(x => x["collection"] == "rows" && x.ContainsKey("document")).Select(x => x["document"]["n"].AsInt32)
-                .Should().BeEquivalentTo(new[] { 1, 3 });
+                .Should().BeEquivalentTo(new[] { 1, 4 });
         }
 
         [Fact]
@@ -261,6 +262,52 @@ namespace LiteDB.Tests.Issues
 
             using var db = file.Open(collation: "en-US/None");
             db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 5 });
+        }
+
+        [Fact]
+        public void Document_is_read_if_only_the_entry_of_another_one_leads_to_it()
+        {
+            using var file = new V4File("collisions.db");
+
+            // the entry of "single" gets an unreadable key, and that of "azaz09" leads to its document
+            var bytes = file.Source.ToArray();
+            int Key(string id) => FindAll(file.Source, id).First(x => file.Source[x / 4096 * 4096 + 4] == 3);
+            Array.Copy(file.Source, Key("single") + 10, bytes, Key("azaz09") + 10, 2);
+            bytes[Key("single") - 1] = 200;
+            file.Write(bytes);
+
+            using var db = file.Open(collation: "en-US/None");
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 1, 2, 3, 4, 5 });
+        }
+
+        [Fact]
+        public void Dates_that_v3_kept_apart_by_less_than_a_millisecond_are_duplicates()
+        {
+            // v3 compared the full time in memory, but its files hold milliseconds
+            var time = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            var builder = new V7Builder();
+            builder.Add("rows", new[] { 0, 0, 1 }.Select((x, i) => new BsonDocument { ["_id"] = time.AddMilliseconds(x), ["n"] = i }).ToArray());
+            builder.Build();
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["rows"].Select(x => x["n"].AsInt32).Should().Equal(0, 2);
+            result[Issue2826_Fixture.Errors].Should().ContainSingle().Which["document"]["n"].AsInt32.Should().Be(1);
+        }
+
+        [Fact]
+        public void Copy_with_a_damaged_id_comes_after_the_intact_document()
+        {
+            var builder = new V7Builder();
+            var rows = builder.Add("rows", Enumerable.Range(1, 5).Select(x => new BsonDocument { ["_id"] = x, ["n"] = x }).ToArray());
+
+            // the document starts with its length and the name of the _id
+            builder.Build().Set(rows[1].Page, rows[1].BlockOffset + 8 + 4 + 5, 4u);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            result["rows"].Select(x => x["n"].AsInt32).Should().Equal(1, 3, 4, 5);
+            result[Issue2826_Fixture.Errors].Where(x => x.ContainsKey("document")).Select(x => x["document"]["n"].AsInt32).Should().Equal(2);
         }
 
         [Fact]

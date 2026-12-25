@@ -4,7 +4,8 @@ A LiteDB v4 datafile can hold keys that a v5 file cannot hold twice:
 
 - the same `_id` more than once (#2405);
 - keys that v4 keeps apart and the collation of the new file does not, for example `azAZ09` and `azaz09` in the
-  default case-insensitive collation (#1740).
+  default case-insensitive collation (#1740);
+- dates less than a millisecond apart, which v3 compared in memory and stored as the same value.
 
 `Upgrade=true` upgrades such a file. No document disappears silently: it is imported, or it is in `_rebuild_errors`.
 The original file stays byte for byte as `<name>-backup.db` (with a number if that name is taken).
@@ -14,7 +15,7 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
 ## Which copy is kept
 
 - **`_id`:** the copy that v4 lists first (`FindAll` order) is imported. If a damaged index does not reach a copy,
-  it comes after all others. The same file always gives the same result.
+  or its `_id` differs from the key in the index, it comes after all others. The same file always gives the same result.
 - **Stored files:** the same rule selects the entry in `_files`. If two file ids differ only in spelling, the chunks of
   the kept one are imported and those of the other are reported, so the two files are not mixed. If the *same* file id is
   there twice, the ids cannot tell whose chunks they are: each chunk follows the `_id` rule, and the report asks you to

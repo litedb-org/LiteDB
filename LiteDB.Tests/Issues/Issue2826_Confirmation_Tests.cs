@@ -67,7 +67,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().Contain("is damaged");
+            result.Errors.Should().ContainSingle().Which.Should().Contain("(_id 0) was read at");
         }
 
         [Fact]
@@ -80,7 +80,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("rows").Should().Equal(Enumerable.Range(1, 10));
-            result.Messages().Should().ContainSingle().Which.Should().Contain("(_id 3) was read at place 3 of page");
+            result.Messages().Should().ContainSingle().Which.Should().Contain("(_id 3) was read at 3:2 (number 3 of the page)");
         }
 
         [Fact]
@@ -93,14 +93,11 @@ namespace LiteDB.Tests.Issues
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
-            result.Ids("first").Should().Equal(1, 2, 3, 4, 6, 7, 8, 9, 10);
+            result.Ids("first").Should().Equal(Enumerable.Range(1, 10));
             result["first"].Should().OnlyContain(x => x["from"] == "first");
             result.Ids("second").Should().Equal(Enumerable.Range(1, 10));
-            result.Messages().Should().Contain(x => x.Contains("(_id 5)") && x.Contains("a document of another collection"))
-                .And.Contain(x => x.Contains(first[4].Address + " (_id 5)"))
-                .And.Contain("v4 counted 10 documents in collection `first`, and 9 were read")
-                .And.HaveCount(3);
-            result[Issue2826_Fixture.Errors].Select(x => x["collection"].AsString ?? "").OrderBy(x => x).Should().Equal("", "first", "first");
+            result.Messages().Should().ContainSingle().Which.Should().Contain($"(_id 5) was read at {first[4].Address}").And.Contain("a document of another collection");
+            result[Issue2826_Fixture.Errors][0]["collection"].AsString.Should().Be("first");
         }
 
         [Fact]
@@ -127,7 +124,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().Contain("(_id 123456) is damaged: its document has _id 7");
+            result.Errors.Should().ContainSingle().Which.Should().Contain("(_id 123456) has _id 7: one of them is damaged");
         }
 
         [Theory]
@@ -215,8 +212,9 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             var copied = result["rows"].Count;
-            copied.Should().Be(type == "index" ? 4 : 5);
-            result.Messages().Should().Contain($"v4 counted 10 documents in collection `rows`, and {copied} were read");
+            copied.Should().Be(type == "index" ? 10 : 5);
+            if (copied < 10) result.Messages().Should().Contain($"v4 counted 10 documents in collection `rows`, and {copied} were read");
+            result.Messages().Should().Contain(x => x.Contains("there is more content than its header counts"));
             foreach (var row in rows.Skip(copied))
                 result.Messages().Should().Contain(x => x.Contains($"(_id {row.Key})") || x.Contains($"Data page {row.Page} is damaged"));
         }
@@ -253,11 +251,14 @@ namespace LiteDB.Tests.Issues
             var image = new V7Image(false);
             var node = image.Chain(image.Indexes(Rows)[0])[7];
             image.Set(node.Page, node.DataBlockOffset, 1_000_000u);
+            // two entries with this key: only another index can tell that the document is the right one
+            image.Set(node.Page, node.DataBlockOffset - 4, 8u);
+            image.Set(image.Chain(image.Indexes(Rows)[0])[8].Page, image.Chain(image.Indexes(Rows)[0])[8].DataBlockOffset, 1_000_000u);
 
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().Contain("(_id 7) was read through another index");
+            result.Errors.Should().Contain(x => x.Contains("(_id 8) was read through another index"));
         }
 
         [Fact]

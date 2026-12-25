@@ -9,12 +9,16 @@ namespace LiteDB.Engine
 {
     /// <summary>
     /// Internal class to read old LiteDB v4 database version (datafile v7 structure).
-    /// Damage never stops the reader: it returns every document it can reach and adds an error for each one it cannot.
+    /// Damage never stops the reader: it returns every document it can reach and adds an error for each one that its data
+    /// page or an index entry still names. If both are lost, only the count of the collection tells that it is missing.
     /// Only an unreadable header, a wrong password and I/O errors are thrown.
     /// </summary>
     internal class FileReaderV7 : IFileReader
     {
         private const int MAX_EXPRESSION_SYMBOLS = 300;
+
+        // functions with a regular expression, and results that are longer than an index key of v4 (512 bytes)
+        private static readonly Regex _foreignFunctions = new Regex(@"\b(IS_MATCH|MATCH|SPLIT|REPLACE)\s*\(|\b[LR]PAD\s*\(.*\d{4}", RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
         private readonly EngineSettings _settings;
         private readonly ReportV7 _report;
@@ -164,7 +168,33 @@ namespace LiteDB.Engine
 
             if (journal.Exists == false || journal.Length < PageV7.PAGE_SIZE) return;
 
-            throw new LiteException(LiteException.INVALID_DATAFILE_STATE, $"The journal file '{journal.FullName}' shows that LiteDB v3 did not finish a write to this database. Open the database once with LiteDB v3, which repairs it, and then upgrade it. If the database was used after the date of the journal file, delete the journal file instead.");
+            // a database can have this name as well
+            if (IsJournal(journal) == false) return;
+
+            throw new LiteException(LiteException.INVALID_DATAFILE_STATE, $"The journal file '{journal.FullName}' shows that LiteDB v3 did not finish a write to this database. Open the database once with LiteDB v3, which repairs it, and then upgrade it. If the database was used after the date of the journal file, move the journal file to another folder instead.");
+        }
+
+        /// <summary>
+        /// A v3 journal has copies of pages in any order, but never of page 1, which v3 does not write
+        /// </summary>
+        private static bool IsJournal(FileInfo file)
+        {
+            var buffer = new byte[PageV7.PAGE_SIZE * 2];
+
+            using (var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                stream.ReadRequired(buffer, 0, PageV7.PAGE_SIZE);
+
+                if (file.Length >= buffer.Length) stream.ReadRequired(buffer, PageV7.PAGE_SIZE, PageV7.PAGE_SIZE);
+            }
+
+            var pageID = BitConverter.ToUInt32(buffer, 0);
+            var pageType = buffer[4];
+
+            // the first two pages of a v7 database are its header and the empty page 1
+            if (pageID == 0) return IsVersion(buffer) && (file.Length < buffer.Length || buffer.Skip(PageV7.PAGE_SIZE).Any(x => x != 0));
+
+            return pageID != 1 && pageType <= PageV7.TYPE_EXTEND;
         }
 
         private void LoadCollections()
@@ -184,19 +214,17 @@ namespace LiteDB.Engine
                 _report.Add(null, 0, PageType.Header, $"The file is truncated: it has {_reader.FilePages} of {_reader.ExpectedPages} pages");
             }
 
+            var failed = new List<KeyValuePair<string, uint>>();
+
             foreach (var entry in header.Collections)
             {
                 var page = _reader.ReadPage(entry.Value, PageV7.TYPE_COLLECTION, out var error);
-                var name = page == null ? entry.Key : this.GetName(entry, page, ref error);
+                var name = page == null ? null : this.GetName(entry, page, ref error);
 
-                if (page == null || name == null)
+                if (name == null)
                 {
                     _report.Add(entry.Key, entry.Value, PageType.Collection, $"Collection `{ReportV7.Shorten(entry.Key)}` cannot be read: {error}");
-                    allReadable = false;
-
-                    // an entry with a damaged name is no reason to create a collection
-                    if (IsValidName(entry.Key) && _names.Contains(entry.Key, StringComparer.OrdinalIgnoreCase) == false) _names.Add(entry.Key);
-
+                    failed.Add(entry);
                     continue;
                 }
 
@@ -206,8 +234,16 @@ namespace LiteDB.Engine
                     allReadable = false;
                 }
 
-                _collections[name] = page;
+                this.AddCollection(name, page);
+            }
 
+            if (failed.Count > 0 || header.Damage != null) this.FindLostCollections(failed);
+
+            if (failed.Count > 0) allReadable = false;
+
+            // an entry with a damaged name is no reason to create a collection
+            foreach (var name in failed.Select(x => x.Key).Where(IsValidName))
+            {
                 if (_names.Contains(name, StringComparer.OrdinalIgnoreCase) == false) _names.Add(name);
             }
 
@@ -216,7 +252,46 @@ namespace LiteDB.Engine
             var indexes = new IndexMapV7(_reader, _collections, allReadable,
                 (collection, pageID, message) => _report.Add(collection, pageID, PageType.Index, message));
 
-            _documents = new DocumentReaderV7(_reader, indexes, _report);
+            _documents = new DocumentReaderV7(_reader, indexes, _report, failed.Count > 0 || header.Damage != null);
+        }
+
+        private void AddCollection(string name, PageV7 page)
+        {
+            _collections[name] = page;
+
+            if (_names.Contains(name, StringComparer.OrdinalIgnoreCase) == false) _names.Add(name);
+        }
+
+        /// <summary>
+        /// Search the pages of collections whose header entry is damaged. A collection page has its own name, and v4
+        /// overwrites the page when it drops a collection.
+        /// </summary>
+        /// <param name="failed">Header entries without a page. An entry is removed when its page is found.</param>
+        private void FindLostCollections(List<KeyValuePair<string, uint>> failed)
+        {
+            var used = new HashSet<uint>(_collections.Values.Select(x => x.PageID));
+
+            // page 1 is reserved for the file locks of v4
+            for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
+            {
+                var page = _reader.ReadPage(pageID, out _);
+
+                if (page.PageType != PageV7.TYPE_COLLECTION || page.IsMisnamed || page.Damage != null || used.Contains(pageID)) continue;
+
+                var name = page.CollectionName;
+
+                if (IsValidName(name) == false || _collections.ContainsKey(name)) continue;
+
+                var entry = failed.FindIndex(x => IsSameName(x.Key, name));
+
+                // the name in the entry can be damaged as well
+                if (entry < 0 && failed.Count == 0 && _reader.Header.Damage == null) return;
+                if (entry >= 0) failed.RemoveAt(entry);
+
+                _report.Add(name, pageID, PageType.Collection, $"Collection `{name}` was read, because its page {pageID} was found, although no intact entry of the header leads to it");
+
+                this.AddCollection(name, page);
+            }
         }
 
         /// <summary>
@@ -257,7 +332,10 @@ namespace LiteDB.Engine
 
             // two entries with the same name: the page tells the right one
             var isAmbiguous = entries.Count(x => IsSameName(x.Key, entry.Key)) > 1;
-            var name = IsValidName(entry.Key) && isAmbiguous == false ? entry.Key : page.CollectionName;
+
+            // of two names, a damaged one is more likely to break the rules of this version
+            var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (entry.Key.IsWord() || page.CollectionName?.IsWord() != true);
+            var name = isUsable ? entry.Key : page.CollectionName;
 
             if (IsValidName(name) == false || _collections.ContainsKey(name))
             {
@@ -286,6 +364,13 @@ namespace LiteDB.Engine
             if (source.Count(x => char.IsLetterOrDigit(x) == false) > MAX_EXPRESSION_SYMBOLS)
             {
                 error = "its expression is too complex";
+                return false;
+            }
+
+            // a hostile file could make these run for minutes or fill the memory
+            if (_foreignFunctions.IsMatch(source))
+            {
+                error = "v4 does not have its function, or cannot index the result";
                 return false;
             }
 

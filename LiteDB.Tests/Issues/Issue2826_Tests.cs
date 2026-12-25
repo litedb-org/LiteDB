@@ -33,6 +33,27 @@ namespace LiteDB.Tests.Issues
             result.Errors.Should().BeEmpty();
         }
 
+        [Fact]
+        public void Intact_file_keeps_its_indexes_and_user_version()
+        {
+            var image = new V7Image(false);
+            image.Set(0, 25 + 27 + 1 + 2 + 4 + 4, (ushort)77);
+            using (var stream = new MemoryStream(image.ToArray()))
+            using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, new List<FileReaderError>()))
+            {
+                reader.Open();
+                reader.GetPragmas()[Pragmas.USER_VERSION].AsInt32.Should().Be(77);
+
+                foreach (var name in reader.GetCollections())
+                {
+                    var page = image[image.CollectionPage(name)];
+
+                    reader.GetIndexes(name).Select(x => $"{x.Expression} {x.Unique}").Should().Equal(image.Indexes(name).Skip(1)
+                        .Select(x => $"{x.Name.Substring(x.Name.IndexOf('=') + 1)} {page[x.UniqueOffset] != 0}")).And.Contain(x => x.EndsWith("True")).And.Contain(x => x.EndsWith("False"));
+                }
+            }
+        }
+
         public static IEnumerable<object[]> ExtendDamages() => Variants(
             "first page links to itself", "last page but one links to the first", "link past the end", "link far past 4 GB",
             "link to a data page", "link to an empty page id", "chain ends early", "link into another document",
@@ -164,7 +185,10 @@ namespace LiteDB.Tests.Issues
             switch (damage)
             {
                 case "next past the end": image.Set(node.Page, node.NextOffset(), 1_000_000u); break;
-                case "next to itself": image.Set(node.Page, node.NextOffset(), node.Page); break;
+                case "next to itself":
+                    image.Set(node.Page, node.NextOffset(), node.Page);
+                    image.Set(node.Page, node.NextOffset() + 4, (ushort)node.Index);
+                    break;
                 case "next into another collection": image.Set(node.Page, node.NextOffset(), foreign.HeadPage); break;
                 case "next is empty": image.Set(node.Page, node.NextOffset(), V7Image.None); break;
                 case "next and previous of one entry":
@@ -187,7 +211,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            if (!damage.StartsWith("next to itself") && !damage.Contains("fewer")) result.Errors.Should().NotBeEmpty();
+            result.Errors.Should().NotBeEmpty();
         }
 
         [Theory]
@@ -240,6 +264,14 @@ namespace LiteDB.Tests.Issues
             }
 
             var result = Issue2826_Fixture.Upgrade(image);
+
+            if (damage.StartsWith("header"))
+            {
+                // the page of the collection has its name
+                result.Lost.Should().BeEmpty();
+                result.Errors.Should().HaveCount(2).And.Contain(x => x.StartsWith($"Collection `{Rows}` was read, because its page"));
+                return;
+            }
 
             result.Lost.Should().HaveCount(Corpus.Count).And.OnlyContain(x => x.StartsWith(Rows + "/"));
             foreach (var block in blocks) result.Errors.Should().Contain(x => x.Contains($" {block.Address} (_id "));

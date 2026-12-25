@@ -80,6 +80,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal BsonDocument CreateReport(FileReaderError x)
         {
+            var exception = x.Exception ?? new LiteException(LiteException.INVALID_DATABASE, x.Message);
             var doc = new BsonDocument
             {
                 ["buildId"] = _buildId,
@@ -92,11 +93,11 @@ namespace LiteDB.Engine
                 ["message"] = x.Message,
                 ["exception"] = new BsonDocument
                 {
-                    ["code"] = (x.Exception is LiteException lex ? lex.ErrorCode : -1),
-                    ["hresult"] = x.Exception.HResult,
-                    ["type"] = x.Exception.GetType().FullName,
-                    ["inner"] = x.Exception.InnerException?.Message,
-                    ["stacktrace"] = x.Exception.StackTrace
+                    ["code"] = (exception is LiteException lex ? lex.ErrorCode : -1),
+                    ["hresult"] = exception.HResult,
+                    ["type"] = exception.GetType().FullName,
+                    ["inner"] = exception.InnerException?.Message,
+                    ["stacktrace"] = exception.StackTrace
                 },
             };
 

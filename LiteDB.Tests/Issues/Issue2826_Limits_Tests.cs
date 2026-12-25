@@ -40,16 +40,71 @@ namespace LiteDB.Tests.Issues
             result.Messages().Should().BeEmpty();
         }
 
+        /// <summary>v3 keeps parts of a millisecond in the index key only, and rounds the document</summary>
+        [Fact]
+        public void Dates_of_v3_with_parts_of_a_millisecond_are_copied()
+        {
+            var start = new DateTime(2017, 5, 5, 10, 0, 0, DateTimeKind.Utc);
+            var entries = Enumerable.Range(0, 200).Select(i => start.AddTicks(6000 + i * 11000L)).Select(date => new V7Builder.Entry
+            {
+                DateTicks = date.Ticks,
+                Key = date,
+                Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = start.AddMilliseconds(Math.Round((date - start).TotalMilliseconds)) })
+            }).Concat(new[] { DateTime.MinValue, DateTime.MaxValue }.Select(date => new V7Builder.Entry
+            {
+                DateTicks = Math.Max(date.Ticks, 1), Key = date, Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = date })
+            })).ToArray();
+            var builder = new V7Builder();
+            builder.Add("rows", entries);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.Build().ToArray());
+
+            result["rows"].Should().HaveCount(202);
+            result.Messages().Should().BeEmpty();
+        }
+
+        /// <summary>An update in v3 and v4 finds the document by a key that is equal in another type or spelling</summary>
+        [Fact]
+        public void Ids_that_v4_changed_by_an_update_are_no_damage()
+        {
+            var ids = new[]
+            {
+                new BsonValue[] { 1, 1L }, new BsonValue[] { 2, 2.0 }, new BsonValue[] { "caf\u00e9", "cafe\u0301" }, new BsonValue[] { "ab", "a\u00adb" }
+            };
+            var builder = new V7Builder();
+            builder.Add("rows", ids.Select(x => new V7Builder.Entry { Key = x[0], Document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = x[1] }) }).ToArray());
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.Build().ToArray());
+
+            result["rows"].Should().HaveCount(4);
+            result.Messages().Should().BeEmpty();
+        }
+
         [Fact]
         public void Insert_accepts_numeric_ids_outside_of_int64()
         {
             using (var db = new LiteDatabase(new MemoryStream()))
             {
                 var rows = db.GetCollection("rows");
-                foreach (var id in new BsonValue[] { 5, 1e300, decimal.MaxValue, double.NegativeInfinity }) rows.Insert(new BsonDocument { ["_id"] = id });
+                foreach (var id in new BsonValue[] { 5, 1e300, decimal.MaxValue, decimal.MinValue, 9223372036854775808d, double.NegativeInfinity }) rows.Insert(new BsonDocument { ["_id"] = id });
 
                 using (var insert = db.Execute("INSERT INTO rows:INT VALUES {x: 1}")) insert.ToList();
                 rows.Count("_id = 6").Should().Be(1);
+            }
+        }
+
+        [Fact]
+        public void Auto_id_after_a_number_outside_of_int64_fails_with_a_clear_error()
+        {
+            using (var file = new MemoryStream())
+            {
+                using (var db = new LiteDatabase(file)) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1e300 });
+                using (var db = new LiteDatabase(file))
+                {
+                    Action insert = () => db.Execute("INSERT INTO rows:INT VALUES {x: 1}").Dispose();
+
+                    insert.Should().Throw<LiteException>().Which.Message.Should().Contain("a number that Int64 cannot hold");
+                }
             }
         }
 
@@ -95,11 +150,11 @@ namespace LiteDB.Tests.Issues
 
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
-            result.Ids("rows").Should().Equal(Enumerable.Range(1, 500).Where(x => x != 71));
-            result.Messages().Should().Contain(x => x.Contains($"{rows[70].Address} (_id 71)"));
+            result.Ids("rows").Should().Equal(Enumerable.Range(1, 500));
+            result.Messages().Should().ContainSingle().Which.Should().Contain($"(_id 71) was read at {rows[70].Address} ");
         }
 
-        /// <summary>v4 accepts documents that are slightly larger than the limit of v5</summary>
+        /// <summary>v4 has no limit for the size of a document</summary>
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -140,6 +195,31 @@ namespace LiteDB.Tests.Issues
                 File.WriteAllBytes(journal, builder[2]);
                 return journal;
             }, "Open the database once with LiteDB v3");
+        }
+
+        [Theory]
+        [InlineData("empty")]
+        [InlineData("v5 database")]
+        [InlineData("v4 database")]
+        public void Other_file_with_the_name_of_a_journal_is_ignored(string content)
+        {
+            var builder = new V7Builder();
+            builder.Add("rows", Documents(3));
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "litedb-2826-" + Guid.NewGuid().ToString("n")));
+            try
+            {
+                var path = Path.Combine(directory.FullName, "old.db");
+                var other = Path.Combine(directory.FullName, "old-journal.db");
+                File.WriteAllBytes(path, builder.Build().ToArray());
+                if (content == "v5 database") using (var db = new LiteDatabase(other)) db.GetCollection("rows").Insert(new BsonDocument());
+                else File.WriteAllBytes(other, content == "empty" ? new byte[0] : builder.ToArray());
+
+                using (var db = new LiteDatabase(new ConnectionString { Filename = path, Upgrade = true })) db.GetCollection("rows").Count().Should().Be(3);
+            }
+            finally
+            {
+                directory.Delete(true);
+            }
         }
 
         /// <summary>The upgrade fails, changes no file, and works after the reason is gone</summary>
@@ -252,12 +332,49 @@ namespace LiteDB.Tests.Issues
             using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, errors))
             {
                 reader.Open();
-                foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Select(x => x["_id"].AsInt32).Should().Equal(5000);
+                foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Select(x => x["_id"].AsInt32).Should().Contain(5000).And.OnlyHaveUniqueItems();
             }
 
             // once for each entry would be 8 GB
             stream.Count.Should().BeLessThan(10 * stream.Length);
-            errors.Count(x => x.Message.Contains("the entry leads to the document with _id 5000")).Should().Be(2000);
+            for (var i = 1; i <= 2000; i++) errors.Should().Contain(x => x.Message.Contains($"(_id {i})"));
+        }
+
+        /// <summary>Each of many small blocks leads to the same large document</summary>
+        [Theory]
+        [InlineData("blocks without an entry")]
+        [InlineData("entries of another collection")]
+        [InlineData("chunks")]
+        public void Many_blocks_with_one_large_document_read_it_a_few_times(string shape)
+        {
+            var builder = new V7Builder();
+            var large = builder.Add(shape == "chunks" ? "_chunks" : "large", new BsonDocument { ["_id"] = 5, ["data"] = new byte[4_000_000] });
+            var rows = builder.Add("rows", Documents(1000));
+            builder.Build();
+
+            if (shape == "entries of another collection")
+            {
+                foreach (var row in rows)
+                {
+                    builder.Relink(row, large[0]);
+                    builder.Set(row.NodePage, row.LinkOffset - 4, 5u);
+                }
+            }
+            else
+            {
+                foreach (var row in rows) builder.Set(row.Page, row.BlockOffset + 2, large[0].Extend);
+                if (shape != "chunks") Array.Clear(builder[builder.CollectionPage(1)], 0, V7Image.PageSize);
+            }
+
+            var stream = new CountingStream(builder.ToArray());
+
+            using (var reader = new FileReaderV7(new EngineSettings { DataStream = stream }, new List<FileReaderError>()))
+            {
+                reader.Open();
+                foreach (var name in reader.GetCollections()) reader.GetDocuments(name).Count().Should().BeLessThan(2);
+            }
+
+            stream.Count.Should().BeLessThan(20 * stream.Length);
         }
 
         private sealed class CountingStream : MemoryStream

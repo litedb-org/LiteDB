@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 
 using static LiteDB.Constants;
@@ -54,22 +55,32 @@ namespace LiteDB.Engine
                     return content;
                 }
 
-                content.Document = BsonSerializer.Deserialize(content.Bytes.Data);
+                content.Document = BsonSerializer.Deserialize(content.Bytes.Data, utcDate: true);
 
                 var id = content.Document["_id"];
 
-                if (id.IsNull || id.IsMinValue || id.IsMaxValue) throw PageV7.Damaged($"its _id has type {id.Type}");
+                if (id.Type <= BsonType.Null || id.Type >= BsonType.MaxValue) throw PageV7.Damaged($"its _id has type {id.Type}");
 
                 var length = IndexNode.GetKeyLength(id, true);
 
                 if (length > MAX_INDEX_KEY_LENGTH) throw PageV7.Damaged($"its _id has {length} bytes, more than an index key can have");
 
                 content.Id = id;
+
+                // v5 writes the numbers of array elements, which the old bytes may not have
+                if (content.Bytes.Length > MAX_DOCUMENT_SIZE / 8)
+                {
+                    var size = content.Document.GetBytesCount(true);
+
+                    if (size > MAX_DOCUMENT_SIZE) content.Bytes = new DocumentBytesV7 { Length = size };
+                }
             }
             catch (Exception ex) when (ex is IOException == false && ex is OutOfMemoryException == false)
             {
                 content.Document = null;
-                content.Error = ex;
+
+                // The original exception of a deeply nested document has a stack trace of 100 KB, for each document
+                content.Error = PageV7.Damaged(ReportV7.Shorten(ex.Message, 300));
             }
 
             return content;
@@ -125,20 +136,35 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Compare the key of an index entry with the _id of a document
+        /// Compare the key of an index entry with the _id of a document. An update in v4 can change the type of a
+        /// number in the document only.
         /// </summary>
         public static bool IsSameKey(BsonValue key, BsonValue id)
         {
             if (key is null || id is null) return false;
 
-            // the index stores ticks, the document stores milliseconds
-            if (key.IsDateTime && id.IsDateTime)
+            return (key.Type == id.Type || (key.IsNumber && id.IsNumber)) && key.CompareTo(id, Collation.Binary) == 0;
+        }
+
+        /// <summary>
+        /// Values that v4 stores or compares in such a way that key and _id differ in a healthy file
+        /// </summary>
+        public static bool IsEqualInV4(BsonValue key, BsonValue id)
+        {
+            if (key is null || key.Type != id.Type) return false;
+
+            // v4 calls all arrays equal, so an update can hit the entry of another one
+            if (key.IsArray) return true;
+
+            if (key.IsString) return CultureInfo.InvariantCulture.CompareInfo.Compare(key.AsString, id.AsString) == 0;
+
+            // the first and the last date are stored without time zone in the document only
+            if (key.IsDateTime && (id.AsDateTime.Date == DateTime.MinValue.Date || id.AsDateTime.Date == DateTime.MaxValue.Date))
             {
-                return key.AsDateTime.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond ==
-                    id.AsDateTime.ToUniversalTime().Ticks / TimeSpan.TicksPerMillisecond;
+                return Math.Abs((key.AsDateTime - id.AsDateTime).TotalDays) < 1;
             }
 
-            return key.Type == id.Type && key.CompareTo(id, Collation.Binary) == 0;
+            return false;
         }
     }
 }

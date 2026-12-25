@@ -61,8 +61,10 @@ unreadable documents do not stop the copy. After an upgrade, check the
 `_rebuild_errors` collection. It exists only if there is something to report: a
 document that was not copied, an index that was not created, damage that lost
 nothing, or a change to an intact file, see [duplicate keys](v4-upgrade-duplicates.md)
-and [names](v4-upgrade-names.md). If fewer documents of a collection could be read
-than v4 counted, a row gives both numbers. Duplicates count as read.
+and [names](v4-upgrade-names.md). If fewer documents of a collection were read
+than v4 counted, a row gives both numbers. Duplicates count as read. For a
+document that lost both its data page and its index entry, these numbers are the
+only sign.
 
 - v7 pages do not name their collection, and v4 never checks a page. The reader
   therefore uses what two places of the file confirm: a document must have the
@@ -73,11 +75,14 @@ than v4 counted, a row gives both numbers. Duplicates count as read.
 - Extend chains are read up to the length that the document declares. A repeated,
   missing, foreign or incomplete page ends the document, not the upgrade.
 - If the `_id` index does not lead to all documents that the collection page
-  counts, the other indexes of the collection are read too. A collection without
-  other indexes loses the documents whose `_id` index entry is unreadable.
+  counts, the other indexes of the collection are read too, and then the documents
+  without an entry on data pages that certainly belong to the collection.
+- A collection whose header entry is damaged is found by its page. If two parts
+  of the file disagree and nothing decides which one is right, the document is
+  copied and a row says what is doubtful, or it is not copied and a row says so.
 - At the end, all data pages are read once. Each document that no index led to is
   reported with its address, and its `_id` if it can be read. It is not copied,
-  because its collection is unknown. Restore it from the backup.
+  because its collection is not certain. Restore it from the backup.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
   these originals, as v4 does on its next open.
@@ -87,9 +92,10 @@ file is removed, and the upgrade can be repeated:
 
 - an unreadable header, a wrong password, or an I/O error;
 - a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
-  write, and only v3 can undo it: open the database once with v3;
-- an intact document larger than the limit of v5 (about 16.7 MB; v4 accepts
-  slightly more).
+  write, and only v3 can undo it: open the database once with v3. Another file with
+  this name, such as a database, is ignored;
+- an intact document larger than the limit of v5 (about 16.7 MB; v4 has
+  no limit).
 
 See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
 `Issue2826` tests next to it.
