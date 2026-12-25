@@ -59,6 +59,9 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.revision.outputs.sha }}
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDKs
         uses: actions/setup-dotnet@v4
         with:
@@ -136,9 +139,6 @@ jobs:
 
       - name: Restore .NET tools
         run: dotnet tool restore
-
-      - name: Fetch the pinned test fixtures
-        uses: ./.github/actions/pinned-fixtures
 
       - name: Compute semantic version
         id: gitversion

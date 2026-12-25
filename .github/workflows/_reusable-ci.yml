@@ -312,6 +312,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDKs
         uses: actions/setup-dotnet@v4
         with:
@@ -367,12 +370,15 @@ jobs:
 
     steps:
       - name: Install Native AOT prerequisites
-        run: apk add --no-cache bash clang build-base zlib-dev icu-libs icu-data-full
+        run: apk add --no-cache bash git clang build-base zlib-dev icu-libs icu-data-full
 
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Compare regular, trimmed, and Native AOT feature coverage
         if: matrix.shard == 1
@@ -940,6 +946,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -1002,6 +1011,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Fetch the pinned test fixtures
+        uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
