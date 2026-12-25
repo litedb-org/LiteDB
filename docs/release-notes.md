@@ -548,8 +548,8 @@ The same applies to a `double` passed as a parameter (`"$.price = @0", 19.99`), 
 `Query.EQ("price", 19.99)`, and to LINQ that casts between the types:
 `(double)x.Price == d` and `x.Price == (decimal)d` with `double d = 19.99` match no
 stored `19.99m`, because the cast is not applied in the query. Use a `decimal`
-variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 19.99`
-does not return a stored `19.99m`. Whole numbers match across all numeric types.
+variable: `x.Price == 19.99m`. Ranges are affected at the boundary: `price >= 31.6`
+does not return a stored `31.6m`, because the double is slightly larger. Whole numbers match across all numeric types.
 
 Use one numeric type per field, or convert explicitly, when a field holds values of
 both types.
