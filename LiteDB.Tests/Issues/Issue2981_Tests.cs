@@ -207,6 +207,46 @@ namespace LiteDB.Tests.Issues
             NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 1);
         }
 
+        // A registered serializer decides how deep the metadata is in the file record.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Refused_file_record_of_a_registered_serializer_keeps_the_stored_file(bool direct)
+        {
+            var ordinary = new BsonMapper();
+            var mapper = new BsonMapper();
+            mapper.RegisterType<LiteFileInfo<string>>(file =>
+            {
+                var record = ordinary.ToDocument(file);
+                record["metadata"] = new BsonDocument { ["wrapped"] = record["metadata"] };
+                return record;
+            }, value =>
+            {
+                var record = new BsonDocument(value.AsDocument.GetElements().ToDictionary(x => x.Key, x => x.Value));
+                record["metadata"] = record["metadata"]["wrapped"];
+                return ordinary.ToObject<LiteFileInfo<string>>(record);
+            });
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[] { 1, 2, 3 }));
+
+            Action write = () =>
+            {
+                var metadata = NestedDocuments.Create(1, Limit - 1);
+                if (!direct) { db.FileStorage.OpenWrite("file", "new.bin", metadata).Dispose(); return; }
+                var file = db.FileStorage.FindById("file");
+                file.Metadata = metadata;
+                file.OpenWrite().Dispose();
+            };
+            write.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read).Filename.Should().Be("old.bin");
+            read.ToArray().Should().Equal(1, 2, 3);
+
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", NestedDocuments.Create(1, Limit - 2))) stream.WriteByte(7);
+            NestedDocuments.Depth(db.FileStorage.FindById("file").Metadata).Should().Be(Limit - 2);
+        }
+
         // Inside a transaction the refusal acts like the one for any other invalid document.
         [Theory]
         [InlineData("direct")]

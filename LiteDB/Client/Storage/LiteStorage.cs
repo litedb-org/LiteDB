@@ -38,7 +38,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks);
+            file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
             return file;
         }
@@ -59,7 +59,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
 
                 yield return file;
             }
@@ -140,7 +140,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks);
+                file.SetReference(fileId, _files, _chunks, _db.Mapper);
             }
             else
             {

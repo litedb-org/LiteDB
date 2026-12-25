@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
+using LiteDB.Engine;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -35,12 +36,14 @@ namespace LiteDB
         private BsonValue _fileId;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
         private ILiteCollection<BsonDocument> _chunks;
+        private BsonMapper _mapper;
 
-        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks)
+        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, BsonMapper mapper)
         {
             _fileId = fileId;
             _files = files;
             _chunks = chunks;
+            _mapper = mapper;
         }
 
         /// <summary>
@@ -61,6 +64,10 @@ namespace LiteDB
 
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
+            // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
+            // Ask the mapper for it: a registered serializer or a custom mapping can nest the metadata deeper.
+            DocumentWriteCheck.Validate(_mapper.ToDocument(this));
+
             return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
         }
 
