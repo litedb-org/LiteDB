@@ -129,6 +129,31 @@ namespace LiteDB.Tests.Issues
             seen.Should().Equal(Enumerable.Range(1, limit ?? 20).Except(new[] { 3, 5, 7, 8 }));
         }
 
+        [Fact]
+        public void Vector_target_changed_in_the_loop_does_not_change_the_open_result()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["v"] = new BsonVector(new[] { (float)i, 0f }) }));
+            col.EnsureIndex("v", "$.v", new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
+            var target = new[] { 0f, 0f };
+            var query = new Query { VectorField = "$.v", VectorTarget = target, VectorMaxDistance = 20 };
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(10));
+            foreach (var row in col.Find(query))
+            {
+                seen.Add(row["_id"]);
+                if (seen.Count > 1) continue;
+                target[0] = 1000;
+                foreach (var other in Enumerable.Range(1, 10).Where(x => x != seen[0])) col.Update(col.FindById(other));
+            }
+            db.Commit();
+
+            seen.Should().BeEquivalentTo(Enumerable.Range(1, 10));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

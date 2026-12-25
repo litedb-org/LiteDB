@@ -23,22 +23,27 @@ namespace LiteDB.Engine
         {
             if (expression?.Parameters == null) return expression;
 
+            if (this.TestsRowsAgain) return expression.Bind(CopyContent(expression.Parameters));
+
             var parameters = new BsonDocument();
 
-            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = this.TestsRowsAgain ? CopyContent(parameter.Value) : parameter.Value;
+            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = parameter.Value;
 
             return expression.Bind(parameters);
         }
 
         /// <summary>
-        /// Copy a value with its content. A condition need not use it, so it may contain itself or be nested to any depth.
+        /// Copy parameters with their content. A condition need not use all of it, so a value may contain itself, be nested
+        /// to any depth or be there many times: each array, document and buffer is copied once.
         /// </summary>
-        private static BsonValue CopyContent(BsonValue root)
+        private static BsonDocument CopyContent(BsonDocument parameters)
         {
-            Dictionary<BsonValue, BsonValue> copies = null;
+            Dictionary<object, BsonValue> copies = null;
             Queue<BsonValue> unfilled = null;
 
-            var result = Copy(root);
+            var result = new BsonDocument();
+
+            foreach (var parameter in parameters) result[parameter.Key] = Copy(parameter.Value);
 
             while (unfilled?.Count > 0)
             {
@@ -59,28 +64,36 @@ namespace LiteDB.Engine
 
             BsonValue Copy(BsonValue value)
             {
-                if (value.IsBinary) return new BsonValue((byte[])value.AsBinary.Clone());
-                if (value.IsVector) return new BsonVector((float[])value.AsVector.Clone());
-                if (!value.IsArray && !value.IsDocument) return value;
+                var isContainer = value.IsArray || value.IsDocument;
 
-                copies ??= new Dictionary<BsonValue, BsonValue>(new SameInstance());
-                unfilled ??= new Queue<BsonValue>();
+                if (!isContainer && !value.IsBinary && !value.IsVector) return value;
 
-                if (!copies.TryGetValue(value, out var copy))
+                // several values can hold the same buffer
+                var source = isContainer ? value : value.RawValue;
+
+                copies ??= new Dictionary<object, BsonValue>(new SameInstance());
+
+                if (copies.TryGetValue(source, out var copy)) return copy;
+
+                if (isContainer)
                 {
-                    copies[value] = copy = value.IsArray ? new BsonArray() : new BsonDocument();
-                    unfilled.Enqueue(value);
+                    copy = value.IsArray ? new BsonArray() : new BsonDocument();
+                    (unfilled ??= new Queue<BsonValue>()).Enqueue(value);
+                }
+                else
+                {
+                    copy = value.IsBinary ? new BsonValue((byte[])value.AsBinary.Clone()) : new BsonVector((float[])value.AsVector.Clone());
                 }
 
-                return copy;
+                return copies[source] = copy;
             }
         }
 
-        private sealed class SameInstance : IEqualityComparer<BsonValue>
+        private sealed class SameInstance : IEqualityComparer<object>
         {
-            public bool Equals(BsonValue x, BsonValue y) => ReferenceEquals(x, y);
+            bool IEqualityComparer<object>.Equals(object x, object y) => ReferenceEquals(x, y);
 
-            public int GetHashCode(BsonValue value) => RuntimeHelpers.GetHashCode(value);
+            int IEqualityComparer<object>.GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
         }
     }
 }

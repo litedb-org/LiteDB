@@ -294,6 +294,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("contains itself")]
         [InlineData("deep")]
         [InlineData("shared")]
+        [InlineData("shared buffer")]
         public void Parameter_that_the_condition_does_not_use_can_have_any_content(string kind)
         {
             using var db = new LiteDatabase(":memory:");
@@ -303,6 +304,10 @@ namespace LiteDB.Tests.Issues
             if (kind == "contains itself") unused.Add(new BsonDocument { ["a"] = unused });
             for (var i = 0; kind == "deep" && i < 200000; i++) unused = new BsonArray { unused };
             for (var i = 0; kind == "shared" && i < 60; i++) unused = new BsonArray { unused, unused };
+
+            // 100 GB if it is copied for each reference
+            var buffer = new byte[10_000_000];
+            for (var i = 0; kind == "shared buffer" && i < 10000; i++) unused.Add(new BsonValue(buffer));
 
             db.BeginTrans();
             col.Update(col.FindById(1));
