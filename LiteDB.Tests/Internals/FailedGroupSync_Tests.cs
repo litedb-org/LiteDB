@@ -105,7 +105,7 @@ namespace LiteDB.Tests.Internals
         /// <summary>A grouped sync gets the EIO; the barrier of a checkpoint that ran beside it got 0 (the error is reported once).</summary>
         [Theory]
         [InlineData(false, false)] // control: no checkpoint beside it
-        [InlineData(true, false)]  // the grouped sync returns after the whole checkpoint
+        [InlineData(true, false)]  // the grouped sync returns after that barrier, which waits for it
         [InlineData(true, true)]   // it returns first, and the committer waits for the log, which the checkpoint holds
         public void Barrier_succeeds_while_the_grouped_sync_fails(bool checkpoint, bool known)
         {
@@ -120,7 +120,7 @@ namespace LiteDB.Tests.Internals
                 for (var i = 1; i <= 3; i++) rows.Insert(Row(i, 0));
                 var model = new Model(log);
                 DiskService.WrittenAgain = (p, s, c) => { if (p == log) model.Rewritten(s, c); };
-                using var failed = new ManualResetEventSlim(); using var go = new ManualResetEventSlim();
+                using var failed = new ManualResetEventSlim(); using var go = new ManualResetEventSlim(); using var barrier = new ManualResetEventSlim();
                 var leader = 0;
                 NativeFileSync.SimulateErrno = p =>
                 {
@@ -133,6 +133,7 @@ namespace LiteDB.Tests.Internals
                             go.Set();
                             Assert.True(SpinWait.SpinUntil(() => GroupSyncState(engine) == "Failed", Bound));
                         }
+                        barrier.Set();
                         return 0;
                     }
                     model.WritebackFails();
@@ -141,13 +142,17 @@ namespace LiteDB.Tests.Internals
                 };
                 var commit = Start(() => rows.Insert(Row(4, 0)));
                 Assert.True(failed.Wait(Bound));
-                Exception cp = null;
-                if (checkpoint) cp = Record.Exception(() => engine.Checkpoint());
+                var beside = checkpoint ? Start(() => engine.Checkpoint()) : null;
+                if (checkpoint)
+                {
+                    Assert.True(barrier.Wait(Bound));
+                    if (!known) Assert.False(beside.Wait(200), "it does not know yet whether the log has lost frames");
+                }
                 go.Set();
-                Assert.True(commit.Wait(Bound));
-                _out.WriteLine($"commit: {commit.Result?.Message}; checkpoint: {cp?.Message ?? "ok"}");
-                // It must not build on a log that is known to have lost frames.
-                Assert.Equal(known, cp != null);
+                Assert.True(commit.Wait(Bound) && beside?.Wait(Bound) != false);
+                _out.WriteLine($"commit: {commit.Result?.Message}; checkpoint: {beside?.Result?.Message ?? "ok"}");
+                // It must not build on a log that has lost frames.
+                Assert.Equal(checkpoint, beside?.Result != null);
                 Assert.NotNull(commit.Result);
                 engine.Dispose();
                 ReopenCommitPowerLoss(file, log, model);

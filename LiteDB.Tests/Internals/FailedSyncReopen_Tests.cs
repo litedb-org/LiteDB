@@ -24,6 +24,7 @@ namespace LiteDB.Internals
             internal Func<bool> Fail = () => false;
             /// <summary>The process is gone: nothing it still does reaches the file.</summary>
             internal bool Killed;
+            internal Action Written = () => { };
 
             public void FlushToDisk()
             {
@@ -45,6 +46,7 @@ namespace LiteDB.Internals
             public override void Write(byte[] buffer, int offset, int count)
             {
                 if (Killed) throw new IOException("The process was killed.");
+                this.Written();
                 _dirty.Add((this.Position, count));
                 base.Write(buffer, offset, count);
             }
@@ -174,9 +176,15 @@ namespace LiteDB.Internals
                 try { checkpointed.Dispose(); } catch (Exception) { }
                 data.Fail = () => false;
                 data.Killed = log.Killed = false;
+                // The killed process can have left the journal in the cache only, and it protects the header.
+                var journalSynced = false;
+                var early = false;
+                log.Fail = () => { journalSynced = true; return false; };
+                data.Written = () => early |= !journalSynced;
 
                 using (var db = Open(data, log, password, syncs))
                 {
+                    Assert.False(early, "the data file was written before the log was synced");
                     db.CheckpointSize = 0;
                     db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
                     using var after = Open(data.AfterPowerLoss(), log.AfterPowerLoss(), password, 4);
