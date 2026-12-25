@@ -47,6 +47,7 @@ namespace LiteDB.Client.Shared
         private readonly ManualResetEventSlim _released = new ManualResetEventSlim(true, SpinCount);
         private Thread _holder;
         private Command _command;
+        private TimeSpan _commandTimeout;
         private bool _acquired;
         private bool _abandoned;
         private Exception _error;
@@ -125,9 +126,8 @@ namespace LiteDB.Client.Shared
         {
             SharedCoordinationDiagnostics.Operation();
             if (this.TryRecurse()) return false;
-            // Queued behind another thread of this connection; a disposed connection ends the wait
-            // (its gate holder may be the disposer itself, which releases it only after this returns).
-            while (!_gate.Wait(Poll)) { if (_scope.Cancelled?.Invoke() == true) throw new ObjectDisposedException(nameof(SharedEngine)); this.ReleaseIfOwnerExited(); }
+            // Queued behind another thread of this connection within the budget; a disposed connection ends the wait (its gate holder may be the disposer itself).
+            Engine.TransactionWaitBudget.EnterSharedOwner(_gate, Poll, () => { if (_scope.Cancelled?.Invoke() == true) throw new ObjectDisposedException(nameof(SharedEngine)); this.ReleaseIfOwnerExited(); });
             bool abandoned;
             if (scoped && SharedMutexScope.CanEnter) this.TakeDirect(block: true, out abandoned);
             else this.TakeGate(Command.Acquire, out abandoned);
@@ -346,13 +346,14 @@ namespace LiteDB.Client.Shared
                     if (command == Command.ReleaseExitedOwner && (_owner == null || _owner.IsAlive)) return false;
                     this.EnsureHolder();
                     _command = command;
+                    _commandTimeout = Engine.TransactionWaitBudget.Remaining(TimeSpan.FromDays(20));
                     _done.Reset();
 #if DEBUG || TESTING
                     this.BeforeNotify?.Invoke();
 #endif
                     _posted.Set();
                 }
-                _done.Wait();
+                Engine.TransactionWaitBudget.Block(() => _done.Wait());
                 lock (_sync)
                 {
                     var error = _error;
@@ -448,10 +449,9 @@ namespace LiteDB.Client.Shared
             abandoned = false;
             try
             {
-                // Queued at the turnstile, so a party that just released cannot barge ahead;
-                // the main wait blocks in slices only to notice a Dispose (WaitCancellable).
+                // Queued at the turnstile within the sampled budget; slices only notice a Dispose or a cancelled begin.
                 if (!block) return _turnstile.TryWait(_mutex);
-                _turnstile.WaitCancellable(_mutex, _scope.Cancelled);
+                _turnstile.WaitCancellable(_mutex, _commandTimeout, CancellationToken.None, _scope.Cancelled);
                 return true;
             }
             catch (AbandonedMutexException)

@@ -78,6 +78,52 @@ namespace LiteDB.Internals
             FreeForAnotherThread(main).Should().BeTrue();
         }
 
+        // Phase 4's combined wait (handle owner, pin and scope): one transaction budget and one begin
+        // token cover the turnstile, the named mutex and the lock file. A budget that runs out, or a
+        // begin that is cancelled, while another domain keeps the lock file ends the wait and gives
+        // the named mutex back. r-stack-refresh3 mutant M1 (the lock-file slice ignores the budget)
+        // survived every other test; it blocks here until the peer lets go.
+        [Fact]
+        public void Transaction_budget_and_begin_token_end_the_combined_wait_while_another_domain_keeps_the_lock_file()
+        {
+            if (Windows) return;
+            using var files = new SharedOneFilePublicationFixture();
+            var path = SharedLockFile.PathFor(files.Filename);
+            var name = "LiteDB.Tests.LockFileBudget." + Guid.NewGuid().ToString("N");
+            using var main = new Mutex(false, name);
+            using var turn = new Mutex(false, name + ".Turn");
+            var turnstile = new SharedMutexTurnstile(turn, new SharedLockFile(path));
+            var peer = new SharedLockFile(path);
+            peer.Enter(block: true).Should().BeTrue();
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                var budget = Task.Run(() => turnstile.Wait(main, TimeSpan.FromMilliseconds(300)));
+                Action waitBudget = () => budget.Wait(TimeSpan.FromSeconds(10));
+                waitBudget.Should().Throw<LiteException>("the transaction budget ends the lock-file wait");
+                clock.Elapsed.Should().BeGreaterThan(TimeSpan.FromMilliseconds(250), "the lock file gets the rest of the budget");
+                FreeForAnotherThread(main).Should().BeTrue("a budget timeout gives the named mutex back");
+                turnstile.File.IsHeld.Should().BeFalse();
+
+                using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300)))
+                {
+                    var begin = Task.Run(() => turnstile.WaitCancellable(main, null, cts.Token));
+                    Action waitBegin = () => begin.Wait(TimeSpan.FromSeconds(10));
+                    waitBegin.Should().Throw<Exception>("a cancelled begin ends the lock-file wait");
+                    begin.IsCompleted.Should().BeTrue();
+                }
+                FreeForAnotherThread(main).Should().BeTrue("a cancelled begin gives the named mutex back");
+                turnstile.File.IsHeld.Should().BeFalse();
+            }
+            finally { peer.Exit(); }
+
+            turnstile.Wait(main, TimeSpan.FromSeconds(5));
+            turnstile.File.IsHeld.Should().BeTrue();
+            turnstile.Release(main);
+            turnstile.File.IsHeld.Should().BeFalse();
+            FreeForAnotherThread(main).Should().BeTrue();
+        }
+
         [OneFileFact]
         public void Final_close_leaves_the_map_to_the_next_opener_while_another_domain_keeps_the_lock_file()
         {

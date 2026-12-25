@@ -16,6 +16,8 @@ namespace LiteDB.Internals
     {
         private readonly Process _process;
         private readonly Task<string> _errors;
+        private readonly System.Text.StringBuilder _errorsSoFar = new System.Text.StringBuilder();
+        private readonly Stopwatch _age = Stopwatch.StartNew();
         private readonly string _filename;
         private readonly HashSet<string> _existingReaders;
         private readonly HashSet<string> _childReaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,14 +60,40 @@ namespace LiteDB.Internals
             if (value != null) start.ArgumentList.Add(value);
             if (testingHook != null) start.ArgumentList.Add(testingHook);
             _process = Process.Start(start);
-            _errors = _process.StandardError.ReadToEndAsync();
+            _errors = this.PumpErrors(_process.StandardError);
+        }
+
+        // Like ReadToEndAsync, but what arrived so far stays readable while the child
+        // is still running, so a timed-out wait can report it.
+        private async Task<string> PumpErrors(StreamReader reader)
+        {
+            var buffer = new char[4096];
+            int read;
+            while ((read = await reader.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                lock (_errorsSoFar) _errorsSoFar.Append(buffer, 0, read);
+            lock (_errorsSoFar) return _errorsSoFar.ToString();
+        }
+
+        private async Task<string> ReadLineWithin(TimeSpan timeout, string waitingFor)
+        {
+            var pending = _process.StandardOutput.ReadLineAsync();
+            try { return await pending.WaitAsync(timeout); }
+            catch (TimeoutException error)
+            {
+                string errors;
+                const int tail = 16384;
+                lock (_errorsSoFar) errors = _errorsSoFar.Length <= tail ? _errorsSoFar.ToString()
+                    : "..." + _errorsSoFar.ToString(_errorsSoFar.Length - tail, tail);
+                throw new TimeoutException($"child {_process.Id} wrote no {waitingFor} within {timeout.TotalSeconds:F0} s " +
+                    $"(child age {_age.ElapsedMilliseconds} ms, exited={_process.HasExited}); stderr so far:\n{errors}", error);
+            }
         }
 
         internal int ProcessId => _process.Id;
 
-        internal async Task Expect(string expected)
+        internal async Task Expect(string expected, TimeSpan? timeout = null)
         {
-            var line = await _process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            var line = await this.ReadLineWithin(timeout ?? TimeSpan.FromSeconds(20), "\"" + expected + "\"");
             if (line == null) throw new Exception(await _errors);
             line.Should().Be(expected);
             // These barriers precede starting a peer. Remember newly created child-private
@@ -77,17 +105,17 @@ namespace LiteDB.Internals
         /// <summary>Next output line; include child stderr if its output closes unexpectedly.</summary>
         internal async Task<string> ReadLine(TimeSpan timeout)
         {
-            var line = await _process.StandardOutput.ReadLineAsync().WaitAsync(timeout);
+            var line = await this.ReadLineWithin(timeout, "line");
             if (line == null) throw new Exception(await _errors);
             return line;
         }
 
         internal void Send(string command) => _process.StandardInput.WriteLine(command);
 
-        internal async Task Finish(bool release = false)
+        internal async Task Finish(bool release = false, TimeSpan? timeout = null)
         {
             if (release) _process.StandardInput.WriteLine("continue");
-            await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            await _process.WaitForExitAsync().WaitAsync(timeout ?? TimeSpan.FromSeconds(20));
             _process.ExitCode.Should().Be(0, await _errors);
         }
 

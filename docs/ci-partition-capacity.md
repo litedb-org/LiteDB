@@ -313,6 +313,44 @@ sessions. Full CI uses a complement for rollback and future theories; macOS
 qualification discovers the existing theory methods and runs guards in every
 session. All crash cuts, per-case repetitions and the 300-second limit remain.
 
+## Integrated handle qualification on Intel macOS
+
+Exact candidate `9cbc26ce3df5b993a42902986848c7b0c15db818`, Full CI
+[42484774610](https://github.com/litedb-org/LiteDB/actions/runs/42484774610),
+exhausted the `shared` session on Intel .NET 8 after 260 passing results.
+The last completion was 0.17 seconds before the 300-second abort; no assertion
+failed. The same-head completed Intel .NET 9 session had 538 results including
+two guards and 291.166 seconds of test work excluding guards. This establishes
+aggregate capacity exhaustion for that abort; it does not establish a deadlock
+or explain differences in operation timings between runners.
+
+Retained class aggregates in
+[the timing fixture](../.github/scripts/fixtures/p4-intel-shared-capacity.json)
+cover both the partial net8 and complete net9 session. Disjoint warm, maintenance,
+recovery, reader and complementary sessions preserve all cases and the existing
+300-second ceiling. Each session still includes runtime/hooks guards, and the
+existing exhaustive discovery check requires every discovered method exactly once.
+
+| Session | Partial net8 work (s) | Complete net9 work (s) |
+| --- | ---: | ---: |
+| shared-warm | 3.192 | 64.140 |
+| shared-maintenance | 58.273 | 33.884 |
+| shared-recovery | 101.166 | 66.156 |
+| shared-readers | 8.259 | 28.554 |
+| shared complement | 124.288 | 98.431 |
+
+The capacity regression test fails before the split and passes after, requiring
+at most 180 seconds of retained work per session. Partial samples do not measure
+unreached cases; these sums estimate capacity rather than future wall time.
+Fresh hosted completion of every partition on the exact candidate remains the
+qualification gate. Runtime performance and physical power loss are separate
+questions; no benchmark or physical-device reset is claimed by this split.
+
+On the integrated phase 3/4 tree the Windows x64 split below replaces these four
+slices (its three slices and complement cover the same `shared` selection). The
+capacity test still checks every retained Intel class against the merged table:
+each class has exactly one owner and no session exceeds 180 seconds of retained work.
+
 ## Windows x64 shared complement split
 
 The `shared` complement above grew with later Phase 3 classes. In Full CI
@@ -404,6 +442,43 @@ shard exactly once with otherwise identical arguments, a limit of at most 40 min
 and the later shards set to run after a failure, and that the Windows and macOS
 jobs are sharded.
 
+## Windows x86 engine complement split
+
+Phase 4's transaction-handle classes land in the `engine` complement. On phase 4
+(7f8d105dc), CI [49041626827](https://github.com/litedb-org/LiteDB/actions/runs/49041626827)
+job 150860937484 (windows-latest x86 .NET 8) aborted that session at the 300-second
+limit after 430 of its 596 cases, none failed; an x86 .NET 10 leg on an earlier phase 4
+head hit the same limit. The other x86 legs of that run needed 254 s and 284 s.
+On phase 3, the same session took 138-223 s on every x86 leg (CI 49041620946), so the
+split starts at phase 4.
+
+The session is split into three slices and a complement, as the shared split above:
+each slice is the old `engine` filter AND one list of class prefixes, and the
+complement is the old filter AND NOT every prefix. New engine classes still land in
+the complement. Test work per new session, from the `TestResults-engine.trx` files of
+49041626827 (guards excluded; the aborted leg's later slices are partial):
+
+| Session | Class prefixes (`LiteDB.Tests.Engine.`) | x86 .NET 8 (aborted) | x86 .NET 10 | x86 .NET 9 (2022) | x64 .NET 10 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| engine-primary-key-delete-fault | PrimaryKeyDeleteFault | 115 s (8/8) | 34 s | 38 s | 29 s |
+| engine-primary-key-delete | PrimaryKeyDelete (not Fault) | 31 s (28/46) | 27 s | 108 s | 35 s |
+| engine-handles-coordinator | TransactionHandle, Coordinator | 67 s (197/230) | 89 s | 61 s | 61 s |
+| engine (complement) | everything else of the old selection | 84 s (195/310) | 104 s | 77 s | 81 s |
+
+The two PrimaryKeyDelete classes vary most between runners (34-115 s and 27-108 s),
+so each has its own session; the largest scaled estimate is the aborted leg's
+complement at about 134 s.
+
+Coverage disposition: on the phase 4 tree the runner's exhaustive verifier reports
+3,363 discovered methods with 0 that are not in exactly one partition, for both the
+old 29-session table and the new 32-session table. The old `engine` session had 299
+methods; the new sessions hold 2 + 6 + 115 + 176 = 299 of them, the same set, and no
+other method changes session. VSTest's own `/TestCaseFilter` selection
+(`/ListFullyQualifiedTests`) matches the verifier for each new filter. All four
+sessions run in shard 1 (the shard boundary is unchanged), on every modern leg, since
+the partition table is shared. The 300-second limit, tests, cases and assertions are
+unchanged; each new session adds the two repeated host-guard results.
+
 ## Windows x86 mvcc and internals split
 
 On phase 4 (5dabb709b), PR CI [49684883528](https://github.com/litedb-org/LiteDB/actions/runs/49684883528)
@@ -430,6 +505,13 @@ still land in the complement:
 Phase 4 adds `internals-handles` (`TransactionHandle*`, 90 s on the aborted host),
 with the same filters that phase 5 uses. Test work comes from the TRX files of all x86
 legs of the four runs above, guards excluded.
+On phase 4 the verifier reports 3,380 methods with 0 problems for the old and new tables,
+and old `internals` 293 = 40 + 14 + 239.
+[test_ci_partition_capacity.py](../.github/scripts/test_ci_partition_capacity.py) checks the
+retained phase 4 x86 timings
+([p4-x86-mvcc-internals-capacity.json](../.github/scripts/fixtures/p4-x86-mvcc-internals-capacity.json)):
+each class has exactly one owner, a slice of its old partition, and every new session
+stays at or below 180 s. The old table fails that check, with 189-293 s.
 
 Coverage disposition: the runner's exhaustive verifier and an independent matcher over
 `/ListFullyQualifiedTests` both report 0 methods not in exactly one partition, for both the

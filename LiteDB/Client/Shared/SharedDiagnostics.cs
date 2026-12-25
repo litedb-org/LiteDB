@@ -6,7 +6,7 @@ namespace LiteDB.Client.Shared
     /// <summary>
     /// Diagnostic events of Shared mode on the <c>LiteDB.Shared</c> event source. They report
     /// conditions that are not errors of the call that met them, so nothing is thrown for them.
-    /// Event ids are stable; the linger events use 1 and 2.
+    /// Event ids are stable; the linger events use 1 and 2. Event 5 is raised for every connection type.
     /// </summary>
     [EventSource(Name = "LiteDB.Shared")]
     internal sealed partial class SharedDiagnostics : EventSource
@@ -30,6 +30,25 @@ namespace LiteDB.Client.Shared
         internal static void CloseOverdue(string fileName, TimeSpan waited)
         {
             try { Log.DisposeCloseOverdue(fileName ?? "", (long)waited.TotalMilliseconds); }
+            catch (Exception) { /* Diagnostics are best effort; Dispose must still not throw. */ }
+        }
+
+        /// <summary>
+        /// <c>LiteDatabase.Dispose</c> waited its bound (the same 10 s) for a transaction handle call
+        /// still executing on another thread, for example a lazy input or a custom stream that does
+        /// not return, and returned without it. Raised for every connection type. The engine stays
+        /// open under the call; when the call returns, a background thread rolls its handle back
+        /// and releases the engine. A later <c>Dispose</c> waits for that thread within the bound.
+        /// </summary>
+        [Event(5, Level = EventLevel.Warning,
+            Message = "Dispose of the database {0} stopped waiting after {1} ms for a transaction handle call that is still executing; the close continues on another thread when the call returns")]
+        public void DisposeHandleCallOverdue(string fileName, long waitedMilliseconds) => this.WriteEvent(5, fileName, waitedMilliseconds);
+
+        /// <summary>Report an overdue handle call at database close. Reporting itself never throws.</summary>
+        [NonEvent]
+        internal static void HandleCallOverdue(string fileName, TimeSpan waited)
+        {
+            try { Log.DisposeHandleCallOverdue(fileName ?? "", (long)waited.TotalMilliseconds); }
             catch (Exception) { /* Diagnostics are best effort; Dispose must still not throw. */ }
         }
     }
