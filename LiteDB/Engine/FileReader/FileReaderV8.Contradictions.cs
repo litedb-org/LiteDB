@@ -15,6 +15,8 @@ namespace LiteDB.Engine
         // typed collection pages, by the collection number that they store
         private readonly Dictionary<uint, List<uint>> _collectionPages = new Dictionary<uint, List<uint>>();
 
+        private readonly HashSet<uint> _pagesWithLostSlots = new HashSet<uint>();
+
         private void ReportContradictions(BasePage page, PageInfo pageInfo)
         {
             switch (page.PageType)
@@ -30,6 +32,8 @@ namespace LiteDB.Engine
 
                     if (used != page.ItemsCount)
                     {
+                        if (used < page.ItemsCount) _pagesWithLostSlots.Add(page.PageID);
+
                         this.HandleError($"Page {page.PageID} counts {page.ItemsCount} items, but has {used}: some of them can be lost", pageInfo);
                     }
                     break;

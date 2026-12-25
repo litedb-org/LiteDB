@@ -66,7 +66,7 @@ namespace LiteDB.Engine
             };
 
             // run rebuild process
-            rebuilder.Rebuild(options);
+            rebuilder.Rebuild(options, collation);
         }
     }
 }

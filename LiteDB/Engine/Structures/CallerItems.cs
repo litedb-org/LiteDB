@@ -68,7 +68,7 @@ namespace LiteDB.Engine
         }
 
         // Runs as an exception filter, so the exception passes with its own stack trace
-        private static bool Mark(Exception ex)
+        internal static bool Mark(Exception ex)
         {
             ex.Data[FailureDataKey] = true;
             return false;

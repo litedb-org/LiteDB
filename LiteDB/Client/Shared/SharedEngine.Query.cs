@@ -63,7 +63,7 @@ namespace LiteDB
                 }
                 if (needsEngine)
                 {
-                    var readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner, collection, query);
+                    var readOnly = this.TryOpenSnapshot(recoveredAbandonedOwner);
                     if (readOnly != null) return this.QuerySnapshot(collection, query, readOnly);
                     // The file needs a writable open first (creation, upgrade, index
                     // migration, format promotion, auto-rebuild): proceed as before.
@@ -132,8 +132,7 @@ namespace LiteDB
                 settings.SharedReadSnapshot = true;
                 settings.CoordinationSignals = null;
                 snapshot = new LiteEngine(settings);
-                this.ReportSnapshotDamage(snapshot, collection, query);
-                var reader = snapshot.Query(collection, query);
+                var reader = this.ReadSnapshot(snapshot, collection, query);
                 var ownedSnapshot = snapshot;
                 var ownedLease = lease;
                 var owner = this.AddLocalReader();
@@ -255,7 +254,7 @@ namespace LiteDB
                         return this.QueryCore(collection, query);
                     }
                 }
-                reader = snapshot.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot, collection, query);
 
                 List<BsonValue> prefix = null;
                 // A stateful user callback must not see a discarded prefix; with one the
@@ -338,7 +337,7 @@ namespace LiteDB
         /// (missing or empty file, pending upgrade, index migration or format promotion)
         /// wrote nothing, and an invalid-state header must reach AutoRebuild.
         /// </summary>
-        private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner, string collection, Query query)
+        private LiteEngine TryOpenSnapshot(bool recoveredAbandonedOwner)
         {
             // The writable engine repeats a read that failed on damage before it does anything else
             if (Volatile.Read(ref _damagedReads) != null) return null;
@@ -361,7 +360,6 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
-            this.ReportSnapshotDamage(snapshot, collection, query);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif

@@ -65,7 +65,7 @@ namespace LiteDB.Tests.Issues
         /// The write that cut a list went to a wrong place: into the free space of an index page, or over a link above the
         /// lowest level, which no 5.x release checks.
         /// </summary>
-        private static void AddStrayBytes(DamagedLegacyFile source)
+        private static void AddStrayBytes(DamagedLegacyFile source, bool links = true)
         {
             foreach (var pageID in source.Pages(Rows, PageType.Index))
             {
@@ -75,9 +75,29 @@ namespace LiteDB.Tests.Issues
                 page.Write((ushort)77, BasePage.CalcLengthAddr((byte)(next + 1)));
             }
 
+            if (!links) return;
+
             var single = source.Nodes(Rows, "name").First(x => x.Levels == 1).Position;
             var tall = source.Nodes(Rows, "name").First(x => x.Levels > 1).Position;
             source.Segment(tall).Write(single, 12 + 2 * PageAddress.SIZE);
+        }
+
+        [Fact]
+        public void Bytes_in_the_free_space_of_an_index_page_do_not_disturb_a_healthy_collection()
+        {
+            var source = new DamagedLegacyFile();
+            AddStrayBytes(source, links: false);
+            using var file = new TempFile();
+            source.Save(file.Filename, null);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                var rows = db.GetCollection(Rows);
+                foreach (var id in Enumerable.Range(100, 200)) rows.Insert(DamagedLegacyFile.Row(id));
+                rows.Count("$.name >= 'name'").Should().Be(DamagedLegacyFile.RowCount + 200);
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
         }
 
         [Theory]

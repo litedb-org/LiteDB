@@ -113,7 +113,7 @@ namespace LiteDB.Engine
 
             try
             {
-                return this.ReadDocument("", colID, result.GetValue().Buffer, address, ref pageInfo, out var extend)["_id"] == id && !extend;
+                return this.WereEqual(this.ReadDocument("", colID, result.GetValue().Buffer, address, ref pageInfo, out var extend)["_id"], id) && !extend;
             }
             catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
@@ -156,7 +156,7 @@ namespace LiteDB.Engine
                 // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
                 if (isDeleted && !isKnown && doubtfulPages.Contains(entry.Value.PageID))
                 {
-                    this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page holds other documents", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                    this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page lost it, or holds the documents of another page", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                 }
                 else if (isDeleted && !isKnown && _logIndexMap.TryGetValue(item.IndexPageID, out var keyVersion) &&
                     (!_logIndexMap.TryGetValue(entry.Value.PageID, out var pageVersion) || pageVersion < keyVersion))
@@ -179,10 +179,10 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>The data pages whose documents have other ids than the primary key lists there.</summary>
+        /// <summary>The data pages that lost slots, or whose documents have other ids than the primary key lists there.</summary>
         private HashSet<uint> GetDoubtfulPages(DocumentScan scan, List<uint> indexPages)
         {
-            var pages = new HashSet<uint>(scan.Lost.Keys.Select(x => x.PageID));
+            var pages = new HashSet<uint>(scan.Lost.Keys.Select(x => x.PageID).Concat(_pagesWithLostSlots));
 
             if (scan.UnconfirmedIDs.Count == 0) return pages;
 
@@ -292,7 +292,7 @@ namespace LiteDB.Engine
                 var doc = this.ReadDocument(collection, colID, result.GetValue().Buffer, address, ref pageInfo, out _);
 
                 // An address can be damaged too, or its block can be in use by another document.
-                ENSURE(doc["_id"] == id, "The primary key leads to document {0}", doc["_id"]);
+                ENSURE(this.WereEqual(doc["_id"], id), "The primary key leads to document {0}", doc["_id"]);
 
                 return doc;
             }

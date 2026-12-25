@@ -17,6 +17,8 @@ namespace LiteDB
             LiteDB.Engine.RebuildRecovery.EnsureAvailable(_settings);
 #if NET8_0_OR_GREATER
             this.EnsureCoordination(allowCreate: !final, writing: true);
+#else
+            SharedCoordinationFallback.RevokeIfPresent(_settings.Filename);
 #endif
             if (!final) this.ConfirmDamage();
 #if NET8_0_OR_GREATER
@@ -26,8 +28,6 @@ namespace LiteDB
             // A valid open only reconstructs local state. Actual recovery/migration
             // mutations announce their own structural regions before touching storage.
             var recovering = _coordination?.BeginOpenRecovery() ?? false;
-#else
-            SharedCoordinationFallback.RevokeIfPresent(_settings.Filename);
 #endif
             LiteDB.Engine.LiteEngine opened = null;
             try

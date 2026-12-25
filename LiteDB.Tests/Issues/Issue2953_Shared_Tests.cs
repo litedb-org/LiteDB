@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Engine;
@@ -136,7 +137,7 @@ namespace LiteDB.Tests.Issues
                 using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
                 {
                     var target = output.Replace('\\', '/');
-                    var error = Record.Exception(() => db.Execute($"SELECT $ FROM $query(\"SELECT $ INTO $file({{ filename: '{target}', overwriteFile: true }}) FROM rows\")").ToArray());
+                    var error = Record.Exception(() => db.Execute($"SELECT $ FROM $query(\"SELECT $ INTO $file({{ filename: '{target}', overwritten: true }}) FROM rows\")").ToArray());
                     Issue2953_Tests.AssertDamage(error);
                     File.WriteAllText(output, "mine");
                 }
@@ -147,6 +148,85 @@ namespace LiteDB.Tests.Issues
             {
                 File.Delete(output);
             }
+        }
+
+        [Fact]
+        public void Dispose_waits_for_another_connection_to_mark_the_file()
+        {
+            using var file = new TempFile();
+            Save(file.Filename);
+            using var peer = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared);
+            using var held = new ManualResetEventSlim();
+            var transaction = new Thread(() =>
+            {
+                peer.BeginTrans();
+                peer.GetCollection("others").Update(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
+                held.Set();
+                Thread.Sleep(200);
+                peer.Rollback();
+            });
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
+            {
+                Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection("rows").FindAll().Count()));
+                transaction.Start();
+                held.Wait(TimeSpan.FromMinutes(1)).Should().BeTrue();
+            }
+
+            AssertMarked(file.Filename);
+            transaction.Join();
+        }
+
+        [Fact]
+        public void Other_connections_see_every_checkpoint_after_one_marked_the_file()
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            Save(file.Filename);
+            using var first = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared, autoRebuild: true);
+            using var second = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared, autoRebuild: true);
+            for (var i = 0; i < 4; i++)
+            {
+                first.GetCollection("others").Count().Should().Be(1);
+                second.GetCollection("others").Count().Should().Be(1);
+            }
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => first.GetCollection("rows").FindAll().Count()));
+            first.GetCollection("others").Count().Should().Be(1); // marks and rebuilds the file
+            second.GetCollection("others").Upsert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
+            first.GetCollection("big").Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('x', 6000) }));
+            for (var i = 0; i < 4; i++) second.GetCollection("others").FindAll().Count().Should().Be(1);
+            first.Checkpoint();
+
+            second.GetCollection("big").FindAll().Count().Should().Be(40);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Damage_that_a_read_transformation_finds_in_another_database_does_not_mark_this_one(bool shared)
+        {
+            using var damaged = new TempFile();
+            Save(damaged.Filename);
+            using var file = new TempFile();
+            using (var engine = new LiteEngine(file.Filename)) engine.Insert("a", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            using var other = Issue2953_Tests.Open(damaged.Filename, null, ConnectionType.Direct, readOnly: true);
+            var settings = new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (_, value) => { other.GetCollection("rows").FindAll().Count(); return value; }
+            };
+
+            using (var engine = shared ? (ILiteEngine)new SharedEngine(settings) : new LiteEngine(settings))
+            {
+                Issue2953_Tests.AssertDamage(Record.Exception(() =>
+                {
+                    using var reader = engine.Query("a", new Query());
+                    while (reader.Read()) { }
+                }));
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
         }
 
         private static void AssertMarked(string filename) =>

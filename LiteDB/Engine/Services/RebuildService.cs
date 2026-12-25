@@ -93,7 +93,7 @@ namespace LiteDB.Engine
 
             using (var reader = _fileVersion == 7 ?
                 new FileReaderV7(_settings) :
-                (IFileReader)new FileReaderV8(_settings, options.Errors) 
+                (IFileReader)new FileReaderV8(_settings, options.Errors)
                 {
                     Collation = options.Collation ?? currentCollation ?? Collation.Default,
                     SourceCollation = currentCollation ?? Collation.Default

@@ -2,7 +2,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -238,22 +237,20 @@ namespace LiteDB
         {
             IBsonDataReader reader = null;
             int? local = null;
-            DamagedRead read = null;
             var released = false;
             try
             {
 #if DEBUG || TESTING
                 CoordinationStage?.Invoke("admitted");
 #endif
-                read = this.AddRead(snapshot, collection, query);
-                reader = snapshot.Engine.Query(collection, query);
+                reader = this.ReadSnapshot(snapshot.Engine, collection, query);
                 var buffered = TryBuffer(reader, out var prefix);
                 if (buffered != null)
                 {
                     reader.Dispose();
                     reader = null;
                     released = true;
-                    this.ReleaseCached(snapshot, null, read);
+                    this.ReleaseCached(snapshot, null);
                     return buffered;
                 }
                 local = this.AddLocalReader();
@@ -266,7 +263,7 @@ namespace LiteDB
                     Interlocked.Increment(ref MeasuredStreamingReaders);
 #endif
                 }
-                var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local, read),
+                var result = new SharedDataReader(continued, () => this.ReleaseCached(snapshot, local),
                     ownsResources: true, leaseFiles: _readers.LeaseFiles);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
@@ -283,14 +280,14 @@ namespace LiteDB
                         snapshot.Retired = true;
                         if (ReferenceEquals(snapshot, _cachedSnapshot)) _cachedSnapshot = null;
                     }
-                    if (!released) this.ReleaseCached(snapshot, local, read);
+                    if (!released) this.ReleaseCached(snapshot, local);
                 }
                 throw;
             }
             finally { if (workStarted != 0) this.RecordCachedWork(Stopwatch.GetTimestamp() - workStarted); }
         }
 
-        private void ReleaseCached(CachedSharedSnapshot snapshot, int? local, DamagedRead read)
+        private void ReleaseCached(CachedSharedSnapshot snapshot, int? local)
         {
             var checkpoint = false;
             try
@@ -298,7 +295,6 @@ namespace LiteDB
                 lock (_snapshotGate)
                 {
                     snapshot.Readers--;
-                    if (read != null) snapshot.Reads = snapshot.Reads.Where(x => x != read).ToArray();
                     snapshot.LastUse = Environment.TickCount64;
                     if (snapshot.Readers == 0)
                     {
@@ -323,23 +319,6 @@ namespace LiteDB
                 if (local.HasValue) this.RemoveLocalReader(local.Value);
                 else if (checkpoint) this.CheckpointAfterLastReader();
             }
-        }
-
-        /// <summary>One engine serves all these readers: when damage closes it, any of them can have found it.</summary>
-        private DamagedRead AddRead(CachedSharedSnapshot snapshot, string collection, Query query)
-        {
-            if (_settings.ReadOnly) return null;
-
-            var read = new DamagedRead(collection, query);
-
-            lock (_snapshotGate)
-            {
-                snapshot.Reads = snapshot.Reads.Append(read).ToArray();
-                // Without the gate: its owner can wait for the engine, which waits for this call
-                snapshot.Engine.DamageFound = () => this.AddDamagedReads(snapshot.Reads);
-            }
-
-            return read;
         }
 
         private void ExpireSnapshot()
@@ -410,8 +389,6 @@ namespace LiteDB
             internal IDisposable Lease { get; set; }
             internal SharedCoordinationStatus Status { get; }
             internal int Readers;
-            // the queries of these readers; replaced under the snapshot gate, never changed
-            internal volatile DamagedRead[] Reads = Array.Empty<DamagedRead>();
             internal bool Retired;
             internal bool HadStreamingReader;
             internal long LastUse = Environment.TickCount64;

@@ -199,10 +199,103 @@ namespace LiteDB.Tests.Issues
             Issue2953_Tests.AssertDamage(Record.Exception(() => db.Execute("SELECT $ FROM $page_list").ToArray()));
         }
 
-        private static string[] Rebuild(string filename)
+        [Theory]
+        [InlineData(BasePage.P_PAGE_TYPE, 9)]
+        [InlineData(BasePage.P_COL_ID, 99)]
+        [InlineData(BasePage.P_COL_ID, -1)]
+        [InlineData(BasePage.P_ITEMS_COUNT, 0)]
+        [InlineData(BasePage.P_HIGHEST_INDEX, 255)]
+        public void A_document_whose_id_was_updated_in_another_case_stays_in_its_collection(int position, int value)
+        {
+            var collation = new Collation("en-US/IgnoreCase");
+            var bytes = Legacy(db =>
+            {
+                db.GetCollection("b").Insert(new BsonDocument { ["_id"] = 1, ["p"] = new string('x', 5000) });
+                db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "ABC" });
+                db.GetCollection("a").Update(new BsonDocument { ["_id"] = "abc", ["v"] = 1 }).Should().BeTrue();
+            }, collation);
+            var pages = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE))
+                .Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data).ToArray();
+            // -1: the number of the other collection
+            pages[1][position] = (byte)(value < 0 ? pages[0].ReadUInt32(BasePage.P_COL_ID) : (uint)value);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Rebuild(file.Filename, collation).Should().NotBeEmpty();
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            rebuilt.GetCollection("a").FindAll().Select(x => x["_id"].AsString).Should().Equal("abc");
+            rebuilt.GetCollection("b").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+            rebuilt.GetCollectionNames().Should().BeEquivalentTo("a", "b", "_rebuild_errors");
+        }
+
+        [Fact]
+        public void An_automatic_rebuild_compares_ids_with_the_collation_of_the_file()
+        {
+            var bytes = Legacy(db => db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "qwertz" }), new Collation("en-US/None"));
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data);
+            page[DamagedLegacyFile.Find(page, "qwertz")] = (byte)'Q';
+            bytes[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, AutoRebuild = true });
+
+            db.GetCollection("_rebuild_errors").Count("$.message LIKE '%the primary key has another _id for it%'").Should().Be(1);
+        }
+
+        [Fact]
+        public void A_rebuild_to_another_collation_compares_ids_with_the_old_one()
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Collation = new Collation("en-US/IgnoreCase") });
+            db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "ABC" });
+            db.GetCollection("a").Update(new BsonDocument { ["_id"] = "abc" }).Should().BeTrue();
+
+            db.Rebuild(new RebuildOptions { Collation = new Collation("en-US/None") });
+
+            db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            db.GetCollection("a").FindById("abc")["_id"].AsString.Should().Be("abc");
+            db.Collation.SortOptions.Should().Be(System.Globalization.CompareOptions.None);
+        }
+
+        [Fact]
+        public void Documents_in_a_torn_slot_table_are_named()
+        {
+            var source = new DamagedLegacyFile();
+            var pageID = source.RowAddress(23).PageID;
+            var rows = source.RowsOnPage(pageID).Where(x => source.RowAddress(x).PageID == pageID).ToArray();
+            source.Page(pageID).Clear(PAGE_SIZE - 512, 512);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            source.Save(file.Filename, null);
+
+            var errors = Rebuild(file.Filename);
+
+            rows.Length.Should().BeGreaterThan(3);
+            foreach (var id in rows) errors.Should().Contain(x => x.StartsWith($"Document {id} at ") && x.Contains("is lost"));
+        }
+
+        private static byte[] Legacy(Action<LiteDatabase> fill, Collation collation)
+        {
+            using var stream = new MemoryStream();
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), CompactStorage = CompactStorageMode.Legacy, Collation = collation })))
+            {
+                fill(db);
+                db.Checkpoint();
+            }
+            using var legacy = ChecksumTestFiles.Copy(stream.ToArray());
+            ChecksumTestFiles.MakeLegacy(legacy, new MemoryStream(), null);
+            return legacy.ToArray();
+        }
+
+        private static string[] Rebuild(string filename, Collation collation = null)
         {
             var options = new RebuildOptions();
-            new RebuildService(new EngineSettings { Filename = filename }).Rebuild(options, Collation.Default);
+            new RebuildService(new EngineSettings { Filename = filename }).Rebuild(options, collation ?? Collation.Default);
             return options.Errors.Select(x => x.Message).ToArray();
         }
     }

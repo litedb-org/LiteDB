@@ -26,7 +26,8 @@ namespace LiteDB.Engine
             options = options ?? new RebuildOptions();
             var password = options.ResolvePassword(_settings.Password);
 
-            var collation = options.Collation ?? new Collation(this.Pragma(Pragmas.COLLATION));
+            var stored = new Collation(this.Pragma(Pragmas.COLLATION));
+            var collation = options.Collation ?? stored;
 
             // Rebuild replaces the database files and all engine services. Wait for
             // existing transactions to finish and prevent a new one from being
@@ -44,7 +45,7 @@ namespace LiteDB.Engine
             try
             {
                 // return how many bytes of diference from original/rebuild version
-                diff = rebuilder.Rebuild(options, collation);
+                diff = rebuilder.Rebuild(options, stored);
             }
             catch (Exception ex)
             {

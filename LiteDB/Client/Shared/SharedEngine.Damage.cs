@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -10,7 +10,7 @@ namespace LiteDB
     public partial class SharedEngine
     {
         // Reads that can have failed on damage. They ran on a read-only snapshot, which cannot mark the file.
-        private List<DamagedRead> _damagedReads;
+        private DamagedRead[] _damagedReads;
 
         private sealed class DamagedRead
         {
@@ -26,29 +26,43 @@ namespace LiteDB
             internal Query Query { get; }
         }
 
-        private void ReportSnapshotDamage(LiteEngine snapshot, string collection, Query query)
+        /// <summary>Query a read-only snapshot, and remember the query when it fails on damage, now or while it is read.</summary>
+        private IBsonDataReader ReadSnapshot(LiteEngine snapshot, string collection, Query query)
         {
-            if (_settings.ReadOnly) return;
+            // These can write files and data, so they must not run twice
+            if (_settings.ReadOnly || collection == null ||
+                collection.StartsWith("$query", StringComparison.OrdinalIgnoreCase) ||
+                collection.StartsWith("$file", StringComparison.OrdinalIgnoreCase)) return snapshot.Query(collection, query);
 
             var read = new DamagedRead(collection, query);
 
-            snapshot.DamageFound = () => this.AddDamagedReads(new[] { read });
+            try
+            {
+                return new DamageReportingReader(snapshot.Query(collection, query), ex => this.AddDamagedRead(read, ex));
+            }
+            catch (Exception ex) when (this.AddDamagedRead(read, ex))
+            {
+                throw;
+            }
         }
 
-        private void AddDamagedReads(IEnumerable<DamagedRead> reads)
+        // Runs as an exception filter, so the exception passes with its own stack trace
+        private bool AddDamagedRead(DamagedRead read, Exception ex)
         {
-            List<DamagedRead> before, after;
+            if (!(ex is LiteException error) || error.ErrorCode != LiteException.INVALID_DATAFILE_STATE || CallerItems.Failed(ex)) return false;
 
-            // These can write files and data
-            reads = reads.Where(x => x.Collection != null && !x.Collection.StartsWith("$query", StringComparison.OrdinalIgnoreCase) && !x.Collection.StartsWith("$file", StringComparison.OrdinalIgnoreCase)).ToArray();
+            DamagedRead[] before, after;
 
             do
             {
                 before = Volatile.Read(ref _damagedReads);
-                after = new List<DamagedRead>(reads);
-                if (before != null) after.AddRange(before);
+                if (before?.Contains(read) == true) break;
+                // The first one found the damage, which can have closed the engine of the others
+                after = (before ?? Array.Empty<DamagedRead>()).Append(read).ToArray();
             }
             while (Interlocked.CompareExchange(ref _damagedReads, after, before) != before);
+
+            return false;
         }
 
         /// <summary>
@@ -88,7 +102,17 @@ namespace LiteDB
 
         private void ConfirmDamageOnDispose()
         {
-            if (Volatile.Read(ref _damagedReads) == null || !this.TryEnterForCleanup(out var abandoned)) return;
+            if (Volatile.Read(ref _damagedReads) == null) return;
+
+            var waited = Stopwatch.StartNew();
+            bool abandoned;
+
+            // Another connection can hold the mutex for a moment
+            while (!this.TryEnterForCleanup(out abandoned))
+            {
+                if (waited.Elapsed >= DisposeCheckpointWait) return;
+                Thread.Sleep(10);
+            }
 
             try
             {

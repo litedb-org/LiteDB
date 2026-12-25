@@ -278,7 +278,17 @@ namespace LiteDB.Engine
         {
             if (_settings?.ReadTransform is null) return value;
 
-            var result = _settings.ReadTransform(collection, value);
+            BsonValue result;
+
+            try
+            {
+                result = _settings.ReadTransform(collection, value);
+            }
+            catch (Exception ex) when (CallerItems.Mark(ex))
+            {
+                throw;
+            }
+
             if (value is BsonDocument source && result is BsonDocument target)
                 target.IsProjectionValue = source.IsProjectionValue;
             return result;

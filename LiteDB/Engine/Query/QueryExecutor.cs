@@ -80,7 +80,7 @@ namespace LiteDB.Engine
 
             if (isNew)
             {
-                enumerable = enumerable.OnDispose(() => _monitor.ReleaseTransaction(transaction));
+                enumerable = enumerable.OnDispose(() => this.Release(transaction));
             }
 
             // return new BsonDataReader with IEnumerable source
@@ -163,6 +163,20 @@ namespace LiteDB.Engine
                     }
                 }
             };
+        }
+
+        private void Release(TransactionService transaction)
+        {
+            try
+            {
+                _monitor.ReleaseTransaction(transaction);
+            }
+            catch (AggregateException)
+            {
+                // A failure in another thread closes the engine, and both release these pages: report that failure
+                _state.ThrowIfStopped();
+                throw;
+            }
         }
 
         /// <summary>
