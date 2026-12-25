@@ -217,6 +217,61 @@ namespace LiteDB.Tests.Internals
             Ids(reopened, "second").First().Should().Be(0);
         }
 
+        /// <summary>The same for the sync of the directory that holds the log's name, on an engine that never synced it.</summary>
+        [Fact]
+        public async Task Commit_whose_directory_sync_failed_is_not_saved_by_the_sync_of_a_checkpoint()
+        {
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no directory syncs there
+            using var file = new TempFile();
+            using (var source = new TempFile())
+            using (var db = new LiteDatabase(source.Filename))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Row(0));
+                // A killed process: the log still holds the row, so that the next engine has something to checkpoint.
+                File.WriteAllBytes(file.Filename, TempFile.ReadAllBytesShared(source.Filename));
+                File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), TempFile.ReadAllBytesShared(FileHelper.GetLogFile(source.Filename)));
+            }
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                Thread waiter = null;
+                var covered = 0;
+                engine.SimulateDataWriteFail = page => throw new IOException(Failure);
+                NativeFileSync.SimulateDirectoryErrno = path =>
+                {
+                    if (Thread.CurrentThread != waiter) { Interlocked.Increment(ref covered); return 0; }
+                    held.Set();
+                    release.Wait(Bound).Should().BeTrue();
+                    return 5;
+                };
+                try
+                {
+                    var waiting = GroupCommitBarrierGate.Run(() =>
+                    {
+                        waiter = Thread.CurrentThread;
+                        db.GetCollection("rows").Insert(Row(1));
+                    });
+                    held.Wait(Bound).Should().BeTrue();
+                    var checkpointing = GroupCommitBarrierGate.Run(() => engine.Checkpoint());
+                    SpinWait.SpinUntil(() => engine.StorageUncertain, Bound).Should().BeTrue();
+                    covered.Should().BeGreaterThan(0, "the checkpoint synced the log and its name");
+                    release.Set();
+                    (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
+                    (await Ends(waiting)).Should().BeAssignableTo<IOException>("the commit's own directory sync failed");
+                }
+                finally
+                {
+                    release.Set();
+                    NativeFileSync.SimulateDirectoryErrno = null;
+                }
+            }
+            using var reopened = new LiteDatabase(file.Filename);
+            Ids(reopened, "rows").First().Should().Be(0);
+        }
+
         private static int[] Ids(LiteDatabase db, string name) =>
             db.GetCollection(name).Query().OrderBy("_id").ToArray().Select(x => x["_id"].AsInt32).ToArray();
 
