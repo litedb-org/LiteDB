@@ -147,6 +147,7 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.l[*].a .b", "$.l[*].a")]
         [InlineData("$. a", "$")]
         [InlineData("$...a", "$")]
+        [InlineData("$.a-.", "$.[\"a-\"]")]
         [InlineData("$.l[*].[0]", "$.l[*]")]
         [InlineData("$.a[@.b = 1.5].c", "$.a[@.b = 1.5].c")]
         [InlineData("@ .a", "@")]

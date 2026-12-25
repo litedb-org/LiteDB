@@ -24,8 +24,8 @@ namespace LiteDB.Engine
             public List<LossV7> Losses = new List<LossV7>();
             public long Count;
 
-            // entries of the _id index by the data page they lead to, for the damaged pages only
-            public Dictionary<uint, List<IndexNodeV7>> Entries = new Dictionary<uint, List<IndexNodeV7>>();
+            // entries of the _id index by the data page they lead to, read only if a damaged entry needs them
+            public ILookup<uint, IndexNodeV7> Entries;
         }
 
         private readonly PageReaderV7 _reader;
@@ -266,13 +266,10 @@ namespace LiteDB.Engine
             // two blocks with the same index: the entry can mean the other one
             if (_indexes.IsReferenced(block.Position) == false || page.FindBlocks(block.Position.Index).Count > 1) return false;
 
-            if (state.Entries.TryGetValue(page.PageID, out var entries) == false)
-            {
-                entries = this.ReadNodes(_indexes.GetPrimaryPages(state.Collection)).Where(x => x.DataBlock.PageID == page.PageID).ToList();
-                state.Entries[page.PageID] = entries;
-            }
+            // reading the whole index for each damaged page would take minutes in a large file
+            state.Entries = state.Entries ?? this.ReadNodes(_indexes.GetPrimaryPages(state.Collection)).ToLookup(x => x.DataBlock.PageID);
 
-            return entries.Any(x => x.DataBlock.Equals(block.Position) && ContentReaderV7.IsSameKey(key, x.ReadKey()));
+            return state.Entries[page.PageID].Any(x => x.DataBlock.Equals(block.Position) && ContentReaderV7.IsSameKey(key, x.ReadKey()));
         }
 
         private BsonDocument ReturnConfirmed(State state, IndexNodeV7 node, DataBlockV7 block, ContentV7 content)

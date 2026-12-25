@@ -23,7 +23,7 @@ namespace LiteDB.Engine
             @"(?<close>[\)\}])|" +
             @"(?<minus>-)(?=-)|" +
             // what ends an expression in v4: a comparison, a value behind a value, or a dot without a field name
-            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
+            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$@])\s+(?=[\w'\$@\[\{\.])|(?<dot>(?<=[\$@\w\]\-])\.(?![\$\-\w])))", RegexOptions.ExplicitCapture);
 
         /// <exception cref="LiteException">The current syntax cannot express a part of it</exception>
         public static string Translate(string expression)
