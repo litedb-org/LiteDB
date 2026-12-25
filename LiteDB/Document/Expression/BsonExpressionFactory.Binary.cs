@@ -21,6 +21,8 @@ namespace LiteDB
             // test left/right scalar
             var isLeftEnum = operation.StartsWith("ALL") || operation.StartsWith("ANY");
 
+            // The operator converts a scalar left side again when its text is parsed.
+            var written = left;
             if (isLeftEnum && left.IsScalar) left = ConvertToEnumerable(left);
             //if (isLeftEnum && left.IsScalar) throw new LiteException(0, $"Left expression `{left.Source}` must return multiples values");
             if (!isLeftEnum && !left.IsScalar) throw new LiteException(0, $"Left expression `{left.Source}` returns more than one result. Try use ANY or ALL before operant.");
@@ -60,7 +62,8 @@ namespace LiteDB
                     Expression = Expression.Call(method, args.ToArray()),
                     Left = left,
                     Right = right,
-                    Source = BsonExpressionFormatter.Binary(src, left, right)
+                    Source = BsonExpressionFormatter.Binary(src, left, right),
+                    ExactSource = IsExact(left, right) ? null : BsonExpressionFormatter.Binary(src, written, right, exact: true)
                 };
             }
 

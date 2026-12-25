@@ -619,7 +619,9 @@ namespace LiteDB
                 IsScalar = true,
                 Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(item0.Fields).AddRange(item1.Fields),
                 Expression = Expression.Call(_arrayInitMethod, new Expression[] { arrValues }),
-                Source = item0.Source + " AND " + item1.Source
+                Source = BsonExpressionFormatter.Binary(" AND ", item0, item1),
+                ExactSource = item0.IsSourceExact && item1.IsSourceExact ? null :
+                    BsonExpressionFormatter.Binary(" AND ", item0, item1, exact: true)
             };
         }
 

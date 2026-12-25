@@ -31,6 +31,24 @@ namespace LiteDB
         /// </summary>
         public string Source { get; internal set; }
 
+        private string _exactSource;
+
+        /// <summary>
+        /// Text that parses back to this same expression. Source writes the implicit conversion of a path into a
+        /// sequence as `path[*]`, which yields nothing where the path is no array, while the conversion yields the value
+        /// itself. Whatever identifies, stores or parses an expression again must use this text, not Source.
+        /// </summary>
+        internal string ExactSource
+        {
+            get => _exactSource ?? this.Source;
+            set => _exactSource = value;
+        }
+
+        /// <summary>
+        /// False if Source also describes an expression with another meaning.
+        /// </summary>
+        internal bool IsSourceExact => _exactSource == null;
+
         /// <summary>
         /// Indicate expression type
         /// </summary>

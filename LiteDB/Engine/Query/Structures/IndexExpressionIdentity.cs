@@ -7,7 +7,28 @@ namespace LiteDB.Engine
     {
         internal static bool Matches(string indexSource, BsonExpression expression)
         {
-            return expression != null && (indexSource == expression.Source || MatchesMemberPath(indexSource, expression));
+            return expression != null && (MatchesExactly(indexSource, expression) ||
+                // `Tags ANY = 1` searches the index on `Tags[*]`. That index has no key for a document whose Tags is no
+                // array, so this selects only array items, as in every earlier version.
+                (!expression.IsScalar && indexSource == expression.Source));
+        }
+
+        /// <summary>
+        /// The index holds the values of this expression in every document.
+        /// </summary>
+        internal static bool MatchesExactly(string indexSource, BsonExpression expression)
+        {
+            return expression != null && (indexSource == expression.ExactSource || MatchesMemberPath(indexSource, expression));
+        }
+
+        /// <summary>
+        /// The text of an existing index was written for this expression. Earlier versions stored Source, so the check
+        /// that an index already exists must not tell expressions with the same Source apart.
+        /// </summary>
+        internal static bool WasStoredFor(string indexSource, BsonExpression expression)
+        {
+            return indexSource == expression.ExactSource || indexSource == expression.Source ||
+                BsonExpression.Create(indexSource).Source == expression.Source;
         }
 
         private static bool MatchesMemberPath(string indexSource, BsonExpression expression)

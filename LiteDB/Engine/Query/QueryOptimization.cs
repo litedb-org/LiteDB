@@ -313,7 +313,7 @@ namespace LiteDB.Engine
             var select = _queryPlan.Select.Expression;
             // SQL SELECT collects enumerable expressions into one array per group.
             // Match that behavior for fluent SELECT * without changing the caller's query.
-            if (!select.IsScalar) select = BsonExpression.Create("ARRAY(" + select.Source + ")", select.Parameters);
+            if (!select.IsScalar) select = BsonExpression.Create("ARRAY(" + select.ExactSource + ")", select.Parameters);
             var having = _query.Having;
             var groupOrderBy = (OrderBy)null;
 

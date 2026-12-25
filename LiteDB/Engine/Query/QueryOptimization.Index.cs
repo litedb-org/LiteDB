@@ -82,11 +82,15 @@ namespace LiteDB.Engine
             if (enumerable && !expression.IsANY) return null;
             // Preserve the previous left-side preference across all candidate indexes.
             if (expression.Right.IsValue)
-                foreach (var index in indexes)
-                    if (MatchesStoredIndex(index.Expression, expression.Left)) { value = expression.Right; return index; }
+            {
+                var index = this.FindStoredIndex(indexes, expression.Left);
+                if (index != null) { value = expression.Right; return index; }
+            }
             if (!enumerable && expression.Left.IsValue)
-                foreach (var index in indexes)
-                    if (MatchesStoredIndex(index.Expression, expression.Right)) { value = expression.Left; return index; }
+            {
+                var index = this.FindStoredIndex(indexes, expression.Right);
+                if (index != null) { value = expression.Left; return index; }
+            }
             return null;
         }
 

@@ -23,6 +23,11 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
 - `CollectionIndex.BsonExpr` is lazy for persisted indexes: ordinary reads use
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
+- An index stores the `ExactSource` of its expression, so later writes and a reopened
+  file evaluate what was asked for. A scalar expression may use only an index with that
+  same text. `Tags ANY = 1` may also use the index on `Tags[*]`, although that has no key
+  where `Tags` is no array. Files from before this rule hold the ambiguous `Source`:
+  their text keeps its parsed meaning, and `EnsureIndex` still recognizes such an index.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the

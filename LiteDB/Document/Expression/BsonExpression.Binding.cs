@@ -25,7 +25,7 @@ namespace LiteDB
         {
             return new BsonExpression
             {
-                Source = Source, Type = Type, IsImmutable = IsImmutable, IsVolatile = IsVolatile,
+                Source = Source, _exactSource = _exactSource, Type = Type, IsImmutable = IsImmutable, IsVolatile = IsVolatile,
                 Parameters = parameters, Left = Left?.BindCore(parameters), Right = Right?.BindCore(parameters),
                 UseSource = UseSource, Expression = Expression, IsScalar = IsScalar, IsANY = IsANY,
                 RequiresExactSort = RequiresExactSort,

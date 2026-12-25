@@ -9,6 +9,8 @@ namespace LiteDB.Engine
         private CollectionIndex FindStoredIndex(CollectionIndex[] indexes, BsonExpression expression)
         {
             foreach (var index in indexes)
+                if (IndexExpressionIdentity.MatchesExactly(index.Expression, expression)) return index;
+            foreach (var index in indexes)
                 if (MatchesStoredIndex(index.Expression, expression)) return index;
             return null;
         }

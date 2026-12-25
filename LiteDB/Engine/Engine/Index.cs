@@ -13,7 +13,7 @@ namespace LiteDB.Engine
         /// Read-only databases cannot create an index, but "ensure" of an index that already
         /// exists is a no-op and must keep working (common startup pattern).
         /// </summary>
-        private bool EnsureIndexReadOnly(string collection, string name, string expression, VectorIndexOptions vector = null)
+        private bool EnsureIndexReadOnly(string collection, string name, BsonExpression expression, VectorIndexOptions vector = null)
         {
             var exists = this.AutoReadTransaction(transaction =>
             {
@@ -23,7 +23,7 @@ namespace LiteDB.Engine
                 if (current == null) return false;
 
                 // same conflicts the writable path reports
-                if (current.Expression != expression || (vector != null && current.IndexType != 1)) throw LiteException.IndexAlreadyExist(name);
+                if (!IndexExpressionIdentity.WasStoredFor(current.Expression, expression) || (vector != null && current.IndexType != 1)) throw LiteException.IndexAlreadyExist(name);
 
                 if (vector != null) snapshot.ThrowIfDamagedVectorMetadata();
 
@@ -60,7 +60,7 @@ namespace LiteDB.Engine
             if (expression.Source == "$._id") return false; // always exists
 
             _state.Validate();
-            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression.Source);
+            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression);
 
             return this.AutoTransaction(transaction =>
             {
@@ -76,7 +76,7 @@ namespace LiteDB.Engine
                 if (current != null)
                 {
                     // but if expression are different, throw error
-                    if (current.Expression != expression.Source) throw LiteException.IndexAlreadyExist(name);
+                    if (!IndexExpressionIdentity.WasStoredFor(current.Expression, expression)) throw LiteException.IndexAlreadyExist(name);
 
                     return false;
                 }
@@ -84,7 +84,8 @@ namespace LiteDB.Engine
                 LOG($"create index `{collection}.{name}`", "COMMAND");
 
                 // create index head
-                var index = indexer.CreateIndex(name, expression.Source, unique);
+                // the stored text decides the keys of later writes, so it must mean what this build evaluates
+                var index = indexer.CreateIndex(name, expression.ExactSource, unique);
                 var count = 0u;
 
                 // read all objects (read from PK index)
@@ -147,7 +148,7 @@ namespace LiteDB.Engine
             if (name.StartsWith("$")) throw LiteException.InvalidIndexName(name, collection, "Index name can't start with `$`");
 
             _state.Validate();
-            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression.Source, options);
+            if (_settings.ReadOnly) return this.EnsureIndexReadOnly(collection, name, expression, options);
 
             return this.AutoTransaction(transaction =>
             {

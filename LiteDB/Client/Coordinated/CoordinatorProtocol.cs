@@ -128,7 +128,7 @@ namespace LiteDB.Client.Coordinated
 
         internal static BsonValue Expression(BsonExpression expression) => expression == null
             ? BsonValue.Null
-            : new BsonDocument { ["s"] = expression.Source, ["p"] = expression.Parameters ?? new BsonDocument() };
+            : new BsonDocument { ["s"] = expression.ExactSource, ["p"] = expression.Parameters ?? new BsonDocument() };
 
         internal static BsonExpression Expression(BsonValue value) => value.IsNull
             ? null

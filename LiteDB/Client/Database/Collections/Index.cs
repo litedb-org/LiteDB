@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using LiteDB.Engine;
 using LiteDB.Vector;
 using static LiteDB.Constants;
 
@@ -152,7 +153,7 @@ namespace LiteDB
             return new LiteQueryable<BsonDocument>(_context, "$indexes", new Query())
                 .ToDocuments()
                 .Where(x => x["collection"].AsString.Equals(_collection, StringComparison.OrdinalIgnoreCase))
-                .Where(x => x["expression"].AsString == expression.Source && x["indexType"].AsInt32 == indexType)
+                .Where(x => x["indexType"].AsInt32 == indexType && IndexExpressionIdentity.WasStoredFor(x["expression"].AsString, expression))
                 .ToArray();
         }
 

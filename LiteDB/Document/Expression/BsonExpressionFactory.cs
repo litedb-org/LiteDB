@@ -69,6 +69,7 @@ namespace LiteDB
             var result = Copy(target);
             result.Expression = Expression.Call(_memberPathMethod, target.Expression, Expression.Constant(field));
             result.Source = target.Source + "." + BsonExpressionFormatter.PathField(field);
+            result.ExactSource = target.IsSourceExact ? null : target.ExactSource + "." + BsonExpressionFormatter.PathField(field);
             return result;
         }
 
@@ -78,7 +79,9 @@ namespace LiteDB
             var result = Copy(target);
             result.Expression = Expression.Call(_arrayIndexMethod, target.Expression, Expression.Constant(index),
                 NestedTemplate(parameter), context.Root, context.Collation, context.Parameters);
-            result.Source = target.Source + "[" + (parameter?.Source ?? indexSource ?? index.ToString(CultureInfo.InvariantCulture)) + "]";
+            var position = indexSource ?? index.ToString(CultureInfo.InvariantCulture);
+            result.Source = target.Source + "[" + (parameter?.Source ?? position) + "]";
+            result.ExactSource = IsExact(target, parameter) ? null : target.ExactSource + "[" + (parameter?.ExactSource ?? position) + "]";
             if (parameter != null)
             {
                 result.IsImmutable &= parameter.IsImmutable;
@@ -105,7 +108,8 @@ namespace LiteDB
             var values = items.Select(x => x.IsScalar ? x : ConvertToArray(x)).ToArray();
             return Aggregate(BsonExpressionType.Array, values, parameters,
                 Expression.Call(_arrayInitMethod, Expression.NewArrayInit(typeof(BsonValue), values.Select(x => x.Expression))),
-                BsonExpressionFormatter.Array(values));
+                BsonExpressionFormatter.Array(values),
+                values.All(x => x.IsSourceExact) ? null : BsonExpressionFormatter.Array(values, exact: true));
         }
 
         internal static BsonExpression Document(IEnumerable<KeyValuePair<string, BsonExpression>> members, BsonDocument parameters)
@@ -116,11 +120,12 @@ namespace LiteDB
                 Expression.Call(_documentInitMethod,
                     Expression.NewArrayInit(typeof(string), fields.Select(x => Expression.Constant(x.Key))),
                     Expression.NewArrayInit(typeof(BsonValue), values.Select(x => x.Expression))),
-                BsonExpressionFormatter.Document(fields, values));
+                BsonExpressionFormatter.Document(fields, values),
+                values.All(x => x.IsSourceExact) ? null : BsonExpressionFormatter.Document(fields, values, exact: true));
         }
 
         private static BsonExpression Aggregate(BsonExpressionType type, BsonExpression[] children,
-            BsonDocument parameters, Expression expression, string source)
+            BsonDocument parameters, Expression expression, string source, string exactSource)
         {
             return new BsonExpression
             {
@@ -129,7 +134,7 @@ namespace LiteDB
                 IsVolatile = children.Any(x => x.IsVolatile),
                 IsScalar = true,
                 Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(children.SelectMany(x => x.Fields)),
-                Expression = expression, Source = source
+                Expression = expression, Source = source, ExactSource = exactSource
             };
         }
 
@@ -137,6 +142,7 @@ namespace LiteDB
         {
             var result = Copy(inner);
             result.Source = "(" + inner.Source + ")";
+            result.ExactSource = inner.IsSourceExact ? null : "(" + inner.ExactSource + ")";
             return result;
         }
 
@@ -148,7 +154,7 @@ namespace LiteDB
                 IsImmutable = expression.IsImmutable, UseSource = expression.UseSource, IsVolatile = expression.IsVolatile,
                 IsScalar = expression.IsScalar, IsANY = expression.IsANY, Fields = expression.Fields,
                 Expression = expression.Expression, Left = expression.Left, Right = expression.Right,
-                Source = expression.Source
+                Source = expression.Source, ExactSource = expression.IsSourceExact ? null : expression.ExactSource
             };
         }
     }

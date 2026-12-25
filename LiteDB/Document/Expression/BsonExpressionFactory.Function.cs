@@ -12,6 +12,8 @@ namespace LiteDB
             ExpressionContext context, BsonDocument parameters,
             bool convertScalarLeftToEnumerable = true, bool isScalarResult = false)
         {
+            // The function converts a scalar input again when its text is parsed.
+            var written = left;
             if (convertScalarLeftToEnumerable && left.IsScalar) left = ConvertToEnumerable(left);
             var args = new List<Expression> { context.Root, context.Collation, context.Parameters, left.Expression };
             var fields = new HashSet<string>(left.Fields, StringComparer.OrdinalIgnoreCase);
@@ -44,7 +46,9 @@ namespace LiteDB
                 Right = type == BsonExpressionType.VectorSim ? arguments[0] : null,
                 Parameters = parameters, IsImmutable = isImmutable, UseSource = useSource, IsVolatile = isVolatile,
                 IsScalar = isScalarResult, Fields = fields,
-                Expression = Expression.Call(method, args), Source = BsonExpressionFormatter.Function(name, left, right, arguments)
+                Expression = Expression.Call(method, args), Source = BsonExpressionFormatter.Function(name, left, right, arguments),
+                ExactSource = IsExact(left, right) && arguments.All(x => x.IsSourceExact) ? null :
+                    BsonExpressionFormatter.Function(name, written, right, arguments, exact: true)
             };
         }
 
