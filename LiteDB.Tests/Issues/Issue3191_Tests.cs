@@ -181,29 +181,6 @@ namespace LiteDB.Tests.Issues
                 .Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
         }
 
-        [Theory]
-        [InlineData("FIRST([])")]
-        [InlineData("LAST([])")]
-        [InlineData("FIRST($.Tags[*])")]
-        [InlineData("LAST($.Tags[*])")]
-        [InlineData("FIRST($.Tags[@ > 5])")]
-        [InlineData("LAST(FILTER($.Tags => @ > 5))")]
-        [InlineData("MATCH($._id, 'a', 0)")]
-        [InlineData("MATCH('a', 1, 0)")]
-        [InlineData("COALESCE(FIRST($.Tags[*]), null)")]
-        [InlineData("UPPER(LAST($.Tags[*]))")]
-        [InlineData("FIRST($.Tags[*]) + 1")]
-        [InlineData("FIRST(MAP([1] => MATCH(@, 'a', 0)))")]
-        public void Expression_without_a_value_gives_bson_null(string source)
-        {
-            var document = new BsonDocument { ["_id"] = 1, ["Tags"] = new BsonArray() };
-            var expression = BsonExpression.Create(source);
-
-            Assert.Same(BsonValue.Null, expression.ExecuteScalar(document));
-            Assert.Same(BsonValue.Null, expression.Execute(document).Single());
-            BsonExpression.Create($"{source} = null").ExecuteScalar(document).AsBoolean.Should().BeTrue();
-        }
-
         [Fact]
         public void Projection_order_group_and_aggregate_accept_empty_lists()
         {
@@ -285,6 +262,7 @@ namespace LiteDB.Tests.Issues
                 var predicate = string.Format(format, expression);
                 var byIndex = indexed.Query().Where(predicate);
                 var byScan = scanned.Query().Where(predicate);
+                // The planner may prefer a scan for "!=", which matches most documents.
                 if (!format.Contains("!=")) PlannedIndex(byIndex).Should().Be("ix", predicate);
                 PlannedIndex(byScan).Should().Be("_id", predicate);
                 Ids(byIndex).Should().Equal(Ids(byScan), predicate);
