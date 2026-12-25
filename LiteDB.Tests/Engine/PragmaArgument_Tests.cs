@@ -146,5 +146,25 @@ namespace LiteDB.Tests.Engine
             for (var i = 0; i < 5; i++) engine.Insert("col", new[] { new BsonDocument() }, BsonAutoId.Int32);
             log.Length.Should().BeGreaterThan(5 * Constants.PAGE_SIZE);
         }
+
+        [Theory]
+        [InlineData(32768)]
+        [InlineData(819200)]
+        public void A_full_database_can_be_rebuilt(int limit)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            db.Pragma("LIMIT_SIZE", limit);
+            var col = db.GetCollection("col");
+            Action fill = () =>
+            {
+                while (true) col.Insert(new BsonDocument { ["pad"] = new byte[3000] });
+            };
+            fill.Should().Throw<LiteException>();
+            var count = col.Count();
+            db.Rebuild();
+            col.Count().Should().Be(count);
+            db.Pragma("LIMIT_SIZE").AsInt64.Should().BeInRange(limit, limit + 8192);
+        }
     }
 }

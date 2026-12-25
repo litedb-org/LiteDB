@@ -14,16 +14,21 @@ An operation whose document source ends the operation's transaction (it calls `R
 or swallows the error of another write) now fails with an error. Before, it reported
 success for documents that were rolled back, or stopped the engine. `Commit` is refused
 while a write operation of the same transaction runs: a source could store half of it.
-`BeginTrans` beside an open query of the same transaction reports error code 143.
+In shared mode, `Commit` and `Rollback` outside an explicit transaction still return false
+and do nothing. A write that lost pages, because the log failed during a query of its source,
+is no longer committed without them.
+
+`BeginTrans` or `Commit` beside an open query of the same transaction, and a refused `Commit`
+in a source, report error code 143 (`TRANSACTION_IN_USE`). The transaction goes on. Before, a
+refused `Commit` in shared mode dropped it.
 
 A pragma value is checked as it is stored: `CHECKPOINT = '-5'`, `TIMEOUT = 0.4`,
 `TIMEOUT = '0'` and `TIMEOUT = false` were accepted and are now refused. The longest
 `TIMEOUT` is 2147483 seconds. Every write failed with a longer one. A file that has a
 refused value stored opens and rebuilds with the nearest valid one. A `CHECKPOINT` of
-262144 pages and more no longer checkpoints after every commit.
-
-A query that runs inside the document source of a write in shared mode now sees what that
-write has stored, also when its result is larger than 64 KB.
+262144 pages and more no longer checkpoints after every commit. A database that is larger
+than its `LIMIT_SIZE`, or has just reached it, can be rebuilt: the limit is raised to the size
+of the rebuilt file where it has to be.
 
 ## FileStorage replaces a file as a whole
 
@@ -33,20 +38,23 @@ ends or a write fails, the old file stays. After a failed write the stream store
 any more: open a new one.
 
 The last writer that opens a file wins. If another writer has opened or replaced the file
-since, or it was deleted, or a rollback removed the new content, `Write`, `Flush` and
-`Dispose` throw instead of storing it. They do nothing when the stream was flushed before
-and nothing was written since.
+since, or it was deleted, or a rollback removed the new content, the next `Write` that stores
+a chunk, `Flush` or `Dispose` throws instead of storing it. A `Write` that only fills the
+buffer does not notice, and after an error `Dispose` does nothing. Nothing happens either when
+the stream was flushed before and nothing was written since.
 
 For an existing file, the new content is written next to the old one and copied into place
 at the end. While that runs, the data file and the log together can need about five times
 the size of the new content; about twice its size can stay in the data file for later
 writes until a rebuild. This counts for `LIMIT_SIZE` as well. The copy also locks the files
-and chunks collections, so other file writes wait for it. For large files prefer `Upload`
+and chunks collections, so other file writes wait for it. A writer that waits longer than the
+`TIMEOUT` for these locks fails and has to start again. For large files prefer `Upload`
 outside a transaction, which replaces a file without the second copy. A new file is written
 once, as before.
 
 Disposing the stream stores what was written so far, also when the code between failed. Use
-`Upload` for a source that can fail: it stores all of it or nothing. While a stream is open,
+`Upload` for a source that can fail: it stores all of it or nothing. The source stream must not
+call `Commit` on the same database, which would store half of the file. While a stream is open,
 the chunks collection has a small document that marks its writer. It, and content that an
 interrupted writer left, are removed by the next write or deletion of the file, but not by
 an older version of LiteDB.

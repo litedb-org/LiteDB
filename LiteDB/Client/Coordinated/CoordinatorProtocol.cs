@@ -160,7 +160,8 @@ namespace LiteDB.Client.Coordinated
                 ["forUpdate"] = query.ForUpdate,
                 ["into"] = query.Into == null ? BsonValue.Null : query.Into,
                 ["intoAutoId"] = (int)query.IntoAutoId,
-                ["explain"] = query.ExplainPlan
+                ["explain"] = query.ExplainPlan,
+                ["stored"] = query.SkipReadTransform
             };
         }
 
@@ -176,7 +177,8 @@ namespace LiteDB.Client.Coordinated
                 ForUpdate = value["forUpdate"].AsBoolean,
                 Into = value["into"].IsNull ? null : value["into"].AsString,
                 IntoAutoId = (BsonAutoId)value["intoAutoId"].AsInt32,
-                ExplainPlan = value["explain"].AsBoolean
+                ExplainPlan = value["explain"].AsBoolean,
+                SkipReadTransform = value["stored"].AsBoolean
             };
             query.Includes.AddRange(value["includes"].AsArray.Select(Expression));
             query.Where.AddRange(value["where"].AsArray.Select(Expression));

@@ -283,13 +283,23 @@ namespace LiteDB
                 }
                 RejectAbandonedTransaction();
                 if (!_transactionRunning || _engine == null) return false;
+                var ended = true;
                 try { return commit ? _engine.Commit() : _engine.Rollback(); }
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
+                {
+                    // Refused, not ended: the transaction keeps its hold.
+                    ended = false;
+                    throw;
+                }
                 finally
                 {
-                    var use = _transactionUse;
-                    _transactionUse = null;
-                    _transactionRunning = false;
-                    CloseDatabase(use, hold: true);
+                    if (ended)
+                    {
+                        var use = _transactionUse;
+                        _transactionUse = null;
+                        _transactionRunning = false;
+                        CloseDatabase(use, hold: true);
+                    }
                 }
             }
             finally

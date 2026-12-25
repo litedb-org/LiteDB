@@ -223,8 +223,14 @@ namespace LiteDB.Engine
 
         private bool EndTransaction(string op, Func<LiteEngine, bool> local)
         {
+            var ended = true;
             try { return this.Execute(local, c => c.Call(new BsonDocument { ["op"] = op }).AsBoolean, false); }
-            finally { _transaction.Value = 0; }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
+            {
+                ended = false;
+                throw;
+            }
+            finally { if (ended) _transaction.Value = 0; }
         }
 
         #endregion

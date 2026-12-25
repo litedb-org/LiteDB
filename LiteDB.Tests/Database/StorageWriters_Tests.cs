@@ -445,5 +445,27 @@ namespace LiteDB.Tests.Database
             Verify(db, "old.bin").Should().Equal(Bytes(2 * Chunk, 1), "incomplete content is not stored");
             StagedChunks(db).Should().Be(0);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_failed_write_of_a_new_file_keeps_only_what_was_flushed(bool flush)
+        {
+            var engine = new BufferingEngine();
+            using var db = new LiteDatabase(engine);
+            var writer = Writer(db, "new.bin", Bytes(Chunk, 1));
+            if (flush) writer.Flush();
+            writer.Write(Bytes(Chunk, 2), 0, Chunk);
+            engine.Before = (operation, collection) =>
+            {
+                if (operation == "insert") throw new TimeoutException();
+            };
+            Action write = () => writer.Write(new byte[Chunk], 0, Chunk);
+            write.Should().Throw<TimeoutException>();
+            engine.Before = (operation, collection) => { };
+            writer.Dispose();
+            db.GetCollection("_chunks").Count().Should().Be(flush ? 1 : 0);
+            if (flush) Verify(db, "new.bin").Should().Equal(Bytes(Chunk, 1));
+        }
     }
 }

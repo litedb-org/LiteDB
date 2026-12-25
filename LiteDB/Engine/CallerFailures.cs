@@ -67,7 +67,6 @@ namespace LiteDB.Engine
                     }
                     catch (Exception ex)
                     {
-                        completed = true;
                         this.Record(ex);
                         throw;
                     }
@@ -79,8 +78,8 @@ namespace LiteDB.Engine
                 if (completed) this.Run(() => { enumerator.Dispose(); return true; });
                 else
                 {
-                    // An operation that failed by itself ends the source early. Its own error decides what happens
-                    // to the engine, so an error of that Dispose must not replace it, and is not recorded.
+                    // The source failed, or the operation did and ends the source early. That error is reported and
+                    // decides what happens to the engine: one of this Dispose must not replace it.
                     try { enumerator.Dispose(); }
                     catch (Exception) { }
                 }

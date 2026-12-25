@@ -255,6 +255,11 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Return the documents as they are stored, without <see cref="Engine.EngineSettings.ReadTransform"/>.
+        /// </summary>
+        internal void SkipReadTransform() => _query.SkipReadTransform = true;
+
+        /// <summary>
         /// Bypasses a specified number of documents in resultset and retun the remaining documents (same as Skip)
         /// </summary>
         public ILiteQueryableResult<T> Offset(int offset)

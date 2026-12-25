@@ -48,8 +48,11 @@ namespace LiteDB
         public const int CHECKSUM_MISMATCH = 140;
         /// <summary>An internal ANN search requires a connected, current vector index.</summary>
         public const int VECTOR_REPAIR_DEFERRED = 142;
-        /// <summary>BeginTrans cannot join the transaction of this thread while one of its queries is open.</summary>
-        public const int TRANSACTION_OPEN_CURSORS = 143;
+        /// <summary>
+        /// BeginTrans or Commit was refused because an open query or a running operation uses the transaction
+        /// of this thread. The transaction goes on.
+        /// </summary>
+        public const int TRANSACTION_IN_USE = 143;
 
         public const int INVALID_FORMAT = 200;
         public const int DOCUMENT_MAX_DEPTH = 201;

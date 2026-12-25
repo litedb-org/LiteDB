@@ -173,7 +173,15 @@ namespace LiteDB
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
 
-            var ownsTransaction = _db.BeginTrans();
+            var ownsTransaction = false;
+            try
+            {
+                ownsTransaction = _db.BeginTrans();
+            }
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
+            {
+                // The caller's transaction has an open query. The upload joins it, as in LiteFileStream.
+            }
             LiteFileStream<TFileId> writer = null;
             try
             {
@@ -186,7 +194,8 @@ namespace LiteDB
                     writer.Write(buffer, 0, buffered);
                 }
                 writer.Dispose();
-                if (ownsTransaction) _db.Commit();
+                if (ownsTransaction && !_db.Commit())
+                    throw new LiteException(0, "File '{0}' was not stored: the transaction of its upload was ended by another operation.", id);
                 return writer.FileInfo;
             }
             catch (Exception uploadError)

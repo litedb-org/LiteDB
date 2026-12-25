@@ -92,13 +92,13 @@ namespace LiteDB.Engine
         internal static Action<TransactionService> CopyingOpenCursors;
 #endif
 
+        /// <summary>Write operations of the owner thread that are in progress, nested ones included.</summary>
+        internal int RunningOperations;
+
         // A torn read is impossible here: List<T>.Count is a single aligned int read, and any
         // value it returns is one the list held at some instant, before or after a concurrent
         // add or removal. No caller holds the lock across its decision, so that is all the
         // answer can mean. The lock only orders the read with those updates.
-        /// <summary>Write operations of the owner thread that are in progress, nested ones included.</summary>
-        internal int RunningOperations;
-
         public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
 
         public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }

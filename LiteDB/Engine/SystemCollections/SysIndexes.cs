@@ -17,6 +17,9 @@ namespace LiteDB.Engine
             {
                 var snapshot = transaction.CreateSnapshot(LockMode.Read, collection.Key, false);
 
+                // dropped since the header was read
+                if (snapshot.CollectionPage == null) continue;
+
                 foreach(var index in snapshot.CollectionPage.GetCollectionIndexes())
                 {
                     yield return new BsonDocument

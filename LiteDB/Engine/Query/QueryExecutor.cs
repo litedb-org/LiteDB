@@ -84,7 +84,7 @@ namespace LiteDB.Engine
             }
 
             // return new BsonDataReader with IEnumerable source
-            return new BsonDataReader(enumerable, _collection, _state);
+            return new BsonDataReader(enumerable, _collection, _state, _query.SkipReadTransform);
 
             IEnumerable<BsonDocument> RunQuery()
             {

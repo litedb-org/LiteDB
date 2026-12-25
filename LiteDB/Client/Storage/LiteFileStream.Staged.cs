@@ -16,12 +16,15 @@ namespace LiteDB
         // What an ended process leaves behind is removed by the next writer of the file, or with the file.
         private bool _replaces;
 
-        // Upload in its own transaction, which locks the files and is rolled back as a whole.
+        // Upload in its own transaction, which locks the files and is rolled back as a whole. It writes over the
+        // stored file at once.
         private readonly bool _exclusive;
 
         // Stored in a marker beside the chunks while the stream is open. Every other writer and a deletion
         // remove the marker: without it, the chunks of this file may no longer be ours.
+        // An exclusive writer stores it with its first chunk: an empty file needs no chunks collection.
         private readonly BsonValue _writer = Guid.NewGuid();
+        private bool _marked;
 
         private int _chunkCount;
         private int _publishedChunks;
@@ -37,47 +40,74 @@ namespace LiteDB
 
         private void DeleteChunks(int first, int last) => _chunks.DeleteMany(CHUNK_RANGE, _fileId, first, last);
 
-        private bool IsOwner() => _exclusive || _chunks.FindById(this.ChunkId(MARKER))?["w"] == _writer;
+        /// <summary>
+        /// Read a chunk as it is stored and lock the chunks: without the ReadTransform of the caller, which would be
+        /// applied twice to a copied chunk, and from the running transaction also in shared mode, where a large
+        /// result would come from a snapshot.
+        /// </summary>
+        private BsonDocument FindStored(BsonValue id)
+        {
+            var query = _chunks.Query().Where("_id = @0", id);
+            (query as LiteQueryable<BsonDocument>)?.SkipReadTransform();
+            return query.ForUpdate().FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Whether the chunks and the record are still as this writer left them. The marker shows other writers and
+        /// deletions, the record shows a rollback of what this stream has published.
+        /// </summary>
+        private bool IsUnchanged(LiteFileInfo<TFileId> current)
+        {
+            if (!_marked) return !_chunks.Exists(CHUNK_RANGE, _fileId, MARKER, int.MaxValue);
+            if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return false;
+            if (_published == null) return _replaces || _exclusive || current == null;
+            return IsSameContent(current, _published);
+        }
 
         /// <summary>
         /// Take the file over from earlier writers. The last one to open it wins.
         /// </summary>
         private void Open()
         {
-            if (_exclusive)
-            {
-                this.DeleteChunks(MARKER, int.MaxValue);
-                return;
-            }
-
             this.InTransaction(() =>
             {
-                _replaces = _records.Exists("_id = @0", _fileId);
+                _replaces = !_exclusive && _records.Exists("_id = @0", _fileId);
                 // Chunks without a record belong to an upload that never ended.
                 this.DeleteChunks(MARKER, _replaces ? -1 : int.MaxValue);
-                _chunks.Insert(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer });
+                if (!_exclusive) this.Mark();
             });
         }
 
+        private void Mark()
+        {
+            _chunks.Insert(new BsonDocument { ["_id"] = this.ChunkId(MARKER), ["w"] = _writer });
+            _marked = true;
+        }
+
         /// <summary>
-        /// Run storage operations as one: in a transaction of its own, or in that of the caller.
+        /// Run storage operations as one: in a transaction of its own, or in that of the caller. A transaction locks
+        /// the files before the chunks, like every other storage operation. One that only adds a chunk needs no
+        /// lock of the files, unless the transaction goes on.
         /// </summary>
-        private void InTransaction(Action work)
+        private void InTransaction(Action work, bool chunksOnly = false)
         {
             var owned = false;
             try
             {
                 owned = _db.BeginTrans();
             }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_OPEN_CURSORS)
+            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
             {
                 // The caller's transaction has an open query. Every operation joins that transaction.
             }
 
             try
             {
-                // Files before chunks, like every other storage operation. An empty update only takes the lock.
-                _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
+                if (owned && _exclusive)
+                    throw new LiteException(0, "File '{0}' was not stored: the source of its content ended the transaction of the upload.", _fileId);
+
+                // An empty update only takes the lock.
+                if (!owned || !chunksOnly) _files.Update(Enumerable.Empty<LiteFileInfo<TFileId>>());
 
                 work();
 
@@ -97,6 +127,17 @@ namespace LiteDB
         }
 
         /// <summary>
+        /// Add the buffered content behind the chunks written so far.
+        /// </summary>
+        private void Append() => this.InTransaction(() =>
+        {
+            // Locks the chunks, so no other writer can take the file over before the end of this transaction.
+            if (!this.IsUnchanged(_published == null && _replaces ? null : _files.FindById(_fileId))) throw this.NotReplaced();
+            if (!_marked) this.Mark();
+            foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
+        }, chunksOnly: true);
+
+        /// <summary>
         /// Remove everything this writer has not published and leave the previous file as it was.
         /// </summary>
         internal void Discard()
@@ -104,9 +145,12 @@ namespace LiteDB
             this.Abort();
             this.InTransaction(() =>
             {
-                if (!this.IsOwner()) return;
+                var current = _files.FindById(_fileId);
+                if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return;
+                // After a rollback of the caller the old file is back, and its chunks are not ours.
+                var unchanged = this.IsUnchanged(current);
                 this.DeleteChunks(MARKER, -1);
-                if (!_replaces) this.DeleteChunks(_publishedChunks, int.MaxValue);
+                if (unchanged && !_replaces) this.DeleteChunks(_publishedChunks, int.MaxValue);
             });
         }
 
@@ -134,8 +178,7 @@ namespace LiteDB
             var stored = false;
             try
             {
-                if (_exclusive) stored = this.Replace();
-                else this.InTransaction(() => stored = this.Replace());
+                this.InTransaction(() => stored = this.Replace());
             }
             catch
             {
@@ -167,22 +210,18 @@ namespace LiteDB
         private bool Replace()
         {
             var current = _files.FindById(_fileId);
-            var owner = this.IsOwner();
 
-            if (!owner || (_published != null && !IsSameContent(current, _published)))
+            if (!this.IsUnchanged(current))
             {
                 if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
-                if (owner && _disposed) _chunks.Delete(this.ChunkId(MARKER));
+                if (_disposed && this.FindStored(this.ChunkId(MARKER))?["w"] == _writer) _chunks.Delete(this.ChunkId(MARKER));
                 return false;
             }
 
-            if (!_exclusive)
+            // A rollback of the caller can have removed some.
+            for (var number = _publishedChunks; number < _chunkCount; number++)
             {
-                // A rollback of the caller can have removed some.
-                for (var number = _publishedChunks; number < _chunkCount; number++)
-                {
-                    if (!_chunks.Exists("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
-                }
+                if (!_chunks.Exists("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
             }
 
             _file.UploadDate = NextUploadDate(current);
@@ -191,7 +230,8 @@ namespace LiteDB
 
             // The ID as the chunks have it: the collection of LiteFileInfo would generate one for 0 or an empty Guid.
             var record = _db.Mapper.ToDocument(_file);
-            record["_id"] = _fileId;
+            // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
+            record["_id"] = current == null ? _fileId : _records.FindById(_fileId)?["_id"] ?? _fileId;
 
             if (_replaces)
             {
@@ -201,7 +241,7 @@ namespace LiteDB
                 for (var number = 0; number < _chunkCount; number++)
                 {
                     var stagedId = this.NewChunkId(number);
-                    var chunk = _chunks.FindById(stagedId) ?? throw this.NotReplaced();
+                    var chunk = this.FindStored(stagedId) ?? throw this.NotReplaced();
                     _chunks.Delete(stagedId);
                     chunk["_id"] = this.ChunkId(number);
                     _chunks.Insert(chunk);
@@ -210,10 +250,10 @@ namespace LiteDB
 
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.ChunkId(_chunkCount), data);
 
-            _records.Upsert(_fileId, record);
+            _records.Upsert(record["_id"], record);
 
             if (!_disposed) _published = _files.FindById(_fileId);
-            else if (!_exclusive) _chunks.Delete(this.ChunkId(MARKER));
+            else if (_marked) _chunks.Delete(this.ChunkId(MARKER));
 
             return true;
         }

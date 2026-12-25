@@ -164,5 +164,39 @@ namespace LiteDB.Tests.Engine
             reopened.GetCollection("other").Count().Should().Be(31);
             Pages(reopened, "$page_list").Should().OnlyHaveUniqueItems();
         }
+
+        [Fact]
+        public void A_dump_shows_the_pages_its_own_transaction_has_written()
+        {
+            using var file = new TempFile();
+            using var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 4 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("col").Insert(Doc(1, 100));
+            db.Checkpoint();
+            var before = Pages(db, "$dump").Length;
+            db.BeginTrans();
+            for (var id = 2; id < 10; id++) db.GetCollection("col").Insert(Doc(id, 20_000));
+            Pages(db, "$dump").Length.Should().BeGreaterThan(before + 10);
+        }
+
+        [Theory]
+        [InlineData("$page_list")]
+        [InlineData("$indexes")]
+        public void A_collection_that_is_dropped_meanwhile_is_left_out(string view)
+        {
+            using var db = new LiteDatabase(":memory:");
+            foreach (var name in new[] { "a", "b", "c" }) db.GetCollection(name).Insert(Doc(1, 100));
+            using (var reader = db.Execute("SELECT $ FROM " + view))
+            {
+                reader.Read().Should().BeTrue();
+                OnOtherThread(() =>
+                {
+                    foreach (var name in new[] { "a", "b", "c" }) Record.Exception(() => db.DropCollection(name));
+                    return null;
+                });
+                while (reader.Read()) { }
+            }
+            db.GetCollection("d").Insert(Doc(1, 100));
+        }
     }
 }

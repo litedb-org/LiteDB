@@ -7,6 +7,7 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Client.Coordinated;
 using LiteDB.Engine;
+using LiteDB.Vector;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -419,6 +420,57 @@ namespace LiteDB.Tests.Engine
             Action insert = () => pair.ClientEngine.Insert("docs", source, BsonAutoId.Int32);
             insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
             source.Disposed.Should().Be(1);
+        }
+
+        [Fact]
+        public void A_source_sees_what_its_select_into_wrote()
+        {
+            using var pair = new Pair();
+            pair.Client.GetCollection("from").Insert(Enumerable.Range(1, 5).Select(Doc));
+            var seen = 0;
+            IEnumerable<BsonDocument> source()
+            {
+                pair.Client.Execute("SELECT $ INTO copied FROM from").Dispose();
+                seen = pair.Client.GetCollection("copied").Count();
+                yield return Doc(1);
+            }
+            pair.Client.GetCollection("docs").Insert(source());
+            seen.Should().Be(5);
+        }
+
+        [Fact]
+        public void A_vector_query_in_a_source_reads_committed_documents()
+        {
+            using var pair = new Pair();
+            BsonDocument vector(int id) => new BsonDocument { ["_id"] = id, ["v"] = new BsonVector(new float[] { id, 1 }) };
+            var docs = pair.Client.GetCollection("docs");
+            docs.Insert(new[] { vector(1), vector(2) });
+            var found = 0;
+            IEnumerable<BsonDocument> source()
+            {
+                yield return vector(3);
+                found = docs.Query().TopKNear(BsonExpression.Create("$.v"), new float[] { 1, 1 }, 10).ToArray().Length;
+            }
+            docs.Insert(source());
+            found.Should().Be(2);
+        }
+
+        [Fact]
+        public void A_refused_commit_leaves_the_transaction_of_a_client_as_it_was()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            docs.Insert(Doc(1));
+            pair.Client.BeginTrans();
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(2);
+                Record.Exception(() => pair.Client.Commit()).Should().BeOfType<LiteException>();
+            }
+            docs.Insert(source());
+            Ids(pair.Client, "docs").Should().Equal(1, 2);
+            pair.Client.Commit().Should().BeTrue();
+            Ids(pair.Host, "docs").Should().Equal(1, 2);
         }
     }
 }

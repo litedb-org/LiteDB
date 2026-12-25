@@ -126,7 +126,7 @@ namespace LiteDB.Engine
 
                     engine.Pragma(Pragmas.CHECKPOINT, pragmas[Pragmas.CHECKPOINT]);
                     engine.Pragma(Pragmas.TIMEOUT, pragmas[Pragmas.TIMEOUT]);
-                    engine.Pragma(Pragmas.LIMIT_SIZE, pragmas[Pragmas.LIMIT_SIZE]);
+                    engine.RestoreLimitSize(pragmas[Pragmas.LIMIT_SIZE]);
                     engine.Pragma(Pragmas.UTC_DATE, pragmas[Pragmas.UTC_DATE]);
                     engine.Pragma(Pragmas.USER_VERSION, pragmas[Pragmas.USER_VERSION]);
 

@@ -101,7 +101,7 @@ namespace LiteDB.Tests.Engine
                     operation == "upsert" ? engine.Upsert("docs", source().Select(Doc), BsonAutoId.Int32) :
                     operation == "update" ? engine.Update("docs", source().Select(Doc)) : engine.Delete("docs", source().Select(x => (BsonValue)x));
 
-                run.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(0);
+                run.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(nested == "commit" ? LiteException.TRANSACTION_IN_USE : 0);
                 if (transaction) db.Rollback();
                 Ids(db, "docs").Should().Equal(new[] { 1 }, "the operation failed as a whole");
                 docs.Insert(Doc(3));
@@ -268,6 +268,129 @@ namespace LiteDB.Tests.Engine
             dump.Should().Throw<IOException>().WithMessage("disk");
             Action read = () => engine.Query("docs", new Query()).Dispose();
             read.Should().Throw<IOException>().WithMessage("*Engine closed*", "only an external $file belongs to the caller");
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct, "source", true)]
+        [InlineData(ConnectionType.Direct, "source", false)]
+        [InlineData(ConnectionType.Direct, "query", true)]
+        [InlineData(ConnectionType.Shared, "source", true)]
+        [InlineData(ConnectionType.Shared, "source", false)]
+        [InlineData(ConnectionType.Shared, "query", true)]
+        [InlineData(ConnectionType.Shared, "query", false)]
+        public void A_refused_commit_leaves_the_transaction_as_it_was(ConnectionType connection, string during, bool commit)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = connection });
+            var docs = db.GetCollection("docs");
+            docs.Insert(Enumerable.Range(1, 3).Select(Doc));
+            db.BeginTrans();
+            docs.Insert(Doc(10));
+            void refused()
+            {
+                Action inner = () => db.Commit();
+                inner.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.TRANSACTION_IN_USE);
+            }
+            IEnumerable<BsonDocument> source()
+            {
+                yield return Doc(11);
+                refused();
+                yield return Doc(12);
+            }
+            if (during == "source") docs.Insert(source()).Should().Be(2);
+            else foreach (var _ in docs.FindAll()) refused();
+            docs.Insert(Doc(20));
+
+            (commit ? db.Commit() : db.Rollback()).Should().BeTrue();
+
+            var added = !commit ? new int[0] : during == "source" ? new[] { 10, 11, 12, 20 } : new[] { 10, 20 };
+            Ids(db, "docs").Should().Equal(new[] { 1, 2, 3 }.Concat(added));
+        }
+
+        [Fact]
+        public void A_shared_copy_of_a_collection_into_itself_ends()
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared });
+            var docs = db.GetCollection("docs");
+            docs.Insert(Enumerable.Range(1, 50).Select(Doc));
+            docs.Insert(docs.FindAll().Take(1000).Select(x => new BsonDocument { ["pad"] = x["pad"] })).Should().Be(50);
+        }
+
+        private sealed class FailingLog : MemoryStream
+        {
+            internal int FailAt = -1;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (FailAt >= 0 && FailAt-- == 0) throw new TimeoutException("log");
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        public static IEnumerable<object[]> LostPages() =>
+            from operation in new[] { "insert", "update", "delete" }
+            from failAt in Enumerable.Range(0, 8)
+            select new object[] { operation, failAt };
+
+        [Theory]
+        [MemberData(nameof(LostPages))]
+        public void A_write_that_lost_pages_in_a_query_of_its_source_is_never_committed(string operation, int failAt)
+        {
+            using var log = new FailingLog();
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), LogStream = log, TransactionPageLimit = 20 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.EnsureIndex("x");
+            BsonDocument doc(int id) => new BsonDocument { ["_id"] = id, ["x"] = 1, ["pad"] = new byte[3000] };
+            docs.Insert(Enumerable.Range(1, 50).Select(doc));
+            var failed = false;
+            IEnumerable<int> source()
+            {
+                for (var i = 1; i <= 30; i++) yield return operation == "insert" ? 100 + i : i;
+                log.FailAt = failAt;
+                try { docs.FindAll().Count(); }
+                catch (Exception) { failed = true; }
+                log.FailAt = -1;
+            }
+            Action run = () => _ = operation == "insert" ? engine.Insert("docs", source().Select(doc), BsonAutoId.Int32) :
+                operation == "update" ? engine.Update("docs", source().Select(doc)) : engine.Delete("docs", source().Select(x => (BsonValue)x));
+
+            var error = Record.Exception(run);
+
+            (error != null).Should().Be(failed);
+            var count = error != null || operation == "update" ? 50 : operation == "insert" ? 80 : 20;
+            db.Checkpoint();
+            docs.FindAll().Count().Should().Be(count);
+            docs.Count("x = 1").Should().Be(count);
+        }
+
+        [Fact]
+        public void The_first_of_two_errors_of_a_source_is_reported_and_forgotten()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            engine.Insert("docs", new[] { Doc(1) }, BsonAutoId.Int32);
+            var error = new IOException("first");
+            Action insert = () => engine.Insert("docs", new FailsTwice(error), BsonAutoId.Int32);
+            insert.Should().Throw<IOException>().Which.Should().BeSameAs(error);
+            engine.SimulateDiskReadFail = _ => throw error;
+            Action update = () => engine.Update("docs", new[] { Doc(1) });
+            update.Should().Throw<IOException>();
+            engine.SimulateDiskReadFail = null;
+            update.Should().Throw<IOException>().WithMessage("*Engine closed*");
+        }
+
+        private sealed class FailsTwice : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            private readonly Exception _error;
+            internal FailsTwice(Exception error) => _error = error;
+            public IEnumerator<BsonDocument> GetEnumerator() => this;
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+            public BsonDocument Current => null;
+            object System.Collections.IEnumerator.Current => null;
+            public bool MoveNext() => throw _error;
+            public void Reset() => throw new NotSupportedException();
+            public void Dispose() => throw new InvalidOperationException("dispose");
         }
     }
 }

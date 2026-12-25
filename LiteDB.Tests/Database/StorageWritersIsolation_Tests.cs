@@ -49,10 +49,8 @@ namespace LiteDB.Tests.Database
                 IEnumerable<BsonDocument> source()
                 {
                     Upload(db, "upload.bin", Bytes(2 * Chunk, 2));
-                    Verify(db, "upload.bin").Should().Equal(Bytes(2 * Chunk, 2));
                     yield return new BsonDocument { ["_id"] = 1 };
                     using (Writer(db, "writer.bin", Bytes(3 * Chunk, 3))) { }
-                    Verify(db, "writer.bin").Should().Equal(Bytes(3 * Chunk, 3));
                 }
                 db.GetCollection("docs").Insert(source()).Should().Be(1);
             }

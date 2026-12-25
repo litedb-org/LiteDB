@@ -25,7 +25,7 @@ namespace LiteDB.Engine
 
             var transacion = _monitor.GetTransaction(true, false, out var isNew);
 
-            if (transacion.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_OPEN_CURSORS, "This thread contains an open cursors/query. Close cursors before Begin()");
+            if (transacion.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "This thread contains an open cursors/query. Close cursors before Begin()");
 
             if (isNew) transacion.ExplicitTransaction = true;
 
@@ -49,8 +49,8 @@ namespace LiteDB.Engine
             {
                 // do not accept explicit commit transaction when contains open cursors running
                 if (transaction.RunningOperations > 0)
-                    throw new LiteException(0, "Cannot commit from code that a write operation of this transaction runs, such as its document source: the operation is not complete.");
-                if (transaction.OpenCursorCount > 0) throw new LiteException(0, "Current transaction contains open cursors. Close cursors before run Commit()");
+                    throw new LiteException(LiteException.TRANSACTION_IN_USE, "Cannot commit from code that a write operation of this transaction runs, such as its document source: the operation is not complete.");
+                if (transaction.OpenCursorCount > 0) throw new LiteException(LiteException.TRANSACTION_IN_USE, "Current transaction contains open cursors. Close cursors before run Commit()");
 
                 if (transaction.State == TransactionState.Active)
                 {
@@ -123,6 +123,9 @@ namespace LiteDB.Engine
                     _state.Validate();
                     throw new LiteException(0, "The operation was not stored: its transaction was completed or rolled back by an operation of the document source.");
                 }
+
+                // A failed safepoint discarded pages this transaction changed: never publish the rest.
+                if (transaction.WriteFailure != null) throw TransactionService.WriteFailed(transaction.WriteFailure);
 
                 // if this transaction was auto-created for this operation, commit & dispose now
                 if (isNew)
