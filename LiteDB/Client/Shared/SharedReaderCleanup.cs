@@ -48,6 +48,7 @@ namespace LiteDB.Client.Shared
             try
             {
 #if TESTING
+                Reachability.FaultPoint("BeforeReaperStart");
                 BeforeReaperStart?.Invoke();
 #endif
                 Volatile.Write(ref _reaping, Reaper.Change(20, 20));
