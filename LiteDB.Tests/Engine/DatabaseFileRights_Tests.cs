@@ -63,13 +63,50 @@ namespace LiteDB.Tests.Engine
             foreach (var file in files) File.GetUnixFileMode(file).Should().Be(Octal(mode), file);
         }
 
+        // An interrupted rebuild blocks the database: whoever may use it must be able to read why, and to finish it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void The_marker_of_a_rebuild_gets_the_rights_of_the_database(bool oneFile)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            File.SetUnixFileMode(Filename, Octal("666"));
+            var candidate = Path.Combine(_directory, "test-temp.db");
+            File.Copy(Filename, candidate);
+            RebuildRecovery.Begin(new EngineSettings { Filename = Filename, SharedOneFile = oneFile }, Path.Combine(_directory, "test-backup.db"),
+                Path.Combine(_directory, "test-backup-log.db"), candidate);
+            File.GetUnixFileMode(RebuildRecovery.GetMarkerFilename(Filename)).Should().Be(Octal("666"));
+        }
+
+        [Fact]
+        public void An_account_that_may_not_write_a_foreign_database_is_told_apart()
+        {
+            if (OperatingSystem.IsWindows()) return;
+            DatabaseFileRights.IsReaderOnly(Filename).Should().BeFalse();
+            File.SetUnixFileMode(Filename, Octal("444"));
+            DatabaseFileRights.IsReaderOnly(Filename).Should().BeFalse("it is its own");
+            DatabaseFileRights.IsReaderOnly(Path.Combine(_directory, "missing.db")).Should().BeFalse();
+            // everybody may read this file, and only root may write it
+            DatabaseFileRights.IsReaderOnly("/etc/passwd").Should().Be(DatabaseUnixNative.Api.EffectiveUser() != 0);
+        }
+
         [Fact]
         public void The_sort_file_gets_the_rights_of_the_database()
         {
             if (OperatingSystem.IsWindows()) return;
             File.SetUnixFileMode(Filename, Octal("600"));
             using var factory = new EngineSettings { Filename = Filename }.CreateTempFactory();
-            using (factory.GetStream(true, false)) File.GetUnixFileMode(Sidecars().Single()).Should().Be(Octal("600"));
+            var modes = new List<UnixFileMode>();
+            DatabaseFileRights.Created = path => modes.Add(File.GetUnixFileMode(path));
+            try
+            {
+                using var stream = factory.GetStream(true, false);
+                stream.Position = 20 * 1024 * 1024; // the first part of a sort stays in memory
+                stream.Write(new byte[8192], 0, 8192);
+            }
+            finally { DatabaseFileRights.Created = null; }
+            modes.Should().Equal(Octal("600"));
+            Sidecars().Should().BeEmpty("a killed process must leave nothing");
         }
 
         /// <summary>The replacement is a full copy, so it and its log may not be readable for others while it is built either.</summary>
@@ -173,17 +210,20 @@ namespace LiteDB.Tests.Engine
         }
 
         /// <summary>Between the creation and the new rights nobody gets more than the data file grants.</summary>
-        [Fact]
-        public void A_new_file_never_grants_more_than_the_database()
+        [Theory]
+        [InlineData("600")]
+        [InlineData("660")] // the file still belongs to the creator's group, not to that of the database
+        public void A_new_file_never_grants_more_than_the_database(string mode)
         {
             if (OperatingSystem.IsWindows()) return;
-            File.SetUnixFileMode(Filename, Octal("600"));
+            File.SetUnixFileMode(Filename, Octal(mode));
             var path = Path.Combine(_directory, "new");
             var seen = new List<UnixFileMode>();
             DatabaseFileRights.Created = created => seen.Add(File.GetUnixFileMode(created));
             try { DatabaseFileRights.Create(path, Filename); }
             finally { DatabaseFileRights.Created = null; }
             seen.Should().Equal(Octal("600"));
+            File.GetUnixFileMode(path).Should().Be(Octal(mode));
         }
 
         /// <summary>Linux: named entries of the data file's access list count for the files beside it too.</summary>

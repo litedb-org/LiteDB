@@ -60,6 +60,10 @@ namespace LiteDB.Client.Shared
             using var created = Open(directory);
             if (created.IsInvalid || (Mode(created) & 0xf000) != 0x4000) return;
             DatabaseFileRights.GiveToOwnerOf(created, parent);
+            // A second account cannot give it to the owner of the database directory, so the list names that owner.
+            // With a default ACL on the parent the kernel has already decided who gets what.
+            DatabaseUnixNative.Api.ChangeMode(created, mode & ~0x12);
+            if (ReadAttribute(parent, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(created, parent, 7, 7)) return;
             if (acl == null) { DatabaseUnixNative.Api.ChangeMode(created, mode); return; }
             // The parent's group bits are its ACL mask: first take no group or other write at all, then
             // let the copied ACL grant exactly what the parent grants.
@@ -93,7 +97,11 @@ namespace LiteDB.Client.Shared
             }
             if ((Mode(file) & 0xf000) != 0x8000) throw new IOException("Database admission lock file '" + path + "' must be a regular file.");
             // Not through another name of a file: root must not give away what a hard link planted here points to.
-            if (!directory.IsInvalid && Links(file) == 1) DatabaseFileRights.GiveToOwnerOf(file, directory);
+            if (!directory.IsInvalid && Links(file) == 1)
+            {
+                DatabaseFileRights.GiveToOwnerOf(file, directory);
+                if (ReadAttribute(directory, DefaultAcl) == null && DatabaseFileRights.NameOwnerOf(file, directory, 4, 6)) return;
+            }
             // Best effort: the umask removed bits; a foreign file keeps its own. With a directory ACL the
             // group bits are a mask, so the file starts private and the read-only copy of the ACL grants reads.
             DatabaseUnixNative.Api.ChangeMode(file, acl == null ? mode : 0x180);
@@ -113,13 +121,6 @@ namespace LiteDB.Client.Shared
             var inherited = ReadAttribute(directory, DefaultAcl);
             if (inherited == null) return ReadAttribute(directory, AccessAcl);
             return inherited.Length == 0 ? inherited : null;
-        }
-
-        /// <summary>Whether new files in the directory get a default ACL from it (Linux), or may get one.</summary>
-        internal static bool HandsDownAcl(string directory)
-        {
-            using var handle = Open(string.IsNullOrEmpty(directory) ? "." : directory);
-            return handle.IsInvalid || ReadAttribute(handle, DefaultAcl) != null;
         }
 
         /// <summary>

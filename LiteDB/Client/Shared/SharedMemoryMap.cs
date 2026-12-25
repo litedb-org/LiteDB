@@ -14,7 +14,7 @@ namespace LiteDB.Client.Shared
         private readonly MemoryMappedFile _map;
         private readonly MemoryMappedViewAccessor _view;
         private SharedWakeSignal _wake;
-        private readonly ReaderWriterLockSlim _wakeLifetime;
+        private readonly ReadWriteLock _wakeLifetime;
         private byte* _pointer;
         private bool _acquired;
         private int _disposed;
@@ -27,7 +27,7 @@ namespace LiteDB.Client.Shared
             if (authority != Guid.Empty)
             {
                 _wake = SharedWakeSignal.Open(authority);
-                if (_wake != null) _wakeLifetime = new ReaderWriterLockSlim();
+                if (_wake != null) _wakeLifetime = new ReadWriteLock();
             }
             _map = MemoryMappedFile.CreateFromFile(file, null, size, MemoryMappedFileAccess.ReadWrite,
                 HandleInheritability.None, leaveOpen: true);
@@ -192,7 +192,6 @@ namespace LiteDB.Client.Shared
             _view?.Dispose();
             _map?.Dispose();
             _wake?.Dispose();
-            _wakeLifetime?.Dispose();
         }
     }
 }

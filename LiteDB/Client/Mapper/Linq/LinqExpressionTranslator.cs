@@ -73,7 +73,7 @@ namespace LiteDB
             if (!(expression is LambdaExpression) && !IsSpanImplicitConversion(expression) &&
                 !ParameterExpressionVisitor.Test(expression) && !ContainsServerRuntime(expression) &&
                 (expression is InvocationExpression || ContainsClosedElement(expression)))
-                return Bind(Evaluate(expression), expression);
+                return BindCaptured(expression);
             switch (expression)
             {
                 case LambdaExpression lambda: return Translate(lambda.Body);
@@ -111,7 +111,7 @@ namespace LiteDB
             // closed chain first so its original DateTime kind is not discarded.
             if (node.Member.DeclaringType == typeof(DateTime) && node.Member.Name == nameof(DateTime.Date) &&
                 !ParameterExpressionVisitor.Test(node) && !ContainsServerRuntime(node))
-                return Bind(Evaluate(node), node);
+                return BindCaptured(node);
             if (TryGetResolver(node.Member.DeclaringType, out var resolver))
             {
                 if (resolver is GroupingResolver && !ParameterExpressionVisitor.Test(node))
@@ -121,7 +121,7 @@ namespace LiteDB
                 if (binding == null) throw Unsupported(node, node.Member.Name);
                 return binding(new LinqBindingContext(this, node.Expression, new Expression[0]));
             }
-            if (!ParameterExpressionVisitor.Test(node)) return Bind(Evaluate(node), node);
+            if (!ParameterExpressionVisitor.Test(node)) return IsMemberOfCaptured(node) ? BindCaptured(node) : Bind(Evaluate(node), node);
             ValidateMemberOwner(node);
             if (node.Expression is ParameterExpression parameter)
             {
@@ -193,11 +193,11 @@ namespace LiteDB
             var binding = resolver.ResolveMethod(node.Method);
             if (binding == null)
             {
-                if (!ParameterExpressionVisitor.Test(node) && !ContainsClosedElement(node)) return Bind(Evaluate(node), node);
+                if (!ParameterExpressionVisitor.Test(node) && !ContainsClosedElement(node)) return BindCaptured(node);
                 throw Unsupported(node, Reflection.MethodName(node.Method));
             }
             var comparesWallClock = _comparesWallClock;
-            if (node.Method.Name == nameof(DateTime.Equals) && node.Object != null) CompareDates(node.Object, node.Arguments[0]);
+            CompareDates(node);
             var result = binding(new LinqBindingContext(this, node.Object, node.Arguments));
             _comparesWallClock = comparesWallClock;
             if (node.Method.DeclaringType == typeof(string) && !node.Method.IsStatic && node.Arguments.Count > 0 &&
@@ -276,15 +276,15 @@ namespace LiteDB
                         $"{(leftEnum ?? rightEnum).Name} values are stored as text, which sorts differently. List the wanted values instead, for example " +
                         "`x.Level == Level.Mid || x.Level == Level.High` or `levels.Contains(x.Level)`, or store the enum as a number from the start (BsonMapper.EnumAsInteger).");
                 if (leftDependsOnRow && leftEnum != null && !rightDependsOnRow)
-                    rightExpression = Expression.Constant(Enum.ToObject(leftEnum, Evaluate(rightExpression)), leftEnum);
+                    rightExpression = EnumConstant(leftEnum, rightExpression);
                 else if (!leftDependsOnRow && rightDependsOnRow && rightEnum != null)
-                    leftExpression = Expression.Constant(Enum.ToObject(rightEnum, Evaluate(leftExpression)), rightEnum);
+                    leftExpression = EnumConstant(rightEnum, leftExpression);
                 else
                 {
                     if (!leftDependsOnRow && rightEnum == null && leftEnum != null)
-                        leftExpression = Expression.Constant(Evaluate(leftExpression));
+                        leftExpression = Expression.Constant(Capture(leftExpression));
                     if (!rightDependsOnRow && leftEnum == null && rightEnum != null)
-                        rightExpression = Expression.Constant(Evaluate(rightExpression));
+                        rightExpression = Expression.Constant(Capture(rightExpression));
                 }
                 if (leftDependsOnRow && leftEnum != null) leftExpression = WithoutConversions(leftExpression);
                 if (rightDependsOnRow && rightEnum != null) rightExpression = WithoutConversions(rightExpression);
@@ -313,7 +313,12 @@ namespace LiteDB
             var right = UnwrapEnumBoxing(node.Arguments[0]);
             if (!ParameterExpressionVisitor.Test(right))
             {
-                var value = Evaluate(right);
+                var value = Capture(right);
+                if (value is FailedCapture failed)
+                {
+                    result = Fail(failed);
+                    return true;
+                }
                 if (value == null || value.GetType() != enumType)
                 {
                     // This result depends on the current captured runtime value.
@@ -401,6 +406,7 @@ namespace LiteDB
             if (node.NodeType == ExpressionType.OnesComplement) return TranslateComplement(node);
             if (node.NodeType == ExpressionType.ArrayLength)
                 return Call("LENGTH", new[] { Translate(node.Operand) }, _context, _parameters);
+            if (IsCapturedCast(node)) return BindCaptured(node);
             if (TryGetWholeNumberFunction(node, out var function))
                 return Call(function, new[] { Translate(node.Operand) }, _context, _parameters);
             if (TryRefuseConversion(node, out var converted)) return converted;

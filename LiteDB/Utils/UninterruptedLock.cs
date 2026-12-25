@@ -30,32 +30,59 @@ namespace LiteDB.Utils
 
         internal static UninterruptedLock Enter(object gate) =>
             // A free monitor is taken without waiting, so there is nothing to interrupt.
-            Monitor.TryEnter(gate) ? new UninterruptedLock(gate, Mode.Monitor, false) : Wait(gate, Mode.Monitor);
+            Monitor.TryEnter(gate) ? new UninterruptedLock(gate, Mode.Monitor, false) : Enter(gate, Mode.Monitor);
 
-        internal static UninterruptedLock EnterRead(ReaderWriterLockSlim gate) => Wait(gate, Mode.Read);
+        internal static UninterruptedLock EnterRead(ReadWriteLock gate) => Enter(gate, Mode.Read);
 
-        internal static UninterruptedLock EnterWrite(ReaderWriterLockSlim gate) => Wait(gate, Mode.Write);
+        internal static UninterruptedLock EnterWrite(ReadWriteLock gate) => Enter(gate, Mode.Write);
 
-        private static UninterruptedLock Wait(object gate, Mode mode)
+        private static UninterruptedLock Enter(object gate, Mode mode)
         {
             var interrupted = false;
+            if (mode == Mode.Monitor) EnterMonitor(gate, ref interrupted);
+            else ((ReadWriteLock)gate).Enter(mode == Mode.Write, ref interrupted);
+            return new UninterruptedLock(gate, mode, interrupted);
+        }
+
+        /// <summary>Take a monitor. An interrupt is only noted: the caller gives it back when it is done.</summary>
+        private static void EnterMonitor(object gate, ref bool interrupted)
+        {
             while (true)
             {
                 try
                 {
-                    if (mode == Mode.Monitor) Monitor.Enter(gate);
-                    else if (mode == Mode.Read) ((ReaderWriterLockSlim)gate).EnterReadLock();
-                    else ((ReaderWriterLockSlim)gate).EnterWriteLock();
-                    return new UninterruptedLock(gate, mode, interrupted);
+                    Monitor.Enter(gate);
+                    return;
                 }
-                catch (ThreadInterruptedException)
-                {
-                    interrupted = true;
-#if DEBUG || TESTING
-                    EntryInterrupted?.Invoke();
-#endif
-                }
+                catch (ThreadInterruptedException) { Note(ref interrupted); }
             }
+        }
+
+        /// <summary>
+        /// <see cref="Monitor.Wait(object, TimeSpan)"/> that may end by an interrupt. Use it instead of the original:
+        /// under Native AOT a second interrupt can end that one without the monitor, and the caller would clean up
+        /// beside another thread. This takes it again, once: do not enter a gate twice around a wait.
+        /// </summary>
+        internal static bool WaitOn(object gate, TimeSpan limit)
+        {
+            try { return Monitor.Wait(gate, limit); }
+            catch (ThreadInterruptedException)
+            {
+                // The wait throws anyway, so an interrupt more is the same one for the caller.
+                var again = false;
+                if (!Monitor.IsEntered(gate)) EnterMonitor(gate, ref again);
+                throw;
+            }
+        }
+
+        internal static void WaitOn(object gate) => WaitOn(gate, Timeout.InfiniteTimeSpan);
+
+        internal static void Note(ref bool interrupted)
+        {
+            interrupted = true;
+#if DEBUG || TESTING
+            EntryInterrupted?.Invoke();
+#endif
         }
 
         public void Dispose()
@@ -63,24 +90,8 @@ namespace LiteDB.Utils
             if (_gate == null) return;
             var interrupted = _interrupted;
             if (_mode == Mode.Monitor) Monitor.Exit(_gate);
-            else ExitSlim((ReaderWriterLockSlim)_gate, _mode, ref interrupted);
+            else ((ReadWriteLock)_gate).Exit(_mode == Mode.Write);
             if (interrupted) Thread.CurrentThread.Interrupt();
-        }
-
-        // The runtime's lock guards its own fields with a spin lock that may sleep, so leaving it can be
-        // interrupted as well: always before anything changed.
-        private static void ExitSlim(ReaderWriterLockSlim gate, Mode mode, ref bool interrupted)
-        {
-            while (true)
-            {
-                try
-                {
-                    if (mode == Mode.Read) gate.ExitReadLock();
-                    else gate.ExitWriteLock();
-                    return;
-                }
-                catch (ThreadInterruptedException) { interrupted = true; }
-            }
         }
 
         /// <summary>
@@ -184,14 +195,8 @@ namespace LiteDB.Utils
                 {
                     var left = limit;
                     if (limit != Timeout.InfiniteTimeSpan && (left -= waited.Elapsed) <= TimeSpan.Zero) return false;
-                    try { Monitor.Wait(gate, left); }
-                    catch (ThreadInterruptedException)
-                    {
-                        interrupted = true;
-#if DEBUG || TESTING
-                        EntryInterrupted?.Invoke();
-#endif
-                    }
+                    try { WaitOn(gate, left); }
+                    catch (ThreadInterruptedException) { Note(ref interrupted); }
                 }
                 return true;
             }

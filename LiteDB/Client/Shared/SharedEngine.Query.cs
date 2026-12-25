@@ -79,7 +79,7 @@ namespace LiteDB
                     {
                         try
                         {
-                            this.EnterMappedWriter(recoveredAbandonedOwner);
+                            this.EnterMappedWriter();
                             this.OpenEngine(recoveredAbandonedOwner, writing: true);
                         }
                         catch { this.ExitMappedWriter(false); _owner.Exit(); throw; }
@@ -281,7 +281,8 @@ namespace LiteDB
                     if (buffered != null)
                     {
                         this.ProbeLeases(snapshot.ReadVersion);
-                        snapshot = this.ParkLingerSnapshot(snapshot);
+                        // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
+                        if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
                         return buffered;
                     }
                 }
@@ -376,6 +377,8 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
+            // A connection that only reads learns the TIMEOUT of the database here.
+            this.ObserveHandleTimeout(snapshot.HandleTimeout);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif
@@ -464,37 +467,6 @@ namespace LiteDB
                 return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
             }
             return new BufferedDataReader(values, reader.Collection);
-        }
-
-        /// <summary>
-        /// Read a small result to its end while this process owns the mutex.
-        /// Returns null when it exceeds the budget; the caller then streams it
-        /// from a leased snapshot of the same committed state.
-        /// </summary>
-        private IBsonDataReader TryBufferResult(string collection, Query query)
-        {
-            var values = new List<BsonValue>();
-            var bytes = 0;
-            using (var reader = _engine.Query(collection, query))
-            {
-                try
-                {
-                    while (reader.Read())
-                    {
-                        if (values.Count == BUFFERED_RESULT_VALUES) return null;
-                        bytes += reader.Current.GetBytesCount(true);
-                        if (bytes > BUFFERED_RESULT_BYTES) return null;
-                        values.Add(reader.Current);
-                    }
-                }
-                catch (Exception ex) when (values.Count > 0)
-                {
-                    // A streaming reader fails at the row that cannot be produced,
-                    // after yielding the rows before it. Keep that contract.
-                    return new BufferedDataReader(values, reader.Collection, ExceptionDispatchInfo.Capture(ex));
-                }
-                return new BufferedDataReader(values, reader.Collection);
-            }
         }
     }
 }

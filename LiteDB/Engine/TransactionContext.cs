@@ -41,10 +41,10 @@ namespace LiteDB.Engine
         }
 
         // Also sees a frame whose binding an ordinary nested call has masked.
-        internal static bool IsExecutingFacade(object facade)
+        internal static bool IsExecuting(LiteEngine engine)
         {
             for (var frame = _frames; frame != null; frame = frame.PreviousFrame)
-                if (ReferenceEquals(frame.Context.Facade, facade)) return true;
+                if (ReferenceEquals(frame.Context.Engine, engine)) return true;
             return false;
         }
 

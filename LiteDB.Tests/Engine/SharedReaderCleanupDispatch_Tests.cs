@@ -27,6 +27,7 @@ namespace LiteDB.Tests.Engine
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
             var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
+            SharedReaderCleanup.Reaping = true; // or the first reader of this process starts it again
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
             SharedReaderCleanup cleanup = null;
             var attempts = 0;

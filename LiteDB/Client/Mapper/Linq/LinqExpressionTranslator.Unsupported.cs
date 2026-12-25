@@ -17,7 +17,7 @@ namespace LiteDB
         {
             if (ParameterExpressionVisitor.Test(node) || ContainsServerRuntime(node)) throw Unsupported(node, operation);
 
-            return Bind(Evaluate(node), node);
+            return BindCaptured(node);
         }
 
         /// <summary>
@@ -266,10 +266,10 @@ namespace LiteDB
 
         private static Expression CharConstant(Expression node)
         {
-            var value = Evaluate(node);
+            var value = Capture(node);
 
             // a number that is no char equals none
-            return value == null ? Expression.Constant(null, typeof(char?)) :
+            return value == null || value is FailedCapture ? Expression.Constant(value) :
                 Expression.Constant(System.Convert.ToDecimal(value) is var code && code >= char.MinValue && code <= char.MaxValue ?
                     ((char)code).ToString() : value);
         }

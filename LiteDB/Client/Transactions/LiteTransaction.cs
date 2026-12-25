@@ -61,7 +61,7 @@ namespace LiteDB
         /// <summary>Wait up to <paramref name="milliseconds"/> for an executing call to return.</summary>
         internal void WaitForCallExit(int milliseconds)
         {
-            using (UninterruptedLock.Enter(_gate)) if (_executing != null) Monitor.Wait(_gate, milliseconds);
+            using (UninterruptedLock.Enter(_gate)) if (_executing != null) UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(milliseconds));
         }
 
         /// <summary>Database close: refuse calls not yet admitted; an idle handle then stays idle.</summary>
@@ -99,11 +99,9 @@ namespace LiteDB
             {
                 try
                 {
-                    if (_transaction != null)
-                    {
-                        _transaction.Outcome = LiteTransactionState.Failed;
-                        ReleaseResources(error);
-                    }
+                    // Once its storage call is admitted, nobody else rolls this transaction back.
+                    if (_storageCall != null) Abort(error);
+                    else if (_transaction != null) { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(error); }
                 }
                 finally { Exit(); }
                 throw;
