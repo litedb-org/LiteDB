@@ -384,6 +384,7 @@ namespace LiteDB.Client.Shared
                 return;
             }
 
+            var reports = CloseReports.Defer();
             _lastUse = _clock.Elapsed;
             UninterruptedLock.Set(_acquired);
             var abandoned = true;
@@ -419,6 +420,8 @@ namespace LiteDB.Client.Shared
             }
             catch (Exception ex) { error = error ?? ex; }
 #endif
+            // Everything is given back. A Dispose that waits for this close returns after the report.
+            reports.Dispose();
             _error = error;
             UninterruptedLock.Set(_released);
         }

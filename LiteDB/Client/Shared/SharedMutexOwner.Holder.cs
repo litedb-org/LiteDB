@@ -134,6 +134,7 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
             this.BeforeOwnerExitedCleanup?.Invoke();
 #endif
+            using var reports = CloseReports.Defer();
             try { _ownerExited(); }
             catch (Exception) { /* The next open recovers; the mutex must still be released. */ }
             this.ReleaseMutex();

@@ -447,7 +447,7 @@ namespace LiteDB
             var deferred = false;
             // Whatever ends this Dispose, a later one stops waiting; unless the close was handed
             // to the outermost call, which signals when it has finished.
-            try { deferred = this.DisposeFirst(); }
+            try { using (CloseReports.Defer()) deferred = this.DisposeFirst(); }
             finally { if (!deferred) UninterruptedLock.Set(_disposeDone); }
         }
 

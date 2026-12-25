@@ -51,7 +51,11 @@ namespace LiteDB.Client.Shared
         /// </summary>
         private void ReportClose(SharedFinalCloseResult close, Exception failure, SharedLogSweep.Result sweep, string left)
         {
-            if (Settings.SharedLingerMilliseconds <= 0) return;
+            if (Settings.SharedLingerMilliseconds <= 0)
+            {
+                if (failure != null) CloseReports.Add(Settings, new[] { failure }, checkpoint: failure);
+                return;
+            }
             try
             {
                 if (failure != null)

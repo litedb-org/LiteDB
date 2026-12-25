@@ -219,7 +219,7 @@ See [what `Dispose` guarantees](shared-one-file-ownership.md#what-dispose-guaran
 
 Shared mode reports conditions that do not fail a call on the `EventSource` named
 `LiteDB.Shared`. Listen with an `EventListener` or `dotnet-trace`. Event ids are
-stable. Events 5 and 6 are raised for every connection type, Direct included.
+stable. Events 5 to 7 are raised for every connection type, Direct included.
 
 | Id | Name | Level | Payload | Raised when | Builds |
 | --- | --- | --- | --- | --- | --- |
@@ -229,6 +229,7 @@ stable. Events 5 and 6 are raised for every connection type, Direct included.
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
 | 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded and its commit is saved in the log file ([details](#a-failed-automatic-checkpoint-2821)) | all |
+| 7 | `CloseFailed` | Warning | file name, exception type, message, log (`kept`, `empty`, `lost` or `unknown`) | closing the database files failed, for example the final checkpoint; `Dispose` still returned ([details](#a-failed-close-3047)). A lingering participant reports this as event 1 instead | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -729,6 +730,24 @@ The same holds for a commit on another thread that was waiting for its device sy
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
 covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
 exists only in memory (a stream database without a log stream). A transaction handle is then `Indeterminate`.
+
+### A failed close (#3047)
+
+`Dispose` copies the log into the data file and removes the log. In 5.x a failure of that copy, or of any other step of
+the close, disappeared: `Dispose` returned normally, and a copy of the `.db` file alone could miss the latest commits.
+`Dispose` still does not throw, because an exception from it would replace the one that already leaves a `using` block.
+Every other step of the close still runs. The failure is raised once as the event `CloseFailed` on
+[`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct, Shared and stream databases. Its last field says what became of the log:
+
+- `kept`: the log file has content. Keep `.db` and `-log` together: the next open recovers every commit.
+- `empty`: the data file alone is complete. Another step failed, for example removing the empty log.
+- `lost`: a stream database without a log stream keeps its log in memory. What the data stream does not have yet is gone.
+- `unknown`: the log could not be read. Treat it as `kept`.
+
+The event is raised after the close gave back its locks and before `Dispose` returns, so a listener should return soon.
+For a database that nobody disposed it comes from a background thread. A close can also leave the log without a failure,
+for example with `CHECKPOINT = 0` or while another process has the database open. An application that copies the `.db` file
+alone should call `Checkpoint()` before `Dispose`, which throws, or check that `-log` is absent or empty.
 
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A

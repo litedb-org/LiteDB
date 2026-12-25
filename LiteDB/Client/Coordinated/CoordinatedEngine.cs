@@ -297,6 +297,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             using (UninterruptedLock.Enter(_roleLock))
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;

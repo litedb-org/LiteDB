@@ -355,6 +355,7 @@ namespace LiteDB
                 // Reader disposal must not fail because the environment refused this
                 // cleanup. The WAL remains authoritative and the next open recovers
                 // and checkpoints it. Database errors, such as a damaged WAL, surface.
+                CloseReports.Add(_settings, new[] { ex }, automatic: true);
             }
             finally
             {
@@ -391,7 +392,8 @@ namespace LiteDB
                 // Dispose must not fail because of this cleanup, including a database the
                 // open refuses (an incomplete rebuild, damage): the WAL remains authoritative
                 // and the next open reports the same condition. A close checkpoint's own
-                // errors were never raised by Dispose either.
+                // errors are not thrown by Dispose either (#3047).
+                CloseReports.Add(_settings, new[] { ex }, checkpoint: ex);
             }
             finally
             {

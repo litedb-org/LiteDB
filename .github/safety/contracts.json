@@ -31,6 +31,10 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Direct_dispose_reports_the_failed_checkpoint_once_and_the_log_recovers_every_commit", "model": "exception", "proves": "Direct, plain and encrypted: a data write, data sync, log sync, journal or reclaim step of the close checkpoint fails; Dispose returns, raises one CloseFailed event with the cause and log 'kept', nothing is retried by a second Dispose, and a reopen returns every committed row (#3047)."},
+        {"test": "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Shared_dispose_reports_the_failed_final_checkpoint_once", "model": "exception", "proves": "One-file and legacy Shared, plain and encrypted: a failed data sync in the final close is reported by exactly one event, also with linger on (event 1), the log keeps content, and a reopen returns every committed row."},
+        {"test": "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Normal_close_reports_nothing", "model": "exception", "proves": "Direct, read-only and Shared closes that succeed raise no failure event, also when they cut off an open reader or transaction; the uncommitted row is absent after a reopen."},
+        {"test": "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Listener_can_open_the_database_and_may_throw", "proves": "A listener that opens the same database from the CloseFailed event, reads every row and then throws neither blocks nor fails Dispose: no lock or admission is held when the event is raised."},
         {
           "test": "LiteDB.Tests/Engine/DirectHostAdmissionStrength_Tests.cs#Two_processes_that_switch_from_reading_to_writing_never_both_write",
           "model": "exception",

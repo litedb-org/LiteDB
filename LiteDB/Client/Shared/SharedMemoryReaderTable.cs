@@ -190,6 +190,7 @@ namespace LiteDB.Client.Shared
                                 table.Opened(core.ReadVersion);
                             }
                             var errors = core.Close();
+                            core.ReportClose(errors, final: false);
                             publish = !core.StorageUncertain && errors.Count == 0;
                         }
                         finally
@@ -214,6 +215,7 @@ namespace LiteDB.Client.Shared
         private void CloseResources(SharedIdleMismatch? drain, SharedIdleStamp stamp, bool sweepAllowed = true,
             Action<SharedFinalCloseResult, Exception> observe = null)
         {
+            using var reports = CloseReports.Defer();
             using (UninterruptedLock.Enter(_gate))
             {
                 _closeThread = Thread.CurrentThread;

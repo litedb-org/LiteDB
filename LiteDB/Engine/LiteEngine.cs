@@ -333,7 +333,9 @@ namespace LiteDB.Engine
                 _header != null && this.CheckpointPages > 0 && (final || this.CloseCheckpointDue()) && !this.AdmittedFileReplaced)
             {
                 // Backfill safe pages; reclaim only when all readers have drained.
+                var before = tc.Exceptions.Count;
                 tc.Catch(() => _walIndex?.TryCloseCheckpoint());
+                if (tc.Exceptions.Count != before) _closeCheckpointFailure = tc.Exceptions[before];
             }
 
             // close all disk streams (and delete log if empty)
@@ -477,7 +479,7 @@ namespace LiteDB.Engine
             this.RefuseHandleMaintenance();
             this.RefuseDisposeInsideHandleCall();
             // One disposer drains this facade: concurrent ones rolled back one idle handle twice.
-            if (!_disposeElection.Run(() => this.Dispose(true))) return;
+            using (CloseReports.Defer()) if (!_disposeElection.Run(() => this.Dispose(true))) return;
             GC.SuppressFinalize(this);
         }
 
@@ -486,7 +488,7 @@ namespace LiteDB.Engine
         protected virtual void Dispose(bool disposing)
         {
             if (disposing) _monitor?.DrainHandleCalls();
-            if (_host == null) this.Close();
+            if (_host == null) this.ReportClose(this.Close());
             else _lifetime?.Dispose();
         }
     }

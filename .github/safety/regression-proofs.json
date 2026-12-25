@@ -587,6 +587,18 @@
         "LiteDB.Tests/Issues/Issue2821SavedCommit_Tests.cs#Every_kind_of_commit_is_reported_as_saved",
         "LiteDB.Tests/Internals/GroupCommitFailedCheckpoint_Tests.cs#Waiting_commit_is_saved_only_if_a_sync_covered_it"
       ]
+    },
+    {
+      "repro": "Issue_3047_SilentFailedClose",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Direct_dispose_reports_the_failed_checkpoint_once_and_the_log_recovers_every_commit",
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Shared_dispose_reports_the_failed_final_checkpoint_once",
+        "LiteDB.Tests/Issues/Issue3047FailedClose_Tests.cs#Normal_close_reports_nothing"
+      ]
     }
   ],
   "inheritedParentEntries": [

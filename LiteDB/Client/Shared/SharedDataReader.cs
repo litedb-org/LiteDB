@@ -82,6 +82,7 @@ namespace LiteDB
 
             if (disposing)
             {
+                using var reports = CloseReports.Defer();
                 if (_retains == null) this.Close();
                 // Ending the ownership can close its engine, which writes through caller streams.
                 else using (SharedCallFrames.Enter(_namespace, _connection, _retains)) this.Close();

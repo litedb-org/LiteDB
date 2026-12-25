@@ -354,6 +354,7 @@ namespace LiteDB.Client.Coordinated
 #if DEBUG || TESTING
             if (KeepIdleSnapshots) return;
 #endif
+            using var reports = LiteDB.Client.Shared.CloseReports.Defer();
             lock (_leaseLock)
             {
                 var snapshot = _current;
