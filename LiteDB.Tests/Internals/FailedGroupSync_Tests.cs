@@ -236,7 +236,7 @@ namespace LiteDB.Tests.Internals
             finally { NativeFileSync.SimulateErrno = null; NativeFileSync.SimulateDirectoryErrno = null; DiskService.WrittenAgain = null; state.AtCrashPoint = null; engine.Dispose(); }
         }
 
-        /// <summary>A barrier gets the EIO of frames that a grouped sync covers; the grouped sync got 0 and waits for the writer lock.</summary>
+        /// <summary>A barrier gets the EIO of frames that a grouped sync beside it covers; the grouped sync gets 0.</summary>
         [Theory]
         [InlineData(false)] // control: the grouped sync gets the EIO, no barrier beside it
         [InlineData(true)]
@@ -255,22 +255,22 @@ namespace LiteDB.Tests.Internals
                 rows.Update(Row(1, 8));
                 var model = new Model(log);
                 DiskService.WrittenAgain = (p, s, c) => { if (p == log) model.Rewritten(s, c); };
-                using var synced = new ManualResetEventSlim();
+                using var synced = new ManualResetEventSlim(); using var reported = new ManualResetEventSlim();
                 var syncs = 0;
                 NativeFileSync.SimulateErrno = p =>
                 {
                     if (p != log) return 0;
                     switch (Interlocked.Increment(ref syncs))
                     {
-                        case 1: model.WritebackFails(); return barrierReports ? 0 : 5;
-                        case 2: return barrierReports ? 5 : 0;
+                        case 1 when barrierReports: synced.Set(); reported.Wait(Bound); return 0;
+                        case 1: model.WritebackFails(); return 5;
+                        case 2 when barrierReports: model.WritebackFails(); reported.Set(); return 5;
                         default: model.Synced(); return 0;
                     }
                 };
                 if (barrierReports) state.AtCrashPoint = p =>
                 {
-                    if (p != "wal-after-durable-flush" || synced.IsSet) return;
-                    synced.Set();
+                    if (p != "wal-after-durable-flush" || !reported.IsSet) return;
                     SpinWait.SpinUntil(() => state.Stopped, Bound); // the barrier's thread holds the writer lock until then
                 };
                 var before = Free(engine);

@@ -141,28 +141,35 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// Opening an encrypted log for writing syncs it. When that fails, the log is written again before its stream
-        /// is closed: the next engine could sync it without what was lost.
+        /// An open does not sync a log that it did not write. The first commit does, for the killed process too: when
+        /// that fails, the whole log is written again, with the hidden page that holds its salt.
         /// </summary>
         [Fact]
-        public void Failed_sync_at_the_open_of_an_encrypted_log_writes_it_again()
+        public void Failed_first_sync_of_an_encrypted_log_writes_all_of_it_again()
         {
             using var file = Killed("secret");
-            var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            File.SetLastWriteTimeUtc(file.Log, old);
+            var again = new List<(long Start, int Count)>();
             using (var engine = new LiteEngine(file.Settings(durable: true)))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 db.GetCollection("rows").Count().Should().Be(2);
-                File.GetLastWriteTimeUtc(file.Log).Should().Be(old, "otherwise this test proves nothing");
-                using (new SyncErrno(path => path == file.Log ? EIO : 0))
+                DiskService.WrittenAgain = (path, start, count) => { if (path == file.Log) again.Add((start, count)); };
+                try
                 {
+                    using var sync = new SyncErrno(path => path == file.Log ? EIO : 0);
                     Action insert = () => db.GetCollection("rows").Insert(Row(2));
                     insert.Should().Throw<IOException>();
                 }
+                finally { DiskService.WrittenAgain = null; }
             }
-            File.GetLastWriteTimeUtc(file.Log).Should().BeAfter(old);
-            file.VerifyRows(1);
+            var end = 0L;
+            foreach (var (start, count) in again)
+            {
+                start.Should().Be(end);
+                end += count;
+            }
+            end.Should().Be(new FileInfo(file.Log).Length);
+            file.VerifyRows(1, 2);
         }
 
         private static SeededFile Killed(string password)

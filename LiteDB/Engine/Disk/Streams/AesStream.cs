@@ -165,11 +165,10 @@ namespace LiteDB.Engine
                 // Only what this constructor wrote. A reader that syncs the writes of another engine takes the error of
                 // a failing device, and nobody writes them again (see DiskService.UnsyncedFiles.cs).
                 try { if (written) _stream.FlushToDisk(); }
-                catch (Exception ex)
+                catch (IOException)
                 {
-                    WriteFailure.MarkSync(ex);
                     // Now, because the cleanup below closes the stream.
-                    if (ex is IOException) syncFailed?.Invoke();
+                    syncFailed?.Invoke();
                     throw;
                 }
                 // Rented buffers are not zero-initialized. Derive the blank-page
