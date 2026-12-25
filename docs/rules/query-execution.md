@@ -24,15 +24,18 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
 - The stored text of an index decides its keys, for the first build as for later writes.
-  It is `IndexExpressionIdentity.StoredText`: the `ExactSource`, except for a sequence
-  such as `Tags` or `MAP(Tags => @.Name)`, which is stored as `[*]` and holds array items
-  only. Both forms of an `ANY` predicate search that index, so where the path is no array
-  an indexed `Tags ANY = 5` misses a row that a scan finds. Every other expression may use
-  only an index with its exact text.
-- Earlier versions always stored the ambiguous `Source`. `EnsureIndex` still recognizes
-  such an index. A computed scalar expression with the implicit form, such as
-  `COUNT(MAP(Tags => @))`, no longer uses it, because its keys may belong to either form:
-  drop the index and create it again. For the `[*]` form `Rebuild` repairs such keys.
+  It is `IndexExpressionIdentity.StoredText`: the `ExactSource`, except for a mapped or
+  filtered sequence such as `MAP(Tags => @.Name)`, which is stored as `MAP(Tags[*]=>@.Name)`
+  and holds array items only. Both forms of an `ANY` predicate search an index on `Tags[*]`
+  or on such a sequence, so where the path is no array an indexed `Tags ANY = 5` misses a
+  row that a scan finds. Every other expression may use only an index with its exact text.
+- Earlier versions always stored the ambiguous `Source`, and the keys may belong to either
+  form. `EnsureIndex` still recognizes such an index, but an expression with a hidden
+  conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index
+  and create it again. `Rebuild` gives it the keys of its text, the `[*]` form; on a unique
+  index those can collide, and then writes and `Rebuild` fail until the index is dropped.
+  Vector indexes with the old text are still used, because a query without its index
+  measures cosine distance.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the

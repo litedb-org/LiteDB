@@ -328,6 +328,21 @@ namespace LiteDB.Tests.Issues
             BsonExpression.Create($"$.r AND $.s{number}").ExecuteScalar(new BsonDocument { ["r"] = true, ["s" + number] = false })
                 .Should().Be(new BsonValue(false));
 
+            // `=` binds stronger than ANY BETWEEN, so this one takes the range as its operand. Reading it is enough.
+            BsonExpression.Create($"$.x ANY BETWEEN $.r AND $.t{number} = 7");
+            BsonExpression.Create($"$.r AND $.t{number} = 7").ExecuteScalar(new BsonDocument { ["r"] = true, ["t" + number] = 7 })
+                .Should().Be(new BsonValue(true));
+
+            // The same through a filter that the optimizer rebuilds.
+            using (var flags = new LiteDatabase(":memory:"))
+            {
+                var flag = flags.GetCollection("flags");
+                flag.Insert(new BsonDocument { ["_id"] = 1, ["f"] = true, ["g" + number] = true, ["a"] = 0 });
+                flag.Insert(new BsonDocument { ["_id"] = 2, ["f"] = true, ["g" + number] = false, ["a"] = 0 });
+                flag.Count($"a BETWEEN f AND g{number}").Should().Be(0);
+                flag.Count($"f AND g{number} OR false OR a = 1").Should().Be(1);
+            }
+
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
             rows.InsertBulk(Enumerable.Range(1, 9).Select(i => new BsonDocument { ["_id"] = i }));
@@ -351,6 +366,12 @@ namespace LiteDB.Tests.Issues
                     rows.EnsureIndex("implicit", implicitText, new VectorIndexOptions(2)).Should().BeTrue();
                     rows.EnsureIndex("explicit", explicitText, new VectorIndexOptions(2)).Should().BeTrue();
                     rows.EnsureIndex("implicit", implicitText, new VectorIndexOptions(2)).Should().BeFalse();
+                    foreach (var (text, name) in new[] { (implicitText, "implicit"), (explicitText, "explicit") })
+                    {
+                        var plan = rows.Query().TopKNear(BsonExpression.Create(text), new[] { 1f, 0f }, 1).GetPlan();
+                        plan["index"]["name"].AsString.Should().Be(name);
+                        plan.ContainsKey("orderBy").Should().BeFalse("the index gives the order");
+                    }
                 }
 
                 foreach (var (text, ids) in new[] { (implicitText, new[] { 2 }), (explicitText, new[] { 1, 2 }) })
@@ -361,10 +382,41 @@ namespace LiteDB.Tests.Issues
                     rows.Query().TopKNear(BsonExpression.Create(text), new[] { 1f, 0f }, 1).ToEnumerable()
                         .Select(x => x["_id"].AsInt32).Should().Equal(ids[0]);
                 }
+                rows.Query().WhereNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 0.5)
+                    .TopKNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 1).ToEnumerable().Should().ContainSingle();
                 Action mixed = () => rows.Query().WhereNear(BsonExpression.Create(implicitText), new[] { 1f, 0f }, 0.5)
                     .TopKNear(BsonExpression.Create(explicitText), new[] { 1f, 0f }, 1);
                 mixed.Should().Throw<InvalidOperationException>();
             }
+        }
+
+        [Fact]
+        public void A_vector_index_of_an_earlier_version_keeps_its_metric()
+        {
+            const string text = "ARRAY(MAP($.v => @ * 2))";
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.InsertBulk(Enumerable.Range(1, 9).Select(i => new BsonDocument { ["_id"] = i, ["v"] = new BsonArray { i, 1 } }));
+            var options = new VectorIndexOptions(2, VectorDistanceMetric.Euclidean);
+            rows.EnsureIndex("old", BsonExpression.Create(BsonExpression.Create(text).Source), options).Should().BeTrue();
+            rows.EnsureIndex("old", text, options).Should().BeFalse();
+
+            // Cosine distance, which a query without an index measures, puts other rows first and all within the limit.
+            var near = rows.Query().WhereNear(BsonExpression.Create(text), new[] { 6f, 2f }, 2.1);
+            IndexOf(near).Should().Be("old");
+            near.ToEnumerable().Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(new[] { 2, 3, 4 });
+            rows.Query().TopKNear(BsonExpression.Create(text), new[] { 6f, 2f }, 1).ToEnumerable().Single()["_id"].AsInt32.Should().Be(3);
+        }
+
+        [Fact]
+        public void The_plan_shows_the_form_that_was_written()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["_id"] = 1 });
+
+            foreach (var text in new[] { "$.Tags ALL>1", "$.Tags[*] ALL>1" })
+                rows.Query().Where(text).GetPlan()["filters"].AsArray.Single().AsString.Should().Be(text);
         }
 
         [Fact]
@@ -373,7 +425,7 @@ namespace LiteDB.Tests.Issues
             var query = new Query { Select = "{ x: COUNT(MAP($.S => @)) }", GroupBy = "COUNT(MAP($.G => @))", Having = "$.H ANY = 1" };
             query.OrderBy.Add(new QueryOrder("COUNT(MAP($.O => @))", Query.Ascending));
             query.Where.Add("$.W ANY = 1");
-            query.Includes.Add("$.I");
+            query.Includes.Add("$.I[@.x ALL = 1]");
 
             query.ToSQL("rows").Should().NotContain("[*]");
             query.VectorField = "$.v";
@@ -500,15 +552,78 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void A_unique_index_is_not_reported_for_one_that_is_not_unique()
+        public void Ensuring_the_other_form_reports_only_a_guarantee_that_holds()
+        {
+            const string implicitText = "COUNT(MAP($.Tags => @))";
+            const string explicitText = "COUNT(MAP($.Tags[*] => @))";
+            foreach (var isUnique in new[] { false, true })
+            {
+                using var db = new LiteDatabase(":memory:");
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex(implicitText, isUnique).Should().BeTrue();
+                rows.EnsureIndex(implicitText, isUnique).Should().BeFalse();
+
+                // An application that ensures both forms goes on, as it did when they were one.
+                rows.EnsureIndex(explicitText).Should().BeFalse();
+                rows.EnsureIndex("COUNTMAPTags", explicitText).Should().BeFalse();
+                foreach (var unique in new Action[]
+                {
+                    () => rows.EnsureIndex(explicitText, true),
+                    () => rows.EnsureIndex("COUNTMAPTags", explicitText, true)
+                })
+                    unique.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
+                Action same = () => rows.EnsureIndex(implicitText, true);
+                if (isUnique) same.Should().NotThrow();
+                else same.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
+            }
+        }
+
+        [Fact]
+        public void Subtracting_a_negative_number_keeps_it_in_the_stored_text()
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
-            rows.EnsureIndex("COUNT(MAP($.Tags => @))").Should().BeTrue();
+            rows.InsertBulk(Enumerable.Range(1, 3).Select(i => new BsonDocument { ["_id"] = i, ["a"] = i }));
+            rows.EnsureIndex("next", "$.a - -1").Should().BeTrue();
+            rows.Insert(new BsonDocument { ["_id"] = 4, ["a"] = 4 });
 
-            Action unique = () => rows.EnsureIndex("COUNT(MAP($.Tags[*] => @))", true);
+            foreach (var (value, id) in new[] { (3, 2), (5, 4) })
+            {
+                IndexOf(rows.Query().Where($"$.a - -1 = {value}")).Should().Be("next");
+                rows.Find($"$.a - -1 = {value}").Single()["_id"].AsInt32.Should().Be(id);
+                rows.Find(Query.And($"$.a - -1 = {value}", "_id > 0")).Single()["_id"].AsInt32.Should().Be(id);
+            }
+        }
 
-            unique.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
+        [Fact]
+        public void An_index_on_the_value_or_its_items_is_preferred_to_one_on_items_only()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.InsertBulk(Documents());
+            rows.EnsureIndex("aitems", "$.Tags[*]");
+            rows.EnsureIndex("values", "ITEMS($.Tags)");
+
+            IndexOf(rows.Query().Where("$.Tags ANY = 5")).Should().Be("values");
+            rows.Find("$.Tags ANY = 5").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(Ids(x => Implicit(x).Any(v => v == 5)));
+            IndexOf(rows.Query().Where("$.Tags[*] ANY = 5")).Should().Be("aitems");
+        }
+
+        [Fact]
+        public void The_condition_inside_a_mapped_sequence_decides_its_stored_text()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["a"] = new BsonArray { new BsonDocument() } });
+            rows.EnsureIndex("nested", "MAP($.a => COUNT(MAP(@.b => @)))");
+            rows.EnsureIndex("grouped", "(MAP($.a => @.N))");
+
+            var stored = db.Execute("SELECT name, expression FROM $indexes").ToEnumerable()
+                .ToDictionary(x => x["name"].AsString, x => x["expression"].AsString);
+            stored["nested"].Should().Be("MAP($.a=>COUNT(MAP(@.b=>@)))");
+            stored["grouped"].Should().Be("(MAP($.a[*]=>@.N))");
+            IndexOf(rows.Query().Where("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1")).Should().Be("nested");
+            rows.Count("MAP($.a => COUNT(MAP(@.b => @))) ANY = 1").Should().Be(1);
         }
 
         internal static IEnumerable<BsonDocument> Documents() => new[]

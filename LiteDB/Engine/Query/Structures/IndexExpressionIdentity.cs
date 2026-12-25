@@ -31,11 +31,14 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The text of an existing index was written for this expression. Earlier versions always stored Source.
+        /// An existing index with this text counts as the index on this expression. Earlier versions always stored
+        /// Source, for either form, so an application that ensures both forms under one name must still start. Only a
+        /// unique index on the other form is no such index, unless its text is the ambiguous Source.
         /// </summary>
-        internal static bool WasStoredFor(string indexSource, BsonExpression expression)
+        internal static bool WasStoredFor(string indexSource, BsonExpression expression, bool unique)
         {
-            return indexSource == StoredText(expression) || indexSource == expression.Source;
+            return indexSource == StoredText(expression) || indexSource == expression.Source ||
+                (!unique && BsonExpression.Create(indexSource).Source == expression.Source);
         }
 
         private static bool MatchesMemberPath(string indexSource, BsonExpression expression)

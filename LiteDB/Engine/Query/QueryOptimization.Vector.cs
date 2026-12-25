@@ -33,13 +33,11 @@ namespace LiteDB.Engine
                 maxDistance = filterDistance;
             }
 
-            foreach (var (candidate, metadata) in _snapshot.CollectionPage.GetVectorIndexes())
+            var candidates = _snapshot.CollectionPage.GetVectorIndexes().ToArray();
+            foreach (var (candidate, metadata) in
+                candidates.Where(x => VectorExpressionIdentity.HasSameSource(x.Index.Expression, expression)).Concat(
+                candidates.Where(x => VectorExpressionIdentity.MatchesEarlierText(x.Index.Expression, expression))))
             {
-                if (!VectorExpressionIdentity.HasSameSource(candidate.Expression, expression))
-                {
-                    continue;
-                }
-
                 if (metadata.Dimensions != target.Length)
                 {
                     continue;

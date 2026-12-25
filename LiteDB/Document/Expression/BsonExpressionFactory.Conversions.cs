@@ -41,6 +41,7 @@ namespace LiteDB
                 ExactSource = expr.Type == BsonExpressionType.Path || !expr.IsSourceExact ?
                     "ITEMS(" + expr.ExactSource + ")" : null,
                 OperandText = expr.Type == BsonExpressionType.Path ? expr.ExactSource : null,
+                RangeText = expr.RangeText,
                 ConvertsOnlyInput = expr.Type == BsonExpressionType.Path && expr.IsSourceExact
             };
         }
@@ -93,7 +94,7 @@ namespace LiteDB
                 Left = left,
                 Right = right,
                 Source = BsonExpressionFormatter.Binary(operation, left, right),
-                ExactSource = IsExact(left, right) ? null : BsonExpressionFormatter.Binary(operation, left, right, exact: true)
+                ExactSource = IsExact(left, right) ? null : BsonExpressionFormatter.ExactBinary(operation, left.ExactSource, right.ExactSource)
             };
 
             return result;

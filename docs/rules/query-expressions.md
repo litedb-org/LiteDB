@@ -67,13 +67,14 @@ that moves below an `AND`.
 
 `Source` is the public text and does not identify an expression. An operator or function
 that converts a path into a sequence shows it as `path[*]`: `Tags ALL > 1` and
-`Tags[*] ALL > 1` share a `Source`, but only the first one tests the value itself where
-`Tags` is no array. `ExactSource` keeps the form that was written and parses back to the
-same expression, so use it wherever text is a key, is stored or is parsed again (caches,
+`Tags[*] ALL > 1` share a `Source`, but where `Tags` is no array only the first one tests
+anything: the bytes of a binary value, or any other value itself. `ExactSource` keeps the
+form that was written and parses back to the same expression (except for a few LINQ shapes
+that the grammar cannot express, such as an index on a function result), so use it wherever text is a key, is stored or is parsed again (caches,
 index definitions, query composition, vector queries, the coordinator, the conversion of
 an expression to a string). A factory that builds `Source` from children must build
-`ExactSource` too. Where an operand reads differently inside its operator than on its
-own, set `OperandText`: `1 AND 2` is a range only inside `BETWEEN`.
+`ExactSource` too. Text can also depend on the operator around it: `RangeText` holds
+`1 AND 2`, which is a range only inside `BETWEEN` and a logical `AND` on its own.
 
 ## SQL aliases
 

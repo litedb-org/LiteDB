@@ -4,6 +4,13 @@ namespace LiteDB.Engine
 {
     internal static class VectorExpressionIdentity
     {
+        /// <summary>
+        /// Earlier versions stored Source for an index on this field. Such an index still serves it: without the index
+        /// the query would silently measure cosine distance instead of the metric of the index.
+        /// </summary>
+        internal static bool MatchesEarlierText(string stored, string field) =>
+            HasSameSource(stored, BsonExpression.Create(field).Source);
+
         internal static bool HasSameSource(string left, string right)
         {
             if (string.Equals(left, right, StringComparison.Ordinal)) return true;

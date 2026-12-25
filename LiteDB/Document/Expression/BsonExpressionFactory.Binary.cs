@@ -60,12 +60,26 @@ namespace LiteDB
                     Expression = Expression.Call(method, args.ToArray()),
                     Left = left,
                     Right = right,
-                    Source = BsonExpressionFormatter.Binary(src, left, right),
-                    ExactSource = IsExact(left, right) ? null : BsonExpressionFormatter.Binary(src, left, right, exact: true)
+                    Source = BsonExpressionFormatter.Binary(src, left, right)
                 };
+                if (!IsExact(left, right) || BsonExpressionFormatter.StartsComment(src, right.Source))
+                    SetExactText(result, src, left, right);
             }
 
             return result;
+        }
+
+        private static void SetExactText(BsonExpression result, string operation, BsonExpression left, BsonExpression right)
+        {
+            var range = result.Type == BsonExpressionType.Between ? right.RangeText : null;
+            result.ExactSource = BsonExpressionFormatter.ExactBinary(operation, left.OperandText, range ?? right.ExactSource);
+
+            // An operator that binds stronger than BETWEEN takes the range as its operand: `x ANY BETWEEN 1 AND 2 = y`.
+            if (left.RangeText != null || (right.RangeText != null && range == null))
+            {
+                result.RangeText = BsonExpressionFormatter.ExactBinary(operation,
+                    left.RangeText ?? left.OperandText, range ?? right.RangeText ?? right.ExactSource);
+            }
         }
     }
 }

@@ -620,9 +620,8 @@ namespace LiteDB
                 Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase).AddRange(item0.Fields).AddRange(item1.Fields),
                 Expression = Expression.Call(_arrayInitMethod, new Expression[] { arrValues }),
                 Source = BsonExpressionFormatter.Binary(" AND ", item0, item1),
-                // On its own that text is the logical AND of both values
                 ExactSource = BsonExpressionFormatter.Array(new[] { item0, item1 }, exact: true),
-                OperandText = BsonExpressionFormatter.Binary(" AND ", item0, item1, exact: true)
+                RangeText = BsonExpressionFormatter.ExactBinary(" AND ", item0.ExactSource, item1.ExactSource)
             };
         }
 

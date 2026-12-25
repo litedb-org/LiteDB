@@ -121,7 +121,8 @@ namespace LiteDB.Engine
 
         internal bool Matches(VectorScoreProjection projection)
         {
-            return VectorExpressionIdentity.HasSameSource(Expression, projection.Field) &&
+            return (VectorExpressionIdentity.HasSameSource(Expression, projection.Field) ||
+                VectorExpressionIdentity.MatchesEarlierText(Expression, projection.Field)) &&
                 _target.SequenceEqual(projection.Target);
         }
 

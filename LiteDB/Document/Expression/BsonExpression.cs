@@ -34,9 +34,10 @@ namespace LiteDB
         private string _exactSource;
 
         /// <summary>
-        /// Text that parses back to this same expression. Source writes the implicit conversion of a path into a
-        /// sequence as `path[*]`, which yields nothing where the path is no array, while the conversion yields the value
-        /// itself. Whatever identifies, stores or parses an expression again must use this text, not Source.
+        /// The text that identifies this expression: it keeps the form that was written, which the parser reads back as
+        /// the same expression. Source writes the implicit conversion of a path into a sequence as `path[*]`, which
+        /// yields nothing where the path is no array, while the conversion yields the bytes of a binary value and any
+        /// other value itself. Whatever identifies, stores or parses an expression again must use this text, not Source.
         /// </summary>
         internal string ExactSource
         {
@@ -52,14 +53,20 @@ namespace LiteDB
         private string _operandText;
 
         /// <summary>
-        /// The exact text of this expression as an operand. It differs from ExactSource where the operator or function
-        /// around it converts what is written: `Tags` in `Tags ALL = 1`, `1 AND 2` in `x BETWEEN 1 AND 2`.
+        /// The exact text of this expression as the input of an ANY/ALL operator or of a function. It differs from
+        /// ExactSource after an implicit conversion, which that operator does again: `Tags` in `Tags ALL = 1`.
         /// </summary>
         internal string OperandText
         {
             get => _operandText ?? this.ExactSource;
             set => _operandText = value;
         }
+
+        /// <summary>
+        /// The exact text of a range inside BETWEEN: `1 AND 2`. On its own that text is a logical AND. Null if this
+        /// expression neither is a range nor contains one as an operand.
+        /// </summary>
+        internal string RangeText { get; set; }
 
         /// <summary>
         /// The conversion of the innermost input is all that Source hides, as in `Tags` or `MAP(Tags => @.Name)` as
@@ -186,7 +193,7 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Implicit string converter. The text parses back to the same expression
+        /// Implicit string converter. The text keeps the form that was written, so it can be parsed again
         /// </summary>
         public static implicit operator String(BsonExpression expr)
         {

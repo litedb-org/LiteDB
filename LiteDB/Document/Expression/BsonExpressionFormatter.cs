@@ -37,8 +37,15 @@ namespace LiteDB
         internal static string Call(string name, IEnumerable<BsonExpression> arguments, bool exact = false) =>
             name.ToUpperInvariant() + "(" + string.Join(",", arguments.Select(x => Text(x, exact))) + ")";
 
-        internal static string Binary(string operation, BsonExpression left, BsonExpression right, bool exact = false) =>
-            Operand(left, exact) + operation + Operand(right, exact);
+        internal static string Binary(string operation, BsonExpression left, BsonExpression right) =>
+            left.Source + operation + right.Source;
+
+        internal static string ExactBinary(string operation, string left, string right) =>
+            left + operation + (StartsComment(operation, right) ? " " : "") + right;
+
+        // `a - -1` without the space is `a` and a comment.
+        internal static bool StartsComment(string operation, string right) =>
+            operation == "-" && right.StartsWith("-", StringComparison.Ordinal);
 
         internal static string Array(IEnumerable<BsonExpression> values, bool exact = false) =>
             "[" + string.Join(",", values.Select(x => Text(x, exact))) + "]";

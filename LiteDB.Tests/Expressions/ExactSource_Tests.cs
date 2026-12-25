@@ -26,6 +26,8 @@ namespace LiteDB.Tests.Expressions
         [InlineData("UPPER(a) ANY = 'X'", "ITEMS(UPPER($.a)) ANY=\"X\"", "ITEMS(UPPER($.a)) ANY=\"X\"")]
         [InlineData("a BETWEEN 1 AND 2", "$.a BETWEEN 1 AND 2", "$.a BETWEEN 1 AND 2")]
         [InlineData("a ANY BETWEEN 1 AND 2", "$.a[*] ANY BETWEEN 1 AND 2", "$.a ANY BETWEEN 1 AND 2")]
+        [InlineData("a - -1", "$.a--1", "$.a- -1")]
+        [InlineData("a - 1 - -2.5", "$.a-1--2.5", "$.a-1- -2.5")]
         [InlineData("COUNT(a)", "COUNT($.a)", "COUNT($.a)")]
         [InlineData("a = 1 AND b.c LIKE 'x%'", "$.a=1 AND $.b.c LIKE \"x%\"", "$.a=1 AND $.b.c LIKE \"x%\"")]
         public void Both_texts_of_an_expression(string text, string source, string exact)
@@ -38,6 +40,18 @@ namespace LiteDB.Tests.Expressions
             expression.Bind(new BsonDocument()).ExactSource.Should().Be(exact);
             BsonExpression.Create(exact).ExactSource.Should().Be(exact);
             BsonExpression.Create(exact).Source.Should().Be(source);
+        }
+
+        [Theory]
+        [InlineData("a ALL BETWEEN 1 AND c ANY = 2")]
+        [InlineData("a BETWEEN 1 AND c + 1")]
+        [InlineData("a ANY BETWEEN 1 AND c BETWEEN 2 AND 3")]
+        public void An_operator_on_a_range_is_written_as_it_was_read(string text)
+        {
+            var exact = BsonExpression.Create(text).ExactSource;
+
+            BsonExpression.Create(exact).ExactSource.Should().Be(exact);
+            exact.Should().Be(text.Replace(" = ", "=").Replace(" + ", "+").Replace("a ", "$.a ").Replace("c", "$.c"));
         }
 
         [Fact]
