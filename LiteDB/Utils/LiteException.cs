@@ -86,6 +86,7 @@ namespace LiteDB
         internal MappingFailure Mapping { get; set; }
 
         /// <inheritdoc/>
+        // GetObjectData keeps the message the exception was created with; an extended path is not in it.
         public override string Message => Mapping?.IsExtended == true ? Mapping.Describe(this.InnerException) : base.Message;
 
         // Refused by NestingGuard: handlers on the way up must not need more stack.

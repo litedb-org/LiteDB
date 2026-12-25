@@ -104,7 +104,8 @@ namespace LiteDB.Engine
 
             foreach(var index in page["indexes"].AsArray)
             {
-                string name = Regex.Replace(index["name"].AsString, @"[^a-z0-9]", "", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+                // not RegexOptions.Compiled: .NET 8 and 10 then fail with ArgumentOutOfRangeException where the stack is low
+                string name = Regex.Replace(index["name"].AsString, @"[^a-z0-9]", "", RegexOptions.IgnoreCase);
                 if(name.Length > INDEX_NAME_MAX_LENGTH)
                 {
                     name = name.Substring(0, INDEX_NAME_MAX_LENGTH);

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace LiteDB.Tests
@@ -42,7 +43,26 @@ namespace LiteDB.Tests
             }
         }
 
-        /// <summary>Run on a thread with a fixed stack, so that the result does not depend on the test host.</summary>
+        /// <summary>
+        /// Run where the runtime reports a low stack, 128 KB on 64-bit. Asking for a thread of that size is not enough:
+        /// glibc may hand out the larger stack of a thread that ended before.
+        /// </summary>
+        public static void RunWithLowStack(Action action) => RunWithStack(1024, () => Descend(action));
+
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+        private static void Descend(Action action)
+        {
+            // few large frames: each one costs time in the text of a stack trace
+            Span<byte> frame = stackalloc byte[8 * 1024];
+            frame[0] = 0;
+            if (NestingGuard.HasStack()) Descend(action);
+            else action();
+        }
+
+        /// <summary>
+        /// Run on a thread with at least this stack, so that the result does not depend on the test host. It may be up to
+        /// four times as large, see <see cref="RunWithLowStack"/>.
+        /// </summary>
         public static void RunWithStack(int kilobytes, Action action)
         {
             Exception error = null;

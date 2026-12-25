@@ -23,13 +23,19 @@ namespace LiteDB.Tests.Regressions
             { "v5.db", false }, { "v5.db", true }, { "v5-encrypted.db", false }, { "v5-encrypted.db", true }, { "v4.db", false }
         };
 
-        // 192 KB is less than one stack frame per container of the deepest row.
+        // A low stack has far less than one frame per container of the deepest row.
         public static IEnumerable<object[]> FilesAndStacks() =>
-            from file in Files from stack in new[] { 192, 1024 } select new[] { file[0], file[1], stack };
+            from file in Files from lowStack in new[] { true, false } select new[] { file[0], file[1], lowStack };
 
         [Theory]
         [MemberData(nameof(FilesAndStacks))]
-        public void File_opens_with_every_document_whole(string entry, bool shared, int stack) => NestedDocuments.RunWithStack(stack, () =>
+        public void File_opens_with_every_document_whole(string entry, bool shared, bool lowStack)
+        {
+            if (lowStack) NestedDocuments.RunWithLowStack(() => VerifyFile(entry, shared));
+            else NestedDocuments.RunWithStack(1024, () => VerifyFile(entry, shared));
+        }
+
+        private static void VerifyFile(string entry, bool shared)
         {
             using var file = Extract(entry);
             using (var db = Open(file, entry, shared))
@@ -48,7 +54,7 @@ namespace LiteDB.Tests.Regressions
                 Verify(db);
                 db.CollectionExists("_rebuild_errors").Should().BeFalse();
             }
-        });
+        }
 
         // 5.0.21 kept the index key of the old number type; the migration repairs it from the deep document.
         [Fact]
