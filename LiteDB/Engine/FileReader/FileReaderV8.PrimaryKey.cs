@@ -125,29 +125,36 @@ namespace LiteDB.Engine
         /// them is damaged it passes whole documents without an error. The primary key still lists every document with
         /// its address: read what the scan did not reach, and report what cannot be read.
         /// </summary>
-        private IEnumerable<BsonDocument> GetMissedDocuments(string collection, uint colID, HashSet<PageAddress> visited, Dictionary<PageAddress, FileReaderError> lost, HashSet<BsonValue> uniqueIDs)
+        private IEnumerable<BsonDocument> GetMissedDocuments(DocumentScan scan)
         {
-            if (!_collectionsIndexPages.TryGetValue(colID, out var indexPages)) yield break;
+            if (!_collectionsIndexPages.TryGetValue(scan.ColID, out var indexPages)) yield break;
 
             foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys))
             {
-                if (uniqueIDs.Contains(entry.Key)) continue;
+                var isKnown = scan.UniqueIDs.Contains(entry.Key);
 
-                if (visited.Contains(entry.Value))
+                if (scan.Visited.Contains(entry.Value))
                 {
                     // The scan knew only the address of what it could not read
-                    if (lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
+                    if (!isKnown && scan.Lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
 
                     continue;
                 }
 
-                visited.Add(entry.Value);
+                scan.Visited.Add(entry.Value);
 
-                var doc = this.ReadMissedDocument(collection, colID, entry.Key, entry.Value);
+                var doc = this.ReadMissedDocument(scan.Collection, scan.ColID, entry.Key, entry.Value);
 
                 if (doc == null) continue;
 
-                uniqueIDs.Add(entry.Key);
+                if (isKnown)
+                {
+                    this.HandleError($"Document {entry.Key} at {entry.Value} is lost: another document has the same _id", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                    continue;
+                }
+
+                scan.UniqueIDs.Add(entry.Key);
+                this.UseBlocks(scan, entry.Key, entry.Value);
 
                 yield return doc;
             }
@@ -193,7 +200,8 @@ namespace LiteDB.Engine
             // The key tells what the page must hold, whatever page ID it stores
             var result = this.ReadPage(address.PageID, out var pageInfo, true);
 
-            if (result.Ok && result.Value.PageType == PageType.Data && this.GetOwner(result.Value) != colID)
+            if (result.Ok && this.GetOwner(result.Value) != colID &&
+                (result.Value.PageType == PageType.Data || _collections.ContainsValue(this.GetOwner(result.Value))))
             {
                 // Following the key would copy a document of that collection into this one
                 this.HandleError($"Document {id} at {address} stays with collection page {this.GetOwner(result.Value)}, not {colID}", pageInfo);

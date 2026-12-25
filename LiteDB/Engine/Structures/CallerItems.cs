@@ -16,9 +16,15 @@ namespace LiteDB.Engine
 
         internal static IEnumerable<T> Guard<T>(IEnumerable<T> items)
         {
-            using (var enumerator = Open(items))
+            var enumerator = Open(items);
+
+            try
             {
                 while (TryRead(enumerator, out var item)) yield return item;
+            }
+            finally
+            {
+                Close(enumerator);
             }
         }
 
@@ -27,6 +33,18 @@ namespace LiteDB.Engine
             try
             {
                 return items.GetEnumerator();
+            }
+            catch (Exception ex) when (Mark(ex))
+            {
+                throw;
+            }
+        }
+
+        private static void Close(IDisposable enumerator)
+        {
+            try
+            {
+                enumerator.Dispose();
             }
             catch (Exception ex) when (Mark(ex))
             {

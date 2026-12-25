@@ -546,7 +546,7 @@
       },
       "permanentGuard": [
         "LiteDB.Tests/Issues/Issue2953_Tests.cs#Damage_is_reported_and_AutoRebuild_keeps_every_readable_document",
-        "LiteDB.Tests/Issues/Issue2953_Classification_Tests.cs#A_failing_read_is_an_IO_error_and_does_not_mark_the_file"
+        "LiteDB.Tests/Issues/Issue2953_Classification_Tests.cs#A_failing_read_keeps_its_error_and_does_not_mark_the_file"
       ]
     },
     {

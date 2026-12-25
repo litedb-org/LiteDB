@@ -84,13 +84,12 @@ namespace LiteDB.Engine
             // can't test "Length" from out-to-date stream
             // ENSURE(stream.Length <= position - PAGE_SIZE, "can't be read from beyond file length");
 
-            stream.Position = position;
-
             try
             {
+                stream.Position = position;
                 stream.ReadRequired(buffer.Array, buffer.Offset, buffer.Count);
             }
-            catch (EndOfStreamException ex) when (!(stream is ChecksummedWalStream) && stream.Length < position + PAGE_SIZE)
+            catch (Exception ex) when ((ex is EndOfStreamException || ex is ArgumentException) && !(stream is ChecksummedWalStream) && stream.Length < position + PAGE_SIZE)
             {
                 // The device answered: a link or the header counts on a page that the file does not have
                 throw new LiteException(LiteException.INVALID_DATAFILE_STATE, ex, "page {0} is missing: the data file ends before it", position / PAGE_SIZE);

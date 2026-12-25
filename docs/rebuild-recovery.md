@@ -50,10 +50,10 @@ file also rebuilds its indexes: damage that shows only then (a free list, a page
 counter) can leave the file in the new format, with every document and the mark.
 
 I/O errors and wrong arguments keep their own type. So does an error of the
-documents that the caller passes to `Insert`, `Update` or `Upsert`, for example
+documents or ids that the caller passes to `Insert`, `Update`, `Upsert` or `Delete`, for example
 when they come from another, damaged database: this one only rolls back.
 
-A header whose collation, timeout, size limit, page identity or collection list is
+A header whose collation, timeout, size limit, checkpoint size, page identity or collection list is
 damaged cannot be opened, so it cannot be marked either. With `AutoRebuild` it is
 rebuilt in the same open, if the settings and the file rights allow it. A size
 limit below the size of the rebuilt file is raised and reported. The collation is stored only there: if it is the damaged part, pass the
@@ -63,9 +63,16 @@ The rebuild reads the data pages and then the primary key, which finds documents
 on pages that no longer say what they are. Each document, index, setting or page
 that cannot be read has an entry in the collection `_rebuild_errors`. A collection
 whose name is lost is kept as `col_<page number>`, followed by `_` if that name is
-taken. A failure that says nothing about the stored bytes (an I/O error, missing
+taken; so is one that shares its name or its page with another collection, because
+nothing tells which entry is right. A document is lost and reported when a page of
+its content names another existing collection. Two documents that lead to the same
+content are both kept and both reported: one of them has the wrong content. A
+document whose damaged `_id` equals that of another one never replaces it.
+
+A failure that says nothing about the stored bytes (an I/O error, missing
 rights, too little memory) stops the rebuild and leaves the original file. A
-damaged value that is still a valid value cannot be recognized.
+damaged value that is still a valid value, also in the expression of an index,
+cannot be recognized.
 
 ## Recovering a guarded database
 

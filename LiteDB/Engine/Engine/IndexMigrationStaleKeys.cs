@@ -50,6 +50,9 @@ namespace LiteDB.Engine
                         index, index.BsonExpr.GetIndexKeys(document, collation).ToArray())).ToArray();
                     if (keys.Any(x => !SameKeys(stored.Where(s => s.Key == x.Key.Slot).Select(s => s.Value).ToArray(), x.Value, collation)))
                     {
+                        // The key can also differ because its node is damaged: never repair around links that are wrong
+                        foreach (var node in indexer.GetNodeList(position)) node.EnsureLength();
+
                         foreach (var key in keys.SelectMany(x => x.Value))
                         {
                             if (key.IsMinValue || key.IsMaxValue || IndexNode.GetKeyLength(key, true) > MAX_INDEX_KEY_LENGTH)

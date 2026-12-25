@@ -131,6 +131,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A node fills its segment. With a damaged level count, its key is read from the wrong place.
+        /// </summary>
+        public void EnsureLength()
+        {
+            if (GetNodeLength(this.Levels, this.Key, out _) != _segment.Count)
+            {
+                ENSURE(false, "index node {0} with {1} levels does not fill its {2} bytes", this.Position, this.Levels, _segment.Count);
+            }
+        }
+
+        /// <summary>
         /// Create new index node and persist into page segment
         /// </summary>
         public IndexNode(IndexPage page, byte index, BufferSlice segment, byte slot, byte levels, BsonValue key, PageAddress dataBlock)

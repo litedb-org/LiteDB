@@ -59,15 +59,42 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The free page list led to a live page, which is not reused. Drop the untyped view that only this check
-        /// loaded: a later link of this collection to the same page must read it with its own type.
+        /// Drop the unchanged view of a page that was loaded without its type, by $page_list or by the free page list
+        /// when it led to a live page: a link of this collection must read it with its own type. Returns false for
+        /// every other page.
         /// </summary>
-        private void ForgetUntypedPage(BasePage page)
+        private bool ForgetUntypedPage(BasePage page)
         {
-            if (page.GetType() != typeof(BasePage) || !_localPages.Remove(page.PageID)) return;
+            if (page.GetType() != typeof(BasePage) || page.IsDirty || !_localPages.Remove(page.PageID)) return false;
 
             if (_mode == LockMode.Write) _disk.Cache.DiscardPage(page.Buffer);
             else page.Buffer.Release();
+
+            return true;
         }
+
+        /// <summary>
+        /// The pages of this range that can exist: those of the data file, and any other in the log. The header can count
+        /// many more, and a damaged one billions.
+        /// </summary>
+        internal IEnumerable<uint> GetStoredPages(uint first, uint last)
+        {
+            var end = (ulong)_disk.GetFileLength(FileOrigin.Data) / PAGE_SIZE;
+
+            for (var pageID = first; pageID <= last && pageID < end; pageID++) yield return pageID;
+
+            var logged = new SortedSet<uint>(_walIndex.GetPageIDs());
+            logged.UnionWith(_transPages.DirtyPages.Keys);
+
+            foreach (var pageID in logged)
+            {
+                if (pageID >= end && pageID >= first && pageID <= last) yield return pageID;
+            }
+        }
+
+        /// <summary>
+        /// Links of a legacy file are not protected, but every node also has the opposite link.
+        /// </summary>
+        internal bool HasUnprotectedLinks => !_disk.ChecksumsEnabled;
     }
 }

@@ -211,7 +211,8 @@ namespace LiteDB.Engine
                 position = 0;
                 walVersion = 0;
 
-                return ExpectPage<T>(page);
+                // $page_list reads the pages of a collection without their type
+                if (page is T || !this.ForgetUntypedPage(page)) return ExpectPage<T>(page);
             }
 
             // if page is not in local cache, get from disk (log/wal/data)

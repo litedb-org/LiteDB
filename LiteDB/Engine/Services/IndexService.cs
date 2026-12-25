@@ -244,12 +244,14 @@ namespace LiteDB.Engine
         public IEnumerable<IndexNode> GetNodeList(PageAddress nodeAddress)
         {
             var node = this.GetNode(nodeAddress);
+            var dataBlock = node?.DataBlock ?? PageAddress.Empty;
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
 
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in GetNodeList({0})", nodeAddress);
+                EnsureSameDocument(node, dataBlock);
 
                 yield return node;
 
@@ -263,6 +265,7 @@ namespace LiteDB.Engine
         public void DeleteAll(PageAddress pkAddress)
         {
             var node = this.GetNode(pkAddress);
+            var dataBlock = node?.DataBlock ?? PageAddress.Empty;
             var indexes = _snapshot.CollectionPage.GetCollectionIndexesSlots();
             var counter = 0ul;
             var maxItemsCount = (ulong)_maxItemsCount + _snapshot.AdditionalTraversalItemsCount;
@@ -270,6 +273,7 @@ namespace LiteDB.Engine
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in DeleteAll({0})", pkAddress);
+                EnsureSameDocument(node, dataBlock);
 
                 this.DeleteSingleNode(node, GetOwner(indexes, node));
 
@@ -292,6 +296,7 @@ namespace LiteDB.Engine
             while (node != null)
             {
                 ENSURE(counter++ < maxItemsCount, "Detected loop in DeleteList({0})", pkAddress);
+                EnsureSameDocument(node, last.DataBlock);
 
                 if (toDelete.Contains(node.Position))
                 {
@@ -402,6 +407,8 @@ namespace LiteDB.Engine
         {
             var cur = this.GetEdge(index, order);
             var next = cur.GetNextPrev(0, order);
+            var before = cur.Position;
+            var checkLinks = _snapshot.HasUnprotectedLinks;
             var counter = 0ul;
 
             while (!next.IsEmpty)
@@ -412,14 +419,13 @@ namespace LiteDB.Engine
 
                 cur = this.GetLinkedNode(next);
 
+                if (checkLinks) EnsureLinkedBack(cur, before, order);
+                before = cur.Position;
+
                 // stop if node is head/tail
                 if (cur.Key.IsMinValue || cur.Key.IsMaxValue)
                 {
-                    if (cur.Position != index.Head && cur.Position != index.Tail)
-                    {
-                        ENSURE(false, "index node {0} of index '{1}' has the key of the index ends", cur.Position, index.Name);
-                    }
-
+                    EnsureEnd(index, cur, order);
                     yield break;
                 }
 

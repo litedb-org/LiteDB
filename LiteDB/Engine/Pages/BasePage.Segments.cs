@@ -18,6 +18,35 @@ namespace LiteDB.Engine
         {
             if (_segmentsChecked) return;
 
+            if (!this.IsAscending()) this.EnsureNoOverlap();
+
+            _segmentsChecked = true;
+        }
+
+        /// <summary>The usual page, filled in the order of its slots, is right when each segment starts after the last one.</summary>
+        private bool IsAscending()
+        {
+            var end = PAGE_HEADER_SIZE;
+
+            for (var index = 0; index <= this.HighestIndex; index++)
+            {
+                var position = _buffer.ReadUInt16(CalcPositionAddr((byte)index));
+
+                if (position == 0) continue;
+                if (position < end) return false;
+
+                var length = _buffer.ReadUInt16(CalcLengthAddr((byte)index));
+
+                if (length == 0) return false;
+
+                end = position + length;
+            }
+
+            return end <= this.NextFreePosition && end <= PAGE_SIZE - this.FooterSize;
+        }
+
+        private void EnsureNoOverlap()
+        {
             var used = _usedBits ??= new ulong[PAGE_SIZE / 64];
             Array.Clear(used, 0, used.Length);
 
@@ -35,8 +64,6 @@ namespace LiteDB.Engine
                     ENSURE(false, "segment {0} of page {1} overlaps another one or the free space", index, this.PageID);
                 }
             }
-
-            _segmentsChecked = true;
         }
 
         private static bool TryMark(ulong[] used, int start, int end)

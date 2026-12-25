@@ -254,59 +254,66 @@ namespace LiteDB.Engine
             // for each collection loaded by datapages, check if exists in _collections
             foreach (var colID in _collectionsDataPages.Keys)
             {
-                if (_collections.ContainsValue(colID)) continue;
-
-                var name = "col_" + colID;
-
-                // The list can hold a collection of this name: its documents must not get mixed with these
-                while (_collections.Keys.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) name += "_";
-
-                _collections[name] = colID;
-
-                this.HandleError($"The name of collection page {colID} is lost, its documents are in '{name}'", new PageInfo { PageID = colID, ColID = colID });
+                if (!_collections.ContainsValue(colID)) this.AddUnnamedCollection(colID);
             }
+        }
+
+        private void AddUnnamedCollection(uint colID)
+        {
+            var name = "col_" + colID;
+
+            // The list can hold a collection of this name: its documents must not get mixed with these
+            while (_collections.Keys.Any(x => x.Equals(name, StringComparison.OrdinalIgnoreCase))) name += "_";
+
+            _collections[name] = colID;
+
+            this.HandleError($"The name of collection page {colID} is lost, its documents are in '{name}'", new PageInfo { PageID = colID, ColID = colID });
         }
 
         private void LoadCollectionList(BufferSlice area, PageInfo pageInfo)
         {
-            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = HeaderPage.IsUnusedCollectionList(area) })
+            var failure = HeaderPage.ReadCollectionList(area, out var list);
+            var unnamed = new HashSet<uint>();
+
+            foreach (var entry in list)
             {
-                var result = r.ReadDocument();
+                // entry.key = collection name
+                // entry.value = collection PageID
+                var key = entry.Key;
 
-                // can't be fully read
-                var collections = result.Value;
-
-                foreach (var key in collections.Keys)
+                if (entry.Value.IsInt32 == false)
                 {
-                    // collections.key = collection name
-                    // collections.value = collection PageID
-                    var colID = collections[key];
-
-                    if (colID.IsInt32 == false)
-                    {
-                        this.HandleError($"ColID of collection '{key}' expect an Int32 but get {colID}", pageInfo);
-                    }
-                    else if (!IsCollectionName(key))
-                    {
-                        // its documents follow under the name of their collection page
-                        this.HandleError($"Invalid collection name '{key}'", pageInfo);
-                    }
-                    else if (_collections.FirstOrDefault(x => x.Value == (uint)colID.AsInt32).Key is string other)
-                    {
-                        // One of the two numbers is damaged. The documents must not be imported twice
-                        this.HandleError($"Collections '{other}' and '{key}' have the same collection page {(uint)colID.AsInt32}: its documents are in '{other}'", pageInfo);
-                    }
-                    else
-                    {
-                        _collections[key] = (uint)colID.AsInt32;
-                    }
+                    this.HandleError($"ColID of collection '{key}' expect an Int32 but get {entry.Value}", pageInfo);
+                    continue;
                 }
 
-                if (result.Fail)
+                var colID = (uint)entry.Value.AsInt32;
+
+                if (!IsCollectionName(key))
                 {
-                    this.HandleError(result.Exception, pageInfo);
+                    this.HandleError($"Invalid collection name '{key}'", pageInfo);
                 }
+                else if (list.Count(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) > 1)
+                {
+                    // One of the entries is damaged: with this name, documents could get into the wrong collection
+                    this.HandleError($"Collection name '{key}' is in the file header more than once, also for page {colID}", pageInfo);
+                }
+                else if (list.Count(x => x.Value.IsInt32 && x.Value.AsInt32 == entry.Value.AsInt32) > 1)
+                {
+                    this.HandleError($"Collection page {colID} has more than one name, also '{key}'", pageInfo);
+                }
+                else
+                {
+                    _collections[key] = colID;
+                    continue;
+                }
+
+                unnamed.Add(colID);
             }
+
+            if (failure != null) this.HandleError(failure, pageInfo);
+
+            foreach (var colID in unnamed) this.AddUnnamedCollection(colID);
         }
 
         /// <summary>
@@ -361,7 +368,7 @@ namespace LiteDB.Engine
                 ENSURE(read == PAGE_SIZE, "Page position {0} read only than {1} bytes (instead {2})", stream.Position, read, PAGE_SIZE);
 
                 if (_checksums.Enabled && pageInfo.Origin == FileOrigin.Data)
-                    _dataChecksums.Validate(pageBuffer, pageInfo.Position);
+                    _dataChecksums.Validate(pageBuffer, pageInfo.Position, checkPageID: false); // checked below
                 var page = new BasePage(pageBuffer);
 
                 pageInfo.ColID = page.ColID;

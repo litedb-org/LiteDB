@@ -118,6 +118,21 @@ namespace LiteDB.Engine
             return (uint)Interlocked.Increment(ref _lastTransactionID);
         }
 
+        /// <summary>The pages that have any version in the log.</summary>
+        internal uint[] GetPageIDs()
+        {
+            _indexLock.TryEnterReadLock(-1);
+
+            try
+            {
+                return _index.Keys.ToArray();
+            }
+            finally
+            {
+                _indexLock.ExitReadLock();
+            }
+        }
+
         /// <summary>
         /// Checks if a Page/Version are in WAL-index memory. Consider version that are below parameter. Returns PagePosition of this page inside WAL-file or Empty if page doesn't found.
         /// </summary>

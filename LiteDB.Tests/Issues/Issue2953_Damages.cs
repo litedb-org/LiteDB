@@ -24,7 +24,7 @@ namespace LiteDB.Tests.Issues
             "index key: invalid text", "index key: invalid text in a secondary index", "index node: slot without index",
             "document's index nodes: loop", "document's index nodes: data page", "secondary index link: data page",
             "index page: type", "index page: page ID", "index page: other collection", "index page: no collection",
-            "index page: page format", "collection page: index expression", "collection page: end of a secondary index"
+            "index page: page format", "collection page: index expression", "document link: another document", "collection page: end of a secondary index"
         };
 
         internal static readonly Dictionary<string, Func<DamagedLegacyFile, int[]>> All = new Dictionary<string, Func<DamagedLegacyFile, int[]>>
@@ -66,6 +66,19 @@ namespace LiteDB.Tests.Issues
             ["index link: data page"] = f => Node(f, node => node.Write(f.RowAddress(Victim), NextLink)),
             ["index link: other collection"] = f => Node(f, node =>
                 node.Write(f.Nodes(DamagedLegacyFile.Others, "_id").First().Position, NextLink)),
+            ["index link: skips nodes"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim + 7).Position, NextLink)),
+            ["index link: skips to the end"] = f => Node(f, node => node.Write(f.Collection(Rows).PK.Tail, NextLink)),
+            ["index link: back to the start"] = f => Node(f, node => node.Write(f.Collection(Rows).PK.Head, NextLink)),
+            ["index link: start skips nodes"] = f =>
+            {
+                f.Segment(f.Collection(Rows).PK.Head).Write(f.Node(Rows, "_id", Victim).Position, NextLink);
+                return Nothing;
+            },
+            ["index link: start leads to the end"] = f =>
+            {
+                f.Segment(f.Collection(Rows).PK.Head).Write(f.Collection(Rows).PK.Tail, NextLink);
+                return Nothing;
+            },
             ["index link: loop"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim).Position, NextLink)),
             ["document's index nodes: loop"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim).Position, 7)),
             ["document's index nodes: data page"] = f => Node(f, node => node.Write(f.RowAddress(Victim), 7)),
@@ -77,6 +90,10 @@ namespace LiteDB.Tests.Issues
             ["document link: index page"] = f => Node(f, node => node.Write(f.Node(Rows, "_id", Victim).Position, 2)),
             ["document link: other collection"] = f => Node(f, node =>
                 node.Write(f.Nodes(DamagedLegacyFile.Others, "_id").First().DataBlock, 2)),
+
+            ["document link: another document"] = f => Node(f, node => node.Write(f.RowAddress(Victim + 1), 2)),
+
+            ["node link: another document"] = f => Node(f, node => node.Write(f.Node(Rows, "name", Victim + 1).Position, 7)),
 
             // documents
             ["document: unknown element type"] = f => Document(f, "name", (row, at) => row[at - 1] = 0x77),
@@ -133,6 +150,7 @@ namespace LiteDB.Tests.Issues
             ["collection page: index expression"] = f => Collection(f, "UPPER", (page, at) => page[at] = (byte)'('),
             ["collection page: no primary key"] = f => Collection(f, "_id", (page, at) => page[at] = (byte)'x'),
 
+            ["collection page: type of the primary key"] = f => Collection(f, "_id", (page, at) => page[at - 1] = 1),
             ["collection page: no index"] = f =>
             {
                 f.Page(f.CollectionPageID(Rows))[96] = 0;
@@ -157,6 +175,11 @@ namespace LiteDB.Tests.Issues
             ["header: collection list without length"] = f => Header(f, header => header.Write(0, HeaderPage.P_COLLECTIONS)),
             ["header: collection list with an Int64"] = f => Header(f, header => header[HeaderPage.P_COLLECTIONS + 4] = 0x12),
             ["header: collection list with a Double"] = f => Header(f, header => header[HeaderPage.P_COLLECTIONS + 4] = 0x01),
+            ["header: collection list with a name twice"] = f => CollectionList(f, new[] { "rows", "ROWS" },
+                f.CollectionPageID(Rows), f.CollectionPageID(DamagedLegacyFile.Others)),
+            ["header: collection list with a page twice"] = f => CollectionList(f, new[] { "rows", "others" },
+                f.CollectionPageID(Rows), f.CollectionPageID(Rows)),
+            ["header: checkpoint"] = f => Header(f, header => header.Write(-1, EnginePragmas.P_CHECKPOINT)),
             ["header: timeout"] = f => Header(f, header => header.Write(-1, EnginePragmas.P_TIMEOUT)),
             ["header: timeout past every lock"] = f => Header(f, header => header.Write(int.MaxValue, EnginePragmas.P_TIMEOUT)),
             ["header: size limit"] = f => Header(f, header => header.Write(5L, EnginePragmas.P_LIMIT_SIZE)),
@@ -231,6 +254,23 @@ namespace LiteDB.Tests.Issues
         {
             var page = file.Page(file.CollectionPageID(Rows));
             damage(page, DamagedLegacyFile.Find(page, text));
+            return Nothing;
+        }
+
+        private static int[] CollectionList(DamagedLegacyFile file, string[] names, params uint[] pages)
+        {
+            var area = file.Header.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE);
+            area.Clear();
+            var position = 4;
+            for (var i = 0; i < names.Length; i++)
+            {
+                area[position++] = 0x10; // Int32
+                foreach (var letter in names[i]) area[position++] = (byte)letter;
+                position++;
+                area.Write(pages[i], position);
+                position += 4;
+            }
+            area.Write(position + 1, 0);
             return Nothing;
         }
 

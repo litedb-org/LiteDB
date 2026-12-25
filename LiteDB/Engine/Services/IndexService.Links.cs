@@ -31,6 +31,33 @@ namespace LiteDB.Engine
             return node;
         }
 
+        /// <summary>A link that skips nodes leads to a node that another one points back to.</summary>
+        private static void EnsureLinkedBack(IndexNode node, PageAddress before, int order)
+        {
+            if (node.GetNextPrev(0, -order) != before) ENSURE(false, "index node {0} follows {1}, but links back to {2}", node.Position, before, node.GetNextPrev(0, -order));
+        }
+
+        /// <summary>All nodes in the list of one document lead to its data. A damaged link continues in the list of another one.</summary>
+        private static void EnsureSameDocument(IndexNode node, PageAddress dataBlock)
+        {
+            if (node.DataBlock != dataBlock) ENSURE(false, "index node {0} leads to {1}, but is in the list of document {2}", node.Position, node.DataBlock, dataBlock);
+        }
+
+        private static void EnsureEnd(CollectionIndex index, IndexNode node, int order)
+        {
+            if (node.Position != (order == Query.Ascending ? index.Tail : index.Head))
+            {
+                ENSURE(false, "index node {0} is not the end of index '{1}', but has its key", node.Position, index.Name);
+            }
+        }
+
+        /// <summary>Count one step of a scan. A circular list would never end.</summary>
+        internal void CountStep(ref ulong counter, string name)
+        {
+            // The consumer can add nodes while it scans, see FindAll
+            if (counter++ >= 2 * this.MaxTraversalItemsCount) ENSURE(false, "Detected loop in index '{0}'", name);
+        }
+
         /// <summary>Get the index that owns this node.</summary>
         internal static CollectionIndex GetOwner(CollectionIndex[] slots, IndexNode node)
         {

@@ -171,6 +171,26 @@ namespace LiteDB.Tests.Issues
             rows.Find("$.group >= 0").Count().Should().Be(DamagedLegacyFile.RowCount);
         }
 
+        [Fact]
+        public void A_node_with_too_few_levels_is_damage_and_not_a_duplicate_key()
+        {
+            for (var id = 1; id <= DamagedLegacyFile.RowCount; id++)
+            {
+                var source = new DamagedLegacyFile();
+                var node = source.NodeBytes("name", DamagedLegacyFile.Row(id)["name"]);
+                if (node[1] < 2) continue;
+
+                node[1]--;
+                using var file = new TempFile();
+                using var backup = new BackupFile(file.Filename);
+                source.Save(file.Filename, null);
+
+                AssertDamage(Record.Exception(() => Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+                using var db = Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+                db.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount);
+            }
+        }
+
         internal static void AssertDamage(Exception error) =>
             error.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_DATAFILE_STATE, error.ToString());
 

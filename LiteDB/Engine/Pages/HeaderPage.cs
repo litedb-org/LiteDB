@@ -161,11 +161,8 @@ namespace LiteDB.Engine
             // create new buffer area to store BsonDocument collections
             var area = _buffer.Slice(P_COLLECTIONS, COLLECTIONS_SIZE);
 
-            using (var r = new BufferReader(new[] { area }, false) { AllowZeroLengthDocument = IsUnusedCollectionList(area) })
-            {
-                var collections = this.ReadCollections(r);
-                lock (this.PublicationLock) _collections = collections;
-            }
+            var collections = this.ReadCollections(area);
+            lock (this.PublicationLock) _collections = collections;
 
             _isCollectionsChanged = false;
 
@@ -175,7 +172,40 @@ namespace LiteDB.Engine
         /// <summary>
         /// The list is all zero until the first collection is created. A zero length before other bytes hides collections.
         /// </summary>
-        internal static bool IsUnusedCollectionList(BufferSlice area) => area[0] == 0 && area.All(0);
+        private static bool IsUnusedCollectionList(BufferSlice area) => area[0] == 0 && area.All(0);
+
+        /// <summary>
+        /// Read every entry of the collection list, including repeated names, up to the first damaged one. Returns its error.
+        /// </summary>
+        internal static Exception ReadCollectionList(BufferSlice area, out List<KeyValuePair<string, BsonValue>> list)
+        {
+            list = new List<KeyValuePair<string, BsonValue>>();
+
+            if (IsUnusedCollectionList(area)) return null;
+
+            try
+            {
+                using (var reader = new BufferReader(area))
+                {
+                    var length = reader.ReadInt32();
+                    ENSURE(length >= 5 && length <= COLLECTIONS_SIZE, "the length of the list is {0}", length);
+
+                    while (reader.Position < length - 1)
+                    {
+                        var value = BsonElementReader.Read(reader, null, false, out var name, 1, length - 1);
+                        list.Add(new KeyValuePair<string, BsonValue>(name, value));
+                    }
+
+                    ENSURE(reader.Position == length - 1 && reader.ReadByte() == 0, "the list has no end");
+                }
+
+                return null;
+            }
+            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
+            {
+                return ex;
+            }
+        }
 
         /// <summary>
         /// Exception.Data key on header damage that a rebuild repairs: the collation, or an empty string when it is the
@@ -183,23 +213,28 @@ namespace LiteDB.Engine
         /// </summary>
         internal const string CollationDataKey = "LiteDB.Header.Collation";
 
-        private BsonDocument ReadCollections(BufferReader reader)
+        private BsonDocument ReadCollections(BufferSlice area)
         {
-            try
-            {
-                var collections = reader.ReadDocument().GetValue();
+            var failure = ReadCollectionList(area, out var list);
+            var collections = new BsonDocument();
+            var pages = new HashSet<int>();
 
-                foreach (var collection in collections.GetElements())
+            foreach (var collection in list)
+            {
+                if (failure != null) break;
+
+                // Every collection has its own name and page
+                if (!collection.Value.IsInt32 || !pages.Add(collection.Value.AsInt32) || collections.ContainsKey(collection.Key))
                 {
-                    ENSURE(collection.Value.IsInt32, "collection '{0}' has no page ID", collection.Key);
+                    failure = LiteException.InvalidDatafileState($"collection '{collection.Key}' has no page of its own");
                 }
 
-                return collections;
+                collections[collection.Key] = collection.Value;
             }
-            catch (Exception ex) when (ex is LiteException || StorageDamage.IsDecodeFailure(ex))
-            {
-                throw this.RecoverableDamage(StorageDamage.Report(ex, "collection list in the file header"));
-            }
+
+            if (failure != null) throw this.RecoverableDamage(StorageDamage.Report(failure, "collection list in the file header"));
+
+            return collections;
         }
 
         private LiteException RecoverableDamage(LiteException damage) => RecoverableDamage(damage, this.Pragmas.Collation);

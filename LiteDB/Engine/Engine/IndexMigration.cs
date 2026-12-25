@@ -70,17 +70,25 @@ namespace LiteDB.Engine
                                 keys = sort.Sort();
                             }
                             BsonValue previous = null;
+                            var previousNode = PageAddress.Empty;
                             long maximumNodeBytes = 0;
                             foreach (var item in keys)
                             {
                                 if (index.Unique && previous != null &&
                                     previous.CompareTo(item.Key, _header.Pragmas.Collation) == 0)
                                 {
+                                    // Two primary keys never share a document: one of them has a damaged address
+                                    if (indexer.GetNode(previousNode).DataBlock == indexer.GetNode(item.Value).DataBlock)
+                                    {
+                                        ENSURE(false, "index nodes {0} and {1} lead to the same document", previousNode, item.Value);
+                                    }
+
                                     Reachability.Sometimes("refusal:index-migration-duplicate-key");
                                     throw LiteException.IndexDuplicateKey(index.Name, item.Key);
                                 }
                                 maximumNodeBytes += IndexNode.GetNodeLength(MAX_LEVEL_LENGTH, item.Key, out _) + BasePage.SLOT_SIZE;
                                 previous = item.Key;
+                                previousNode = item.Value;
                             }
                             if (!memberPath)
                             {

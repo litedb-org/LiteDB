@@ -87,8 +87,11 @@ namespace LiteDB.Engine
                 return diff == this.Order || (diff == 0 && !endEquals);
             }
 
+            var counter = 0ul;
+
             while (!next.IsEmpty)
             {
+                indexer.CountStep(ref counter, index.Name);
                 var node = indexer.GetNode(next);
 
                 if (node.Key.IsMinValue || node.Key.IsMaxValue || IsPastEnd(node.Key)) yield break;
@@ -133,6 +136,7 @@ namespace LiteDB.Engine
                 indexer.Find(index, start, true, this.Order, skipEqual: !startEquals);
 
             var node = first;
+            var counter = 0ul;
 
             // if startsEquals, return all equals value from start linked list
             if (startEquals && node != null)
@@ -142,6 +146,7 @@ namespace LiteDB.Engine
                 {
                     if (node.Key.IsMinValue || node.Key.IsMaxValue) break;
 
+                    indexer.CountStep(ref counter, index.Name);
                     yield return node;
                 }
 
@@ -161,6 +166,7 @@ namespace LiteDB.Engine
                     yield return node;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
 
@@ -182,6 +188,7 @@ namespace LiteDB.Engine
                     break;
                 }
 
+                indexer.CountStep(ref counter, index.Name);
                 node = indexer.GetNode(node.GetNextPrev(0, this.Order));
             }
         }

@@ -88,7 +88,7 @@ namespace LiteDB.Engine
                 // Released v5 engines wrote only ordinary indexes (IndexType 0) and never cleared the
                 // bytes after the index list, so a dropped index leaves a stale tail there. Every
                 // writer of a vector index (IndexType 1) stores its section right after the list.
-                if (_indexes.Values.Any(x => x.IndexType == 1)) this.ReadVectorSection(r);
+                if (_indexes.Values.Any(IsVectorIndex)) this.ReadVectorSection(r);
             }
         }
 
@@ -139,7 +139,7 @@ namespace LiteDB.Engine
             get
             {
                 // Every release creates it with this expression
-                if (_indexes.TryGetValue("_id", out var index) && index.Unique && index.Expression == "$._id") return index;
+                if (_indexes.TryGetValue("_id", out var index) && index.Unique && index.IndexType == 0 && index.Expression == "$._id") return index;
 
                 throw LiteException.InvalidDatafileState($"collection page {this.PageID} has no primary key index");
             }

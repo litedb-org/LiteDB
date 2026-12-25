@@ -170,6 +170,18 @@ namespace LiteDB.Tests.Issues
             });
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_page_with_an_unknown_free_list_reports_damage(bool indexPages)
+        {
+            var type = indexPages ? PageType.Index : PageType.Data;
+            var source = new DamagedLegacyFile();
+            foreach (var page in source.Pages(Rows, type)) source.Page(page)[BasePage.P_INITIAL_SLOT] = 77;
+
+            VerifyRefusedAndRebuilt(source, null, ConnectionType.Direct, db => db.GetCollection(Rows).Delete(3));
+        }
+
         [Fact]
         public void Empty_pages_that_kept_their_old_content_are_reused()
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using static LiteDB.Constants;
 
@@ -8,14 +9,36 @@ namespace LiteDB.Engine
 {
     internal partial class FileReaderV8
     {
+        // the blocks of the document that was read last
+        private HashSet<PageAddress> _documentBlocks;
+
+        /// <summary>What the scan of one collection found so far.</summary>
+        private sealed class DocumentScan
+        {
+            public string Collection;
+            public uint ColID;
+            public readonly HashSet<BsonValue> UniqueIDs = new HashSet<BsonValue>();
+            public readonly HashSet<PageAddress> Visited = new HashSet<PageAddress>();
+            public readonly Dictionary<PageAddress, FileReaderError> Lost = new Dictionary<PageAddress, FileReaderError>();
+
+            // Hash of the _id that the primary key has for an address
+            public readonly Dictionary<PageAddress, int> Keys = new Dictionary<PageAddress, int>();
+            public readonly List<PageAddress> Doubtful = new List<PageAddress>();
+
+            // Continuation blocks and the document that uses them
+            public readonly Dictionary<PageAddress, BsonValue> BlockUsers = new Dictionary<PageAddress, BsonValue>();
+        }
+
         public IEnumerable<BsonDocument> GetDocuments(string collection)
         {
-            if (!_collections.ContainsKey(collection)) yield break;
+            if (!_collections.TryGetValue(collection, out var colID)) yield break;
 
-            var colID = _collections[collection];
-            var uniqueIDs = new HashSet<BsonValue>();
-            var visited = new HashSet<PageAddress>();
-            var lost = new Dictionary<PageAddress, FileReaderError>();
+            var scan = new DocumentScan { Collection = collection, ColID = colID };
+
+            if (_collectionsIndexPages.TryGetValue(colID, out var indexPages))
+            {
+                foreach (var entry in indexPages.SelectMany(this.ReadPrimaryKeys)) scan.Keys[entry.Value] = entry.Key.GetHashCode();
+            }
 
             if (!_collectionsDataPages.TryGetValue(colID, out var dataPages)) dataPages = new List<uint>();
 
@@ -29,56 +52,93 @@ namespace LiteDB.Engine
                     continue;
                 }
 
-                var buffer = page.Value.Buffer;
-                var itemsCount = page.Value.ItemsCount;
-                var highestIndex = page.Value.HighestIndex;
-
                 // no items
-                if (itemsCount == 0 || highestIndex == byte.MaxValue) continue;
+                if (page.Value.ItemsCount == 0 || page.Value.HighestIndex == byte.MaxValue) continue;
 
-                for (int i = 0; i <= highestIndex; i++)
+                for (int i = 0; i <= page.Value.HighestIndex; i++)
                 {
-                    var address = new PageAddress(dataPage, (byte)i);
-                    BsonDocument doc;
+                    var doc = this.ReadScanned(scan, page.Value.Buffer, new PageAddress(dataPage, (byte)i), pageInfo);
 
-                    // try/catch block per dataBlock extend=false
-                    try
-                    {
-                        // empty slot
-                        if (buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) continue;
-
-                        doc = this.ReadDocument(collection, colID, buffer, address, ref pageInfo, out var extend, skipExtend: true);
-
-                        if (extend) continue; // ignore extend block (start only in first data block)
-
-                        visited.Add(address);
-
-                        var id = doc["_id"];
-
-                        ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
-                        ENSURE(uniqueIDs.Contains(id) == false, "Duplicated _id value: {0}", id);
-
-                        uniqueIDs.Add(id);
-                    }
-                    // try/catch block per dataBlock extend=false
-                    catch (Exception ex)
-                    {
-                        visited.Add(address);
-                        this.HandleError(ex, pageInfo);
-                        lost[address] = _errors[_errors.Count - 1];
-                        doc = null;
-                    }
-
-                    if (doc != null)
-                    {
-                        yield return doc;
-                    }
+                    if (doc != null) yield return doc;
                 }
             }
 
-            foreach (var doc in this.GetMissedDocuments(collection, colID, visited, lost, uniqueIDs))
+            // The primary key names another _id for these: the document that has this one by right came first
+            foreach (var address in scan.Doubtful)
+            {
+                var page = this.ReadPage(address.PageID, out var pageInfo).GetValue();
+                var doc = this.ReadScanned(scan, page.Buffer, address, pageInfo, last: true);
+
+                if (doc != null) yield return doc;
+            }
+
+            foreach (var doc in this.GetMissedDocuments(scan))
             {
                 yield return doc;
+            }
+        }
+
+        /// <summary>
+        /// Read the document that starts in this slot. Returns null for every other slot, and when it is lost.
+        /// </summary>
+        private BsonDocument ReadScanned(DocumentScan scan, BufferSlice buffer, PageAddress address, PageInfo pageInfo, bool last = false)
+        {
+            // try/catch block per dataBlock extend=false
+            try
+            {
+                // empty slot
+                if (buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0) return null;
+
+                var doc = this.ReadDocument(scan.Collection, scan.ColID, buffer, address, ref pageInfo, out var extend, skipExtend: true);
+
+                if (extend) return null; // ignore extend block (start only in first data block)
+
+                scan.Visited.Add(address);
+
+                var id = doc["_id"];
+
+                ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
+
+                if (!last && scan.Keys.TryGetValue(address, out var key) && key != id.GetHashCode())
+                {
+                    scan.Doubtful.Add(address);
+                    return null;
+                }
+
+                ENSURE(scan.UniqueIDs.Add(id), "Duplicated _id value: {0}", id);
+
+                this.UseBlocks(scan, id, address);
+
+                return doc;
+            }
+            catch (Exception ex)
+            {
+                scan.Visited.Add(address);
+                this.HandleError(ex, pageInfo);
+                scan.Lost[address] = _errors[_errors.Count - 1];
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// A damaged link can lead to a block of another document, whose content can fit. Nothing tells which of the two
+        /// documents is right, so keep and report both.
+        /// </summary>
+        private void UseBlocks(DocumentScan scan, BsonValue id, PageAddress address)
+        {
+            foreach (var block in _documentBlocks)
+            {
+                if (block == address) continue;
+
+                if (scan.BlockUsers.TryGetValue(block, out var other))
+                {
+                    this.HandleError($"Documents {other} and {id} both use data block {block}: one of them has the wrong content", new PageInfo { PageID = block.PageID, ColID = scan.ColID });
+                }
+                else
+                {
+                    scan.BlockUsers[block] = id;
+                }
             }
         }
 
@@ -98,8 +158,11 @@ namespace LiteDB.Engine
                 // write first block
                 mem.Write(data.Array, data.Offset, data.Count);
 
-                var visited = new HashSet<PageAddress> { address };
+                var visited = _documentBlocks = new HashSet<PageAddress> { address };
+                var holder = buffer; // the page and address of the block that has the current link
+                var holderAddress = address;
                 Exception damagedLink = null;
+                var isSound = true;
                 var damagedPage = pageInfo;
 
                 try
@@ -119,7 +182,11 @@ namespace LiteDB.Engine
                         {
                             damagedLink = damage;
                             damagedPage = nextInfo;
+                            isSound = IsSoundSlot(nextPage.Buffer, current);
                         }
+
+                        holder = nextPage.Buffer;
+                        holderAddress = current;
 
                         // write data on memorystream
                         mem.Write(data.Array, data.Offset, data.Count);
@@ -129,6 +196,7 @@ namespace LiteDB.Engine
                 {
                     // The document can end before the damaged link
                     damagedLink ??= ex;
+                    isSound &= IsSoundSlot(holder, holderAddress);
                 }
 
                 // read all data array in bson document
@@ -140,9 +208,11 @@ namespace LiteDB.Engine
                     {
                         pageInfo = damagedPage;
 
-                        if (result.Fail) ExceptionDispatchInfo.Capture(damagedLink).Throw();
+                        // A damaged slot gives a wrong link and shifted content, which can still fit
+                        if (result.Fail || !isSound) ExceptionDispatchInfo.Capture(damagedLink).Throw();
 
-                        this.HandleError(damagedLink, pageInfo);
+                        this.HandleError(new LiteException(LiteException.INVALID_DATAFILE_STATE, damagedLink,
+                            "Document {0} at {1} is kept in spite of damage: {2}", result.Value["_id"], address, damagedLink.Message), pageInfo);
                     }
 
                     return result.GetValue();
@@ -185,6 +255,28 @@ namespace LiteDB.Engine
             return new LiteException(LiteException.INVALID_DATAFILE_STATE, $"Page {address.PageID} {damages[0]}, but it holds a block of a document");
         }
 
+        /// <summary>
+        /// The block ends before the free space of its page and shares no byte with another one.
+        /// </summary>
+        private static bool IsSoundSlot(BufferSlice page, PageAddress address)
+        {
+            var position = page.ReadUInt16(BasePage.CalcPositionAddr(address.Index));
+            var end = position + page.ReadUInt16(BasePage.CalcLengthAddr(address.Index));
+
+            if (end > page.ReadUInt16(BasePage.P_NEXT_FREE_POSITION)) return false;
+
+            for (var i = 0; i <= page[BasePage.P_HIGHEST_INDEX] && i < byte.MaxValue; i++)
+            {
+                var other = page.ReadUInt16(BasePage.CalcPositionAddr((byte)i));
+
+                if (i == address.Index || other == 0) continue;
+
+                if (other < end && other + page.ReadUInt16(BasePage.CalcLengthAddr((byte)i)) > position) return false;
+            }
+
+            return true;
+        }
+
         private static bool IsDocumentStart(BufferSlice data)
         {
             if (data.Count < 5) return false;
@@ -205,6 +297,9 @@ namespace LiteDB.Engine
 
             // get segment slice
             var segment = page.Slice(position, length);
+
+            // Another flag value is damage of the flag, or of the slot, which then starts somewhere in the content
+            ENSURE(segment[DataBlock.P_EXTEND] <= 1 || IsSoundSlot(page, address), "Invalid footer ref position {0} in data block {1}", position, address);
 
             extend = segment.ReadBool(DataBlock.P_EXTEND);
             nextBlock = segment.ReadPageAddress(DataBlock.P_NEXT_BLOCK);

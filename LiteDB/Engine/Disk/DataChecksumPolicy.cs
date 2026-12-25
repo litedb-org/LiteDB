@@ -44,14 +44,14 @@ namespace LiteDB.Engine
             header.Write(LegacyLastPageID, LegacyBoundaryPosition);
         }
 
-        internal void Validate(BufferSlice page, long position)
+        internal void Validate(BufferSlice page, long position, bool checkPageID = true)
         {
             // The legacy marker is four bits away from A5. Every single-bit
             // mutation of either marker fails closed, even inside the old range.
             if (Mixed && position > 0 && position / PAGE_SIZE <= LegacyLastPageID &&
                 page[BasePage.P_PAGE_FORMAT] == PageChecksum.Legacy)
             {
-                if (page.ReadUInt32(BasePage.P_PAGE_ID) != position / PAGE_SIZE)
+                if (checkPageID && page.ReadUInt32(BasePage.P_PAGE_ID) != position / PAGE_SIZE)
                 {
                     // Nothing protected this page before the conversion, so this is damage of the legacy file.
                     Reachability.Sometimes("refusal:data-page-checksum-mismatch");

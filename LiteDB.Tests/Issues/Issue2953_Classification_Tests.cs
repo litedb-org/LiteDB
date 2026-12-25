@@ -187,6 +187,111 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData("delete", true)]
+        [InlineData("delete", false)]
+        [InlineData("dispose", true)]
+        [InlineData("dispose", false)]
+        public void A_failing_enumerable_of_the_caller_never_stops_the_engine(string place, bool damage)
+        {
+            var error = damage ? LiteException.InvalidDatafileState("another database") : (Exception)new IOException(FailingStream.Message);
+            using var file = new TempFile();
+            new DamagedLegacyFile().Save(file.Filename, null);
+
+            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename }))
+            {
+                Record.Exception(() =>
+                {
+                    if (place == "delete") engine.Delete(DamagedLegacyFile.Rows, Ids());
+                    else engine.Insert("new", new FailingDispose(error), BsonAutoId.Int32);
+                }).Should().BeSameAs(error);
+
+                engine.Insert(DamagedLegacyFile.Rows, new[] { DamagedLegacyFile.Row(500) }, BsonAutoId.Int32).Should().Be(1);
+                using var db = new LiteDatabase(engine, disposeOnClose: false);
+                db.GetCollection(DamagedLegacyFile.Rows).Count().Should().Be(DamagedLegacyFile.RowCount + 1);
+                db.CollectionExists("new").Should().BeFalse();
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+
+            IEnumerable<BsonValue> Ids()
+            {
+                yield return 1;
+                throw error;
+            }
+        }
+
+        private sealed class FailingDispose : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            private readonly Exception _error;
+            private int _count;
+
+            public FailingDispose(Exception error) => _error = error;
+
+            public BsonDocument Current { get; } = new BsonDocument();
+
+            object System.Collections.IEnumerator.Current => this.Current;
+
+            public bool MoveNext() => _count++ == 0;
+
+            public void Reset() => _count = 0;
+
+            public void Dispose() => throw _error;
+
+            public IEnumerator<BsonDocument> GetEnumerator() => this;
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void Listing_the_pages_in_a_transaction_does_not_disturb_later_operations(ConnectionType connection)
+        {
+            using var file = new TempFile();
+            new DamagedLegacyFile().Save(file.Filename, null);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, connection, autoRebuild: true))
+            {
+                var rows = db.GetCollection(DamagedLegacyFile.Rows);
+                rows.Insert(DamagedLegacyFile.Row(500));
+                db.BeginTrans().Should().BeTrue();
+                db.Execute("SELECT $ FROM $page_list").ToArray().Should().NotBeEmpty();
+                rows.FindAll().Count().Should().Be(DamagedLegacyFile.RowCount + 1);
+                rows.Insert(DamagedLegacyFile.Row(501));
+                db.Execute("SELECT $ FROM $page_list").ToArray().Should().NotBeEmpty();
+                rows.Delete(1).Should().BeTrue();
+                rows.FindById(501)["_id"].AsInt32.Should().Be(501);
+                db.Commit().Should().BeTrue();
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+            File.Exists(Issue2953_Tests.BackupName(file.Filename)).Should().BeFalse();
+        }
+
+        [Fact]
+        public void Dumping_the_pages_ends_although_the_header_counts_billions()
+        {
+            var source = new DamagedLegacyFile();
+            source.Header.Write(uint.MaxValue - 5, HeaderPage.P_LAST_PAGE_ID);
+            using var stream = new MemoryStream(source.Bytes);
+            using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), ReadOnly = true, LegacyIndexScan = true }));
+
+            db.Execute("SELECT $ FROM $dump").ToArray().Length.Should().Be((int)source.PageCount);
+        }
+
+        [Fact]
+        public void A_link_past_the_longest_possible_stream_is_damage()
+        {
+            var source = new DamagedLegacyFile();
+            source.Header.Write(uint.MaxValue - 5, HeaderPage.P_LAST_PAGE_ID);
+            source.NodeBytes("_id", 23).Write(new PageAddress(0x10000000, 0), 17);
+            using var stream = new MemoryStream(source.Bytes);
+            using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), ReadOnly = true, LegacyIndexScan = true }));
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection(DamagedLegacyFile.Rows).FindAll().Count()));
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void Pages_that_no_transaction_wrote_are_not_damage(bool blank)

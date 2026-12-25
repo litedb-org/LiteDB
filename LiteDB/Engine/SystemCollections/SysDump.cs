@@ -58,7 +58,7 @@ namespace LiteDB.Engine
             var start = pageID.HasValue ? pageID.Value : 0;
             var end = pageID.HasValue ? pageID.Value : _header.LastPageID;
 
-            for (uint i = start; i <= Math.Min(end, _header.LastPageID); i++)
+            foreach (var i in snapshot.GetStoredPages(start, Math.Min(end, _header.LastPageID)))
             {
                 var page = GetPage(snapshot, i, out var origin, out var position, out var walVersion);
 
