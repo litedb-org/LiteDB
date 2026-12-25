@@ -59,6 +59,9 @@ namespace LiteDB.Client.Coordinated
         /// </summary>
         internal IBsonDataReader TryQueryDirect(string collection, Query query)
         {
+            // Inside a streamed operation only the coordinator sees what the operation wrote.
+            if (_sessions.Value?.Streaming > 0) return null;
+
             Snapshot snapshot;
             lock (_leaseLock)
             {

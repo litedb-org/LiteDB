@@ -36,13 +36,15 @@ namespace LiteDB
         private BsonValue _fileId;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
         private ILiteCollection<BsonDocument> _chunks;
+        private ILiteCollection<BsonDocument> _records;
         private BsonMapper _mapper;
 
-        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, BsonMapper mapper)
+        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, ILiteCollection<BsonDocument> records, BsonMapper mapper)
         {
             _fileId = fileId;
             _files = files;
             _chunks = chunks;
+            _records = records;
             _mapper = mapper;
         }
 
@@ -55,21 +57,21 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Open file stream to write to database
+        /// Open file stream to write to database. The stored file keeps its old content until the stream is flushed or disposed.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite()
         {
-            return this.OpenWrite(false);
+            return this.OpenWrite(true);
         }
 
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
-            // The file record is written last. Refuse one that cannot be stored before the old content is deleted.
+            // The file record is written last. Refuse one that cannot be stored before the caller writes the content.
             // A registered serializer or a custom mapping decides how deep the metadata is there. It expects one call
             // for each write, so ask only where the metadata is unusually deep already.
             if (DocumentWriteCheck.IsDeeperThan(this.Metadata, 32)) DocumentWriteCheck.Validate(_mapper.ToDocument(this));
 
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
+            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting, _records, _mapper);
         }
 
         /// <summary>

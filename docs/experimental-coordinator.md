@@ -49,6 +49,10 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   pulling the next document, the coordinator returns the previous document's final `_id`, so the
   Mapper's generated-ID handoff (the entity's `Id` property) behaves exactly as with a local
   engine. This costs one round trip per document.
+- **Nested calls:** the client's document source may use the database itself, as `FileStorage` does.
+  Such a request runs on the coordinator inside the waiting operation and its transaction.
+- **Errors of the source:** an error of the client's source, or a client that disappears during an
+  operation, rolls the operation back. The coordinator's engine goes on.
 - **Closed sessions:** a closed session rolls back its transaction on the coordinator.
 
 ## Reads

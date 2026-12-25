@@ -16,6 +16,8 @@ namespace LiteDB
         private readonly ILiteCollection<BsonDocument> _chunks;
         private readonly LiteFileInfo<TFileId> _file;
         private readonly BsonValue _fileId;
+        private readonly ILiteCollection<BsonDocument> _records;
+        private readonly BsonMapper _mapper;
         private readonly FileAccess _mode;
 
         private long _streamPosition = 0;
@@ -24,13 +26,16 @@ namespace LiteDB
         private int _positionInChunk = 0;
         private MemoryStream _buffer;
 
-        internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false)
+        internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false,
+            ILiteCollection<BsonDocument> records = null, BsonMapper mapper = null)
         {
             _files = files;
             _chunks = chunks;
             _file = file;
             _fileId = fileId;
             _mode = mode;
+            _records = records;
+            _mapper = mapper;
 
             if (mode == FileAccess.Read)
             {
@@ -42,6 +47,7 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
+                this.DeleteStaleStagedChunks();
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 
                 // Replacement also repairs missing or orphaned chunks. Metadata may
@@ -109,13 +115,14 @@ namespace LiteDB
 
             if (_disposed) return;
 
+            // Before the flush: when that fails, a second Dispose must not try to store incomplete content.
+            _disposed = true;
+
             if (disposing && this.CanWrite)
             {
-                this.Flush();
+                if (!_failed) this.Flush();
                 _buffer?.Dispose();
             }
-
-            _disposed = true;
         }
 
         #endregion

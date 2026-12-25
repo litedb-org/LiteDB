@@ -82,6 +82,8 @@ namespace LiteDB.Client.Coordinated
         {
             var session = this.GetSession(null);
             var stream = session.Stream;
+            Exception callerError = null;
+            session.Streaming++;
             try
             {
                 Write(stream, header);
@@ -104,6 +106,8 @@ namespace LiteDB.Client.Coordinated
                     catch (Exception ex)
                     {
                         // Let the engine roll the operation back, then report the caller's error.
+                        // It can be an I/O error too, which says nothing about the pipe.
+                        callerError = ex;
                         Write(stream, new BsonDocument { ["abort"] = ex.Message });
                         Read(stream);
                         throw;
@@ -116,11 +120,12 @@ namespace LiteDB.Client.Coordinated
                     Write(stream, frame);
                 }
             }
-            catch (Exception ex) when (IsPipeFailure(ex))
+            catch (Exception ex) when (ex != callerError && IsPipeFailure(ex))
             {
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
+            finally { session.Streaming--; }
         }
 
         internal IBsonDataReader QueryOverIpc(string collection, Query query)
@@ -206,6 +211,9 @@ namespace LiteDB.Client.Coordinated
             internal Session(Stream stream) => this.Stream = stream;
             internal Stream Stream { get; }
             internal bool Broken { get; private set; }
+
+            /// <summary>Operations on this thread that are streaming the documents of a caller's enumerator.</summary>
+            internal int Streaming { get; set; }
 
             public void Dispose()
             {

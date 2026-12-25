@@ -15,12 +15,14 @@ namespace LiteDB
         private readonly ILiteDatabase _db;
         private readonly ILiteCollection<LiteFileInfo<TFileId>> _files;
         private readonly ILiteCollection<BsonDocument> _chunks;
+        private readonly ILiteCollection<BsonDocument> _records; // _files as stored
 
         public LiteStorage(ILiteDatabase db, string filesCollection, string chunksCollection)
         {
             _db = db;
             _files = db.GetCollection<LiteFileInfo<TFileId>>(filesCollection);
             _chunks = db.GetCollection(chunksCollection);
+            _records = db.GetCollection(filesCollection);
         }
 
         #region Find Files
@@ -38,7 +40,7 @@ namespace LiteDB
 
             if (file == null) return null;
 
-            file.SetReference(fileId, _files, _chunks, _db.Mapper);
+            file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
 
             return file;
         }
@@ -59,7 +61,7 @@ namespace LiteDB
             {
                 var fileId = _db.Mapper.Serialize(typeof(TFileId), file.Id);
 
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
 
                 yield return file;
             }
@@ -103,12 +105,13 @@ namespace LiteDB
 
         /// <summary>
         /// Open/Create new file storage and returns linked Stream to write operations.
-        /// This deletes the old content; the file record follows when the stream is disposed. Do not change the metadata
-        /// in between: if it can no longer be stored then, the file has lost its content. Upload replaces a file as a whole.
+        /// An existing file keeps its content and metadata until the stream is flushed or disposed, which replaces both
+        /// together. If that fails, the file stays as it was. The new content is stored next to the old one and moved then,
+        /// so replacing a large file needs temporary space of about twice its new size.
         /// </summary>
         public LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata = null)
         {
-            return this.OpenWrite(id, filename, metadata, false);
+            return this.OpenWrite(id, filename, metadata, true);
         }
 
         private LiteFileStream<TFileId> OpenWrite(TFileId id, string filename, BsonDocument metadata, bool preserveExisting)
@@ -140,7 +143,7 @@ namespace LiteDB
                 };
 
                 // set files/chunks instances
-                file.SetReference(fileId, _files, _chunks, _db.Mapper);
+                file.SetReference(fileId, _files, _chunks, _records, _db.Mapper);
             }
             else
             {
@@ -337,7 +340,8 @@ namespace LiteDB
                 var deleted = _files.Delete(fileId);
                 if (deleted)
                 {
-                    _chunks.DeleteMany("_id BETWEEN { f: @0, n: 0} AND {f: @0, n: @1 }", fileId, int.MaxValue);
+                    // negative indexes: content that an interrupted replacement left behind
+                    _chunks.DeleteMany("_id BETWEEN { f: @0, n: @1 } AND { f: @0, n: @2 }", fileId, int.MinValue, int.MaxValue);
                 }
                 return deleted;
             });

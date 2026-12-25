@@ -1,5 +1,27 @@
 # Release notes
 
+## Errors of the caller no longer stop the database
+
+An `IOException` from the caller's own document source or read transform, an external
+`$file` that cannot be read, a pragma value of the wrong type, and `$dump` or `$page_list`
+beside a transaction that has added pages each stopped the engine until it was reopened.
+Now only the operation fails and is rolled back. A failure of the database's own files
+still stops the engine.
+
+## FileStorage replaces a file as a whole
+
+`OpenWrite` keeps the content and metadata of an existing file until the stream is flushed
+or disposed, and then replaces both together. If the new metadata is refused, the process
+ends or a write fails, the old file stays. After a failed write the stream stores nothing
+any more: open a new one. If another writer, a deletion or a rollback removed the new
+content meanwhile, `Dispose` throws instead of storing an incomplete file. The new content
+is written next to the old one and moved at the end, so replacing a large file needs
+temporary space of about twice its new size. To avoid that, delete the file first.
+
+A file with the id `0`, an empty `Guid` or an empty `ObjectId` is stored under that id.
+Before, its record got a generated one and the file could not be found again. To repair such
+a file, store it again and delete the record with the generated id from the files collection.
+
 ## Shared mode excludes processes with different named mutexes on Unix
 
 .NET 8.0.32, 9.0.21, 10.0.13 and 11 scope named mutexes per user on Unix, and

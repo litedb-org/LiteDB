@@ -18,9 +18,9 @@ namespace LiteDB.Client.Coordinated
                 case "commit": return this.Run(e => e.Commit());
                 case "rollback": return this.Run(e => e.Rollback());
                 case "checkpoint": return this.Run(e => e.Checkpoint());
-                case "insert": return this.Run(e => e.Insert(r["c"].AsString, Pull(stream), (BsonAutoId)r["a"].AsInt32));
-                case "upsert": return this.Run(e => e.Upsert(r["c"].AsString, Pull(stream), (BsonAutoId)r["a"].AsInt32));
-                case "update": return this.Run(e => e.Update(r["c"].AsString, Pull(stream)));
+                case "insert": return this.Run(e => e.Insert(r["c"].AsString, this.Pull(stream), (BsonAutoId)r["a"].AsInt32));
+                case "upsert": return this.Run(e => e.Upsert(r["c"].AsString, this.Pull(stream), (BsonAutoId)r["a"].AsInt32));
+                case "update": return this.Run(e => e.Update(r["c"].AsString, this.Pull(stream)));
                 case "updateMany":
                     return this.Run(e => e.UpdateMany(r["c"].AsString, Expression(r["t"]), Expression(r["p"])));
                 case "delete": return this.Run(e => e.Delete(r["c"].AsString, Values(r["ids"])));
@@ -60,9 +60,11 @@ namespace LiteDB.Client.Coordinated
         /// pulling the next document, the previous one's final <c>_id</c> goes back,
         /// so the client's generated-ID handoff runs before its enumerator advances,
         /// exactly as with a local engine. Every client message is solicited, so an
-        /// engine error simply replaces the next solicitation.
+        /// engine error simply replaces the next solicitation. The client's enumerator may use the
+        /// database itself (FileStorage does): such a request arrives instead of the document and runs
+        /// here, on the thread and in the transaction of the operation it belongs to.
         /// </summary>
-        private static IEnumerable<BsonDocument> Pull(Stream stream)
+        private IEnumerable<BsonDocument> Pull(Stream stream)
         {
             BsonDocument previous = null;
             while (true)
@@ -72,6 +74,12 @@ namespace LiteDB.Client.Coordinated
                 {
                     Write(stream, new BsonDocument { ["next"] = true, ["id"] = previous?["_id"] ?? BsonValue.Null });
                     message = Read(stream);
+                    while (message.ContainsKey("op"))
+                    {
+                        var reply = this.Dispatch(stream, message);
+                        if (reply != null) Write(stream, FrameReply(reply));
+                        message = Read(stream);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is TimeoutException)
                 {
