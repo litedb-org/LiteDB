@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 
 namespace LiteDB.Engine
@@ -24,6 +25,14 @@ namespace LiteDB.Engine
         {
             return TryGetMemberDepth(field, out _);
         }
+
+        /// <summary>
+        /// The expression only selects values of the document, so its keys do not depend on the kind of a date.
+        /// Such keys are generated from UTC dates, because local time cannot name every instant: a zone repeats
+        /// hours, and dates near both ends of the range do not fit. Computed keys, such as HOUR, use local time.
+        /// </summary>
+        internal static bool SelectsStoredValues(BsonExpression expression) =>
+            QueryOptimization.TryGetMemberPath(expression.Expression, "root", new List<string>());
 
         internal static bool PathsMayOverlap(BsonExpression left, BsonExpression right)
         {

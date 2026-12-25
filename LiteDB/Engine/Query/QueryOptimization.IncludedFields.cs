@@ -31,7 +31,7 @@ namespace LiteDB.Engine
                 !StringComparer.OrdinalIgnoreCase.Equals(indexedPath[includedPath.Count], "$id");
         }
 
-        private static bool TryGetMemberPath(Expression expression, string scope, List<string> path)
+        internal static bool TryGetMemberPath(Expression expression, string scope, List<string> path)
         {
             if (expression is ParameterExpression parameter) return parameter.Name == scope;
             if (!(expression is MethodCallExpression call) || (call.Method.DeclaringType != typeof(BsonExpressionFunctions) &&

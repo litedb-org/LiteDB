@@ -158,8 +158,8 @@ namespace LiteDB.Engine
 
                         if (data.Length == 0) continue;
 
-                        // BSON format still same from all version
-                        var doc = BsonSerializer.Deserialize(data);
+                        // BSON format still same from all version. Dates stay in UTC: local time cannot name every instant
+                        var doc = BsonSerializer.Deserialize(data, utcDate: true);
 
                         // change _id PK in _chunks collection
                         if (collection == "_chunks")

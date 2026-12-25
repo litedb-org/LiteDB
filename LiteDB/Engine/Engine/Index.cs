@@ -86,13 +86,14 @@ namespace LiteDB.Engine
                 // create index head
                 var index = indexer.CreateIndex(name, expression.Source, unique);
                 var count = 0u;
+                var utcDate = IndexExpressionIdentity.SelectsStoredValues(expression);
 
                 // read all objects (read from PK index)
                 foreach (var pkNode in new IndexAll("_id", LiteDB.Query.Ascending).Run(collectionPage, indexer))
                 {
-                    using (var reader = new BufferReader(data.Read(pkNode.DataBlock)))
+                    using (var reader = new BufferReader(data.Read(pkNode.DataBlock), utcDate))
                     {
-                        var doc = data.ReadDocument(reader, expression.Fields, false, pkNode.DataBlock).GetValue();
+                        var doc = data.ReadDocument(reader, expression.Fields, utcDate, pkNode.DataBlock).GetValue();
 
                         // first/last node in this document that will be added
                         IndexNode last = null;
