@@ -45,10 +45,11 @@ namespace LiteDB.Engine
         private const int MoveTimeoutSeconds = 5;
         // For the renames of the undo and the marker: neither may give up on a refusal that ends by itself.
         internal const int DeniedTimeoutSeconds = 2;
+        internal const int DefaultUndoTimeoutSeconds = 30;
 #if DEBUG || TESTING
-        internal static int UndoTimeoutSeconds = 30; // tests shorten it
+        internal static int UndoTimeoutSeconds = DefaultUndoTimeoutSeconds; // tests shorten it
 #else
-        private const int UndoTimeoutSeconds = 30;
+        private const int UndoTimeoutSeconds = DefaultUndoTimeoutSeconds;
 #endif
 
 #if DEBUG || TESTING
@@ -82,8 +83,7 @@ namespace LiteDB.Engine
                 buffer[HeaderPage.P_FILE_VERSION] : throw LiteException.InvalidDatabase();
         }
 
-        /// <summary><paramref name="beforeInstall"/> throws when the replacement must not be installed any more.</summary>
-        public long Rebuild(RebuildOptions options, Collation currentCollation = null, Action beforeInstall = null)
+        public long Rebuild(RebuildOptions options, Collation currentCollation = null)
         {
             using var maintenance = _settings.SharedMaintenance?.Invoke();
             RequireFreeLogName(_settings);
@@ -96,8 +96,6 @@ namespace LiteDB.Engine
             {
                 this.BuildReplacement(tempFilename, options, currentCollation);
                 callerLog = this.BackupCallerLog();
-                // Last: the copy can run a callback of the caller, which may end this connection.
-                beforeInstall?.Invoke();
             }
             catch (Exception buildException)
             {
@@ -124,6 +122,8 @@ namespace LiteDB.Engine
         private void BuildReplacement(string tempFilename, RebuildOptions options, Collation currentCollation)
         {
             // open file reader
+            // The caller can retry a failed rebuild with the same options.
+            options.Errors.Clear();
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
             using (var reader = _fileVersion == 7 ?
@@ -187,7 +187,7 @@ namespace LiteDB.Engine
             LiteDB.Client.Shared.NativeAdmission.Replacement replacement = null;
             try
             {
-                // Locking the new file needs it writable, which a program that inspects it may not share.
+                // This opens the new file (on Unix for writing), which a program that inspects it may not share.
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo refused = null;
                 FileHelper.Exec(MoveTimeoutSeconds, () =>
                 {
@@ -301,9 +301,9 @@ namespace LiteDB.Engine
                 var rollbackErrors = new List<Exception>();
                 var sourceIsLive = !movedSource;
                 var logIsLive = !movedLog;
-                // One limit for all steps; each is tried at least once.
-                var undo = System.Diagnostics.Stopwatch.StartNew();
-                int Left() => Math.Max(0, UndoTimeoutSeconds - (int)undo.Elapsed.TotalSeconds);
+                // One limit for all renames, by the clock of FileHelper.Exec; each is tried at least once.
+                var limit = DateTime.UtcNow.AddSeconds(UndoTimeoutSeconds);
+                int Left() => (int)Math.Ceiling(Math.Max(0, (limit - DateTime.UtcNow).TotalSeconds));
 
                 TryRollback(() =>
                 {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Tests.Utils;
 using Xunit;
 
@@ -18,7 +19,8 @@ namespace LiteDB.Tests.Engine
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-header-sync-" + Guid.NewGuid().ToString("N"));
         private readonly Device _device = new Device();
-        private string Filename => Path.Combine(_directory, "data.db");
+        // As a sync reports it: on macOS the temporary folder is behind a link.
+        private string Filename => Path.Combine(DatabaseFileIdentity.CanonicalPath(_directory), "data.db");
 
         public FailedHeaderSync_Tests() => Directory.CreateDirectory(_directory);
 

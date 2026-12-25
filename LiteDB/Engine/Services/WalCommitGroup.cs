@@ -96,6 +96,7 @@ namespace LiteDB.Engine
         {
             Exception failure = null;
             var ownsFailure = false;
+            var syncing = false;
             using (UninterruptedLock.Enter(_sync))
             {
                 try
@@ -137,7 +138,9 @@ namespace LiteDB.Engine
 #endif
                     // Another appender can have stopped the engine since target capture.
                     _state.Validate();
+                    syncing = true;
                     _disk.FlushCommitGroup(handle, path);
+                    syncing = false;
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("wal-after-durable-flush");
 #endif
@@ -146,6 +149,7 @@ namespace LiteDB.Engine
                         // From here only a failure counts: the frames are on the device, also when a Dispose
                         // closed the engine during the sync. It waits for this commit (WaitForSync).
                         _state.ThrowIfStopped();
+                        _disk.GroupSyncEnded(synced: true);
                         _durable = target;
                         var remove = 0;
                         while (remove < _pendingVersions.Count && _pendingVersions[remove] <= version) remove++;
@@ -164,7 +168,11 @@ namespace LiteDB.Engine
                     if (failure == null)
                     {
                         failure = AsWriteFailure(error);
-                        using (UninterruptedLock.Enter(_disk.WalWriterLock)) ownsFailure = BeginStop(failure);
+                        using (UninterruptedLock.Enter(_disk.WalWriterLock))
+                        {
+                            if (syncing) _disk.GroupSyncEnded(synced: false);
+                            ownsFailure = BeginStop(failure);
+                        }
                     }
                 }
             }

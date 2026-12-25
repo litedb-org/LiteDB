@@ -70,6 +70,11 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  # A new push to a pull request replaces the run of its previous commit. Every other run has a group of its own.
+  group: fuzz-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   smoke:
     if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.tier == 'smoke')

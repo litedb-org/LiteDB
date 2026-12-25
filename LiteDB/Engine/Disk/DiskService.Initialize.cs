@@ -43,7 +43,8 @@ namespace LiteDB.Engine
                 stream.SetLength(initialSize);
             }
 
-            stream.FlushToDisk();
+            this.SyncCreation(stream);
+            _sharedDurability?.KeepHeader(_checksums.HeaderSalt);
         }
     }
 }

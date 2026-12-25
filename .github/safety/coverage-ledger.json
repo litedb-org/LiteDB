@@ -2615,21 +2615,6 @@
       ]
     },
     {
-      "id": "v6-1958-header-written-again",
-      "kind": "test-removed",
-      "subjects": [
-        "LiteDB.Tests.Engine.CompactPromotionPowerLoss_Tests.Recovery_keeps_a_valid_header_when_the_journal_is_only_OS_cached"
-      ],
-      "disposition": "intentional-change",
-      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
-      "invariant": "The journal is durable before the header is written, so a power loss that tears this write is repaired from it.",
-      "reason": "The test asserted that recovery does not write a header that reads back valid. After a failed sync that header can exist in the OS cache only: a later sync succeeds without saving it, and commits under its salt are lost with the power. Recovery now writes the same bytes again, after it synced the journal. The new test asserts that order and tears the write; FailedHeaderSync_Tests shows the loss without the write.",
-      "coveredBy": [
-        "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
-        "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss"
-      ]
-    },
-    {
       "id": "v6-1958-marker-taken-away",
       "kind": "test-removed",
       "subjects": [
@@ -2641,21 +2626,6 @@
       "reason": "The marker of a rebuild that failed before its first rename guarded an untouched database, and the connection and every later open were refused until someone deleted it by hand (#1958). It is deleted now. The new test also covers one that cannot be deleted, which still blocks with the former assertions.",
       "coveredBy": [
         "LiteDB.Tests/Engine/RebuildRecoveryMarker_Tests.cs#Marker_flush_failure_leaves_the_original_pair_untouched_and_takes_the_marker_away"
-      ]
-    },
-    {
-      "id": "v6-1958-header-written-again-evidence",
-      "kind": "fault-evidence-removed",
-      "subjects": [
-        "process-crash:promotion-after-journal-page-write"
-      ],
-      "disposition": "replaced",
-      "decision": "Fourth review of #3238 (orchestrating agent, 2026-12-25)",
-      "invariant": "The journal is durable before the header is written, so a power loss that tears this write is repaired from it.",
-      "reason": "The evidence row names the test that replaces it. The test asserted that recovery does not write a header that reads back valid. After a failed sync that header can exist in the OS cache only: a later sync succeeds without saving it, and commits under its salt are lost with the power. Recovery now writes the same bytes again, after it synced the journal. The new test asserts that order and tears the write; FailedHeaderSync_Tests shows the loss without the write.",
-      "coveredBy": [
-        "LiteDB.Tests/Engine/CompactPromotionPowerLoss_Tests.cs#Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again",
-        "LiteDB.Tests/Engine/FailedHeaderSync_Tests.cs#Commits_after_a_reopen_survive_a_power_loss"
       ]
     },
     {

@@ -100,8 +100,12 @@ namespace LiteDB.Engine
                 stream.FlushToDisk();
                 return new AesStream(password, stream, allowRecovery: false);
             }
-            catch
+            catch (Exception ex)
             {
+                // A failed sync here can leave the salt, and frames of an engine that ended without a sync, in the
+                // cache only (see DiskService.UnsyncedFiles.cs).
+                if (ex is IOException && !(ex is EndOfStreamException) && stream.CanWrite)
+                    DiskService.RewriteQuietly(stream, 0, long.MaxValue);
                 try { stream.Dispose(); } catch { }
                 throw;
             }

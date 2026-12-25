@@ -41,7 +41,8 @@ namespace LiteDB.Client.Shared
         }
 
         internal IOException FileReplaced(string mode = "Shared") => new IOException("The database file '" + _entry?.Path + "' was replaced, moved or deleted " +
-            "while a " + mode + " connection had it open. Nothing more is written to the old file. Close every connection to this database, " +
+            "while a " + mode + " connection had it open. " + (mode == "Direct" ? "It cannot be rebuilt. " :
+            "Nothing more is written to the old file. ") + "Close every connection to this database, " +
             "then open it again; close them before you replace or delete the file.");
 
         /// <summary>

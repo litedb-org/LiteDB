@@ -116,9 +116,7 @@ namespace LiteDB.Engine
                 // Repair and sync the header before removing its recovery copy.
                 // Legacy redo stays until checkpoint also repairs converted pages.
                 var data = _dataPool.Writer.Value;
-                // Also a published header: the sync that published it can have failed, and the bytes read here can be in
-                // the OS cache only. A sync writes them again only when they were written again.
-                if (_recoveredHeader != null || (published && !journal.IntentOnly))
+                if (_recoveredHeader != null)
                 {
                     // Make an OS-cached recovery copy durable before repairing its primary.
                     SyncLogBarrier(((ChecksummedWalStream)this.WalWriter).RawStream);
@@ -128,7 +126,7 @@ namespace LiteDB.Engine
                     data.Write(header, 0, header.Length);
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
-                data.FlushToDisk();
+                SyncPublishedHeader(data);
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
                 var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;

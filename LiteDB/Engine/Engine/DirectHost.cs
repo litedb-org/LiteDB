@@ -32,6 +32,14 @@ namespace LiteDB.Engine
             System.Threading.Volatile.Write(ref _state, core._state);
         }
 
+        /// <summary>This engine's state now: a rebuild that opens the engine again replaces it.</summary>
+        internal EngineState State => _state;
+
+        private int _disposing;
+
+        /// <summary>This thread is in a callback of the call that another thread's running Dispose waits for.</summary>
+        private bool LeavesDispose() => _host?.MaintainedHere == true | _state.LeavesClose();
+
 #if TESTING
         /// <summary>The new services of this facade are set, its new state is not.</summary>
         internal System.Action BeforeStatePublished;

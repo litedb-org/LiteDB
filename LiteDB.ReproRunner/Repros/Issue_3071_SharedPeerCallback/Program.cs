@@ -119,7 +119,7 @@ internal static class Program
         var password = encrypted ? "secret" : null;
         Seed(file, password);
         var outer = Outer(file, password);
-        var peerEngine = new SharedEngine(new EngineSettings { Filename = file, Password = password });
+        var peerEngine = Outer(file, password);
         var peer = new LiteDatabase(peerEngine);
         var inCallback = 0;
         Exception? nested = null;
@@ -231,9 +231,12 @@ internal static class Program
         }
     }
 
+    // Connections of one process to one database must share the same callback, not only an equal one.
+    private static readonly Func<string, BsonValue, BsonValue> Identity = (_, value) => value;
+
     private static SharedEngine Outer(string file, string? password) =>
         // Any user callback makes the write's ownership outlive a scoped call; the identity is enough.
-        new SharedEngine(new EngineSettings { Filename = file, Password = password, ReadTransform = (_, value) => value });
+        new SharedEngine(new EngineSettings { Filename = file, Password = password, ReadTransform = Identity });
 
     private static IEnumerable<BsonDocument> Input(Action callback)
     {

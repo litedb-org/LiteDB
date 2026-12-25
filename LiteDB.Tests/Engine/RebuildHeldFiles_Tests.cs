@@ -32,7 +32,7 @@ namespace LiteDB.Tests.Engine
         {
             RebuildService.SimulateInstallFailure = null;
             RebuildService.SimulateMoveFailure = null;
-            RebuildService.UndoTimeoutSeconds = 30;
+            RebuildService.UndoTimeoutSeconds = RebuildService.DefaultUndoTimeoutSeconds;
             DatabaseFileIdentity.ChangedIdentity = null;
             WindowsFileRelease.DeleteDirectory(_directory);
         }
@@ -113,12 +113,11 @@ namespace LiteDB.Tests.Engine
         /// A program holds both files that the installation renames. Up to five seconds the rebuild waits and succeeds.
         /// Longer, it gives up, and the undo waits until the files are free: here seven seconds more.
         /// </summary>
-        [Theory]
+        [WindowsTheory] // Unix renames an open file; the test above simulates the refusal.
         [InlineData(1000)]
         [InlineData(12000)]
         public void Windows_files_held_by_another_program(int milliseconds)
         {
-            if (!WindowsFileRelease.IsWindows) return; // Unix renames an open file; the test above simulates the refusal.
             using (var db = new LiteDatabase(Filename))
             {
                 Seed(db);
@@ -182,7 +181,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void An_undo_whose_renames_are_all_refused_keeps_the_replacement_within_one_limit()
         {
-            RebuildService.UndoTimeoutSeconds.Should().Be(30);
+            RebuildService.DefaultUndoTimeoutSeconds.Should().Be(30);
             RebuildService.UndoTimeoutSeconds = 1;
             using (var db = new LiteDatabase(Filename))
             {
@@ -197,8 +196,10 @@ namespace LiteDB.Tests.Engine
                 };
                 RebuildService.SimulateMoveFailure = (from, to) =>
                 {
-                    if (!undoing || to == null) return;
+                    if (!undoing) return;
                     tries.Add(Path.GetFileName(from));
+                    // The marker has a time of its own then: a complete database is live.
+                    if (to == null && tries.Count(x => x == "data-rebuild.db") == 4) return;
                     throw new IOException("in use", SharingViolation);
                 };
                 var error = Record.Exception(() => db.Rebuild());
@@ -207,9 +208,24 @@ namespace LiteDB.Tests.Engine
                 error.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
                 tries.Count(x => x == "data.db").Should().BeGreaterThan(1);
                 tries.Count(x => x == "data-backup.db").Should().Be(1);
+                tries.Count(x => x == "data-rebuild.db").Should().Be(4);
                 AssertUsable(db);
             }
             AssertCold();
+        }
+
+        /// <summary>A program that lets go of a file can leave it denied for a moment: that wait begins only then.</summary>
+        [Fact]
+        public void A_file_that_is_denied_after_it_was_held_is_waited_out()
+        {
+            var tries = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            FileHelper.Exec(10, () =>
+            {
+                if (clock.ElapsedMilliseconds < 1500) throw new IOException("in use", SharingViolation);
+                if (tries++ == 0) throw new UnauthorizedAccessException("denied");
+            }, deniedTimeout: 1);
+            tries.Should().Be(2);
         }
 
         /// <summary>Windows denies access to a name whose deletion waits for a handle. Only the undo waits: it has no other way.</summary>
@@ -231,16 +247,71 @@ namespace LiteDB.Tests.Engine
                 var error = Record.Exception(() => db.Rebuild());
                 RebuildService.SimulateMoveFailure = null;
                 error.Should().BeOfType<UnauthorizedAccessException>().Which.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
-                tries.Should().Equal("data-log.db>data-log-backup.db", "data.db>data-backup.db", "data-temp.db>data.db",
-                    "data-backup.db>data.db", "data-backup.db>data.db", "data-backup.db>data.db",
-                    "data-log-backup.db>data-log.db", "data-log-backup.db>data-log.db", "data-log-backup.db>data-log.db",
-                    "data-rebuild.db>", "data-rebuild.db>", "data-rebuild.db>");
+                tries.Distinct().Should().Equal("data-log.db>data-log-backup.db", "data.db>data-backup.db", "data-temp.db>data.db",
+                    "data-backup.db>data.db", "data-log-backup.db>data-log.db", "data-rebuild.db>");
+                tries.Count(x => x == "data-temp.db>data.db").Should().Be(1);
+                foreach (var step in new[] { "data-backup.db>data.db", "data-log-backup.db>data-log.db", "data-rebuild.db>" })
+                    tries.Count(x => x == step).Should().BeGreaterOrEqualTo(3);
                 AssertUsable(db);
             }
             AssertCold();
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>The record of a one-file rebuild is written beside its place. A former one can still lie there.</summary>
+        [OneFileFact]
+        public void A_one_file_rebuild_waits_for_held_marker_files()
+        {
+            using (var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true }))
+            {
+                Seed(db);
+                File.WriteAllText(Marker + ".pending", "left behind");
+                var tries = new List<string>();
+                RebuildService.SimulateMoveFailure = (from, to) =>
+                {
+                    if (!from.EndsWith(".pending")) return;
+                    var step = to == null ? "delete" : "rename";
+                    tries.Add(step);
+                    if (tries.Count(x => x == step) > 2) return;
+                    if (to == null) throw new IOException("in use", SharingViolation);
+                    throw new UnauthorizedAccessException("denied");
+                };
+                db.Rebuild();
+                RebuildService.SimulateMoveFailure = null;
+                tries.Distinct().Should().Equal("delete", "rename");
+                tries.Count.Should().BeGreaterOrEqualTo(6);
+                AssertUsable(db);
+            }
+            AssertCold();
+        }
+
+        /// <summary>No file has moved yet when the folder with the new record cannot be synced: the record goes away again.</summary>
+        [OneFileTheory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void A_one_file_marker_that_could_not_be_saved_does_not_block(int failedSync)
+        {
+            using (var db = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, SharedOneFile = true }))
+            {
+                Seed(db);
+                var syncs = -1;
+                MappedRebuildRecovery.MappedRebuildStage = stage => { if (stage == "before-recovery-marker") syncs = 0; };
+                NativeFileSync.SimulateDirectoryErrno = _ => syncs >= 0 && ++syncs == failedSync ? 5 : 0;
+                Exception error;
+                try { error = Record.Exception(() => db.Rebuild()); }
+                finally
+                {
+                    MappedRebuildRecovery.MappedRebuildStage = null;
+                    NativeFileSync.SimulateDirectoryErrno = null;
+                }
+                syncs.Should().BeGreaterOrEqualTo(failedSync);
+                error.Should().NotBeNull();
+                File.Exists(Marker + ".pending").Should().BeFalse();
+                AssertUsable(db);
+            }
+            AssertCold();
+        }
+
         /// <summary>One-file Shared repairs an incomplete rebuild at the next open; its renames and deletions wait as well.</summary>
         [OneFileFact]
         public void The_recovery_of_an_incomplete_one_file_rebuild_waits_for_held_files()
@@ -261,7 +332,9 @@ namespace LiteDB.Tests.Engine
             {
                 var step = Path.GetFileName(from) + ">" + Path.GetFileName(to);
                 tries.Add(step);
-                if (tries.Count(x => x == step) < 3) throw new IOException("in use", SharingViolation);
+                var count = tries.Count(x => x == step);
+                if (count == 1) throw new IOException("in use", SharingViolation);
+                if (count == 2) throw new UnauthorizedAccessException("denied " + step);
             };
             using (var db = new LiteDatabase(shared))
             {
@@ -269,7 +342,7 @@ namespace LiteDB.Tests.Engine
                 RebuildService.SimulateMoveFailure = null;
             }
             tries.Distinct().Should().Equal("data-backup.db>data.db", "data-log-backup.db>data-log.db", "data-temp.db>", "data-rebuild.db>");
-            tries.Should().HaveCount(12);
+            tries.Count.Should().BeGreaterOrEqualTo(12);
             AssertCold();
         }
 #endif

@@ -29,6 +29,7 @@ namespace LiteDB.Client.Shared
         private const int EROFS = 30; // Linux and macOS
         private const int O_RDONLY = 0;
         private const int O_RDWR = 2;
+        private const int AccessDenied = 13; // EACCES
         private static readonly TimeSpan MaxPoll = TimeSpan.FromMilliseconds(20);
 
         private readonly object _sync = new object();
@@ -168,7 +169,7 @@ namespace LiteDB.Client.Shared
 
         private int OpenDescriptor(NativeLibc.OpenCall open, int access)
         {
-            var created = false;
+            bool created = false, awaited = false;
             while (true)
             {
                 var descriptor = open(_path, _strict ? AdmissionDirectory.ReadOnlyFlags : access | CloseOnExec);
@@ -177,6 +178,12 @@ namespace LiteDB.Client.Shared
                 if (errno == EINTR) continue;
                 if (_strict && errno == (_darwin ? 62 : 40))
                     throw new IOException(this.Requirement() + " The lock file must not be a symbolic link.");
+                if (errno == AccessDenied && !awaited)
+                {
+                    awaited = true;
+                    DatabaseFileRights.AwaitRights(_path);
+                    continue;
+                }
                 if (errno != ENOENT || created) throw this.Failure(access == O_RDWR ? "open for writing, which flock needs here (NFS)," : "open", errno);
                 this.Create();
                 created = true;

@@ -12,7 +12,7 @@ replacement paths, including any numbered suffixes. It contains no passwords.
 Only a confirmed complete original pair or replacement allows marker removal.
 
 A marker that cannot be written or flushed guards nothing yet: the rebuild fails, no file has
-moved, and the marker is deleted again.
+moved, and the marker is deleted again. If that fails too, it blocks access like any other.
 
 If recovery itself fails, the marker remains. Direct and shared file-backed opens
 throw `LiteException.REBUILD_INCOMPLETE` (139), including read-only opens and opens
@@ -48,8 +48,9 @@ recovery errors are in its `Data["LiteDB.Rebuild.RollbackErrors"]` aggregate. A 
 also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
 and sync clients briefly open a newly written file on Windows. Every rename of the
-installation waits as long. The undo of a failed installation and the removal of its
-marker share a limit of about 30 seconds, because access stays blocked when it fails too. They
+installation waits as long. The renames that undo a failed installation share a limit of 30
+seconds, because access stays blocked when they fail too. The deletion of the replacement and of
+the marker then gets at least five seconds for each file. The undo and the marker
 also wait up to two seconds while access is denied, which Windows reports for a name whose
 deletion waits for another program's handle.
 
@@ -124,10 +125,13 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
 
 - The original is live (also when building the replacement failed, for example on a full disk): it is
   opened again with the password and collation it had.
-- The replacement is live: it is opened with the requested password and collation.
+- The replacement is live: it is opened with the requested password and collation. One exception: when one-file
+  Shared also could not delete the marker (the connection then stays closed), the next one-file open restores the
+  original, with its old password and collation. Right after the last connection closed that open can still throw
+  error 139: retry for a moment.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
-  empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
-  engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  empty or not the one this process holds its locks on, in Direct mode the device failed to sync the data file or the
+  log when the engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.
 
@@ -141,15 +145,18 @@ and collation apply from then on. In Direct mode every later call says that the 
 not be opened.
 
 If the engine closes with a failed checkpoint, for example because the disk is full, the log still has every
-commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen. In one-file Shared mode, and with a
-caller's `LogStream`, the rebuild is refused instead, with an `AggregateException`, and no file is changed.
+commit. The rebuild goes on, and after its failure the database is opened with that log, as after any reopen.
+One-file Shared refuses the rebuild after a failed checkpoint or sync instead, and so does a database with a
+caller's `LogStream`, with an `AggregateException` that has the cause. No file has moved, and the connection goes on,
+unless a sync failed in Direct mode (see above).
 
 A rebuild that is refused before the engine closes changes nothing: an open transaction, conflicting options,
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
 open transaction goes on. An engine that a storage
 failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
-final. A Shared connection opens the live file at its next call, as it does after every operation; while a
-recovery marker is there, that call fails with 139.
+final. A callback inside the rebuild, for example of your own log stream, may dispose the connection, but must not
+wait for a Dispose on another thread: that one waits for the rebuild. A Shared connection opens the live file at its
+next call, as it does after every operation; while a recovery marker is there, that call fails with 139.
 
 ## Recovering a guarded database
 

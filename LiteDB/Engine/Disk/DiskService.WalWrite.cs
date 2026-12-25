@@ -294,6 +294,7 @@ namespace LiteDB.Engine
                 // Cached snapshots cannot be installed while Shared ownership is held.
                 if (page.Position < previousStreamLength.Value) this.PublishWalReuse(ref reusePublished);
                 this.RecordLogPosition(pageID, page.Position);
+                this.SlotWritten(page.Position);
                 this.RecordLogTransactionID(page.ReadUInt32(BasePage.P_TRANSACTION_ID));
                 page.Origin = FileOrigin.Log;
                 stream.Position = page.Position;
