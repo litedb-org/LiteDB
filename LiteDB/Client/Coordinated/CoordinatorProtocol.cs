@@ -161,8 +161,8 @@ namespace LiteDB.Client.Coordinated
                 ["into"] = query.Into == null ? BsonValue.Null : query.Into,
                 ["intoAutoId"] = (int)query.IntoAutoId,
                 ["explain"] = query.ExplainPlan,
-                // The client applies its own ReadTransform, as it does for a snapshot.
-                ["stored"] = true
+                // The client applies its own ReadTransform, as it does for a snapshot. It never sees what INTO copies.
+                ["stored"] = query.Into == null
             };
         }
 
@@ -193,6 +193,27 @@ namespace LiteDB.Client.Coordinated
             using (reader)
             {
                 while (reader.Read()) rows.Add(reader.Current);
+            }
+            return rows;
+        }
+
+        /// <summary>One frame of a query reply.</summary>
+        internal static BsonDocument RowsFrame(BsonArray rows, bool more)
+        {
+            var frame = new BsonDocument { ["rows"] = rows, ["more"] = more };
+            // The mapper unwraps a projected value by a flag that the document format does not have.
+            var values = rows.Select(row => (byte)(row is BsonDocument document && document.IsProjectionValue ? 1 : 0)).ToArray();
+            if (values.Any(flag => flag != 0)) frame["values"] = values;
+            return frame;
+        }
+
+        internal static IEnumerable<BsonValue> RowsOf(BsonDocument frame)
+        {
+            var rows = frame["rows"].AsArray;
+            var values = frame["values"].AsBinary;
+            for (var i = 0; values != null && i < rows.Count; i++)
+            {
+                if (values[i] != 0) rows[i].AsDocument.IsProjectionValue = true;
             }
             return rows;
         }

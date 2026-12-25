@@ -49,13 +49,10 @@ namespace LiteDB.Client.Coordinated
                     // Send all but the last chunk here, outside the gate; the caller writes the last.
                     var chunks = Chunk(rows);
                     for (var i = 0; i < chunks.Count - 1; i++)
-                        Write(stream, Ok(new BsonDocument { ["rows"] = chunks[i], ["more"] = true }));
-                    return new BsonDocument
-                    {
-                        ["rows"] = chunks[chunks.Count - 1],
-                        ["more"] = false,
-                        ["c"] = collection ?? (BsonValue)BsonValue.Null
-                    };
+                        Write(stream, Ok(RowsFrame(chunks[i], more: true)));
+                    var last = RowsFrame(chunks[chunks.Count - 1], more: false);
+                    last["c"] = collection ?? (BsonValue)BsonValue.Null;
+                    return last;
                 }
                 default: throw new NotSupportedException($"Unknown coordinator operation '{op}'.");
             }

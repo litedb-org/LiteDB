@@ -183,7 +183,7 @@ namespace LiteDB.Client.Coordinated
                 while (true)
                 {
                     result = Result(Read(session.Stream)).AsDocument;
-                    rows.AddRange(result["rows"].AsArray);
+                    rows.AddRange(RowsOf(result));
                     if (!result["more"].AsBoolean) break;
                 }
             }
@@ -192,9 +192,11 @@ namespace LiteDB.Client.Coordinated
                 session.Dispose();
                 throw new CoordinatorLostException(ex);
             }
-            var transform = query.SkipReadTransform || query.Into != null || query.ExplainPlan ? null : _settings.ReadTransform;
-            return new BufferedDataReader(transform == null ? rows : rows.ConvertAll(row => transform(collection, row)),
-                result["c"].IsNull ? collection : result["c"].AsString);
+            var reader = new BufferedDataReader(rows, result["c"].IsNull ? collection : result["c"].AsString);
+            // Of an INTO only the count arrives here, which is no document to transform.
+            return _settings.ReadTransform == null || query.SkipReadTransform || query.Into != null
+                ? reader
+                : new TransformingDataReader(reader, _settings.ReadTransform);
         }
 
         private Session GetSession(TimeSpan? connectTimeout)

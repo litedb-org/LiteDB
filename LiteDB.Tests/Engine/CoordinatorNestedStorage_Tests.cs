@@ -44,19 +44,26 @@ namespace LiteDB.Tests.Engine
             read.ToArray().Should().Equal(content);
         }
 
+        private static EngineSettings Marking(TempFile file, string mark) => new EngineSettings
+        {
+            Filename = file.Filename,
+            ReadTransform = (collection, value) =>
+            {
+                if (!(value is BsonDocument document) || !document.ContainsKey("by")) return value;
+                var marked = new BsonDocument(document.ToDictionary(x => x.Key, x => x.Value));
+                marked["by"] = document["by"].AsString + mark + collection;
+                return marked;
+            }
+        };
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void Reads_of_a_client_use_its_own_read_transform_wherever_they_run(bool transaction)
         {
             using var file = new TempFile();
-            EngineSettings settings(string mark) => new EngineSettings
-            {
-                Filename = file.Filename,
-                ReadTransform = (collection, value) => new BsonDocument { ["_id"] = value["_id"], ["by"] = value["by"].AsString + mark }
-            };
-            using var host = new CoordinatedEngine(settings("host"));
-            using var client = new CoordinatedEngine(settings("client"));
+            using var host = new CoordinatedEngine(Marking(file, "host "));
+            using var client = new CoordinatedEngine(Marking(file, "client "));
             client.IsCoordinator.Should().BeFalse();
             using var db = new LiteDatabase(client, disposeOnClose: false);
             var docs = db.GetCollection("docs");
@@ -69,7 +76,99 @@ namespace LiteDB.Tests.Engine
                 return Doc(id);
             }));
             if (transaction) db.Commit();
-            seen.Should().Equal("client", "client", "client");
+            seen.Should().Equal("client docs", "client docs", "client docs");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Queries_of_a_client_with_a_read_transform_return_what_an_engine_returns(bool transaction)
+        {
+            using var file = new TempFile();
+            using var hosted = new TempFile();
+            using var direct = new LiteDatabase(new LiteEngine(Marking(file, "x ")));
+            using var host = new CoordinatedEngine(Marking(hosted, "x "));
+            using var client = new CoordinatedEngine(Marking(hosted, "x "));
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+
+            string[] results(ILiteDatabase database)
+            {
+                var docs = database.GetCollection<Entity>("docs");
+                docs.Insert(Enumerable.Range(1, 3).Select(id => new Entity { Id = id, by = "n", List = new List<int> { id, 7 } }));
+                if (transaction) database.BeginTrans().Should().BeTrue();
+                var found = new List<string>
+                {
+                    string.Join(",", docs.Query().OrderBy(x => x.Id).Select(x => x.List).ToList().Select(x => string.Join("-", x))),
+                    string.Join(",", docs.Query().OrderBy(x => x.Id).Select(x => x.by).ToList()),
+                    docs.Query().Where(x => x.Id == 2).Select(x => new { x.by, x.List }).First().ToString(),
+                    docs.Max(x => x.Id).ToString(),
+                    docs.Count().ToString()
+                };
+                foreach (var sql in new[] { "SELECT $ FROM docs", "SELECT $ INTO copy FROM docs", "SELECT $ FROM copy", "SELECT by, _id FROM docs WHERE _id > 1",
+                    "SELECT COUNT(*) AS n, FIRST(*.by) AS by FROM docs", "SELECT { by: 'plan' } FROM docs LIMIT 1" })
+                {
+                    using var reader = database.Execute(sql);
+                    while (reader.Read()) found.Add(JsonSerializer.Serialize(reader.Current));
+                }
+                if (transaction) database.Commit().Should().BeTrue();
+                return found.ToArray();
+            }
+
+            results(db).Should().Equal(results(direct));
+        }
+
+        public class Entity
+        {
+            public int Id { get; set; }
+            public string by { get; set; }
+            public List<int> List { get; set; }
+        }
+
+        [Fact]
+        public void The_read_transform_of_a_client_runs_only_for_documents_that_are_read()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            var calls = 0;
+            using var client = new CoordinatedEngine(new EngineSettings { Filename = file.Filename, ReadTransform = (collection, value) => { calls++; return value; } });
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var docs = db.GetCollection("docs");
+            docs.Insert(new[] { Doc(1), Doc(2), Doc(3) });
+            db.BeginTrans();
+            using (var reader = db.Execute("SELECT $ FROM docs"))
+            {
+                calls.Should().Be(1);
+                reader.Read().Should().BeTrue();
+                reader.Current["_id"].AsInt32.Should().Be(1);
+                calls.Should().Be(1);
+                reader.Read().Should().BeTrue();
+                reader.Current["_id"].AsInt32.Should().Be(2);
+                calls.Should().Be(2);
+            }
+            db.Commit();
+        }
+
+        [Fact]
+        public void A_client_replaces_a_file_without_its_own_read_transform()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (collection, value) => value is BsonDocument document && document.ContainsKey("data")
+                    ? new BsonDocument { ["_id"] = document["_id"], ["data"] = new byte[document["data"].AsBinary.Length] }
+                    : value
+            });
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var content = Enumerable.Repeat((byte)7, LiteFileStream<string>.MAX_CHUNK_SIZE + 5).ToArray();
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[3]));
+            using (var writer = db.FileStorage.OpenWrite("file", "new.bin")) writer.Write(content, 0, content.Length);
+            var read = new MemoryStream();
+            using (var stored = new LiteDatabase(host, disposeOnClose: false)) stored.FileStorage.Download("file", read);
+            read.ToArray().Should().Equal(content);
         }
 
         [Theory]
