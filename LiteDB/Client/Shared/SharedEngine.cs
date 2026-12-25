@@ -1,7 +1,6 @@
 ﻿using System;
 using System.IO;
 using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -457,7 +456,7 @@ namespace LiteDB
                     // The pin's holder still closes its engine; its streams close on return.
                     tc.Catch(() => _handles?.Dispose());
                     tc.Catch(() => _readers.Dispose());
-                    RethrowIfAny(tc.Exceptions);
+                    tc.RethrowIfAny();
                     return;
                 }
                 tc.Catch(() => pin.WaitReleased());
@@ -492,19 +491,7 @@ namespace LiteDB
             tc.Catch(() => _owner.WaitForRelease());
             tc.Catch(() => this.DisposeCoordination());
 
-            RethrowIfAny(tc.Exceptions);
-        }
-
-        private static void RethrowIfAny(List<Exception> exceptions)
-        {
-            if (exceptions.Count == 1)
-            {
-                ExceptionDispatchInfo.Capture(exceptions[0]).Throw();
-            }
-            if (exceptions.Count > 1)
-            {
-                throw new AggregateException(exceptions);
-            }
+            tc.RethrowIfAny();
         }
     }
 }
