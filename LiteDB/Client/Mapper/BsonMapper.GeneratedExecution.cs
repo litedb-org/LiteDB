@@ -47,58 +47,19 @@ namespace LiteDB
             return map;
         }
 
-        /// <summary>
-        /// Registers a mapping for one of LiteDB's own models. Unlike the public registration methods this is
-        /// idempotent, because every storage instance on the same mapper asks for it.
-        /// </summary>
-        internal void TryRegisterGeneratedMapping<T>(EntityMapper entity, GeneratedEntityMap<T> map)
-        {
-            _generatedEntities.TryAdd(typeof(T), entity);
-            _generatedExecutionMaps.TryAdd(typeof(T), map);
-        }
-
-        /// <summary>
-        /// Converts a file storage id without runtime model mapping.
-        /// </summary>
         private const string FileIdJustification =
             "Custom ID mapping is entered only through GetStorage<TFileId> or the LiteStorage<TFileId> constructor, " +
             "both of which surface RequiresUnreferencedCode and RequiresDynamicCode to callers. The unannotated " +
             "FileStorage property uses string IDs, which never enter runtime mapping. FileIdMembers preserves " +
             "the top-level custom ID only, not nested member types; callers must heed the public API warnings.";
 
+        /// <summary>
+        /// Converts a file storage id as <see cref="Serialize(Type, object)"/> does when it writes the file record.
+        /// </summary>
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = FileIdJustification)]
         internal BsonValue SerializeFileId<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(AotCompatibility.FileIdMembers)] T>(T id)
         {
-            if (id == null) return BsonValue.Null;
-            if (id is BsonValue bson) return bson;
-            // Match Serialize's converter precedence, including converters for BSON-native ID types.
-            if (_customSerializer.TryGetValue(typeof(T), out var custom) || _customSerializer.TryGetValue(id.GetType(), out custom))
-            {
-                return custom(id);
-            }
-
-            return IsMappingFreeFileId(typeof(T)) ? this.SerializeGeneratedConstant(id) : this.Serialize(typeof(T), id);
-        }
-
-        /// <summary>
-        /// BSON-native types, enums and types with a registered converter need no model mapping.
-        /// </summary>
-        private bool IsMappingFreeFileId(Type type)
-        {
-            return GeneratedScalarConverter.CanConvert(type) || _customSerializer.ContainsKey(type);
-        }
-
-        /// <summary>
-        /// Converts a stored file storage id back without runtime model mapping.
-        /// </summary>
-        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = FileIdJustification)]
-        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = FileIdJustification)]
-        internal T DeserializeFileId<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(AotCompatibility.FileIdMembers)] T>(BsonValue value)
-        {
-            if (_customDeserializer.TryGetValue(typeof(T), out var custom)) return (T)custom(value);
-            if (GeneratedScalarConverter.CanConvert(typeof(T))) return GeneratedScalarConverter.Convert<T>(value);
-
-            return (T)this.Deserialize(typeof(T), value);
+            return this.Serialize(typeof(T), id);
         }
 
         internal bool TryGetGeneratedExecutionMap<T>(out GeneratedEntityMap<T> map)
@@ -110,41 +71,6 @@ namespace LiteDB
             }
 
             map = null;
-            return false;
-        }
-
-        internal bool TrySerializeRegistered<T>(T value, out BsonValue serialized)
-        {
-            if (_customSerializer.TryGetValue(typeof(T), out var custom))
-            {
-                serialized = custom(value);
-                return true;
-            }
-
-            serialized = null;
-            return false;
-        }
-
-        internal bool TryDeserializeRegistered<T>(BsonValue value, out T deserialized)
-        {
-            if (_customDeserializer.TryGetValue(typeof(T), out var custom))
-            {
-                deserialized = (T)custom(value);
-                return true;
-            }
-
-            deserialized = default;
-            return false;
-        }
-
-        internal bool TryGetRuntimeEntityMapper(Type type, out EntityMapper entity)
-        {
-            if (_entities.TryGetValue(type, out entity))
-            {
-                entity.WaitForInitialization();
-                return true;
-            }
-
             return false;
         }
 
@@ -172,18 +98,36 @@ namespace LiteDB
         }
 
         /// <summary>
-        /// Serializes a value captured by a LINQ expression on a generated or BsonDocument collection without
+        /// Serializes a value captured by a LINQ expression on a generated collection without
         /// runtime member discovery. Produces what <see cref="Serialize(Type, object, int)"/> produces when it is given
         /// the value's runtime type, which is how the runtime-mapping visitor serializes constants as well, and
         /// rejects anything that the ordinary mapper would hand to reflection-based object mapping.
         /// </summary>
         internal BsonValue SerializeGeneratedConstant(object value)
         {
-            return this.SerializeGeneratedConstant(value, 0);
+            return this.SerializeConstant(value?.GetType(), value, 0, useMapper: false);
         }
 
-        private BsonValue SerializeGeneratedConstant(object value, int depth)
+        /// <summary>
+        /// Serializes a value captured by a LINQ expression on a BsonDocument collection or on the string-ID file
+        /// storage: as the ordinary mapper does, with its converters and overrides, but application objects are
+        /// rejected instead of mapped through reflection.
+        /// </summary>
+        internal BsonValue SerializeDocumentConstant(object value)
         {
+            return this.SerializeConstant(value?.GetType(), value, 0, useMapper: true);
+        }
+
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+            Justification = "Serialize gets only values with a registered converter and BSON-native scalars, for which it reads no members. " +
+                "GetDictionaryTypes reads only the generic arguments that select a converter.")]
+        private BsonValue SerializeConstant(Type type, object value, int depth, bool useMapper)
+        {
+            if (useMapper && value != null && (HasConverter(type, value) || IsScalarConstant(value)))
+            {
+                return this.Serialize(type, value, depth);
+            }
+
             if (++depth > MaxDepth) throw LiteException.DocumentMaxDepth(MaxDepth, value?.GetType());
 
             switch (value)
@@ -215,17 +159,16 @@ namespace LiteDB
                     return new BsonValue(Convert.ToInt32(enumeration));
             }
 
-            var type = value.GetType();
+            var runtimeType = value.GetType();
 
-            // Registered converters (built in: Uri, DateTimeOffset, TimeSpan, Regex) are plain delegates, so they
-            // are safe to call. A generated collection rejects a mapper with user registrations before it gets
-            // here; a BsonDocument collection may use them.
-            if (_customSerializer.TryGetValue(type, out var custom))
+            // The built-in converters (Uri, DateTimeOffset, TimeSpan, Regex) are plain delegates, so they are safe to
+            // call. A generated collection rejects a mapper with user registrations before it gets here.
+            if (_customSerializer.TryGetValue(runtimeType, out var custom))
             {
                 return custom(value);
             }
 
-            if (_generatedExecutionMaps.TryGetValue(type, out var map))
+            if (_generatedExecutionMaps.TryGetValue(runtimeType, out var map))
             {
                 var options = new GeneratedExecutionOptions(SerializeNullValues, TrimWhitespace, EmptyStringToNull, EnumAsInteger);
 
@@ -237,6 +180,7 @@ namespace LiteDB
                 // The ordinary mapper converts keys through TypeDescriptor, which is not trimming safe. String
                 // keys need no conversion and are what a BSON document has anyway.
                 var document = new BsonDocument();
+                Reflection.GetDictionaryTypes(type.IsGenericType ? type : typeof(IDictionary), out _, out var valueType);
 
                 foreach (DictionaryEntry entry in dictionary)
                 {
@@ -248,7 +192,7 @@ namespace LiteDB
                     }
 
                     if (document.ContainsKey(key)) throw DuplicateDictionaryKey(key);
-                    document[key] = this.SerializeGeneratedConstant(entry.Value, depth);
+                    document[key] = this.SerializeConstant(valueType, entry.Value, depth, useMapper);
                 }
 
                 return document;
@@ -257,29 +201,35 @@ namespace LiteDB
             if (value is IEnumerable items)
             {
                 var array = new BsonArray();
+                var itemType = Reflection.GetListItemType(type);
 
                 foreach (var item in items)
                 {
-                    array.Add(this.SerializeGeneratedConstant(item, depth));
+                    array.Add(this.SerializeConstant(itemType, item, depth, useMapper));
                 }
 
                 return array;
             }
 
             throw new NotSupportedException(
-                $"A LINQ expression captured a value of type '{type.FullName}'. Source-generated and BsonDocument " +
-                "collections never map application types at runtime: capture a BSON-native value, an enum, a type with a " +
+                $"A LINQ expression captured a value of type '{runtimeType.FullName}'. Source-generated and BsonDocument " +
+                "collections and FileStorage never map application types at runtime: capture a BSON-native value, an enum, a type with a " +
                 "registered converter, a collection of those, or an instance of a [BsonSourceGenerated] type.");
+        }
+
+        private bool HasConverter(Type type, object value) =>
+            _customSerializer.ContainsKey(type) || _customSerializer.ContainsKey(value.GetType());
+
+        private static bool IsScalarConstant(object value)
+        {
+            var code = Type.GetTypeCode(value.GetType());
+
+            return (code != TypeCode.Object && code != TypeCode.DBNull) || value is Guid || value is ObjectId || value is byte[];
         }
 
         internal GeneratedExecutionOptions ValidateGeneratedExecutionConfiguration<T>(GeneratedEntityMap<T> map)
         {
             if (map == null) throw new ArgumentNullException(nameof(map));
-
-            if (map.IsConfigurationIndependent)
-            {
-                return new GeneratedExecutionOptions(SerializeNullValues, TrimWhitespace, EmptyStringToNull, EnumAsInteger);
-            }
 
             if (MaxDepth != 20 ||
                 IncludeFields ||

@@ -23,7 +23,7 @@ namespace LiteDB
                     case "EndsWith": return c => c.Call("STRING_ENDSWITH", c.Object(), c.Argument(0), c.Argument(1));
                     case "Contains": return c => c.Call("STRING_CONTAINS", c.Object(), c.Argument(0), c.Argument(1));
                     case "IndexOf": return c => c.Call("STRING_INDEXOF",
-                        Enumerable.Range(0, qtParams).Select(c.Argument).Prepend(c.Object()).ToArray());
+                        new[] { c.Object() }.Concat(Enumerable.Range(0, qtParams).Select(c.Argument)).ToArray());
                 }
             }
 
