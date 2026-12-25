@@ -85,13 +85,9 @@ namespace LiteDB
                 }
                 return started;
             }
-            catch
+            catch (Exception error)
             {
-                if (opened)
-                {
-                    try { this.ReconcileTransaction(); }
-                    finally { CloseDatabase(use); }
-                }
+                if (opened) this.EndCall(use, error);
                 throw;
             }
             finally { pending?.Dispose(); }
@@ -118,7 +114,7 @@ namespace LiteDB
                 throw ForeignTransactionCompletion();
             }
 
-            var failed = false;
+            Exception failure = null;
             try
             {
                 // Dispose ended the transaction with the connection; a rollback in a catch
@@ -149,9 +145,9 @@ namespace LiteDB
                     this.ObserveHandleTimeout(engine.HandleTimeout);
                     return result;
                 }
-                catch
+                catch (Exception error)
                 {
-                    failed = true;
+                    failure = error;
                     // A failed completion may leave an inner transaction alive.
                     // It must be rolled back by close before this tenure is reused.
                     pin?.RequestRelease(force: true);
@@ -159,19 +155,24 @@ namespace LiteDB
                 }
                 finally
                 {
-                    this.EndTransaction(releaseHold: true);
+                    try { this.EndTransaction(releaseHold: true); }
+                    catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     // This completion reports its own failure.
                     this.TakeLostTransaction();
                 }
             }
             finally
             {
-                if (pinned)
+                try
                 {
-                    this.CloseDatabase(pin);
-                    if (failed && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
+                    if (pinned)
+                    {
+                        this.CloseDatabase(pin);
+                        if (failure != null && pin.CanWaitFrom(Thread.CurrentThread)) pin.WaitReleased();
+                    }
+                    else _owner.Exit();
                 }
-                else _owner.Exit();
+                catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             }
         }
 

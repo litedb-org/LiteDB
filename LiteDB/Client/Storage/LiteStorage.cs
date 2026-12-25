@@ -249,6 +249,8 @@ namespace LiteDB
         private static bool Reported(Exception uploadError, Exception rollbackError)
         {
             if (rollbackError == uploadError.InnerException) return true;
+            // A close ended the transaction: the upload error says so and names what failed before it.
+            if (IsClosed(uploadError) && IsClosed(rollbackError)) return true;
             foreach (var stopped in new[] { rollbackError, rollbackError.InnerException })
             {
                 if (stopped == null) continue;
@@ -256,6 +258,8 @@ namespace LiteDB
             }
             return false;
         }
+
+        private static bool IsClosed(Exception error) => error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED };
 
         /// <summary>
         /// Upload a file based on file system data

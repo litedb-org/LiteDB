@@ -23,6 +23,7 @@ namespace LiteDB
         private byte[] _currentChunkData = null;
         private int _positionInChunk = 0;
         private MemoryStream _buffer;
+        private Exception _failure;
 
         internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false)
         {

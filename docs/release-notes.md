@@ -745,10 +745,18 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
 
 - The rollback's error is in `Exception.Data["LiteDB.StatementRollback"]`: the exception itself, or its text where .NET
   Framework refuses the exception because its type is not serializable, as for a `LiteException`. An exception type of
-  your own that refuses data is thrown without it. When a query or your own code fails inside a call of a transaction
-  handle, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`.
+  your own that refuses data is thrown without it. When a query fails in a transaction handle, or your code fails there outside a
+  write, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`. A failed write of a handle, also one
+  that your document sequence fails, uses `LiteDB.StatementRollback`.
+- An exception object that your code throws more than once, such as a static one, keeps what an earlier failure
+  attached to it.
+- When a Shared connection also fails to give the database back after a failed call, that error is in
+  `Exception.Data["LiteDB.SharedRelease"]`; it used to replace the first error.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
   with both inside an `AggregateException`.
+- A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw an `IOException` with
+  the first error inside, and `Dispose` no longer writes. Before, the `Dispose` of a `using` block tried again: its error
+  replaced the first one, or it saved a file with a missing chunk. Write the file again from the start.
 - The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
   Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
 - An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it

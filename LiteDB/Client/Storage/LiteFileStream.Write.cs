@@ -9,6 +9,7 @@ namespace LiteDB
     {
         public override void Write(byte[] buffer, int offset, int count)
         {
+            this.ThrowIfFailed();
             _streamPosition += count;
 
             _buffer.Write(buffer, offset, count);
@@ -21,14 +22,33 @@ namespace LiteDB
 
         public override void Flush()
         {
+            this.ThrowIfFailed();
             // write last unsaved chunks
             this.WriteChunks(true);
+        }
+
+        private void ThrowIfFailed()
+        {
+            if (_failure != null) throw new IOException("The file was not saved: an earlier write of this stream failed. " + _failure.Message, _failure);
         }
 
         /// <summary>
         /// Consume all _buffer bytes and write to chunk collection
         /// </summary>
         private void WriteChunks(bool flush)
+        {
+            try { this.InsertChunks(flush); }
+            catch (Exception error)
+            {
+                // The failed statement rolled back, so a chunk is missing. The Dispose of a using block must
+                // neither save the file without it nor replace this error with one of its own (#2803).
+                this.Abort();
+                _failure = error;
+                throw;
+            }
+        }
+
+        private void InsertChunks(bool flush)
         {
             var buffer = new byte[MAX_CHUNK_SIZE];
             var read = 0;

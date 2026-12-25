@@ -56,18 +56,45 @@ namespace LiteDB
         private T QueryDatabase<T>(Func<T> Query) => this.Call(() =>
         {
             var use = OpenDatabase(scoped: this.CanScope);
+            Exception failure = null;
             try
             {
                 var result = Query();
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
+        });
+
+        /// <summary>
+        /// End the use of an operation. When the operation threw <paramref name="failure"/>, that is what the
+        /// caller gets: an error of this cleanup is attached to it (#2803).
+        /// </summary>
+        private void EndCall(SharedMutexPin use, Exception failure)
+        {
+            try
             {
                 try { this.ReconcileTransaction(); }
-                finally { CloseDatabase(use); }
+                finally { this.CloseDatabase(use); }
             }
-        });
+            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>The same for a read that may have opened its own snapshot of the file.</summary>
+        private void EndSnapshotRead(LiteEngine snapshot, IDisposable lease, SharedMutexPin use, bool closeDatabase, Exception failure)
+        {
+            try
+            {
+                try { snapshot?.Dispose(); }
+                finally
+                {
+                    try { lease?.Dispose(); }
+                    finally { if (closeDatabase) this.CloseDatabase(use); }
+                }
+            }
+            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
 
         /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
         private T Call<T>(Func<T> call)

@@ -365,7 +365,7 @@ namespace LiteDB.Engine
                     TryRollback(() => RebuildRecovery.Complete(_settings.Filename, _settings.SharedOneFile), rollbackErrors);
 
                 if (rollbackErrors.Count > 0)
-                    installException.Data[RollbackErrorsDataKey] = new AggregateException(rollbackErrors);
+                    installException.Attach(RollbackErrorsDataKey, new AggregateException(rollbackErrors));
                 throw;
             }
 
@@ -388,7 +388,7 @@ namespace LiteDB.Engine
             var cleanupErrors = new List<Exception>();
             TryRollback(() => DeleteReplacement(tempFilename), cleanupErrors);
             if (cleanupErrors.Count > 0)
-                failure.Data[RollbackErrorsDataKey] = new AggregateException(cleanupErrors);
+                failure.Attach(RollbackErrorsDataKey, new AggregateException(cleanupErrors));
         }
 
         private static void TryRollback(Action rollback, ICollection<Exception> errors)

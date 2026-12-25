@@ -91,6 +91,7 @@ namespace LiteDB
             var use = this.TryEnterPin(pin) ? pin
                 : this.CanPin() ? this.StartPin()
                 : this.OpenDatabase(scoped && this.CanScope, writing: true);
+            Exception failure = null;
             try
             {
                 // Reused pins still validate the live authority before every
@@ -101,11 +102,8 @@ namespace LiteDB
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
-            {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
         });
 
         // Every use of an existing pin is a new facade admission. Taking the

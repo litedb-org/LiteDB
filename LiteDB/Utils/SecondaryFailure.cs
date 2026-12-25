@@ -15,8 +15,8 @@ namespace LiteDB.Utils
         /// <summary>The statement's own error, when the failure of an earlier commit it depends on is thrown instead.</summary>
         internal const string StatementError = "LiteDB.StatementError";
 
-        // One exception object can reach several threads (the failure that stopped an engine).
-        private static readonly object _gate = new object();
+        /// <summary>The end of a Shared connection's ownership, after an operation that failed.</summary>
+        internal const string SharedRelease = "LiteDB.SharedRelease";
 
         /// <summary>
         /// Attach <paramref name="secondary"/> to <paramref name="primary"/>. Never throws: an exception type of
@@ -35,8 +35,10 @@ namespace LiteDB.Utils
         {
             try
             {
+                var data = primary.Data;
+                if (data == null) return false;
                 object value;
-                using (UninterruptedLock.Enter(_gate)) value = primary.Data?[key];
+                using (UninterruptedLock.Enter(data)) value = data[key];
                 // Its text starts with the type and the message; the stack trace changes when it is thrown again.
                 return ReferenceEquals(value, secondary) ||
                     value is string text && text.StartsWith(secondary.GetType() + ": " + secondary.Message, StringComparison.Ordinal);
@@ -54,7 +56,8 @@ namespace LiteDB.Utils
                 IDictionary data = primary.Data;
                 if (data == null) return true;
                 var attached = value();
-                using (UninterruptedLock.Enter(_gate)) data[key] = attached;
+                // One exception object can reach several threads (the failure that stopped an engine).
+                using (UninterruptedLock.Enter(data)) data[key] = attached;
                 return true;
             }
             catch (Exception)

@@ -99,6 +99,7 @@ namespace LiteDB
             LiteEngine snapshot = null;
             IDisposable lease = null;
             var closeDatabase = true;
+            Exception failure = null;
             try
             {
                 // A direct owner must establish protection before executing the query: a
@@ -166,15 +167,8 @@ namespace LiteDB
                 lease = null;
                 return result;
             }
-            finally
-            {
-                try { snapshot?.Dispose(); }
-                finally
-                {
-                    try { lease?.Dispose(); }
-                    finally { if (closeDatabase) this.CloseDatabase(use); }
-                }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndSnapshotRead(snapshot, lease, use, closeDatabase, failure); }
         }
 
         /// <summary>
@@ -191,10 +185,9 @@ namespace LiteDB
                 var generation = use == null ? _owner.Generation : -1;
                 return this.RetainingReader(reader, () => this.CloseDatabase(use, hold: true, generation), use, generation);
             }
-            catch
+            catch (Exception error)
             {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
+                this.EndCall(use, error);
                 throw;
             }
         }

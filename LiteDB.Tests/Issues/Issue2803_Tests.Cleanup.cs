@@ -39,15 +39,7 @@ namespace LiteDB.Tests.Issues
                 else
                 {
                     using var transaction = db.BeginTransaction();
-                    transaction.GetCollection("rows").Insert(Row(10, 20000));
-                    // A failed statement ends a handle; only the engine's own call leaves it open.
-                    using (TransactionContext.Enter(Context(transaction)))
-                    {
-                        engine.SimulateDiskWriteFail = _ => throw first;
-                        var pages = Context(transaction).Transaction;
-                        pages.MaxTransactionSize = 1;
-                        Record.Exception(() => pages.Safepoint()).Should().BeSameAs(first);
-                    }
+                    FailSafepoint(transaction, engine, first);
                     engine.SimulateDiskWriteFail = second.Hit;
                     failure = Record.Exception(() => transaction.Commit());
                     transaction.State.Should().Be(LiteTransactionState.Failed);
@@ -58,6 +50,76 @@ namespace LiteDB.Tests.Issues
                 failure.InnerException.Should().BeSameAs(first);
                 Attached(failure, second.Error);
                 Record.Exception(() => db.GetCollection("rows").Count()).InnerException.Should().BeSameAs(second.Error);
+            }
+            file.Verify();
+        }
+
+        /// <summary>The same when the rollback works: the handle has failed, it was not rolled back on request.</summary>
+        [Fact]
+        public void Handle_whose_safepoint_failed_is_failed_after_commit()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var first = new UnauthorizedAccessException("injected EACCES on a safepoint");
+            using (var engine = new LiteEngine(SmallTransactions(file)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var transaction = db.BeginTransaction())
+            {
+                FailSafepoint(transaction, engine, first);
+                engine.SimulateDiskWriteFail = null;
+
+                var failure = Record.Exception(() => transaction.Commit());
+
+                failure.Should().BeOfType<LiteException>().Which.InnerException.Should().BeSameAs(first);
+                failure.Data.Contains(RollbackKey).Should().BeFalse();
+                transaction.State.Should().Be(LiteTransactionState.Failed);
+                db.GetCollection("rows").Insert(Row(20));
+            }
+            file.Verify(20);
+        }
+
+        /// <summary>
+        /// BeginTrans refuses while a cursor is open. When the database was disposed during the call, its end rolls
+        /// the transaction back, and a failure there must not hide the refusal.
+        /// </summary>
+        [Fact]
+        public void Refused_begin_of_a_disposed_database_reports_the_refusal()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using (var survivor = new LiteEngine(file.Settings()))
+            {
+                var engine = new LiteEngine(file.Settings());
+                var fault = new Fault(new IOException("injected rollback failure"));
+                Exception failure = null;
+                using var ready = new ManualResetEventSlim();
+                using var go = new ManualResetEventSlim();
+                var caller = new Thread(() =>
+                {
+                    engine.BeginTrans();
+                    engine.Insert("rows", new[] { Row(9, 20000) }, BsonAutoId.Int32);
+                    ((TransactionMonitor)Field(engine, "_monitor")).Transactions.Single().AddCursor(new CursorInfo("rows", new Query()));
+                    ready.Set();
+                    go.Wait(Bound);
+                    failure = Record.Exception(() => engine.BeginTrans());
+                }) { IsBackground = true };
+                caller.Start();
+                ready.Wait(Bound).Should().BeTrue();
+                var transaction = ((TransactionMonitor)Field(engine, "_monitor")).Transactions.Single();
+                lock (Field(transaction, "_openCursors"))
+                {
+                    go.Set();
+                    // Inside the call: it waits for the list of cursors.
+                    SpinWait.SpinUntil(() => (int)Field(transaction, "_calls") == 1 && caller.ThreadState.HasFlag(ThreadState.WaitSleepJoin), Bound).Should().BeTrue();
+                    engine.Dispose();
+                    engine.SimulateDiskWriteFail = fault.Hit;
+                }
+                caller.Join(Bound).Should().BeTrue();
+
+                fault.Hits.Should().Be(1);
+                failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("open cursors");
+                Attached(failure, fault.Error);
+                Record.Exception(() => survivor.Query("rows", new Query())).InnerException.Should().BeSameAs(fault.Error);
             }
             file.Verify();
         }
@@ -109,6 +171,7 @@ namespace LiteDB.Tests.Issues
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 Exception waited = null;
+                var waiting = false;
                 var waiter = new Thread(() => waited = Record.Exception(() => db.GetCollection("rows").Insert(Row(20)))) { IsBackground = true };
                 var fault = new Fault(new IOException("injected rollback failure"))
                 {
@@ -116,12 +179,15 @@ namespace LiteDB.Tests.Issues
                     Before = () =>
                     {
                         waiter.Start();
-                        SpinWait.SpinUntil(() => (waiter.ThreadState & ThreadState.WaitSleepJoin) != 0, Bound).Should().BeTrue();
+                        waiting = SpinWait.SpinUntil(() => (waiter.ThreadState & ThreadState.WaitSleepJoin) != 0 && engine.GetMonitor().Transactions.Count == 2, Bound);
                     }
                 };
 
-                Fail(db, engine, owner, "insert", fault, null).Should().BeOfType<LiteException>();
+                var failure = Fail(db, engine, owner, "insert", fault, null);
 
+                waiting.Should().BeTrue("the other write waits in a transaction of its own");
+                failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                Attached(failure, fault.Error);
                 waiter.Join(Bound).Should().BeTrue("nobody releases the lock later");
                 waited.Should().NotBeNull("a stopped engine saves nothing");
                 fault.Hits.Should().Be(1);
@@ -247,6 +313,19 @@ namespace LiteDB.Tests.Issues
             db.GetCollection("rows").Insert(Row(10, 20000));
             engine.SimulateDiskWriteFail = _ => throw error;
             Record.Exception(() => db.GetCollection("rows").FindAll().ToList()).Should().BeSameAs(error);
+        }
+
+        /// <summary>A failed statement ends a handle; only the engine's own call leaves it open.</summary>
+        private static void FailSafepoint(ILiteTransaction transaction, LiteEngine engine, Exception error)
+        {
+            transaction.GetCollection("rows").Insert(Row(10, 20000));
+            using (TransactionContext.Enter(Context(transaction)))
+            {
+                engine.SimulateDiskWriteFail = _ => throw error;
+                var pages = Context(transaction).Transaction;
+                pages.MaxTransactionSize = 1;
+                Record.Exception(() => pages.Safepoint()).Should().BeSameAs(error);
+            }
         }
 
         private static TransactionContext Context(ILiteTransaction transaction) => (TransactionContext)Field(transaction, "_transaction");
