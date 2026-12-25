@@ -184,11 +184,12 @@ namespace LiteDB.Tests.Issues
             using var rows = query.ToEnumerable().GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
+            var reads = 0;
             var damaged = 0;
             engine.SimulateDiskReadFail = buffer =>
             {
                 var type = (PageType)buffer[BasePage.P_PAGE_TYPE];
-                if (damaged > 0 || type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data)) return;
+                if (type != (damage >= Damage.IndexNode ? PageType.Index : PageType.Data) || ++reads != 10) return;
                 // bytes that a file without checksums, or a fault in memory, would show only while decoding
                 if (damage >= Damage.IndexNode)
                 {
@@ -196,6 +197,7 @@ namespace LiteDB.Tests.Issues
                     foreach (var index in page.GetUsedIndexs())
                     {
                         var node = page.Get(index);
+                        if (node[1] > 1) continue; // only a scan reaches the others, the search for row 2 does not
                         if (damage == Damage.IndexNode) node[1] = 0; // its levels
                         else node[12 + node[1] * 10] = 0x3E; // the type of its key, after two addresses per level
                     }
@@ -207,7 +209,7 @@ namespace LiteDB.Tests.Issues
                 }
                 damaged++;
             };
-            Action delete = () => col.Delete(1500);
+            Action delete = () => col.Delete(2);
             delete.Should().Throw<Exception>();
             engine.SimulateDiskReadFail = null;
             damaged.Should().Be(1);
@@ -240,7 +242,7 @@ namespace LiteDB.Tests.Issues
 
             db.BeginTrans();
             col.UpdateMany("{ n: 0 }", "_id > 590");
-            using var rows = col.FindAll().GetEnumerator();
+            using var rows = col.Find("n >= 0").GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
             log.Fail = true;
