@@ -30,6 +30,13 @@ refused value stored opens and rebuilds with the nearest valid one. A `CHECKPOIN
 than its `LIMIT_SIZE`, or has just reached it, can be rebuilt: the limit is raised to the size
 of the rebuilt file where it has to be.
 
+`$dump` and `$page_list` leave out pages that their own snapshot cannot see, such as those that
+another transaction has added.
+
+In shared mode, a query that a document source runs outside an explicit transaction can still
+miss what the running write has stored, when its result is large or a read transform is set.
+File storage calls in a source do see it.
+
 ## FileStorage replaces a file as a whole
 
 `OpenWrite` keeps the content and metadata of an existing file until the stream is flushed
@@ -40,13 +47,15 @@ any more: open a new one.
 The last writer that opens a file wins. If another writer has opened or replaced the file
 since, or it was deleted, or a rollback removed the new content, the next `Write` that stores
 a chunk, `Flush` or `Dispose` throws instead of storing it. A `Write` that only fills the
-buffer does not notice, and after an error `Dispose` does nothing. Nothing happens either when
-the stream was flushed before and nothing was written since.
+buffer does not notice, and after an error `Dispose` does nothing. When the stream was flushed
+before and nothing was written since, a later change of another writer or a rollback simply
+stays. A `SetMetadata` call while a stream is open is overwritten by its next flush, as before.
 
 For an existing file, the new content is written next to the old one and copied into place
 at the end. While that runs, the data file and the log together can need about five times
 the size of the new content; about twice its size can stay in the data file for later
-writes until a rebuild. This counts for `LIMIT_SIZE` as well. The copy also locks the files
+writes until a rebuild. A `LIMIT_SIZE` must allow the old content plus about twice the new one.
+The copy also locks the files
 and chunks collections, so other file writes wait for it. A writer that waits longer than the
 `TIMEOUT` for these locks fails and has to start again. For large files prefer `Upload`
 outside a transaction, which replaces a file without the second copy. A new file is written
@@ -55,9 +64,12 @@ once, as before.
 Disposing the stream stores what was written so far, also when the code between failed. Use
 `Upload` for a source that can fail: it stores all of it or nothing. The source stream must not
 call `Commit` on the same database, which would store half of the file. While a stream is open,
-the chunks collection has a small document that marks its writer. It, and content that an
-interrupted writer left, are removed by the next write or deletion of the file, but not by
-an older version of LiteDB.
+the chunks collection has a small document that marks its writer, also for an empty file. It,
+and content that an interrupted writer left, are removed by the next write of the file or the
+deletion of a stored one, but not by an older version of LiteDB.
+
+`FileInfo` of an open writer shows the length and chunks of the stored content until the next
+flush. Before, it counted the chunks that were written.
 
 Inside a transaction of the caller, a replacement that the database refuses rolls that
 transaction back, as every other refused write does.

@@ -260,6 +260,12 @@ namespace LiteDB
         internal void SkipReadTransform() => _query.SkipReadTransform = true;
 
         /// <summary>
+        /// Run in the write operation of this thread, if there is one. In shared mode other queries can read a snapshot
+        /// of the committed documents. Dispose the result at once: it holds the lock of the writer.
+        /// </summary>
+        internal void ReadOwnWrites() => _query.ReadOwnWrites = true;
+
+        /// <summary>
         /// Bypasses a specified number of documents in resultset and retun the remaining documents (same as Skip)
         /// </summary>
         public ILiteQueryableResult<T> Offset(int offset)

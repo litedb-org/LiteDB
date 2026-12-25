@@ -178,7 +178,7 @@ namespace LiteDB.Client.Coordinated
                 Into = value["into"].IsNull ? null : value["into"].AsString,
                 IntoAutoId = (BsonAutoId)value["intoAutoId"].AsInt32,
                 ExplainPlan = value["explain"].AsBoolean,
-                SkipReadTransform = value["stored"].AsBoolean
+                SkipReadTransform = value["stored"] == true
             };
             query.Includes.AddRange(value["includes"].AsArray.Select(Expression));
             query.Where.AddRange(value["where"].AsArray.Select(Expression));

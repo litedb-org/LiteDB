@@ -78,7 +78,8 @@ namespace LiteDB
             else use = this.OpenDatabase(writing: !reads);
 
             // Write queries and explicit transactions retain their writer ownership.
-            if (_transactionRunning || !reads)
+            // So does a query that has to see what the running write operation of this thread has stored.
+            if (_transactionRunning || !reads || (query.ReadOwnWrites && _engine.HasThreadTransaction))
             {
                 return this.QueryUnderMutex(collection, query, use);
             }

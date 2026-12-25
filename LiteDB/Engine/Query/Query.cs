@@ -29,6 +29,9 @@ namespace LiteDB
         /// <summary>Return the documents as they are stored, without <see cref="EngineSettings.ReadTransform"/>.</summary>
         internal bool SkipReadTransform { get; set; }
 
+        /// <summary>In shared mode, run in the write operation of this thread, if there is one.</summary>
+        internal bool ReadOwnWrites { get; set; }
+
         /// <summary>
         /// Vector index expression. An expression that cannot be parsed or matched
         /// leaves a hand-built query's ordinary predicates and ordering in effect.

@@ -38,19 +38,21 @@ namespace LiteDB.Tests.Database
             from connection in new[] { ConnectionType.Direct, ConnectionType.Shared }
             from existing in new[] { true, false }
             from end in new[] { "rollback", "refused write" }
+            from before in new[] { 0, 2 * Chunk }
             from flushed in new[] { 0, 10, Chunk + 5 }
-            from later in new[] { 0, 10, Chunk + 5 }
-            select new object[] { connection, existing, end, flushed, later };
+            from later in new[] { 0, 10, Chunk, Chunk + 5 }
+            select new object[] { connection, existing, end, before, flushed, later };
 
         [Theory]
         [MemberData(nameof(Flushed))]
-        public void A_rolled_back_flush_never_costs_the_stored_file(ConnectionType connection, bool existing, string end, int flushed, int later)
+        public void A_rolled_back_flush_never_costs_the_stored_file(ConnectionType connection, bool existing, string end, int before, int flushed, int later)
         {
             using var file = new TempFile();
             using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = connection });
             var old = Bytes(3 * Chunk, 1);
             if (existing) db.FileStorage.Upload("file", "old.bin", new MemoryStream(old));
             var writer = db.FileStorage.OpenWrite("file", "new.bin");
+            writer.Write(Bytes(before, 3), 0, before);
             db.BeginTrans().Should().BeTrue();
             writer.Write(Bytes(flushed, 2), 0, flushed);
             writer.Flush();
@@ -124,7 +126,7 @@ namespace LiteDB.Tests.Database
         }
 
         [Fact]
-        public void An_upload_joins_a_transaction_with_an_open_query()
+        public void A_writer_joins_a_transaction_with_an_open_query_and_an_upload_is_refused()
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
@@ -132,7 +134,11 @@ namespace LiteDB.Tests.Database
             db.BeginTrans();
             foreach (var row in rows.FindAll())
             {
-                if (row["_id"].AsInt32 % 100 == 0) db.FileStorage.Upload("file", "new.bin", new MemoryStream(Bytes(2 * Chunk, row["_id"].AsInt32)));
+                var id = row["_id"].AsInt32;
+                if (id % 100 != 0) continue;
+                using (var writer = db.FileStorage.OpenWrite("file", "new.bin")) writer.Write(Bytes(2 * Chunk, id), 0, 2 * Chunk);
+                Action upload = () => db.FileStorage.Upload("file", "new.bin", new MemoryStream(new byte[5]));
+                upload.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.TRANSACTION_IN_USE);
             }
             Read(db).Should().Equal(Bytes(2 * Chunk, 300));
             db.Rollback().Should().BeTrue();
@@ -192,6 +198,24 @@ namespace LiteDB.Tests.Database
             db.FileStorage.FindById("abc").Length.Should().Be(6);
             db.FileStorage.Delete("abc").Should().BeTrue();
             db.GetCollection("_chunks").Count().Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_file_can_be_read_through_the_info_of_its_upload(bool utc)
+        {
+            using var db = new LiteDatabase(":memory:") { UtcDate = utc };
+            var content = Bytes(Chunk + 5, 1);
+            var read = new MemoryStream();
+            db.FileStorage.Upload("file", "a.bin", new MemoryStream(content)).CopyTo(read);
+            using (var writer = db.FileStorage.OpenWrite("file", "b.bin"))
+            {
+                writer.Write(content, 0, content.Length);
+                writer.Flush();
+                writer.FileInfo.CopyTo(read);
+            }
+            read.ToArray().Should().Equal(content.Concat(content));
         }
     }
 }

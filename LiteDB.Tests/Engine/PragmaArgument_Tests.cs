@@ -113,7 +113,8 @@ namespace LiteDB.Tests.Engine
         [InlineData(EnginePragmas.P_TIMEOUT, -5, "TIMEOUT", 1)]
         [InlineData(EnginePragmas.P_CHECKPOINT, -5, "CHECKPOINT", 0)]
         [InlineData(EnginePragmas.P_LIMIT_SIZE, 1, "LIMIT_SIZE", 32768)]
-        public void A_refused_value_that_an_earlier_version_stored_is_read_as_the_nearest_valid_one(int position, int stored, string name, int expected)
+        [InlineData(EnginePragmas.P_LIMIT_SIZE, 0, "LIMIT_SIZE", long.MaxValue)]
+        public void A_refused_value_that_an_earlier_version_stored_is_read_as_the_nearest_valid_one(int position, int stored, string name, long expected)
         {
             using var file = new TempFile();
             using (var db = new LiteDatabase(file.Filename)) db.GetCollection("col").Insert(new BsonDocument());

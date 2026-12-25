@@ -472,6 +472,52 @@ namespace LiteDB.Tests.Engine
             pair.Client.Commit().Should().BeTrue();
             Ids(pair.Host, "docs").Should().Equal(1, 2);
         }
+
+        [Fact]
+        public void A_client_replaces_a_file_without_the_read_transform_of_the_coordinator()
+        {
+            using var file = new TempFile();
+            var transform = true;
+            var settings = new EngineSettings
+            {
+                Filename = file.Filename,
+                ReadTransform = (collection, value) =>
+                {
+                    if (!transform || collection != "_chunks" || !(value is BsonDocument document) || !document.ContainsKey("data")) return value;
+                    return new BsonDocument { ["_id"] = document["_id"], ["data"] = new byte[document["data"].AsBinary.Length] };
+                }
+            };
+            using var host = new CoordinatedEngine(settings);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.IsCoordinator.Should().BeFalse();
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var content = Enumerable.Repeat((byte)7, LiteFileStream<string>.MAX_CHUNK_SIZE + 5).ToArray();
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[3]));
+            using (var writer = db.FileStorage.OpenWrite("file", "new.bin")) writer.Write(content, 0, content.Length);
+            transform = false;
+            var read = new MemoryStream();
+            db.FileStorage.Download("file", read);
+            read.ToArray().Should().Equal(content);
+        }
+
+        [Fact]
+        public void Sources_nested_too_deep_are_refused_by_the_coordinator()
+        {
+            using var pair = new Pair();
+            var docs = pair.Client.GetCollection("docs");
+            IEnumerable<BsonDocument> source(int depth)
+            {
+                yield return Doc(depth);
+                if (depth < 100_000) docs.Insert(source(depth + 1));
+            }
+            Exception error = null;
+            var thread = new System.Threading.Thread(() => error = Record.Exception(() => docs.Insert(source(1))), 1 << 30);
+            thread.Start();
+            thread.Join();
+            error.Should().BeOfType<LiteException>();
+            pair.Host.GetCollection("docs").Count().Should().Be(0);
+            docs.Insert(Doc(1));
+        }
     }
 }
 #endif

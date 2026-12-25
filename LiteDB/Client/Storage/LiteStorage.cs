@@ -36,7 +36,7 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
 
-            var file = _files.FindById(fileId);
+            var file = _files.FindCurrent(fileId);
 
             if (file == null) return null;
 
@@ -96,7 +96,7 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
 
-            return _files.Exists("_id = @0", fileId);
+            return _files.ExistsCurrent("_id = @0", fileId);
         }
 
         #endregion
@@ -173,15 +173,8 @@ namespace LiteDB
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
 
-            var ownsTransaction = false;
-            try
-            {
-                ownsTransaction = _db.BeginTrans();
-            }
-            catch (LiteException ex) when (ex.ErrorCode == LiteException.TRANSACTION_IN_USE)
-            {
-                // The caller's transaction has an open query. The upload joins it, as in LiteFileStream.
-            }
+            // Refused while the caller's transaction has an open query.
+            var ownsTransaction = _db.BeginTrans();
             LiteFileStream<TFileId> writer = null;
             try
             {
@@ -271,7 +264,7 @@ namespace LiteDB
 
             var fileId = _db.Mapper.Serialize(typeof(TFileId), id);
             if (fileId == null || fileId.IsNull) throw new ArgumentNullException(nameof(id));
-            if (!_files.Exists("_id = @0", fileId)) return false;
+            if (!_files.ExistsCurrent("_id = @0", fileId)) return false;
 
             // Update enumerates after acquiring the file collection write lock.
             // Read and map the current record inside that same transaction so
@@ -344,7 +337,7 @@ namespace LiteDB
 
             // An absent record can belong to an unfinished incremental OpenWrite.
             // Returning here preserves its chunks and does not create a collection.
-            if (!_files.Exists("_id = @0", fileId)) return false;
+            if (!_files.ExistsCurrent("_id = @0", fileId)) return false;
 
             return this.WriteWithFileLock(() =>
             {

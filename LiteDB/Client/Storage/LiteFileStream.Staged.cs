@@ -41,6 +41,11 @@ namespace LiteDB
         private void DeleteChunks(int first, int last) => _chunks.DeleteMany(CHUNK_RANGE, _fileId, first, last);
 
         /// <summary>
+        /// As the current writer, remove the marker and all chunks that no reader uses. Without a record that is every chunk.
+        /// </summary>
+        private void DeleteUnpublished(LiteFileInfo<TFileId> current) => this.DeleteChunks(MARKER, current == null ? int.MaxValue : -1);
+
+        /// <summary>
         /// Read a chunk as it is stored and lock the chunks: without the ReadTransform of the caller, which would be
         /// applied twice to a copied chunk, and from the running transaction also in shared mode, where a large
         /// result would come from a snapshot.
@@ -58,7 +63,7 @@ namespace LiteDB
         /// </summary>
         private bool IsUnchanged(LiteFileInfo<TFileId> current)
         {
-            if (!_marked) return !_chunks.Exists(CHUNK_RANGE, _fileId, MARKER, int.MaxValue);
+            if (!_marked) return !_chunks.ExistsCurrent(CHUNK_RANGE, _fileId, MARKER, int.MaxValue);
             if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return false;
             if (_published == null) return _replaces || _exclusive || current == null;
             return IsSameContent(current, _published);
@@ -71,7 +76,7 @@ namespace LiteDB
         {
             this.InTransaction(() =>
             {
-                _replaces = !_exclusive && _records.Exists("_id = @0", _fileId);
+                _replaces = !_exclusive && _records.ExistsCurrent("_id = @0", _fileId);
                 // Chunks without a record belong to an upload that never ended.
                 this.DeleteChunks(MARKER, _replaces ? -1 : int.MaxValue);
                 if (!_exclusive) this.Mark();
@@ -132,7 +137,7 @@ namespace LiteDB
         private void Append() => this.InTransaction(() =>
         {
             // Locks the chunks, so no other writer can take the file over before the end of this transaction.
-            if (!this.IsUnchanged(_published == null && _replaces ? null : _files.FindById(_fileId))) throw this.NotReplaced();
+            if (!this.IsUnchanged(_published == null && _replaces ? null : _files.FindCurrent(_fileId))) throw this.NotReplaced();
             if (!_marked) this.Mark();
             foreach (var data in this.TakeBuffer()) this.InsertChunk(this.NewChunkId(_chunkCount), data);
         }, chunksOnly: true);
@@ -145,11 +150,11 @@ namespace LiteDB
             this.Abort();
             this.InTransaction(() =>
             {
-                var current = _files.FindById(_fileId);
+                var current = _files.FindCurrent(_fileId);
                 if (this.FindStored(this.ChunkId(MARKER))?["w"] != _writer) return;
                 // After a rollback of the caller the old file is back, and its chunks are not ours.
                 var unchanged = this.IsUnchanged(current);
-                this.DeleteChunks(MARKER, -1);
+                this.DeleteUnpublished(current);
                 if (unchanged && !_replaces) this.DeleteChunks(_publishedChunks, int.MaxValue);
             });
         }
@@ -209,19 +214,19 @@ namespace LiteDB
         /// </summary>
         private bool Replace()
         {
-            var current = _files.FindById(_fileId);
+            var current = _files.FindCurrent(_fileId);
 
             if (!this.IsUnchanged(current))
             {
                 if (_published == null || _chunkCount > _publishedChunks || _buffer.Length > 0) throw this.NotReplaced();
-                if (_disposed && this.FindStored(this.ChunkId(MARKER))?["w"] == _writer) _chunks.Delete(this.ChunkId(MARKER));
+                if (_disposed && this.FindStored(this.ChunkId(MARKER))?["w"] == _writer) this.DeleteUnpublished(current);
                 return false;
             }
 
             // A rollback of the caller can have removed some.
             for (var number = _publishedChunks; number < _chunkCount; number++)
             {
-                if (!_chunks.Exists("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
+                if (!_chunks.ExistsCurrent("_id = @0", this.NewChunkId(number))) throw this.NotReplaced();
             }
 
             _file.UploadDate = NextUploadDate(current);
@@ -231,7 +236,7 @@ namespace LiteDB
             // The ID as the chunks have it: the collection of LiteFileInfo would generate one for 0 or an empty Guid.
             var record = _db.Mapper.ToDocument(_file);
             // A stored file keeps its ID, which can differ from this one where the collation finds no difference.
-            record["_id"] = current == null ? _fileId : _records.FindById(_fileId)?["_id"] ?? _fileId;
+            record["_id"] = current == null ? _fileId : _records.FindCurrent(_fileId)?["_id"] ?? _fileId;
 
             if (_replaces)
             {
@@ -252,7 +257,7 @@ namespace LiteDB
 
             _records.Upsert(record["_id"], record);
 
-            if (!_disposed) _published = _files.FindById(_fileId);
+            if (!_disposed) _published = _files.FindCurrent(_fileId);
             else if (_marked) _chunks.Delete(this.ChunkId(MARKER));
 
             return true;
@@ -262,7 +267,10 @@ namespace LiteDB
             "File '{0}' was not replaced: it or its new content was changed by another writer, a deletion or a rollback while the stream was open.", _fileId);
 
         private static bool IsSameContent(LiteFileInfo<TFileId> current, LiteFileInfo<TFileId> other) =>
-            current != null && current.UploadDate == other.UploadDate && current.Length == other.Length && current.Chunks == other.Chunks;
+            current != null && IsSameDate(current.UploadDate, other.UploadDate) && current.Length == other.Length && current.Chunks == other.Chunks;
+
+        // The pragma UTC_DATE decides in which kind the database returns a date.
+        private static bool IsSameDate(DateTime first, DateTime second) => first.ToUniversalTime() == second.ToUniversalTime();
 
         /// <summary>
         /// Readers and writers recognise the version of a file by its date, so each one is stored with a later
