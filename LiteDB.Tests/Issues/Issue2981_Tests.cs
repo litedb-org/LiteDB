@@ -176,14 +176,15 @@ namespace LiteDB.Tests.Issues
 
         // The file record is written after the content. Its metadata was refused only then, with the old content gone.
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Refused_file_metadata_keeps_the_stored_file(bool replace)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Refused_file_metadata_keeps_the_stored_file(bool replace, bool arrays)
         {
             using var db = new LiteDatabase(new MemoryStream());
             var content = Enumerable.Range(0, 600_000).Select(x => (byte)x).ToArray();
             if (replace) db.FileStorage.Upload("file", "old.bin", new MemoryStream(content));
-            var metadata = NestedDocuments.Create(1, Limit);
+            var metadata = NestedDocuments.Create(1, Limit, _ => arrays);
 
             foreach (var write in new Action[]
             {
