@@ -79,13 +79,116 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void New_report_rows_follow_an_existing_report()
+        public void Report_is_added_to_a_collection_of_the_same_name()
         {
             var reader = new FakeReader();
-            reader.Collections["rows"] = new[] { new BsonDocument { ["_id"] = "a" }, new BsonDocument { ["_id"] = "A" } };
-            reader.Collections["_rebuild_errors"] = new[] { new BsonDocument { ["_id"] = 1, ["old"] = true }, new BsonDocument { ["_id"] = 7, ["old"] = true } };
+            reader.Collections["rows"] = new[] { Row("a"), Row("A"), Row("b"), Row("B") };
+            reader.Collections["_rebuild_errors"] = new[] { Row("text"), Row(1), Row(2), Row("TEXT") };
+            reader.Collections["last"] = new[] { Row("a"), Row("A") };
+            reader.Indexes["_rebuild_errors"] = new[] { new IndexInfo { Name = "pageID", Expression = "$.pageID", Unique = true } };
 
-            Rebuild(reader, db => db.GetCollection("_rebuild_errors").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 7, 8));
+            Rebuild(reader, db =>
+            {
+                var rows = db.GetCollection("_rebuild_errors").FindAll().ToList();
+                rows.Where(x => !x.ContainsKey("buildId")).Select(x => x["_id"].ToString()).Should().BeEquivalentTo("\"text\"", "1", "2");
+                rows.Where(x => x.ContainsKey("documentId")).Select(x => x["documentId"].AsString).Should().BeEquivalentTo("A", "B", "TEXT", "A");
+                rows.Should().HaveCount(3 + 4 + 1, "one row tells that the index is not unique any more");
+            });
+        }
+
+        [Fact]
+        public void Copy_that_compares_equal_but_is_not_identical_is_reported_with_its_content()
+        {
+            BsonDocument Content(BsonValue v, string s) => new BsonDocument { ["_id"] = "a", ["v"] = v, ["s"] = s };
+
+            var reader = new FakeReader();
+            reader.Collections["rows"] = new[] { Content(1, "X"), Content(1.0, "X"), Content(1, "x"), Content(1, "X") };
+
+            Rebuild(reader, db =>
+            {
+                var errors = db.GetCollection("_rebuild_errors").FindAll().ToList();
+                errors.Should().HaveCount(3);
+                errors[0]["document"]["v"].IsDouble.Should().BeTrue();
+                errors[1]["document"]["s"].AsString.Should().Be("x");
+                errors[2].ContainsKey("document").Should().BeFalse();
+            });
+        }
+
+        [Theory]
+        [InlineData(-100)]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(64 * 1024)]
+        public void Large_copy_is_reported_completely(int excess)
+        {
+            var empty = new BsonDocument { ["_id"] = "A", ["p"] = new byte[0] };
+            var payload = new byte[RebuildDuplicates.MAX_REPORTED_SIZE + excess - BsonSerializer.Serialize(empty).Length];
+            for (var i = 0; i < payload.Length; i++) payload[i] = (byte)(i / 1000);
+            var copy = new BsonDocument { ["_id"] = "A", ["p"] = payload };
+            BsonSerializer.Serialize(copy).Length.Should().Be(RebuildDuplicates.MAX_REPORTED_SIZE + excess);
+
+            var reader = new FakeReader();
+            reader.Collections["rows"] = new[] { Row("a"), copy };
+
+            Rebuild(reader, db =>
+            {
+                var errors = db.GetCollection("_rebuild_errors").FindAll().ToList();
+                var document = excess <= 0 ? errors.Single()["document"].AsDocument :
+                    BsonSerializer.Deserialize(errors.OrderBy(x => x["part"].AsInt32).SelectMany(x => x["document"].AsBinary).ToArray());
+
+                errors.Should().HaveCount(excess <= 0 ? 1 : 2).And.OnlyContain(x => excess <= 0 ? !x.ContainsKey("parts") : x["parts"] == 2);
+                document["p"].AsBinary.SequenceEqual(payload).Should().BeTrue();
+            });
+        }
+
+        [Fact]
+        public void Ordinary_index_with_distinct_keys_stays_ordinary()
+        {
+            var reader = new FakeReader();
+            reader.Collections["rows"] = new[] { new BsonDocument { ["_id"] = 1, ["v"] = 1 }, new BsonDocument { ["_id"] = 2, ["v"] = 2 } };
+            reader.Indexes["rows"] = new[] { new IndexInfo { Name = "v", Expression = "$.v", Unique = false } };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3, ["v"] = 1 });
+                db.GetCollection("rows").Find("v = 1").Should().HaveCount(2);
+                db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            });
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Unique_index_larger_than_a_transaction_is_checked_completely(bool duplicate)
+        {
+            // eight keys of 900 bytes fill a page, and a transaction keeps 1,000 pages
+            const int count = 12000;
+            string Key(int i) => i.ToString("D6") + new string('k', 890);
+
+            var reader = new FakeReader();
+            reader.Collections["rows"] = Enumerable.Range(0, count)
+                .Select(i => new BsonDocument { ["_id"] = i, ["v"] = Key(duplicate && i == count - 1 ? i - 1 : i) });
+            reader.Indexes["rows"] = new[] { new IndexInfo { Name = "v", Expression = "$.v", Unique = true } };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("$indexes").FindAll().Single(x => x["name"] == "v")["unique"].AsBoolean.Should().Be(!duplicate);
+                db.GetCollection("rows").Find(Query.EQ("v", Key(count - 2))).Should().HaveCount(duplicate ? 2 : 1);
+                db.GetCollection("_rebuild_errors").Count().Should().Be(duplicate ? 1 : 0);
+            });
+        }
+
+        [Fact]
+        public void Documents_in_any_order_and_without_id_are_checked()
+        {
+            var reader = new FakeReader();
+            reader.Collections["rows"] = new[] { Row("m"), Row("c"), new BsonDocument(), Row("x"), Row("C"), Row("d"), Row("X"), Row("M"), Row(5), Row(5.0) };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("rows").Count().Should().Be(6);
+                db.GetCollection("_rebuild_errors").FindAll().Select(x => x["documentId"].ToString()).Should().BeEquivalentTo("\"C\"", "\"X\"", "\"M\"", "5.0");
+            });
         }
 
         [Fact]
@@ -113,6 +216,8 @@ namespace LiteDB.Tests.Issues
                 .Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
         }
 
+        private static BsonDocument Row(BsonValue id) => new BsonDocument { ["_id"] = id };
+
         private static void Rebuild(IFileReader reader, Action<LiteDatabase> assert)
         {
             using var file = new TempFile();
@@ -120,7 +225,8 @@ namespace LiteDB.Tests.Issues
             using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, Collation = new Collation("en-US/IgnoreCase") }))
             {
                 var options = new RebuildOptions();
-                engine.RebuildContent(reader, error => engine.Insert("_rebuild_errors", new[] { options.CreateReport(error) }, BsonAutoId.Int32));
+                var reportId = RebuildDuplicates.GetReportId(reader);
+                engine.RebuildContent(reader, error => engine.Insert("_rebuild_errors", new[] { options.CreateReport(error) }, reportId));
             }
 
             using var db = new LiteDatabase(file.Filename);

@@ -7,7 +7,7 @@ A LiteDB v4 datafile can hold keys that a v5 file cannot hold twice:
   default case-insensitive collation (#1740).
 
 `Upgrade=true` upgrades such a file. No document disappears silently: it is imported, or it is in `_rebuild_errors`.
-The original file stays byte for byte as `<name>-backup.db`.
+The original file stays byte for byte as `<name>-backup.db` (with a number if that name is taken).
 
 To keep keys that differ only in case, upgrade with a case-sensitive collation, for example `Collation=en-US/None`.
 
@@ -15,8 +15,10 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
 
 - **`_id`:** the copy that v4 lists first (`FindAll` order) is imported. If a damaged index does not reach a copy,
   it comes after all others. The same file always gives the same result.
-- **Stored files:** the same rule selects the entry in `_files`. Chunks are imported only if they belong to exactly the
-  file id that was kept, so two files are never mixed. All chunks of the other file are reported.
+- **Stored files:** the same rule selects the entry in `_files`. If two file ids differ only in spelling, the chunks of
+  the kept one are imported and those of the other are reported, so the two files are not mixed. If the *same* file id is
+  there twice, the ids cannot tell whose chunks they are: each chunk follows the `_id` rule, and the report asks you to
+  check the file. Chunks without any entry in `_files` are imported like other documents.
 - **Unique indexes on other fields:** documents with different `_id` values are different records, so none is dropped.
   The index is created without the unique option and the report names it. `EnsureIndex(..., unique: true)` then leaves
   it as it is. To restore it, remove the repeated keys, drop the index and create it again. An index with several keys
@@ -31,8 +33,15 @@ Each row of `_rebuild_errors` has the usual fields and `collection`. A row for a
 | `documentId` | the `_id` of the copy that was not imported |
 | `keptId` | the `_id` of the imported document; absent for a chunk that was left out with its file |
 | `document` | the complete copy; absent if it is identical to the imported document |
+| `part`, `parts` | only for a copy that is split over several rows |
 
-A document nested deeper than 100 levels is stored in `document` as BSON bytes (`BsonSerializer.Deserialize` reads
-them), because a row could otherwise exceed the nesting limit.
+`document` holds BSON bytes, which `BsonSerializer.Deserialize` reads, if a row could otherwise exceed a limit: for a copy
+nested deeper than 100 levels, and for one close to the document size limit of 16 MB. The latter is split: join the bytes
+of all its rows in the order of `part`.
+
+Rows have numbers as `_id`. If the v4 file already has a collection named `_rebuild_errors`, they get ObjectIds and are
+added to it, and its unique indexes become ordinary ones.
 
 A rebuild of a v5 file is unchanged: a new collation that makes two keys equal fails and leaves the database as it was.
+
+Damaged v4 files are described in [legacy file validation](legacy-file-validation.md#upgrading-damaged-v3v4-files).

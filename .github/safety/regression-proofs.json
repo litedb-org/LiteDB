@@ -550,6 +550,18 @@
         "LiteDB.Tests/Issues/Issue2823_Tests.cs#Stored_files_keep_their_own_chunks_only_and_the_other_file_is_complete_in_the_report",
         "LiteDB.Tests/Issues/Issue2823_Tests.cs#Duplicate_secondary_keys_drop_no_document_and_make_the_index_ordinary"
       ]
+    },
+    {
+      "repro": "Issue_2826_LegacyBrokenLinks",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_extend_link_loses_only_its_document",
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_id_index_loses_no_document",
+        "LiteDB.Tests/Issues/Issue2826_RandomDamage_Tests.cs#Every_document_arrives_or_is_reported"
+      ]
     }
   ]
 }

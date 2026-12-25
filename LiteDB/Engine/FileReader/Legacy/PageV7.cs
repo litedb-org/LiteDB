@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+
+namespace LiteDB.Engine
+{
+    /// <summary>
+    /// Address of an index node or data block in a v7 datafile: [uint, ushort]
+    /// </summary>
+    internal readonly struct AddressV7 : IEquatable<AddressV7>
+    {
+        public readonly uint PageID;
+        public readonly ushort Index;
+
+        public AddressV7(uint pageID, ushort index)
+        {
+            this.PageID = pageID;
+            this.Index = index;
+        }
+
+        public bool IsEmpty => this.PageID == uint.MaxValue;
+
+        public bool Equals(AddressV7 other) => this.PageID == other.PageID && this.Index == other.Index;
+
+        public override bool Equals(object obj) => obj is AddressV7 other && this.Equals(other);
+
+        public override int GetHashCode() => unchecked((int)(this.PageID * 397) ^ this.Index);
+
+        public override string ToString() => this.IsEmpty ? "(empty)" : this.PageID + ":" + this.Index;
+    }
+
+    /// <summary>
+    /// One 4k page of a v7 datafile. Parsing never throws: a page with damaged content keeps the items
+    /// read before the damage, and <see cref="Damage"/> tells what is wrong with the rest.
+    /// </summary>
+    internal sealed class PageV7
+    {
+        public const int PAGE_SIZE = 4096;
+        public const int PAGE_HEADER_SIZE = 25;
+
+        /// <summary>
+        /// Bytes of a document in each extend page. Only the last page of a chain holds less.
+        /// </summary>
+        public const int EXTEND_DATA_SIZE = PAGE_SIZE - PAGE_HEADER_SIZE;
+
+        public const byte TYPE_HEADER = 1;
+        public const byte TYPE_COLLECTION = 2;
+        public const byte TYPE_INDEX = 3;
+        public const byte TYPE_DATA = 4;
+        public const byte TYPE_EXTEND = 5;
+
+        private const int COLLECTION_INDEXES = 16;
+        private const int MAX_NODE_LEVELS = 32;
+
+        public uint PageID { get; }
+        public byte PageType { get; }
+        public uint PrevPageID { get; }
+        public uint NextPageID { get; }
+        public ushort ItemCount { get; }
+
+        /// <summary>
+        /// Why the content could not be read to its end. Null when the page is intact.
+        /// </summary>
+        public string Damage { get; private set; }
+
+        // header page
+        public uint LastPageID { get; private set; }
+        public ushort UserVersion { get; private set; }
+        public byte[] Password { get; private set; }
+        public byte[] Salt { get; private set; }
+        public Dictionary<string, uint> Collections { get; private set; }
+
+        // collection page
+        public string CollectionName { get; private set; }
+        public long DocumentCount { get; private set; }
+        public List<CollectionIndexV7> Indexes { get; } = new List<CollectionIndexV7>();
+
+        // index page
+        public List<IndexNodeV7> Nodes { get; } = new List<IndexNodeV7>();
+
+        // data page
+        public List<DataBlockV7> Blocks { get; } = new List<DataBlockV7>();
+
+        // extend page
+        public byte[] Data { get; private set; }
+
+        public PageV7(byte[] buffer)
+        {
+            var reader = new ByteReader(buffer);
+
+            this.PageID = reader.ReadUInt32();
+            this.PageType = reader.ReadByte();
+            this.PrevPageID = reader.ReadUInt32();
+            this.NextPageID = reader.ReadUInt32();
+            this.ItemCount = reader.ReadUInt16();
+
+            // skip freeByte + reserved
+            reader.Skip(2 + 8);
+
+            try
+            {
+                switch (this.PageType)
+                {
+                    case TYPE_HEADER: this.ReadHeader(reader); break;
+                    case TYPE_COLLECTION: this.ReadCollection(reader); break;
+                    case TYPE_INDEX: this.ReadNodes(reader, buffer); break;
+                    case TYPE_DATA: this.ReadBlocks(reader); break;
+                    case TYPE_EXTEND: this.Data = reader.ReadBytes(this.ItemCount); break;
+                }
+            }
+            catch (Exception ex)
+            {
+                // only memory is read here, so any failure is caused by the content of the page
+                this.Damage = ex.Message;
+            }
+        }
+
+        public IndexNodeV7 FindNode(ushort index) => this.Nodes.Find(x => x.Position.Index == index);
+
+        public DataBlockV7 FindBlock(ushort index) => this.Blocks.Find(x => x.Position.Index == index);
+
+        public static LiteException Damaged(string message) => new LiteException(LiteException.INVALID_DATABASE, message);
+
+        private void ReadHeader(ByteReader reader)
+        {
+            this.Collections = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+
+            var info = reader.ReadString(HeaderPage.HEADER_INFO.Length);
+            var version = reader.ReadByte();
+
+            // a header without salt is refused by the page reader
+            if (string.CompareOrdinal(info, HeaderPage.HEADER_INFO) != 0 || version != 7) return;
+
+            // skip ChangeID + FreeEmptyPageID
+            reader.Skip(2 + 4);
+
+            this.LastPageID = reader.ReadUInt32();
+            this.UserVersion = reader.ReadUInt16();
+            this.Password = reader.ReadBytes(20);
+            this.Salt = reader.ReadBytes(16);
+
+            var count = reader.ReadByte();
+
+            for (var i = 0; i < count; i++)
+            {
+                var name = reader.ReadString();
+
+                this.Collections[name] = reader.ReadUInt32();
+            }
+        }
+
+        private void ReadCollection(ByteReader reader)
+        {
+            this.CollectionName = reader.ReadString();
+            this.DocumentCount = reader.ReadInt64();
+
+            // skip FreeDataPageID
+            reader.Skip(4);
+
+            for (var slot = 0; slot < COLLECTION_INDEXES; slot++)
+            {
+                var field = reader.ReadString();
+                var eq = field.IndexOf('=');
+
+                var index = new CollectionIndexV7
+                {
+                    Slot = slot,
+                    Name = eq > 0 ? field.Substring(0, eq) : field,
+                    Expression = eq > 0 ? field.Substring(eq + 1) : "$." + field,
+                    Unique = reader.ReadBoolean(),
+                    Head = ReadAddress(reader),
+                    Tail = ReadAddress(reader)
+                };
+
+                // skip FreeIndexPageID
+                reader.Skip(4);
+
+                // the _id index is always in the first slot, whatever a damaged name says
+                if (field.Length > 0 || slot == 0) this.Indexes.Add(index);
+            }
+        }
+
+        private void ReadNodes(ByteReader reader, byte[] buffer)
+        {
+            for (var i = 0; i < this.ItemCount; i++)
+            {
+                var position = new AddressV7(this.PageID, reader.ReadUInt16());
+                var levels = reader.ReadByte();
+
+                if (levels == 0 || levels > MAX_NODE_LEVELS) throw LiteException.InvalidFormat("node levels");
+
+                // skip Slot + PrevNode + NextNode
+                reader.Skip(1 + 6 + 6);
+
+                var keyLength = reader.ReadUInt16();
+                var keyPosition = reader.Position;
+
+                // skip DataType + KeyValue
+                reader.Skip(1 + keyLength);
+
+                var node = new IndexNodeV7(buffer, keyPosition, keyLength)
+                {
+                    Position = position,
+                    DataBlock = ReadAddress(reader),
+                    Prev = new AddressV7[levels],
+                    Next = new AddressV7[levels]
+                };
+
+                for (var level = 0; level < levels; level++)
+                {
+                    node.Prev[level] = ReadAddress(reader);
+                    node.Next[level] = ReadAddress(reader);
+                }
+
+                this.Nodes.Add(node);
+            }
+        }
+
+        private void ReadBlocks(ByteReader reader)
+        {
+            for (var i = 0; i < this.ItemCount; i++)
+            {
+                this.Blocks.Add(new DataBlockV7
+                {
+                    Position = new AddressV7(this.PageID, reader.ReadUInt16()),
+                    ExtendPageID = reader.ReadUInt32(),
+                    Data = reader.ReadBytes(reader.ReadUInt16())
+                });
+            }
+        }
+
+        private static AddressV7 ReadAddress(ByteReader reader) => new AddressV7(reader.ReadUInt32(), reader.ReadUInt16());
+    }
+
+    internal sealed class CollectionIndexV7
+    {
+        public int Slot { get; set; }
+        public string Name { get; set; }
+        public string Expression { get; set; }
+        public bool Unique { get; set; }
+        public AddressV7 Head { get; set; }
+        public AddressV7 Tail { get; set; }
+    }
+
+    internal sealed class IndexNodeV7
+    {
+        private readonly byte[] _buffer;
+        private readonly int _keyPosition;
+        private readonly ushort _keyLength;
+
+        public IndexNodeV7(byte[] buffer, int keyPosition, ushort keyLength)
+        {
+            _buffer = buffer;
+            _keyPosition = keyPosition;
+            _keyLength = keyLength;
+        }
+
+        public AddressV7 Position { get; set; }
+        public AddressV7 DataBlock { get; set; }
+        public AddressV7[] Prev { get; set; }
+        public AddressV7[] Next { get; set; }
+
+        /// <summary>
+        /// Decode the key. Returns null if its bytes are damaged.
+        /// </summary>
+        public BsonValue ReadKey()
+        {
+            try
+            {
+                return new ByteReader(_buffer) { Position = _keyPosition }.ReadBsonValue(_keyLength);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
+    internal sealed class DataBlockV7
+    {
+        public AddressV7 Position { get; set; }
+        public uint ExtendPageID { get; set; }
+        public byte[] Data { get; set; }
+    }
+}

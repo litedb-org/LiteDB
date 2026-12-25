@@ -41,6 +41,8 @@ namespace LiteDB.Tests.Issues
                 using var db = file.Open(collation: collation);
                 var rows = db.GetCollection("ItemInfo").FindAll().ToList();
                 var errors = Errors(db);
+                errors.Select(x => x["_id"].AsInt32).Should().Equal(1, 2, 3, 4, 5);
+                errors.Should().OnlyContain(x => x["pageID"].IsNull, "the page of a duplicate is not known");
 
                 rows.Should().HaveCount(26);
                 rows.Select(x => x["_id"].AsString).Distinct(StringComparer.Ordinal).Should().HaveCount(26);
@@ -128,7 +130,7 @@ namespace LiteDB.Tests.Issues
 
                 var errors = Errors(db).Where(x => x["pageType"] == "Index").ToList();
                 errors.Select(x => x["collection"].AsString).Should().BeEquivalentTo("users", "tagged");
-                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 documents");
+                errors.Single(x => x["collection"] == "users")["message"].AsString.Should().Contain("'Email'").And.Contain("1 of its entries");
             }
         }
 
@@ -150,7 +152,7 @@ namespace LiteDB.Tests.Issues
                 Reported(db, "docs/Report.txt").Should().Equal(Content(1, 300_000));
                 Reported(db, "docs/PHOTO.png").Should().Equal(Content(3, 900_000), "chunks 2 and 3 have no equal key in the kept file");
                 Errors(db).Count(x => x["collection"] == "_files").Should().Be(2);
-                Errors(db).Count(x => x["collection"] == "_chunks").Should().Be(2 + 4);
+                Errors(db).Where(x => x["collection"] == "_chunks").Should().HaveCount(2 + 4).And.OnlyContain(x => !x.ContainsKey("keptId"));
             }
         }
 
@@ -187,6 +189,48 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Failure_after_the_first_report_rows_keeps_the_source_only()
+        {
+            using var file = new V4File("collisions.db");
+
+            // the names of two indexes become equal when v5 removes the underscore
+            var bytes = file.Source.ToArray();
+            var page = FindAll(bytes, "users").Select(x => x / 4096 * 4096).Single(x => bytes[x + 4] == 2);
+            var name = FindAll(bytes, "Email").First(x => x > page);
+            System.Text.Encoding.ASCII.GetBytes("Cod_e").CopyTo(bytes, name);
+            file.Write(bytes);
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                file.Invoking(x => x.Open()).Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
+                file.Files.Should().Equal("data.db");
+                file.Read("data.db").Should().Equal(bytes);
+            }
+
+            file.Write(file.Source);
+            using (var db = file.Open()) Errors(db).Should().HaveCount(12);
+            file.AssertUpgraded();
+        }
+
+        [Fact]
+        public void Copies_that_a_damaged_index_list_does_not_reach_come_last()
+        {
+            using var file = new V4File("collisions.db");
+
+            // cut the list behind the first entry: after the key follow the data block and the previous entry
+            var bytes = file.Source.ToArray();
+            var key = FindAll(bytes, "azaz09").Single(x => bytes[x / 4096 * 4096 + 4] == 3);
+            for (var i = 0; i < 4; i++) bytes[key + 6 + 12 + i] = 0xff;
+            file.Write(bytes);
+
+            using var db = file.Open();
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 2, 3, 5 });
+            Errors(db).Where(x => x["collection"] == "rows" && x.ContainsKey("document")).Select(x => x["document"]["n"].AsInt32)
+                .Should().BeEquivalentTo(new[] { 1, 4 });
+            Errors(db).Should().Contain(x => x["message"].AsString.Contains("has no next entry"), "the damage has its own row");
+        }
+
+        [Fact]
         public void Rebuild_of_a_v5_file_still_refuses_a_collation_that_makes_ids_equal()
         {
             using var file = new TempFile();
@@ -202,6 +246,17 @@ namespace LiteDB.Tests.Issues
         }
 
         private static List<BsonDocument> Errors(ILiteDatabase db) => db.GetCollection("_rebuild_errors").FindAll().ToList();
+
+        private static IEnumerable<int> FindAll(byte[] bytes, string text)
+        {
+            var pattern = System.Text.Encoding.ASCII.GetBytes(text);
+            for (var i = 0; i <= bytes.Length - pattern.Length; i++)
+            {
+                var length = 0;
+                while (length < pattern.Length && bytes[i + length] == pattern[length]) length++;
+                if (length == pattern.Length) yield return i;
+            }
+        }
 
         private static bool IsUnique(ILiteDatabase db, string collection, string index) =>
             db.GetCollection("$indexes").FindAll().Single(x => x["collection"] == collection && x["name"] == index)["unique"].AsBoolean;
@@ -246,6 +301,8 @@ namespace LiteDB.Tests.Issues
             // Shared mode keeps its lock file
             public IEnumerable<string> Files => Directory.GetFiles(_directory).Select(Path.GetFileName)
                 .Where(x => x != "data.db-lock").OrderBy(x => x, StringComparer.Ordinal);
+
+            public void Write(byte[] content) => File.WriteAllBytes(Path.Combine(_directory, "data.db"), content);
 
             public byte[] Read(string name) => File.ReadAllBytes(Path.Combine(_directory, name));
 

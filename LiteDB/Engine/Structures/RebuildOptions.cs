@@ -103,6 +103,8 @@ namespace LiteDB.Engine
             if (x.DocumentId != null) doc["documentId"] = x.DocumentId;
             if (x.KeptId != null) doc["keptId"] = x.KeptId;
             if (x.Document != null) doc["document"] = x.Document;
+            if (x.Part != null) doc["part"] = x.Part.Value;
+            if (x.Parts != null) doc["parts"] = x.Parts.Value;
 
             return doc;
         }

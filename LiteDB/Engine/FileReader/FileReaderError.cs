@@ -24,8 +24,12 @@ namespace LiteDB.Engine
         /// <summary>The _id of the document that was imported instead</summary>
         public BsonValue KeptId { get; set; }
 
-        /// <summary>The document that was not imported (as BSON bytes when it is nested deeply)</summary>
+        /// <summary>The document that was not imported (as BSON bytes when it is nested deeply or large)</summary>
         public BsonValue Document { get; set; }
+
+        /// <summary>Number of this part, from 1, and of all parts, when the BSON bytes need several errors</summary>
+        public int? Part { get; set; }
+        public int? Parts { get; set; }
 
         public Exception Exception { get; set; }
     }

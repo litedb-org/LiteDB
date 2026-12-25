@@ -90,11 +90,8 @@ namespace LiteDB.Engine
 
             try
             {
-                var duplicates = reportDuplicate == null ? null :
-                    new RebuildDuplicates(transaction, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT, reportDuplicate);
-
-                var collections = duplicates == null ? reader.GetCollections() :
-                    reader.GetCollections().OrderBy(RebuildDuplicates.GetOrder);
+                var collections = reportDuplicate == null ? reader.GetCollections() :
+                    RebuildDuplicates.GetCollections(reader);
 
                 foreach (var collection in collections)
                 {
@@ -104,6 +101,9 @@ namespace LiteDB.Engine
                     var data = new DataService(snapshot, _disk.MAX_ITEMS_COUNT);
                     var vectorService = new VectorIndexService(snapshot, _header.Pragmas.Collation);
 
+                    var duplicates = reportDuplicate == null ? null :
+                        new RebuildDuplicates(transaction, snapshot, indexer, data, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT, reportDuplicate);
+
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);
 
@@ -112,7 +112,7 @@ namespace LiteDB.Engine
                     {
                         transaction.Safepoint();
 
-                        if (duplicates != null && !duplicates.Accept(snapshot, indexer, data, doc)) continue;
+                        if (duplicates != null && !duplicates.Accept(doc)) continue;
 
                         this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
                     }
@@ -136,7 +136,7 @@ namespace LiteDB.Engine
                                 BsonExpression.Create(index.Expression),
                                 index.Unique && duplicates == null);
 
-                            if (created && index.Unique) duplicates?.RestoreUnique(snapshot, indexer, index.Name);
+                            if (created && index.Unique) duplicates?.RestoreUnique(index.Name);
                         }
                     }
                 }

@@ -410,6 +410,27 @@
       "disposition": "strengthened",
       "invariant": "Every discovered test method belongs to exactly one complete-suite partition; every session keeps the 300-second limit, its per-test hang timeout and the runtime/architecture and test-hook guards.",
       "reason": "Windows engine-shared (x64 .NET 10, run 50546314481) and query (x86 .NET 8, run 50529438872) aborted at the 300-second session limit with no failed case. Split engine-shared into engine-shared-writer, engine-shared-teardown and a complement, and query into query-vector-stress, query-vector, query-range and a complement, each the old filter AND (NOT) class or method prefixes, so together they select exactly the old sets. Regrouped TRX timings from 108 Windows legs put every new session at or below 101.9 s (old maxima 251.9 / 254.4 s; docs/ci-partition-capacity.md). No test, assertion, CI leg or timeout is removed or changed; the discovery verifier and per-leg evidence manifest account for every partition."
+    },
+    {
+      "id": "issue2826-v4-corpus-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
+      "reason": "Adds the released 4.1.4 plain and encrypted corpus files, already stored at the pinned revision, for the damaged-upgrade tests of #2826. The revision and all existing entries are unchanged."
+    },
+    {
+      "id": "issue2823-duplicate-key-fixtures",
+      "kind": "fixture-changed",
+      "subjects": [
+        "LiteDB.Tests/Resources/artifacts.json",
+        "LiteDB.Tests/Resources/RegressionFixtures.md"
+      ],
+      "disposition": "strengthened",
+      "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
+      "reason": "Adds DuplicateKeys_4_1_4.zip and moves the revision to a LiteDB-Artifacts commit that contains the old revision. The paths and hashes of all existing entries are unchanged."
     }
   ]
 }

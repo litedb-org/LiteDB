@@ -92,7 +92,7 @@ namespace LiteDB.Engine
             var compactStorage = options.CompactStorage ?? _settings.CompactStorage;
 
             using (var reader = _fileVersion == 7 ?
-                new FileReaderV7(_settings) :
+                new FileReaderV7(_settings, options.Errors) :
                 (IFileReader)new FileReaderV8(_settings, options.Errors))
             {
                 // open file reader and ready to import to new temp engine instance
@@ -110,12 +110,16 @@ namespace LiteDB.Engine
                     // copy all database to new Log file with NO checkpoint during all rebuild
                     engine.Pragma(Pragmas.CHECKPOINT, 0);
 
+                    var reportId = BsonAutoId.Int32;
+
                     // rebuild all content from reader into new engine
                     if (_fileVersion == 7)
                     {
+                        reportId = RebuildDuplicates.GetReportId(reader);
+
                         // v4 files can hold duplicate keys. Report rows are written at once: a rejected file can be large.
                         engine.RebuildContent(reader, error => engine.Insert(RebuildOptions.ERRORS_COLLECTION,
-                            new[] { options.CreateReport(error) }, BsonAutoId.Int32));
+                            new[] { options.CreateReport(error) }, reportId));
                     }
                     else
                     {
@@ -127,7 +131,7 @@ namespace LiteDB.Engine
                     {
                         var report = options.GetErrorReport();
 
-                        engine.Insert(RebuildOptions.ERRORS_COLLECTION, report, BsonAutoId.Int32);
+                        engine.Insert(RebuildOptions.ERRORS_COLLECTION, report, reportId);
                     }
 
                     // update pragmas
