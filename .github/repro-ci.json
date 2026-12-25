@@ -127,5 +127,13 @@
       "LiteDB.Tests/Regressions/LegacyWalPageBound_Tests.cs#Committed_legacy_page_that_is_not_a_page_fails_the_open",
       "LiteDB.Tests/Regressions/ConvertedWalBesideLegacyHeader_Tests.cs#Legacy_header_beside_a_converted_wal_is_refused"
     ]
+  },
+  "Issue_3195_DeleteAheadInLoop": {
+    "reason": "Fixed loops that change rows ahead of them are covered by the normal test suite; the Regression proof workflow runs the historical comparison.",
+    "tests": [
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Removing_duplicates_in_a_loop_keeps_one_of_each",
+      "LiteDB.Tests/Issues/Issue3195_Tests.cs#Row_that_takes_the_place_of_the_next_one_does_not_end_the_loop",
+      "LiteDB.Tests/Issues/Issue3195_Model_Tests.cs#Loop_returns_the_rows_of_its_start"
+    ]
   }
 }
