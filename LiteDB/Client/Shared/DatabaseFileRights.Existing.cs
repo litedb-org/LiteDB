@@ -36,7 +36,12 @@ namespace LiteDB.Client.Shared
             var extended = list != null;
             list = list ?? WithoutNames(target.Mode);
             limit = limit ?? WithoutNames(source.Mode);
-            var sameGroup = target.Group == source.Group;
+            // A file that v6 created can name the owner and the group of the data file (WithNames). Such names are not
+            // too much. A log without them gets none: what these accounts could do with it is not known here.
+            bool sameOwner = target.Owner == source.Owner || Has(list, NamedUser, source.Owner);
+            bool sameGroup = target.Group == source.Group || Has(list, NamedGroup, source.Group);
+            if (target.Owner != source.Owner && sameOwner || target.Group != source.Group && sameGroup)
+                limit = WithNames(limit, source, target, 7, target.Owner != source.Owner && sameOwner, target.Group != source.Group && sameGroup);
             var everybody = Granted(list, Other);
             // Another group: its accounts are everybody to the data file, and those of the data file's group are
             // everybody to the log. So each of them gets no more than the data file gives both, as in Apply.
@@ -44,7 +49,7 @@ namespace LiteDB.Client.Shared
             var narrowed = Limit(list, limit, Granted(list, GroupObject) & (sameGroup ? Granted(limit, GroupObject) : shared), everybody & shared);
             if (Same(list, narrowed)) return;
             Write(file, narrowed, extended);
-            if (sameGroup && target.Owner == source.Owner) return;
+            if (sameGroup && sameOwner) return;
 
             // The accounts of the data file read such a log through the rights of everybody, which are gone now.
             // Its group gets those back, never more. Root also returns the log to the owner of the data file, but

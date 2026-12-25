@@ -213,9 +213,19 @@ Deployment requirements on Unix:
     writer without pauses. It needs read access to the log and to `<database>-lock`.
     `-shm` is never opened to such accounts, because whoever may write it can disturb
     the writers.
-  - An account cannot give a file to a group that it is not a member of. The group of
-    the new file then gets no more than everybody gets. Let the accounts share the
-    group of the data file, or use a directory with the setgid bit.
+  - An account cannot give a file to another owner or to a group that it is not a
+    member of. On Linux the access list of the new file then names the owner and the
+    group of the data file, with their rights to it, so they do not lose the database
+    to the account that came first. This also holds for a rebuild, after which the
+    data file belongs to the account that ran it, and for `.litedb-admission`. A later
+    `chmod g-w` or `chmod 600` limits these names too, because the group bits are the
+    mask of the list.
+  - Without access lists (macOS, some network and FAT volumes, or a directory with a
+    default access list for `.litedb-admission`) nobody can be named. The new file then
+    gives its group and everybody no more than the data file gives both its group and
+    everybody, so the owner of the data file can lose access. Let all accounts,
+    the owner included, share the group of the data file, or use a directory with the
+    setgid bit, and rebuild with the account that owns the database.
   - A log that is already there, for example from 5.x, only loses rights: a writable
     open, Direct or Shared, takes away what the log grants beyond the data file. If the
     log has another group than the data file, it gets the group of the data file, with

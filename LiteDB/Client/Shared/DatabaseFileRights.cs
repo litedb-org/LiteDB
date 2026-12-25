@@ -98,7 +98,15 @@ namespace LiteDB.Client.Shared
         private static void Apply(SafeFileHandle file, SafeFileHandle data, Rights source, int bits)
         {
             var acl = AdmissionDirectory.ReadAccessAcl(data);
-            if (!GiveTo(file, source))
+            var hasGroup = GiveTo(file, source);
+            if (acl == null || acl.Length > 0)
+            {
+                // Until the list is there, nobody but the owner gets anything.
+                var names = WithNames(acl ?? WithoutNames(source.Mode), source, Rights.Of(file), (bits & 0x49) == 0 ? 6 : 7);
+                if (names != null && AdmissionDirectory.WriteAcl(file, names)) return;
+            }
+            // From here on without names for the owner and the group of the data file: not needed, or no access lists here.
+            if (!hasGroup)
             {
                 // The group of the new file is not the one of the data file: it gets no more than everybody gets. The
                 // group of the data file is part of everybody now, so everybody gets no more than that group. With
