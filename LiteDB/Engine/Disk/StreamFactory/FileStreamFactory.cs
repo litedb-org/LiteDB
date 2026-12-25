@@ -162,9 +162,12 @@ namespace LiteDB.Engine
             if (_password == null || !_useAesStream) return reader;
             if (_isLog) return EncryptedLogPreamble.Open(_password, reader, _filename);
             try { return new AesStream(_password, reader, allowRecovery: false); }
-            catch (LiteException) when (_scratch && write)
+            catch (LiteException error) when (_scratch && write)
             {
-                if (!this.TryStartOver()) throw;
+                if (!this.TryStartOver())
+                    throw new LiteException(error.ErrorCode, error,
+                        "The sort file '{0}' is a leftover that this password does not open, and another program has it open. " +
+                        "Close that program and try again. {1}", _filename, error.Message);
                 return this.GetStream(canWrite, sequencial, validationOnly);
             }
         }
@@ -177,8 +180,12 @@ namespace LiteDB.Engine
         {
             try
             {
-                using (var file = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                    file.SetLength(0);
+                // Waits out a virus scanner or sync client that looks at the file.
+                FileHelper.Exec(1, () =>
+                {
+                    using (var file = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                        file.SetLength(0);
+                });
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return false; }

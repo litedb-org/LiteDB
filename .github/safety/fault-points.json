@@ -2172,7 +2172,7 @@
         {
           "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#A_failed_directory_sync_fails_the_rebuild_and_leaves_a_complete_database",
           "model": "exception",
-          "proves": "In Direct mode each directory sync of a rebuild fails with EIO in turn: the rebuild fails, the reported live state is right, no marker or replacement stays, and the live database has every row."
+          "proves": "In Direct mode each directory sync of a rebuild fails with EIO in turn: the rebuild fails, the live state reported once files have moved is right, no marker or replacement stays, and the live database has every row."
         },
         {
           "test": "LiteDB.Tests/Engine/RebuildPowerLoss_Tests.cs#Every_state_after_a_power_loss_is_complete_or_guarded",

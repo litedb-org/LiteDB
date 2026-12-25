@@ -454,14 +454,16 @@ Rebuild requires shared readers to be closed. See
 
 ## Rebuild: refused changes and leftovers (v6 migration note)
 
-`Rebuild` of a database in a caller's stream, `:memory:` or `:temp:` does nothing and returns 0, as in 5.x.
-**Behavior change:** when its options ask for another password, collation or document storage, it now throws
-`NotSupportedException`. 5.x ignored the request and reported success, so an application could take readable data
-for encrypted. `Rebuild()` of `:memory:` and `:temp:` no longer fails and loses the database. SQL `REBUILD` throws
-`ArgumentException` for a `password`, `removePassword` or `collation` of the wrong type, which it ignored.
+`Rebuild` of a database in a caller's stream does nothing and returns 0, as in 5.x. **Behavior change:** when its
+options ask for another password, collation or document storage, it now throws `NotSupportedException`. 5.x ignored
+the request and reported success, so an application could take readable data for encrypted. `:memory:` and `:temp:`
+behave the same way; there 5.x failed on every `Rebuild` and lost the database. SQL `REBUILD` throws
+`ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of the wrong type. 5.x
+ignored both and reported success.
 
 A sort file or a temporary log that a crash left behind no longer fails large sorts or the next rebuild when the
-password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password.
+password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password; a file of 8192 bytes that an older version
+left that way still does, and has to be deleted.
 Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
 
 A rebuild with a password keeps the old files as readable backups:

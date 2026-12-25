@@ -61,12 +61,36 @@ namespace LiteDB.Tests.Engine
             source.Db.Rebuild(new RebuildOptions { IncludeErrorReport = false }).Should().Be(0);
             source.Db.Rebuild(new RebuildOptions { Password = password, RemovePassword = password == null }).Should().Be(0);
             source.Db.Rebuild(new RebuildOptions { Collation = new Collation(source.Db.Collation.ToString()) }).Should().Be(0);
-            source.Db.Rebuild(new RebuildOptions { CompactStorage = CompactStorageMode.Auto }).Should().Be(0);
             using (var reader = source.Db.Execute("REBUILD")) reader.Single().AsInt32.Should().Be(0);
             using (var reader = source.Db.Execute("REBUILD {password: null}")) reader.Single().AsInt32.Should().Be(0);
 
             source.VerifyRows(3);
             source.VerifyReopened(3);
+        }
+
+        // The connection's own mode says nothing about the documents that are stored already.
+        [Theory]
+        [InlineData(CompactStorageMode.Auto, CompactStorageMode.Legacy)]
+        [InlineData(CompactStorageMode.Legacy, CompactStorageMode.Auto)]
+        public void The_storage_mode_of_the_connection_is_refused_too(CompactStorageMode written, CompactStorageMode asked)
+        {
+            using var stream = new MemoryStream();
+            using (var engine = new LiteEngine(new EngineSettings { DataStream = stream, CompactStorage = written }))
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1, ["name"] = "x" } }, BsonAutoId.ObjectId);
+            using (var engine = new LiteEngine(new EngineSettings { DataStream = stream, CompactStorage = asked }))
+            {
+                Action rebuild = () => engine.Rebuild(new RebuildOptions { CompactStorage = asked });
+                rebuild.Should().Throw<NotSupportedException>().WithMessage("*document storage*");
+            }
+        }
+
+        [Fact]
+        public void A_disposed_engine_says_so()
+        {
+            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream() });
+            engine.Dispose();
+            Action rebuild = () => engine.Rebuild(new RebuildOptions { Password = "x" });
+            rebuild.Should().Throw<Exception>().Which.Should().NotBeOfType<NotSupportedException>();
         }
 
         [Fact]
@@ -137,7 +161,9 @@ namespace LiteDB.Tests.Engine
         [InlineData("REBUILD {removePassword: 'true'}", "removePassword")]
         [InlineData("REBUILD {removePassword: 1}", "removePassword")]
         [InlineData("REBUILD {collation: 5}", "collation")]
-        public void Sql_refuses_an_option_of_the_wrong_type(string sql, string option)
+        [InlineData("REBUILD {pasword: 'new'}", "pasword")]
+        [InlineData("REBUILD {password: 'new', compactStorage: 'legacy'}", "compactStorage")]
+        public void Sql_refuses_an_unknown_option_and_a_wrong_type(string sql, string option)
         {
             using var file = new TempFile();
             using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = "old" }))

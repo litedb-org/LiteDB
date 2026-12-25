@@ -63,11 +63,24 @@ namespace LiteDB.Engine
                 try { return new AesStream(_password, stream, allowRecovery: false); }
                 catch (LiteException) when (_scratch && canWrite)
                 {
-                    // A caller's sort stream outlives a password change; nobody needs what it holds.
-                    using (var old = new ConcurrentStream(_stream, canWrite, true, _held)) old.SetLength(0);
+                    if (!this.TryStartOver()) throw;
                     return new AesStream(_password, new ConcurrentStream(_stream, canWrite, true, _held), allowRecovery: false);
                 }
             }
+        }
+
+        /// <summary>
+        /// Empty a caller's sort stream that this password does not open: it outlives a password change, and nobody
+        /// needs what it holds. False when the stream cannot be resized.
+        /// </summary>
+        private bool TryStartOver()
+        {
+            try
+            {
+                using (var old = new ConcurrentStream(_stream, true, true, _held)) old.SetLength(0);
+                return true;
+            }
+            catch (Exception ex) when (ex is NotSupportedException || ex is IOException) { return false; }
         }
 
         /// <summary>

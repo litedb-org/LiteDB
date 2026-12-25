@@ -87,7 +87,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             EngineState.ObserveSortSpill?.Invoke(position);
 #endif
-            var writer = _pool.Writer.Value;
+            var writer = _pool.OpenWriter();
 
             // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
             lock(writer)

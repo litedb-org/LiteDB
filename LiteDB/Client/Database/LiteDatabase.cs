@@ -365,6 +365,9 @@ namespace LiteDB
         /// <summary>
         /// Rebuild all database to remove unused pages - reduce data file
         /// Every omitted option (password, collation) keeps its current value; decrypting requires RebuildOptions.RemovePassword.
+        /// The old files are kept as "-backup" files with their old password, or without one: delete them yourself.
+        /// A database in a stream or in memory is not rebuilt and returns 0; options that ask for another password,
+        /// collation or storage throw NotSupportedException.
         /// </summary>
         public long Rebuild(RebuildOptions options = null)
         {

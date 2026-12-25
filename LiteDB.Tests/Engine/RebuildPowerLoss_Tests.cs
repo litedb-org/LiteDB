@@ -66,12 +66,15 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData("old", "new", false)]
-        [InlineData("old", null, false)]
-        [InlineData(null, "new", false)]
-        [InlineData("old", "new", true)]
-        [InlineData("old", null, true)]
-        public void Every_state_after_a_power_loss_is_complete_or_guarded(string before, string after, bool rollback)
+        [InlineData("old", "new", null, 6)]
+        [InlineData("old", null, null, 6)]
+        [InlineData(null, "new", null, 6)]
+        [InlineData("old", "new", RebuildService.LiveStateOriginal, 9)]
+        [InlineData("old", null, RebuildService.LiveStateOriginal, 9)]
+        // The log cannot go back: the source is retracted and the replacement published again.
+        [InlineData("old", "new", RebuildService.LiveStateReplacement, 10)]
+        [InlineData("old", null, RebuildService.LiveStateReplacement, 10)]
+        public void Every_state_after_a_power_loss_is_complete_or_guarded(string before, string after, string rollback, int barriers)
         {
             this.Seed(before);
             using var device = new RebuildDirectoryCrashDevice(_live);
@@ -80,12 +83,13 @@ namespace LiteDB.Tests.Engine
             {
                 device.Stage = stage;
                 if (stage == "before-recovery-marker") device.Start();
-                if (rollback && stage == "after-temp-install") throw new IOException("drive the rollback");
+                if (rollback != null && stage == "after-temp-install") throw new IOException("drive the rollback");
+                if (rollback == RebuildService.LiveStateReplacement && stage == "before-log-rollback") throw new IOException("keep the log away");
             };
 
             var failure = Record.Exception(() => new RebuildService(Settings(before)).Rebuild(
                 new RebuildOptions { Password = after, RemovePassword = after == null }));
-            (failure != null).Should().Be(rollback, failure?.ToString());
+            (failure?.Data[RebuildService.LiveStateDataKey] as string).Should().Be(rollback, failure?.ToString());
             RebuildService.SimulateInstallFailure = null;
             device.Armed = false;
             durable = device.Images.Last();
@@ -94,7 +98,7 @@ namespace LiteDB.Tests.Engine
             device.Stage = "returned";
             device.IncludeReordering(durable, device.Read());
             device.Images.Count.Should().Be(count, "everything the finished rebuild did is durable");
-            device.Barriers.Should().BeGreaterThanOrEqualTo(rollback ? 9 : 6, "each rename is durable before the next one");
+            device.Barriers.Should().BeGreaterThanOrEqualTo(barriers, "each rename is durable before the next one");
 
             int guarded = 0, complete = 0;
             foreach (var image in device.Images.ToArray())
@@ -122,7 +126,7 @@ namespace LiteDB.Tests.Engine
             complete.Should().BeGreaterThan(1, "the states before and after the rebuild");
 
             device.Restore(durable);
-            Rows(_live, rollback ? before : after).Should().Equal(1, 2);
+            Rows(_live, rollback == RebuildService.LiveStateOriginal ? before : after).Should().Equal(1, 2);
         }
 
         private void PutBack(string suffix, string live)
@@ -159,15 +163,64 @@ namespace LiteDB.Tests.Engine
             Rows(_live, password).Should().Equal(1, 2);
         }
 
-        [Fact]
-        public void Storage_that_cannot_sync_a_directory_still_rebuilds()
+        [Theory]
+        [InlineData(2)]
+        [InlineData(4)]
+        [InlineData(5)]
+        public void Syncs_that_go_on_failing_keep_the_marker_and_the_original_pair(int first)
+        {
+            this.Seed("old");
+            var installing = false;
+            var syncs = 0;
+            RebuildService.SimulateInstallFailure = stage => installing |= stage == "before-recovery-marker";
+            NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs >= first ? EIO : 0;
+            var failure = Record.Exception(() => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" }));
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            failure.Should().BeOfType<FileSyncException>();
+            failure.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateOriginal);
+            failure.Data[RebuildService.RollbackErrorsDataKey].Should().BeOfType<AggregateException>();
+            File.Exists(FileHelper.GetSuffixFile(_live, "-temp", false)).Should().BeFalse();
+            Action open = () => Rows(_live, "old");
+            open.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.REBUILD_INCOMPLETE);
+            File.Delete(_marker);
+            Rows(_live, "old").Should().Equal(1, 2);
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void Storage_that_cannot_sync_a_directory_still_rebuilds(ConnectionType connection)
         {
             this.Seed("old");
             NativeFileSync.SimulateDirectoryErrno = _ => EINVAL;
-            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old" }))
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = connection, SharedOneFile = false }))
                 db.Rebuild(new RebuildOptions { Password = "new" });
             NativeFileSync.SimulateDirectoryErrno = null;
             Rows(_live, "new").Should().Equal(1, 2);
+        }
+
+        [Theory]
+        [InlineData(false)] // from the start: the checkpoint before the rebuild refuses
+        [InlineData(true)]  // only during the installation
+        public void One_file_shared_refuses_to_rebuild_without_a_directory_sync(bool late)
+        {
+            this.Seed("old");
+            var installing = !late;
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true }))
+            {
+                db.GetCollection("rows").Count().Should().Be(2);
+                RebuildService.SimulateInstallFailure = stage => installing |= stage == "after-log-backup";
+                NativeFileSync.SimulateDirectoryErrno = _ => installing ? EINVAL : 0;
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+                rebuild.Should().Throw<IOException>();
+            }
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+            // A guard that stayed is recovered by the next one-file open.
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true }))
+                db.GetCollection("rows").Count().Should().Be(2);
         }
 
         [Theory]
@@ -190,7 +243,9 @@ namespace LiteDB.Tests.Engine
                 db.Rebuild(new RebuildOptions { Password = "new" });
                 db.GetCollection("rows").Count().Should().Be(2);
             }
-            synced.Should().ContainInOrder("before-recovery-marker-flush:guarded", "before-recovery-marker-delete:guarded", "before-recovery-marker-delete");
+            // The marker, the replacement (a log is moved only if one is left), before and after the marker goes.
+            synced.Should().ContainInOrder("before-recovery-marker-flush:guarded", "before-source-backup:guarded",
+                "before-temp-install:guarded", "before-recovery-marker-delete:guarded", "before-recovery-marker-delete");
         }
     }
 }

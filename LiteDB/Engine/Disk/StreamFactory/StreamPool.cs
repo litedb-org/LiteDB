@@ -15,7 +15,8 @@ namespace LiteDB.Engine
     internal class StreamPool : IDisposable
     {
         private readonly Stack<Stream> _pool = new Stack<Stream>();
-        private readonly Lazy<Stream> _writer;
+        private readonly bool _appendOnly;
+        private Lazy<Stream> _writer;
         private readonly IStreamFactory _factory;
         private Stream _createdWriter;
         private int _disposed;
@@ -34,7 +35,25 @@ namespace LiteDB.Engine
             _factory = factory;
             this.OpensByPath = factory is FileStreamFactory || factory is ChecksummedWalFactory { IsFile: true };
 
-            _writer = new Lazy<Stream>(() => this.CreateWriter(appendOnly), true);
+            _appendOnly = appendOnly;
+            _writer = this.NewWriter();
+        }
+
+        private Lazy<Stream> NewWriter() => new Lazy<Stream>(() => this.CreateWriter(_appendOnly), true);
+
+        /// <summary>
+        /// The writer, opened again if its last open failed: Lazy would repeat that failure for ever. Only for a sort
+        /// file. The writers of the database files keep a failed open, which stops the engine.
+        /// </summary>
+        public Stream OpenWriter()
+        {
+            var writer = Volatile.Read(ref _writer);
+            try { return writer.Value; }
+            catch
+            {
+                Interlocked.CompareExchange(ref _writer, this.NewWriter(), writer);
+                throw;
+            }
         }
 
         /// <summary>

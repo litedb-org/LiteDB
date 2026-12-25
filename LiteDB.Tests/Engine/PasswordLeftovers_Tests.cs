@@ -2,7 +2,9 @@ using System;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
+using LiteDB.Client.Shared;
 using LiteDB.Engine;
+using LiteDB.Tests.Utils;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -14,7 +16,7 @@ namespace LiteDB.Tests.Engine
     {
         private const int SortedRows = 3000;
 
-        private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-leftover-" + Guid.NewGuid().ToString("N"));
+        private readonly string _directory = Path.Combine(DatabaseFileIdentity.CanonicalPath(Path.GetTempPath()), "litedb-leftover-" + Guid.NewGuid().ToString("N"));
         private readonly string _live;
 
         public PasswordLeftovers_Tests()
@@ -23,7 +25,7 @@ namespace LiteDB.Tests.Engine
             _live = Path.Combine(_directory, "data.db");
         }
 
-        public void Dispose() => Directory.Delete(_directory, true);
+        public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);
 
         private string Beside(string suffix) => FileHelper.GetSuffixFile(_live, suffix, false);
 
@@ -31,12 +33,12 @@ namespace LiteDB.Tests.Engine
             new LiteDatabase(new ConnectionString { Filename = file, Password = password, Connection = connection });
 
         private static void Fill(LiteDatabase db) => db.GetCollection("big").Insert(Enumerable.Range(1, SortedRows)
-            .Select(id => new BsonDocument { ["_id"] = id, ["value"] = new string((char)('a' + id % 26), 900) + id }));
+            .Select(id => new BsonDocument { ["_id"] = id, ["value"] = new string((char)('0' + id % 10), 900) + id }));
 
         private static void VerifySort(LiteDatabase db)
         {
             var sorted = db.GetCollection("big").Query().OrderBy("value").ToEnumerable().Select(row => row["value"].AsString).ToArray();
-            sorted.Should().HaveCount(SortedRows).And.Equal(sorted.OrderBy(value => value, StringComparer.InvariantCultureIgnoreCase));
+            sorted.Should().HaveCount(SortedRows).And.Equal(sorted.OrderBy(value => value, StringComparer.Ordinal));
         }
 
         private byte[] SortFileOf(string password)
@@ -99,11 +101,44 @@ namespace LiteDB.Tests.Engine
                 using (new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
                     Action sort = () => VerifySort(db);
-                    sort.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
+                    var failure = sort.Should().Throw<LiteException>().Which;
+                    failure.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
+                    failure.Message.Should().Contain(scratch).And.Contain("open");
                     TempFile.ReadAllBytesShared(scratch).Should().Equal(bytes);
                 }
                 db.GetCollection("big").Count().Should().Be(SortedRows);
+                VerifySort(db); // the same engine, once the other program is gone
             }
+        }
+
+        [Fact]
+        public void A_sort_waits_for_a_program_that_looks_at_the_leftover()
+        {
+            var scratch = FileHelper.GetTempFile(_live);
+            using (var db = Open(_live, "new")) Fill(db);
+            File.WriteAllBytes(scratch, new byte[20000]);
+            using (var db = Open(_live, "new"))
+            {
+                var scanner = new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using (new System.Threading.Timer(_ => scanner.Dispose(), null, 200, System.Threading.Timeout.Infinite)) VerifySort(db);
+            }
+        }
+
+        [Fact]
+        public void A_sort_stream_that_cannot_be_emptied_reports_the_password()
+        {
+            using var scratch = new FixedStream();
+            scratch.Write(new byte[20000], 0, 20000);
+            using var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = "new", TempStream = scratch });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            Fill(db);
+            Action sort = () => VerifySort(db);
+            sort.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.NOT_ENCRYPTED);
+        }
+
+        private sealed class FixedStream : MemoryStream
+        {
+            public override void SetLength(long value) => throw new NotSupportedException();
         }
 
         [Theory]
@@ -126,6 +161,7 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(ConnectionType.Direct, true, false)]
         [InlineData(ConnectionType.Direct, true, true)]
+        [InlineData(ConnectionType.Direct, false, true)]
         [InlineData(ConnectionType.Direct, false, false)]
         [InlineData(ConnectionType.Shared, true, false)]
         public void Leftovers_of_a_killed_rebuild_do_not_fail_the_next_one(ConnectionType connection, bool log, bool data)
@@ -171,10 +207,14 @@ namespace LiteDB.Tests.Engine
         [InlineData(null, 5000, LiteException.INVALID_INITIALSIZE, ConnectionType.Shared)]
         public void A_refused_creation_leaves_nothing_that_blocks_the_next_one(string password, int size, int error, ConnectionType connection)
         {
-            Action create = () => new LiteDatabase(new ConnectionString
+            Action create = () =>
             {
-                Filename = _live, Password = password, InitialSize = size, Connection = connection
-            }).GetCollection("rows").Count();
+                using var refused = new LiteDatabase(new ConnectionString
+                {
+                    Filename = _live, Password = password, InitialSize = size, Connection = connection
+                });
+                refused.GetCollection("rows").Count();
+            };
             create.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(error);
             if (File.Exists(_live)) new FileInfo(_live).Length.Should().Be(0);
             LiteDatabase.ReleaseAllIdle();
@@ -222,6 +262,51 @@ namespace LiteDB.Tests.Engine
             File.ReadAllBytes(FileHelper.GetLogFile(_live)).Should().Equal(log);
             File.WriteAllBytes(FileHelper.GetLogFile(_live), intact);
             using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(2);
+        }
+
+        [Fact]
+        public void A_foreign_log_shorter_than_a_page_is_named_too()
+        {
+            using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            var log = FileHelper.GetLogFile(_live);
+            var foreign = Enumerable.Repeat((byte)7, 100).ToArray();
+            File.WriteAllBytes(log, foreign);
+            Action open = () => Open(_live, "old").Dispose();
+            var failure = open.Should().Throw<LiteException>().Which;
+            failure.ErrorCode.Should().Be(LiteException.INVALID_DATABASE);
+            failure.Message.Should().Contain(log);
+            File.ReadAllBytes(log).Should().Equal(foreign);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(100)]
+        public void A_callers_log_stream_of_another_password_is_named(int length)
+        {
+            byte[] Log(string password, out byte[] data)
+            {
+                var dataStream = new MemoryStream();
+                var logStream = new MemoryStream();
+                var engine = new LiteEngine(new EngineSettings { DataStream = dataStream, LogStream = logStream, Password = password });
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.ObjectId);
+                data = dataStream.ToArray();
+                var bytes = logStream.ToArray();
+                engine.Dispose();
+                return bytes;
+            }
+            Log("new", out var live);
+            var log = length == 0 ? Log("old", out _) : Enumerable.Repeat((byte)7, length).ToArray();
+            log.Length.Should().BeGreaterThan(0);
+            var stream = new MemoryStream();
+            stream.Write(log, 0, log.Length);
+            var source = new MemoryStream();
+            source.Write(live, 0, live.Length);
+
+            Action open = () => new LiteEngine(new EngineSettings { DataStream = source, LogStream = stream, Password = "new" }).Dispose();
+            var failure = open.Should().Throw<LiteException>().Which;
+            failure.ErrorCode.Should().Be(length == 0 ? LiteException.INVALID_PASSWORD : LiteException.INVALID_DATABASE);
+            failure.Message.Should().Contain("log ").And.Contain(":memory:");
+            stream.ToArray().Should().Equal(log);
         }
     }
 }

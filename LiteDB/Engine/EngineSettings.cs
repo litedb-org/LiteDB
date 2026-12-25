@@ -181,7 +181,8 @@ namespace LiteDB.Engine
         public Stream LogStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as temp file. If is null, will create new FileStreamFactory with "-tmp" on name
+        /// Get/Set custom stream to be used as temp file. If is null, will create new FileStreamFactory with "-tmp" on name.
+        /// The engine overwrites the content and may empty the stream. Do not give one stream to two open engines.
         /// </summary>
         public Stream TempStream { get; set; } = null;
 
