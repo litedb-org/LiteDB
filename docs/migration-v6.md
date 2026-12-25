@@ -569,7 +569,7 @@ values that a Double holds exactly, such as everything up to 2^53. Field values 
 To see whether a file has such keys, count them. Do the same for each other field that may
 hold a large `ulong`. Doubles that your application stored as Doubles are counted too:
 
-```csharp
+```cs
 const double limit = 9007199254740992; // 2^53
 var affected = col.FindAll().Count(doc => doc["_id"].IsDouble && doc["_id"].AsDouble >= limit);
 ```
@@ -577,7 +577,7 @@ var affected = col.FindAll().Count(doc => doc["_id"].IsDouble && doc["_id"].AsDo
 `(double)id` is the value 5.0.21 used. It finds the old documents, and
 `doc["_id"] = (double)id` keeps writing them as before:
 
-```csharp
+```cs
 var doc = col.FindById((double)id);
 var mine = col.Find(Query.EQ("user", (double)id));
 ```
@@ -590,7 +590,7 @@ The file does not contain the exact ID, so a rewrite needs the IDs from your app
 **Run it on a copy of the database first**, and check the result there. This loop gives each
 known ID its exact key. It can run again, also for IDs you learn later:
 
-```csharp
+```cs
 var twice = new List<ulong>();
 db.BeginTrans();
 foreach (ulong id in knownIds)

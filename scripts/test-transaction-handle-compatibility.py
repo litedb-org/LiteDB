@@ -153,6 +153,8 @@ def check(runner, args, root):
                              root / "targeted-out", *strict, "-p:WarningsNotAsErrors=CS0618"),
                contains=("Build succeeded", "warning CS0618"), absent=(r"error CS",))
 
+    # Every block marked "csharp" is a complete program and runs here. Fragments are marked "cs";
+    # those of the ulong keys have their own tests (UnsignedKeyMigration_Tests).
     for document, expected_count in (("transaction-handles.md", 1), ("migration-v6.md", 2)):
         documentation = (SOURCE.parent.parent / "docs" / document).read_text(encoding="utf-8")
         snippets = re.findall(r"```csharp\n(.*?)```", documentation, re.S)
