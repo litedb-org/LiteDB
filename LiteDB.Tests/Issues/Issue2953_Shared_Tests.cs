@@ -89,6 +89,66 @@ namespace LiteDB.Tests.Issues
             AssertMarked(file.Filename);
         }
 
+        [Fact]
+        public void A_later_read_that_fails_otherwise_does_not_hide_the_damage()
+        {
+            using var file = new TempFile();
+            Save(file.Filename);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
+            {
+                for (var i = 0; i < 3; i++) db.GetCollection("others").FindById(1)["_id"].AsInt32.Should().Be(1);
+                using var failing = db.Execute("SELECT { x: 5 % (1500 - _id), p } FROM rows");
+                failing.Read().Should().BeTrue();
+                Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection("rows").FindAll().Count()));
+                Record.Exception(() => failing.Dispose());
+            }
+
+            AssertMarked(file.Filename);
+        }
+
+        [Fact]
+        public void Dispose_does_not_create_a_file_when_the_damaged_one_was_moved()
+        {
+            using var file = new TempFile();
+            using var aside = new TempFile();
+            Save(file.Filename);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
+            {
+                Issue2953_Tests.AssertDamage(Record.Exception(() => db.GetCollection("rows").FindAll().Count()));
+                File.Delete(aside.Filename);
+                WindowsFileRelease.Retry(() => File.Move(file.Filename, aside.Filename));
+            }
+
+            File.Exists(file.Filename).Should().BeFalse();
+        }
+
+        [Fact]
+        public void A_query_that_writes_a_file_is_not_repeated()
+        {
+            using var file = new TempFile();
+            Save(file.Filename);
+            var output = Path.Combine(Path.GetTempPath(), "issue2953-" + Guid.NewGuid().ToString("N") + ".json");
+
+            try
+            {
+                using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Shared))
+                {
+                    var target = output.Replace('\\', '/');
+                    var error = Record.Exception(() => db.Execute($"SELECT $ FROM $query(\"SELECT $ INTO $file({{ filename: '{target}', overwriteFile: true }}) FROM rows\")").ToArray());
+                    Issue2953_Tests.AssertDamage(error);
+                    File.WriteAllText(output, "mine");
+                }
+
+                File.ReadAllText(output).Should().Be("mine");
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
         private static void AssertMarked(string filename) =>
             File.ReadAllBytes(filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(1);
 

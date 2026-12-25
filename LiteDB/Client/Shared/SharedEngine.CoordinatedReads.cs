@@ -1,8 +1,8 @@
 #if NET8_0_OR_GREATER
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -298,7 +298,7 @@ namespace LiteDB
                 lock (_snapshotGate)
                 {
                     snapshot.Readers--;
-                    if (read != null) snapshot.Reads.Remove(read);
+                    if (read != null) snapshot.Reads = snapshot.Reads.Where(x => x != read).ToArray();
                     snapshot.LastUse = Environment.TickCount64;
                     if (snapshot.Readers == 0)
                     {
@@ -334,11 +334,9 @@ namespace LiteDB
 
             lock (_snapshotGate)
             {
-                snapshot.Reads.Add(read);
-                snapshot.Engine.DamageFound = () =>
-                {
-                    lock (_snapshotGate) this.AddDamagedReads(snapshot.Reads);
-                };
+                snapshot.Reads = snapshot.Reads.Append(read).ToArray();
+                // Without the gate: its owner can wait for the engine, which waits for this call
+                snapshot.Engine.DamageFound = () => this.AddDamagedReads(snapshot.Reads);
             }
 
             return read;
@@ -412,8 +410,8 @@ namespace LiteDB
             internal IDisposable Lease { get; set; }
             internal SharedCoordinationStatus Status { get; }
             internal int Readers;
-            // the queries of these readers, under the snapshot gate
-            internal List<DamagedRead> Reads { get; } = new List<DamagedRead>();
+            // the queries of these readers; replaced under the snapshot gate, never changed
+            internal volatile DamagedRead[] Reads = Array.Empty<DamagedRead>();
             internal bool Retired;
             internal bool HadStreamingReader;
             internal long LastUse = Environment.TickCount64;

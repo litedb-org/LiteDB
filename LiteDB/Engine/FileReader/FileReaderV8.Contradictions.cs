@@ -96,6 +96,33 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>A page with only continuation blocks does not prove that the collection it names exists.</summary>
+        private bool HasDocumentStart(uint pageID)
+        {
+            var result = this.ReadPage(pageID, out var pageInfo);
+
+            this.EnsureAnswer(result, pageInfo);
+            if (result.Fail) return false;
+
+            for (var i = 0; i <= result.Value.HighestIndex && i < byte.MaxValue; i++)
+            {
+                try
+                {
+                    if (result.Value.Buffer.ReadUInt16(BasePage.CalcPositionAddr((byte)i)) == 0) continue;
+
+                    ReadBlock(result.Value.Buffer, new PageAddress(pageID, (byte)i), out var extend, out _);
+
+                    if (!extend) return true;
+                }
+                catch (LiteException)
+                {
+                    return true; // reading the documents reports it
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>The primary key of this collection leads to at least one of its documents.</summary>
         private bool HasDocuments(uint colID)
         {

@@ -47,6 +47,9 @@ namespace LiteDB.Engine
         /// <summary>The collation of the file that gets the documents.</summary>
         internal Collation Collation { get; set; } = Collation.Default;
 
+        /// <summary>The collation of the file that is read, as far as it is known.</summary>
+        internal Collation SourceCollation { get; set; } = Collation.Default;
+
         private readonly EngineSettings _settings;
         private readonly IList<FileReaderError> _errors;
 
@@ -191,11 +194,13 @@ namespace LiteDB.Engine
 
             for (uint i = 0; i <= _maxPageID; i++)
             {
-                if (i <= lastPageID && !_logIndexMap.ContainsKey(i) && BasePage.GetPagePosition(i) + PAGE_SIZE > _dataStream.Length) missing++;
-
                 // A header that lost the end of the file hides whole pages of documents. A healthy file has only blank
                 // preallocated pages there.
-                if (this.LoadPage(i) && i > lastPageID && lastPageID != 0)
+                if (!this.LoadPage(i))
+                {
+                    if (i <= lastPageID) missing++;
+                }
+                else if (i > lastPageID && lastPageID != 0)
                 {
                     this.HandleError($"LastPageID {lastPageID} hides used page {i}", pageInfo);
                     lastPageID = 0;
@@ -206,8 +211,8 @@ namespace LiteDB.Engine
 
             if (missing > 0)
             {
-                // The file lost its end, or a transaction reserved these pages before a crash
-                this.HandleError($"{missing} pages up to LastPageID {lastPageID} are in neither file: if they were ever stored, their content is lost", pageInfo);
+                // The file lost them, or a transaction reserved these pages before a crash
+                this.HandleError($"{missing} pages up to LastPageID {lastPageID} are blank or in neither file: if they were ever stored, their content is lost", pageInfo);
             }
 
             foreach (var pageID in logged)
@@ -285,7 +290,7 @@ namespace LiteDB.Engine
             if (header.Ok) this.LoadCollectionList(header.Value.Buffer.Slice(HeaderPage.P_COLLECTIONS, HeaderPage.COLLECTIONS_SIZE), unnamed, pageInfo);
 
             // The pages tell which collections the list lost
-            unnamed.UnionWith(_collectionsDataPages.Keys);
+            unnamed.UnionWith(_collectionsDataPages.Where(x => x.Value.Any(this.HasDocumentStart)).Select(x => x.Key));
             unnamed.UnionWith(_collectionPages.Values.SelectMany(x => x));
             unnamed.ExceptWith(_collections.Values);
             unnamed.UnionWith(_collectionsIndexPages.Keys

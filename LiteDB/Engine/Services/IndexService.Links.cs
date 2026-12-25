@@ -66,20 +66,31 @@ namespace LiteDB.Engine
             if (!behind.IsEmpty) ENSURE(false, "index '{0}' has node {1} behind its end {2}", index.Name, behind, end.Position);
         }
 
-        /// <summary>Delete all keys of this index, but not its ends.</summary>
+        /// <summary>
+        /// Delete all keys of this index, but not its ends. Only the lowest level was checked, so do not follow the others.
+        /// </summary>
         internal void Clear(CollectionIndex index)
         {
             var counter = 0ul;
+            var next = this.GetEdge(index, Query.Ascending).Next[0];
 
             while (true)
             {
-                var node = this.GetLinkedNode(this.GetEdge(index, Query.Ascending).Next[0]);
+                var node = this.GetLinkedNode(next);
 
-                if (node.Key.IsMaxValue) return;
+                if (node.Key.IsMaxValue) break;
 
                 this.CountStep(ref counter, index.Name);
-                this.DeleteSingleNode(node, index);
+                next = node.Next[0];
+                node.Page.DeleteIndexNode(node.Position.Index);
+                _snapshot.AddOrRemoveFreeIndexList(node.Page, ref index.FreeIndexPageList);
                 _snapshot.Safepoint();
+            }
+
+            for (byte level = 0; level < MAX_LEVEL_LENGTH; level++)
+            {
+                this.GetNode(index.Head).SetNext(level, level == 0 ? index.Tail : PageAddress.Empty);
+                this.GetNode(index.Tail).SetPrev(level, level == 0 ? index.Head : PageAddress.Empty);
             }
         }
 

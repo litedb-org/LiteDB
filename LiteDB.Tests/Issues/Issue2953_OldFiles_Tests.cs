@@ -35,6 +35,7 @@ namespace LiteDB.Tests.Issues
                 var address = source.RowAddress(id);
                 source.Segment(source.Nodes(Rows, index).First(x => x.DataBlock == address).Position).Write(PageAddress.Empty, NextNode);
             }
+            AddStrayBytes(source);
             using var file = new TempFile();
             source.Save(file.Filename, password);
 
@@ -58,6 +59,68 @@ namespace LiteDB.Tests.Issues
             }
 
             File.Exists(Issue2953_Tests.BackupName(file.Filename)).Should().BeFalse("a repair needs no rebuild");
+        }
+
+        /// <summary>
+        /// The write that cut a list went to a wrong place: into the free space of an index page, or over a link above the
+        /// lowest level, which no 5.x release checks.
+        /// </summary>
+        private static void AddStrayBytes(DamagedLegacyFile source)
+        {
+            foreach (var pageID in source.Pages(Rows, PageType.Index))
+            {
+                var page = source.Page(pageID);
+                var next = page[BasePage.P_HIGHEST_INDEX] + 1;
+                page.Write((ushort)77, BasePage.CalcPositionAddr((byte)next));
+                page.Write((ushort)77, BasePage.CalcLengthAddr((byte)(next + 1)));
+            }
+
+            var single = source.Nodes(Rows, "name").First(x => x.Levels == 1).Position;
+            var tall = source.Nodes(Rows, "name").First(x => x.Levels > 1).Position;
+            source.Segment(tall).Write(single, 12 + 2 * PageAddress.SIZE);
+        }
+
+        [Theory]
+        [InlineData("text")]
+        [InlineData("guid")]
+        public void The_reused_indexes_of_a_repaired_collection_find_every_document(string type)
+        {
+            BsonValue ID(int id) => type == "text" ? "id-" + id : (BsonValue)new Guid(id, 1, 2, new byte[8]);
+            BsonDocument Row(int id) => new BsonDocument { ["_id"] = ID(id), ["name"] = "name-" + id };
+
+            using var stream = new MemoryStream();
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), CompactStorage = CompactStorageMode.Legacy })))
+            {
+                db.GetCollection("a").EnsureIndex("name", "$.name", true);
+                db.GetCollection("a").Insert(Enumerable.Range(1, 40).Select(Row));
+                db.Checkpoint();
+            }
+            using var legacy = ChecksumTestFiles.Copy(stream.ToArray());
+            ChecksumTestFiles.MakeLegacy(legacy, new MemoryStream(), null);
+            var bytes = legacy.ToArray();
+            var cut = 0;
+            for (var at = 0; at < bytes.Length; at += PAGE_SIZE)
+            {
+                if (bytes[at + BasePage.P_PAGE_TYPE] != (byte)PageType.Index) continue;
+                var page = new IndexPage(new PageBuffer(bytes.Skip(at).Take(PAGE_SIZE).ToArray(), 0, 0));
+                foreach (var node in page.GetUsedIndexs().Select(page.GetIndexNode).Where(x => x.Slot == 0 && !x.NextNode.IsEmpty))
+                {
+                    var slice = new BufferSlice(bytes, at, PAGE_SIZE);
+                    slice.Write(PageAddress.Empty, slice.ReadUInt16(BasePage.CalcPositionAddr(node.Position.Index)) + NextNode);
+                    cut++;
+                }
+            }
+            cut.Should().Be(40);
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using var repaired = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            var rows = repaired.GetCollection("a");
+            foreach (var id in Enumerable.Range(1, 40)) rows.Find(Query.EQ("name", "name-" + id)).Single()["_id"].Should().Be(ID(id));
+            rows.Delete(ID(7)).Should().BeTrue();
+            rows.Insert(Row(7));
+            rows.Count(Query.GTE("name", "name")).Should().Be(40);
+            repaired.CollectionExists("_rebuild_errors").Should().BeFalse();
         }
 
         private static int[] Found(ILiteCollection<BsonDocument> rows, BsonDocument row) => new[]
@@ -124,8 +187,9 @@ namespace LiteDB.Tests.Issues
                 db.GetCollection("a").Count().Should().Be(1);
                 db.GetCollection("b").FindAll().Select(x => x["_id"].AsInt32).OrderBy(x => x).Should().Equal(Enumerable.Range(0, 101));
             }
-            // Without the checkpoint nothing tells a reserved page from a lost one
-            options.Errors.Select(x => x.Message).Where(x => checkpoint || !x.Contains("are in neither file")).Should().BeEmpty();
+            // Nothing tells a reserved page from a lost one
+            options.Errors.Where(x => !x.Message.Contains("are blank or in neither file")).Should().BeEmpty();
+            options.Errors.Count.Should().Be(legacy ? 1 : 0);
 
             BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["p"] = new string('p', 3000) };
 

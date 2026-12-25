@@ -130,15 +130,18 @@ namespace LiteDB.Engine
         {
             if (!_collectionsIndexPages.TryGetValue(scan.ColID, out var indexPages)) yield break;
 
-            foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x)))
+            var doubtfulPages = this.GetDoubtfulPages(scan, indexPages);
+
+            foreach (var item in indexPages.SelectMany(x => this.ReadPrimaryKeys(x).Select(y => new { IndexPageID = x, Entry = y })))
             {
+                var entry = item.Entry;
                 var isKnown = scan.UniqueIDs.Contains(entry.Key);
 
                 if (scan.Visited.Contains(entry.Value))
                 {
                     // The scan knew only the address of what it could not read
                     if (!isKnown && scan.Lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
-                    else if (!isKnown && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !WereEqual(id, entry.Key))
+                    else if (!isKnown && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !this.WereEqual(id, entry.Key))
                     {
                         this.HandleError($"Document {id} at {entry.Value} is kept, but the primary key has another _id for it: {entry.Key}", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                     }
@@ -148,7 +151,18 @@ namespace LiteDB.Engine
 
                 scan.Visited.Add(entry.Value);
 
-                var doc = this.ReadMissedDocument(scan.Collection, scan.ColID, entry.Key, entry.Value);
+                var doc = this.ReadMissedDocument(scan.Collection, scan.ColID, entry.Key, entry.Value, out var isDeleted);
+
+                // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
+                if (isDeleted && !isKnown && doubtfulPages.Contains(entry.Value.PageID))
+                {
+                    this.HandleError($"Document {entry.Key} at {entry.Value} is lost: its page holds other documents", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                }
+                else if (isDeleted && !isKnown && _logIndexMap.TryGetValue(item.IndexPageID, out var keyVersion) &&
+                    (!_logIndexMap.TryGetValue(entry.Value.PageID, out var pageVersion) || pageVersion < keyVersion))
+                {
+                    this.HandleError($"Document {entry.Key} at {entry.Value} was deleted, or its page in the log is lost", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
+                }
 
                 if (doc == null) continue;
 
@@ -165,15 +179,43 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>
-        /// Released engines kept the key of an updated document when their comparison found it equal to the new _id. They
-        /// rounded doubles, and read a missing field of a document as null.
-        /// </summary>
-        private static bool WereEqual(BsonValue id, BsonValue key)
+        /// <summary>The data pages whose documents have other ids than the primary key lists there.</summary>
+        private HashSet<uint> GetDoubtfulPages(DocumentScan scan, List<uint> indexPages)
         {
-            if (id.IsNumber && key.IsNumber) return Math.Abs(id.AsDouble - key.AsDouble) <= Math.Abs(key.AsDouble) * 1e-12;
+            var pages = new HashSet<uint>(scan.Lost.Keys.Select(x => x.PageID));
 
-            return (id.IsDocument && key.IsDocument) || (id.IsArray && key.IsArray);
+            if (scan.UnconfirmedIDs.Count == 0) return pages;
+
+            foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x)))
+            {
+                if (scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !this.WereEqual(id, entry.Key)) pages.Add(entry.Value.PageID);
+            }
+
+            return pages;
+        }
+
+        /// <summary>
+        /// An update keeps the key when it equals the new _id, which can differ in the case of its letters. Released engines
+        /// also rounded doubles, and read a missing field of a document as null.
+        /// </summary>
+        private bool WereEqual(BsonValue id, BsonValue key)
+        {
+            if (this.SourceCollation.Compare(id, key) == 0) return true;
+
+            if (id.IsNumber && key.IsNumber)
+            {
+                return (IsFraction(id) || IsFraction(key)) && Math.Abs(id.AsDouble - key.AsDouble) <= Math.Abs(key.AsDouble) * 1e-12;
+            }
+
+            if (id.IsDocument && key.IsDocument)
+            {
+                return id.AsDocument.Keys.Union(key.AsDocument.Keys).All(x => this.WereEqual(id[x], key[x]));
+            }
+
+            return id.IsArray && key.IsArray && id.AsArray.Count == key.AsArray.Count &&
+                Enumerable.Range(0, id.AsArray.Count).All(x => this.WereEqual(id[x], key[x]));
+
+            bool IsFraction(BsonValue value) => value.IsDouble || value.IsDecimal;
         }
 
         /// <summary>
@@ -218,8 +260,10 @@ namespace LiteDB.Engine
             return keys;
         }
 
-        private BsonDocument ReadMissedDocument(string collection, uint colID, BsonValue id, PageAddress address)
+        private BsonDocument ReadMissedDocument(string collection, uint colID, BsonValue id, PageAddress address, out bool isDeleted)
         {
+            isDeleted = false;
+
             // The key tells what the page must hold, whatever page ID it stores
             var result = this.ReadPage(address.PageID, out var pageInfo, true);
 
@@ -232,10 +276,16 @@ namespace LiteDB.Engine
                 return null;
             }
 
-            // The slot was emptied: the document was deleted and only its key is left (#2417)
-            if (result.Ok &&
+            // The slot was emptied: the document was deleted and only its key is left (#2417). A blank page or one of another
+            // kind says nothing about the document.
+            if (result.Ok && result.Value.PageID == address.PageID &&
+                (result.Value.PageType == PageType.Data || result.Value.PageType == PageType.Empty) &&
                 result.Value.Buffer.ReadUInt16(BasePage.CalcPositionAddr(address.Index)) == 0 &&
-                result.Value.Buffer.ReadUInt16(BasePage.CalcLengthAddr(address.Index)) == 0) return null;
+                result.Value.Buffer.ReadUInt16(BasePage.CalcLengthAddr(address.Index)) == 0)
+            {
+                isDeleted = true;
+                return null;
+            }
 
             try
             {

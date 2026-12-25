@@ -369,6 +369,10 @@ namespace LiteDB.Engine
                 ENSURE(index == (byte)(this.HighestIndex + 1), "new index must be next highest index");
 
                 this.HighestIndex = index;
+
+                // Up to here these bytes were free space. 5.0.6 to 5.0.11 left some of them behind.
+                _buffer.Write((ushort)0, CalcPositionAddr(index));
+                _buffer.Write((ushort)0, CalcLengthAddr(index));
             }
 
             // get segment addresses

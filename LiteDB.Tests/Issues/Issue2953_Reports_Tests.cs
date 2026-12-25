@@ -1,0 +1,209 @@
+using System;
+using System.IO;
+using System.Linq;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Internals;
+using LiteDB.Tests.Engine;
+using Xunit;
+using static LiteDB.Constants;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>One damaged page or log frame: each lost document is in the report, and nothing healthy is.</summary>
+    public class Issue2953_Reports_Tests
+    {
+        private const string Rows = DamagedLegacyFile.Rows;
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Every_document_on_blank_pages_is_reported(int count)
+        {
+            var last = new DamagedLegacyFile().PageCount - 1;
+
+            for (var first = 1u; first + count - 1 <= last; first++)
+            {
+                var source = new DamagedLegacyFile();
+                for (var i = 0u; i < count; i++) source.Page(first + i).Clear(0, PAGE_SIZE);
+                source.Header[HeaderPage.P_INVALID_DATAFILE_STATE] = 1;
+                using var file = new TempFile();
+                using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+                source.Save(file.Filename, null);
+
+                var errors = Rebuild(file.Filename);
+
+                errors.Should().Contain(x => x.StartsWith(count + " pages up to LastPageID "), "page {0} is blank", first);
+                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+                var ids = db.GetCollectionNames().Where(x => x != "_rebuild_errors").SelectMany(x => db.GetCollection(x).FindAll().Select(y => y["_id"].ToString())).ToArray();
+                if (count > 1) continue; // the key page of a document can be blank too
+
+                foreach (var id in Enumerable.Range(1, DamagedLegacyFile.RowCount).Select(x => ((BsonValue)x).ToString())
+                    .Concat(Enumerable.Range(1, DamagedLegacyFile.OtherCount).Select(x => ((BsonValue)("other-" + x)).ToString())).Except(ids))
+                {
+                    errors.Should().Contain(x => x.StartsWith($"Document {id} at "), "page {0} is blank", first);
+                }
+            }
+        }
+
+        [Fact]
+        public void A_damaged_collection_number_of_a_continuation_page_costs_no_document()
+        {
+            byte[] healthy;
+            using (var stream = new MemoryStream())
+            {
+                using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), CompactStorage = CompactStorageMode.Legacy })))
+                {
+                    db.GetCollection("a").Insert(Enumerable.Range(1, 3).Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('q', 40000) }));
+                    db.Checkpoint();
+                }
+                using var legacy = ChecksumTestFiles.Copy(stream.ToArray());
+                ChecksumTestFiles.MakeLegacy(legacy, new MemoryStream(), null);
+                healthy = legacy.ToArray();
+            }
+
+            var pages = 0;
+            for (var at = 0; at < healthy.Length; at += PAGE_SIZE)
+            {
+                if (healthy[at + BasePage.P_PAGE_TYPE] != (byte)PageType.Data) continue;
+                pages++;
+                var bytes = (byte[])healthy.Clone();
+                new BufferSlice(bytes, at, PAGE_SIZE).Write(7777u, BasePage.P_COL_ID);
+                using var file = new TempFile();
+                using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+                File.WriteAllBytes(file.Filename, bytes);
+
+                Rebuild(file.Filename).Should().NotBeEmpty();
+
+                using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+                db.GetCollectionNames().Should().BeEquivalentTo("a", "_rebuild_errors");
+                db.GetCollection("a").FindAll().Count(x => x["p"].AsString == new string('q', 40000)).Should().Be(3);
+            }
+            pages.Should().BeGreaterThan(10);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("secret")]
+        public void An_id_that_an_update_wrote_in_another_case_is_no_damage(string password)
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = password, Collation = new Collation("en-US/IgnoreCase") });
+            var rows = db.GetCollection("a");
+            rows.Insert(new BsonDocument { ["_id"] = "ABC" });
+            rows.Insert(new BsonDocument { ["_id"] = new BsonDocument { ["k"] = "ABC" } });
+            rows.Update(new BsonDocument { ["_id"] = "abc", ["v"] = 1 }).Should().BeTrue();
+            rows.Update(new BsonDocument { ["_id"] = new BsonDocument { ["k"] = "abc" }, ["v"] = 1 }).Should().BeTrue();
+
+            db.Rebuild();
+
+            db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            rows.FindById("ABC")["v"].AsInt32.Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData("long")]
+        [InlineData("document")]
+        [InlineData("array")]
+        [InlineData("double")]
+        public void A_damaged_id_of_any_type_is_reported(string type)
+        {
+            // Neighbours of a large number are different ids, but releases found rounded doubles equal
+            var ids = type == "long" ? new BsonValue[] { 9_000_000_000_000_001L, 9_000_000_000_000_002L } :
+                type == "document" ? new BsonValue[] { new BsonDocument { ["k"] = 1 }, new BsonDocument { ["k"] = 2 } } :
+                type == "array" ? new BsonValue[] { new BsonArray(1), new BsonArray(2) } :
+                new BsonValue[] { 0.1 + 0.2, 0.3 };
+            byte[] bytes;
+            using (var stream = new MemoryStream())
+            {
+                using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), CompactStorage = CompactStorageMode.Legacy })))
+                {
+                    db.GetCollection("a").Insert(new BsonDocument { ["_id"] = ids[0] });
+                    db.Checkpoint();
+                }
+                using var legacy = ChecksumTestFiles.Copy(stream.ToArray());
+                ChecksumTestFiles.MakeLegacy(legacy, new MemoryStream(), null);
+                bytes = legacy.ToArray();
+            }
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Data);
+            var document = BsonSerializer.Serialize(new BsonDocument { ["_id"] = ids[1] });
+            Buffer.BlockCopy(document, 0, bytes, page.Offset + page.ReadUInt16(BasePage.CalcPositionAddr(0)) + DataBlock.P_BUFFER, document.Length);
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Rebuild(file.Filename).Count(x => x.Contains("the primary key has another _id for it")).Should().Be(type == "double" ? 0 : 1);
+        }
+
+        [Theory]
+        [InlineData(BasePage.P_PAGE_ID)]
+        [InlineData(BasePage.P_TRANSACTION_ID)]
+        public void A_damaged_log_frame_never_loses_a_document_without_a_report(int position)
+        {
+            byte[] data, log;
+            using (var dataStream = new MemoryStream())
+            using (var logStream = new MemoryStream())
+            using (var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = dataStream, LogStream = logStream, CompactStorage = CompactStorageMode.Legacy })))
+            {
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("k", "$.k");
+                rows.Insert(Enumerable.Range(1, 50).Select(Row));
+                db.Checkpoint();
+                rows.Insert(Enumerable.Range(51, 15).Select(Row));
+                rows.Delete(3);
+                rows.Insert(Enumerable.Range(66, 5).Select(Row));
+                using var dataCopy = ChecksumTestFiles.Copy(dataStream.ToArray());
+                using var logCopy = ChecksumTestFiles.Copy(logStream.ToArray());
+                ChecksumTestFiles.MakeLegacy(dataCopy, logCopy, null);
+                data = dataCopy.ToArray();
+                log = logCopy.ToArray();
+            }
+
+            // A damaged confirmation looks like the end of an unfinished transaction
+            for (var at = 0; at < log.Length; at += PAGE_SIZE)
+            {
+                if (log[at + BasePage.P_IS_CONFIRMED] != 0) continue;
+                foreach (var value in position == BasePage.P_PAGE_ID ? Enumerable.Range(0, 12).Select(x => (uint)x) : new[] { 0u, 99u })
+                {
+                    var bytes = (byte[])log.Clone();
+                    var frame = new BufferSlice(bytes, at, PAGE_SIZE);
+                    if (frame.ReadUInt32(position) == value) continue;
+                    frame.Write(value, position);
+                    using var file = new TempFile();
+                    using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+                    File.WriteAllBytes(file.Filename, data);
+                    File.WriteAllBytes(FileHelper.GetLogFile(file.Filename), bytes);
+
+                    var errors = Rebuild(file.Filename);
+
+                    using var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+                    var lost = 69 - db.GetCollectionNames().Where(x => x != "_rebuild_errors").Sum(x => db.GetCollection(x).Count());
+                    if (lost > 0) errors.Should().NotBeEmpty("frame {0} got {1}", at / PAGE_SIZE, value);
+                }
+            }
+
+            BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["k"] = id % 7, ["p"] = new string('p', id % 10 == 0 ? 9000 : 300) };
+        }
+
+        [Fact]
+        public void A_free_list_that_starts_at_a_missing_page_is_damage_in_page_list()
+        {
+            var source = new DamagedLegacyFile();
+            var last = source.PageCount;
+            source.Header.Write(last, HeaderPage.P_LAST_PAGE_ID);
+            source.Header.Write(last, HeaderPage.P_FREE_EMPTY_PAGE_ID);
+            using var stream = new MemoryStream(source.Bytes);
+            using var db = new LiteDatabase(new LiteEngine(new EngineSettings { DataStream = stream, LogStream = new MemoryStream(), ReadOnly = true, LegacyIndexScan = true }));
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => db.Execute("SELECT $ FROM $page_list").ToArray()));
+        }
+
+        private static string[] Rebuild(string filename)
+        {
+            var options = new RebuildOptions();
+            new RebuildService(new EngineSettings { Filename = filename }).Rebuild(options, Collation.Default);
+            return options.Errors.Select(x => x.Message).ToArray();
+        }
+    }
+}

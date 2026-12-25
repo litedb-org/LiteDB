@@ -51,12 +51,15 @@ also rebuilds its indexes: damage that shows only then (a free list, a page
 counter) can leave the file in the new format, with every document and the mark.
 
 5.0.6 to 5.0.11 could cut the list that leads from a document with a multikey index
-to its index nodes. No document or key is lost, so this is not damage: the first
-writable open builds the lists and indexes of such a collection again.
+to its index nodes. As long as only these lists are short, no document or key is
+lost: the first writable open builds the lists and indexes of such a collection
+again. After many updates the same releases can also have damaged the links of the
+indexes. That is reported as damage, and `AutoRebuild` restores the documents.
 
 A `Shared` connection reads on a read-only snapshot, which cannot mark the file. It
 repeats the failed read when it next opens the file for writing or is disposed, and
-sets the mark then. A reader that is still open after its connection was disposed
+sets the mark then; it does not repeat a query on `$query` or `$file`, which can
+write. A reader that is still open after its connection was disposed
 reports damage, but does not mark the file.
 
 I/O errors and wrong arguments keep their own type and never set the mark. Damage

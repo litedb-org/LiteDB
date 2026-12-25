@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using LiteDB.Engine;
 
@@ -37,6 +39,9 @@ namespace LiteDB
         {
             List<DamagedRead> before, after;
 
+            // These can write files and data
+            reads = reads.Where(x => x.Collection != null && !x.Collection.StartsWith("$query", StringComparison.OrdinalIgnoreCase) && !x.Collection.StartsWith("$file", StringComparison.OrdinalIgnoreCase)).ToArray();
+
             do
             {
                 before = Volatile.Read(ref _damagedReads);
@@ -59,22 +64,25 @@ namespace LiteDB
             var settings = _settings.Clone();
             settings.ReadTransform = null; // a callback of the user, which never finds damage
 
-            try
+            foreach (var read in reads)
             {
-                using (var engine = this.CreateEngine(false, settings))
+                try
                 {
-                    foreach (var read in reads)
+                    // Each with its own engine: an error of another reader can close it
+                    using (var engine = this.CreateEngine(false, settings))
+                    using (var reader = engine.Query(read.Collection, read.Query))
                     {
-                        using (var reader = engine.Query(read.Collection, read.Query))
-                        {
-                            while (reader.Read()) { }
-                        }
+                        while (reader.Read()) { }
                     }
                 }
-            }
-            catch (Exception ex) when (!(ex is OutOfMemoryException))
-            {
-                // The engine closed itself, and marked the file if this is damage
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.INVALID_DATAFILE_STATE)
+                {
+                    return; // The engine marked the file
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    // The caller got the error that matters
+                }
             }
         }
 
@@ -84,7 +92,8 @@ namespace LiteDB
 
             try
             {
-                if (abandoned || _engine != null || _transactionRunning) return;
+                // A caller can have moved the damaged file away already
+                if (abandoned || _engine != null || _transactionRunning || !File.Exists(_settings.Filename)) return;
 
                 RebuildRecovery.EnsureAvailable(_settings);
 #if NET8_0_OR_GREATER
@@ -94,7 +103,7 @@ namespace LiteDB
 #endif
                 using (this.OwnershipFrame(this.CallRetains)) this.ConfirmDamage();
             }
-            catch (Exception ex) when (ex is LiteException || ex is System.IO.IOException || ex is UnauthorizedAccessException)
+            catch (Exception ex) when (ex is LiteException || ex is IOException || ex is UnauthorizedAccessException)
             {
                 // Dispose must not fail because of this: the next open that reads the damage reports it again
             }

@@ -34,7 +34,7 @@ namespace LiteDB.Engine
             if (pageID != null && (uint)pageID.AsInt32 > _header.LastPageID) yield break;
 
             var result = pageID != null ?
-                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot) :
+                this.GetList((uint)pageID.AsInt32, null, transaction, snapshot, isLinked: false) :
                 this.GetAllList(transaction, snapshot);
 
             foreach (var page in result)
@@ -83,11 +83,12 @@ namespace LiteDB.Engine
             }
         }
 
-        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot)
+        private IEnumerable<BsonDocument> GetList(uint pageID, string indexName, TransactionService transaction, Snapshot snapshot, bool isLinked = true)
         {
             if (pageID == uint.MaxValue) yield break;
 
-            var page = SysDump.GetPage(snapshot, pageID, out _, out _, out _);
+            // The caller can ask for a page that no transaction wrote, but no list starts there
+            var page = isLinked ? snapshot.GetPage<BasePage>(pageID) : SysDump.GetPage(snapshot, pageID, out _, out _, out _);
             var visited = new HashSet<uint>();
 
             while (page != null)

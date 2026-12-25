@@ -109,7 +109,7 @@ namespace LiteDB.Tests.Issues
             using var db = Open(file.Filename, password, ConnectionType.Direct, autoRebuild: true);
             db.GetCollection(DamagedLegacyFile.Rows).FindAll().Select(x => x["_id"].AsInt32)
                 .Should().Contain(Enumerable.Range(1, DamagedLegacyFile.RowCount).Except(lost));
-            db.GetCollection("_rebuild_errors").Count().Should().BeGreaterThan(0);
+            db.GetCollection("_rebuild_errors").FindAll().Should().Contain(x => x["message"].AsString.StartsWith("LastPageID "));
         }
 
         [Theory]
