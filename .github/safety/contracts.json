@@ -541,6 +541,21 @@
           "proves": "A failed sync of the folder before or after the record of a one-file rebuild got its name fails the rebuild and leaves no record; the same connection writes on."
         },
         {
+          "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_dispose_in_a_callback_does_not_wait_for_a_dispose_that_waits_for_the_call",
+          "model": "exception",
+          "proves": "A Dispose from the caller's log stream during a rebuild or a checkpoint returns although another thread's Dispose already waits for that call; both threads end and the engine is closed."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_second_dispose_waits_until_the_maintenance_gave_the_files_back",
+          "model": "exception",
+          "proves": "After a Dispose inside a rebuild or a checkpoint, a further Dispose on another thread returns only when the file can be opened exclusively."
+        },
+        {
+          "test": "LiteDB.Tests/Engine/RebuildBesideDispose_Tests.cs#A_saved_commit_that_a_failed_rebuild_overtakes_is_reported_as_saved",
+          "model": "exception",
+          "proves": "A failed rebuild closes the engine under the automatic checkpoint of a saved commit and opens it again or cannot: the insert reports success, and a cold open has both rows."
+        },
+        {
           "test": "LiteDB.Tests/Engine/RebuildReopenState_Tests.cs#A_rebuild_that_waits_in_an_engine_which_a_failure_stops_reports_that_failure",
           "model": "exception",
           "proves": "A storage failure that stops the engine while the rebuild waits for another thread's transaction is what the rebuild reports; the files are neither rebuilt nor opened again, and a cold open shows only the committed row."

@@ -75,7 +75,9 @@ namespace LiteDB.Tests.Engine
             engine.Insert("rows", new[] { Row(1) }, BsonAutoId.Int32);
             if (fails) Directory.CreateDirectory(Obstacle);
             armed = true;
-            Record.Exception(() => engine.Rebuild()).Should().NotBeNull();
+            var error = Record.Exception(() => engine.Rebuild());
+            error.Should().NotBeNull();
+            if (!fails) error.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
             armed.Should().BeFalse();
             RequireUnopened(null);
             Action use = () => engine.Insert("rows", new[] { Row(2) }, BsonAutoId.Int32);
@@ -297,6 +299,7 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(unchecked((int)0x8007001F), true)] // ERROR_GEN_FAILURE
         [InlineData(unchecked((int)0x80070070), false)] // ERROR_DISK_FULL
+        [InlineData(unchecked((int)0x8007050F), false)] // ERROR_DISK_QUOTA_EXCEEDED
         [InlineData(unchecked((int)0x80070027), false)] // ERROR_HANDLE_DISK_FULL
         public void A_failed_flush_of_a_file_stream_keeps_the_engine_closed_unless_the_disk_is_full(int code, bool closed)
         {

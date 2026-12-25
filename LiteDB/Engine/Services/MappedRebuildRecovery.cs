@@ -62,8 +62,8 @@ namespace LiteDB.Engine
             }
             catch
             {
-                // No database file has moved: as for the text marker, nothing needs this guard. One that stays, or that
-                // a power loss brings back, only makes the next open confirm the original pair.
+                // No database file has moved: as for the text marker, nothing needs this guard. One that stays makes
+                // the next open confirm the original pair.
                 try { Delete(published ? markerName : pending); }
                 catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
                 throw;

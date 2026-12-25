@@ -28,7 +28,8 @@ namespace LiteDB.Tests.Engine
                 if (fails) Directory.CreateDirectory(Obstacle);
                 engine.BeforeStatePublished = () => throw new InvalidOperationException("injected publication");
                 Action rebuild = () => engine.Rebuild();
-                rebuild.Should().Throw<Exception>();
+                var error = rebuild.Should().Throw<Exception>().Which;
+                if (!fails) error.Data[RebuildService.LiveStateDataKey].Should().Be(RebuildService.LiveStateReplacement);
                 Action use = () => engine.GetCollectionNames();
                 use.Should().Throw<LiteException>().WithMessage("*injected publication*");
                 // On Windows the connection's own lock handle refuses this one until it is disposed.

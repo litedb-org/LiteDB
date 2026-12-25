@@ -63,12 +63,10 @@ namespace LiteDB.Tests.Engine
         /// The rebuild must neither create an empty database at the path nor go on in the file of somebody else:
         /// this process holds no lock on either, so a second process could write there as well.
         /// </summary>
-        [Theory]
+        [UnixTheory] // Windows keeps a file that Direct has open.
         [MemberData(nameof(Damages))]
         public void A_file_that_is_no_longer_the_admitted_one_is_not_opened(Damage damage, bool during)
         {
-            // Windows keeps a file that Direct has open.
-            if (WindowsFileRelease.IsWindows) return;
             var foreign = Path.Combine(_directory, "foreign.db");
             using (var other = new LiteDatabase(foreign)) other.GetCollection("foreign").Insert(Row(1));
             var foreignBytes = File.ReadAllBytes(foreign);

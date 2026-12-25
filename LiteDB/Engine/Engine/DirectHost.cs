@@ -37,6 +37,9 @@ namespace LiteDB.Engine
 
         private int _disposing;
 
+        /// <summary>This thread is in a callback of the call that another thread's running Dispose waits for.</summary>
+        private bool LeavesDispose() => _host?.MaintainedHere == true | _state.LeavesClose();
+
 #if TESTING
         /// <summary>The new services of this facade are set, its new state is not.</summary>
         internal System.Action BeforeStatePublished;

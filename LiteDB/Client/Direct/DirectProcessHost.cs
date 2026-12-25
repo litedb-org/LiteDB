@@ -331,8 +331,20 @@ namespace LiteDB.Client.Direct
         }
 
         // The last facade's Dispose came from a callback of the maintenance. Under the lifecycle monitor.
-        private bool _closeAfterMaintenance;
+        private volatile bool _closeAfterMaintenance;
         private TransactionMonitor _nestedOwner;
+
+        /// <summary>This thread runs the maintenance, or closes this host.</summary>
+        internal bool MaintainedHere => Monitor.IsEntered(_lifecycle);
+
+        /// <summary>
+        /// For a further Dispose of the last facade, from another thread: it returns when the files are released, which
+        /// a Dispose inside the maintenance left to the end of that.
+        /// </summary>
+        internal void WaitForNestedClose()
+        {
+            if (_closeAfterMaintenance && !this.MaintainedHere) using (UninterruptedLock.Enter(_lifecycle)) { }
+        }
 
         /// <summary>Inside maintenance, which keeps every other thread's final release out.</summary>
         internal void RequireOpen()
