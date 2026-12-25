@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 
 using static LiteDB.Constants;
 
@@ -21,6 +22,11 @@ namespace LiteDB.Engine
         /// The error is about another document that was read before, not about this content
         /// </summary>
         public bool IsTaken;
+
+        /// <summary>
+        /// A field that this version cannot keep, because the name of another one differs only in case
+        /// </summary>
+        public string LostField;
     }
 
     /// <summary>
@@ -28,6 +34,9 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class ContentReaderV7
     {
+        // how far clocks go back at the end of daylight saving time
+        private static readonly TimeSpan[] _repeatedTimes = { TimeSpan.FromMinutes(60), TimeSpan.FromMinutes(30) };
+
         private readonly DataReaderV7 _data;
 
         // ids of blocks that can be asked for again, so that no document is decoded for each entry that leads to it
@@ -57,6 +66,15 @@ namespace LiteDB.Engine
 
                 content.Document = BsonSerializer.Deserialize(content.Bytes.Data, utcDate: true);
 
+                content.LostField = FieldNamesV7.FindLost(content.Bytes.Data, content.Document, out var exactId);
+
+                // the index of v4 has the field in exactly this spelling
+                if (exactId is object)
+                {
+                    content.Document.Remove("_id");
+                    content.Document["_id"] = exactId;
+                }
+
                 var id = content.Document["_id"];
 
                 if (id.Type <= BsonType.Null || id.Type >= BsonType.MaxValue) throw PageV7.Damaged($"its _id has type {id.Type}");
@@ -71,15 +89,16 @@ namespace LiteDB.Engine
                 // the new index shifts a date without a kind by the time zone, and would not find the last one again
                 if (id.IsDateTime && id.AsDateTime == DateTime.MaxValue) content.Document["_id"] = id;
 
-                content.Id = id;
-
-                // v5 writes the numbers of array elements, which the old bytes may not have
+                // this version writes the numbers of array elements, and v4 as well: only damaged bytes do not have them
                 if (content.Bytes.Length > MAX_DOCUMENT_SIZE / 8)
                 {
                     var size = content.Document.GetBytesCount(true);
 
-                    if (size > MAX_DOCUMENT_SIZE) content.Bytes = new DocumentBytesV7 { Length = size };
+                    if (size > MAX_DOCUMENT_SIZE) throw PageV7.Damaged($"it has {size} bytes in this version, and the limit is {MAX_DOCUMENT_SIZE}");
                 }
+
+                // content with an error has no _id
+                content.Id = id;
             }
             catch (Exception ex) when (ex is IOException == false && ex is OutOfMemoryException == false)
             {
@@ -130,7 +149,8 @@ namespace LiteDB.Engine
 
             var parts = id.AsString.Split('\\');
 
-            if (parts.Length < 2 || !int.TryParse(parts[1], out var n)) return false;
+            // v4 writes five or more digits and nothing else
+            if (parts.Length != 2 || parts[1].Any(x => x < '0' || x > '9') || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return false;
 
             chunkId = new BsonDocument
             {
@@ -183,6 +203,18 @@ namespace LiteDB.Engine
             if (key.IsArray) return true;
 
             if (key.IsString) return CultureInfo.InvariantCulture.CompareInfo.Compare(key.AsString, id.AsString) == 0;
+
+            if (key.IsDocument)
+            {
+                var left = key.AsDocument;
+                var right = id.AsDocument;
+
+                return left.Count == right.Count && left.All(x => right.TryGetValue(x.Key, out var other) && (IsSameKey(x.Value, other) || IsEqualInV4(x.Value, other)));
+            }
+
+            // v4 keeps a date in the index as local time. In the hour that daylight saving time repeats, it is ambiguous, and
+            // moves when v4 writes the page again.
+            if (key.IsDateTime && _repeatedTimes.Contains((key.AsDateTime - id.AsDateTime).Duration())) return true;
 
             // the first and the last date are stored without time zone in the document only
             if (key.IsDateTime && (id.AsDateTime.Date == DateTime.MinValue.Date || id.AsDateTime.Date == DateTime.MaxValue.Date))

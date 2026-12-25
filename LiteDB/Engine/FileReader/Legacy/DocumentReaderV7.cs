@@ -28,7 +28,7 @@ namespace LiteDB.Engine
             _report = report;
             _data = new DataReaderV7(reader);
             _contents = new ContentReaderV7(_data);
-            _account = new AccountV7(reader, _contents, report) { HasGaps = hasLostCollection };
+            _account = new AccountV7(reader, _contents, indexes, report, hasLostCollection);
             _nodes = new IndexReaderV7(reader, indexes);
             _matcher = new LinkMatcherV7(reader, _nodes, indexes, _data, _contents, _account);
         }
@@ -84,12 +84,14 @@ namespace LiteDB.Engine
 
             LossV7.Report(state.Losses, state.Collection, _report);
 
+            state.ReportLostFields(_report);
+
             if (state.Unproven > 0) _account.AddUnproven(collection, state.Unproven, state.FirstUnproven);
 
             if (state.Count < documentCount)
             {
                 _report.AddCount(collection, documentCount, state.Count);
-                _account.HasGaps = true;
+                _account.HasGaps |= state.Count + state.Refused < documentCount;
             }
         }
 
@@ -107,17 +109,6 @@ namespace LiteDB.Engine
             var key = node.ReadKey();
             var page = _reader.ReadPage(address.PageID, PageV7.TYPE_DATA, out var error);
 
-            if (state.IsChunks && !(key is null) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
-            {
-                var chunks = page?.FindBlocks(address.Index);
-
-                // of two blocks with the same index, one can be an intact chunk
-                if (chunks?.Count == 1 && _indexes.IsContested(chunks[0].Position) == false) _account.Blocks.Add(chunks[0].Place);
-
-                state.AddLoss(node, true, "its _id is not the id of a file chunk");
-                return null;
-            }
-
             if (page == null) return this.ReadUnnamed(state, node, key, error, isPageLoss: true);
 
             _account.ReportDamagedPage(state.Collection, page);
@@ -133,11 +124,20 @@ namespace LiteDB.Engine
             foreach (var block in candidates)
             {
                 // two entries with the same key and the same block
-                if (state.Returned.Contains(block.Place) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
+                if ((state.Returned.Contains(block.Place) || state.LatePlaces.Contains(block.Place)) && ContentReaderV7.IsSameKey(key, _contents.GetKnown(block)?.Id)) return null;
 
                 var content = _account.ReadContent(state, block, key);
 
-                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, block, content);
+                // key and _id are the same, so v4 has this id as well
+                if (state.IsChunks && ContentReaderV7.IsSameKey(key, content.Id) && ContentReaderV7.TryConvertChunkId(key, out _) == false)
+                {
+                    _account.Blocks.Add(block.Place);
+                    state.Refused++;
+                    state.AddLoss(node, true, "its _id is not the id of a file chunk");
+                    return null;
+                }
+
+                if (ContentReaderV7.IsSameKey(key, content.Id)) return this.ReturnConfirmed(state, node, key, owner, page.IsMisnamed, block, content);
 
                 _contents.Remember(block, content);
                 first = first ?? content;
@@ -156,6 +156,8 @@ namespace LiteDB.Engine
 
                 return doc;
             }
+
+            if (first.Bytes.Data == null && first.Id is null) throw LossV7.TooLarge(state.Collection, node, true, first);
 
             var id = ReportV7.Shorten(first.Id);
 
@@ -248,12 +250,17 @@ namespace LiteDB.Engine
         /// The key is the _id of the document. Only a document with the same _id in another collection can still make it
         /// the wrong one, so check it if the page has no clear owner.
         /// </summary>
-        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, DataBlockV7 block, ContentV7 content)
+        private BsonDocument ReturnConfirmed(CollectionStateV7 state, IndexNodeV7 node, BsonValue key, DataOwnerV7 owner, bool isMisnamed, DataBlockV7 block, ContentV7 content)
         {
+            // the documents of a healthy file have their own pages, so this costs nothing there
+            if (owner == DataOwnerV7.Likely || isMisnamed) state.AddUnproven(block, content);
+
             if (owner != DataOwnerV7.Same && (owner == DataOwnerV7.Likely && _indexes.IsIntact) == false)
             {
                 if (owner == DataOwnerV7.Unknown && state.Recovery.CountEntries(key) > 1)
                 {
+                    // many entries can lead to it
+                    _contents.Remember(block, content);
                     this.AddLate(state, new LateDocumentV7 { Node = node, Primary = true, Block = block, Key = key });
                     return null;
                 }
@@ -268,11 +275,6 @@ namespace LiteDB.Engine
                 if (owner == DataOwnerV7.Unknown)
                 {
                     _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} (_id {ReportV7.Shorten(content.Id)}) was read, but entries of several collections lead to its page. It can belong to another one");
-                }
-                else
-                {
-                    state.FirstUnproven = state.FirstUnproven ?? $"{block.Position} (_id {ReportV7.Shorten(content.Id)})";
-                    state.Unproven++;
                 }
             }
 
@@ -393,6 +395,7 @@ namespace LiteDB.Engine
         {
             // an entry of another collection must not take it for one that nobody asked for
             _account.Blocks.Add(late.Block.Place);
+            state.LatePlaces.Add(late.Block.Place);
             state.Late.Add(late);
         }
 
@@ -444,11 +447,7 @@ namespace LiteDB.Engine
         {
             _account.Blocks.Add(block.Place);
 
-            if (content.Bytes.Data == null)
-            {
-                // nothing is damaged: the user can shorten the document in v4, but not after an upgrade without it
-                throw new LiteException(0, $"The document of {LossV7.Describe(node, primary)} in collection `{ReportV7.Shorten(state.Collection)}` has {content.Bytes.Length} bytes, and the limit of this version is {MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
-            }
+            if (content.Bytes.Data == null) throw LossV7.TooLarge(state.Collection, node, primary, content);
 
             // two collections can explain one damaged link. More copies would only multiply the size of a hostile file.
             if (block.IsExtended && _account.SharedChains.Contains(block.ExtendPageID))
@@ -475,16 +474,15 @@ namespace LiteDB.Engine
                 doc["_id"] = chunkId;
             }
 
-            foreach (var warning in content.Bytes.Warnings)
-            {
-                _report.Add(state.Collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} (_id {ReportV7.Shorten(content.Id)}) was read, but {warning}");
-            }
+            _report.AddWarnings(state.Collection, block, content);
 
             if (block.IsExtended)
             {
                 state.Chains.Add(block.ExtendPageID);
                 _account.AddChain(state.Collection, block, content.Id);
             }
+
+            if (content.LostField != null) state.AddLostField(block, content);
 
             state.Returned.Add(block.Place);
             state.Count++;

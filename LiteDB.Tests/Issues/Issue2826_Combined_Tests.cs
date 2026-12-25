@@ -270,7 +270,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.Upgrade(image);
 
             result.Lost.Should().BeEmpty();
-            result.Errors.Should().ContainSingle().Which.Should().Contain("is damaged behind index 2");
+            result.Errors.Should().ContainSingle().Which.Should().Contain("was repaired: the length of its index name is 1000000 instead of ");
         }
 
         [Theory]
@@ -307,7 +307,7 @@ namespace LiteDB.Tests.Issues
             var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
 
             result.Ids("rows").Should().Equal(1, 2, 3);
-            result.Messages().Should().ContainSingle().Which.Should().Contain("3 unexpected bytes");
+            result.Messages().Should().ContainSingle().Which.Should().Contain("was repaired: the length of document 3 of 3 is ");
         }
 
         [Fact]
@@ -329,7 +329,11 @@ namespace LiteDB.Tests.Issues
         [InlineData("x=1", null, null, "cannot be indexed")]
         [InlineData("é=$.data", "index", "$.data", "Index `é` of collection `rows` has the name `index`")]
         [InlineData("x=IS_MATCH($.from, 'a')", null, null, "v4 does not have its function")]
-        [InlineData("x=LPAD($.from, 1900000000, 'b')", null, null, "the length in LPAD is not a plain number")]
+        [InlineData("x=LPAD($.from, 1900000000, 'b')", null, null, "is not a plain number")]
+        [InlineData("x=LPAD($.from, 9*999*999*99, 'b')", null, null, "is not a plain number")]
+        [InlineData("x=COUNT(MAP($.tags[*]=>@+@))", null, null, "v4 does not have its function")]
+        [InlineData("x=LPAD($.f2020, 10, '0')", "x", "LPAD($.f2020,10,\"0\")", null)]
+        [InlineData("x=LOWER($.from)+'match (x)'", "x", "LOWER($.from)+\"match (x)\"", null)]
         public void Index_definitions(string definition, string name, string expression, string error)
         {
             var builder = new V7Builder { SecondIndex = definition };

@@ -17,6 +17,9 @@ namespace LiteDB.Engine
     {
         private const int MAX_EXPRESSION_SYMBOLS = 300;
 
+        // of v4, for the names and pages of all collections in the header
+        private const int MAX_COLLECTIONS_SIZE = 3000;
+
         private readonly EngineSettings _settings;
         private readonly ReportV7 _report;
 
@@ -206,6 +209,8 @@ namespace LiteDB.Engine
 
             _reader.OnMisnamed = page => _report.Add(null, page.PageID, page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType, $"Page {page.PageID} names itself {page.NamedPageID}. Its content is used only where something else confirms it");
 
+            _reader.OnRepaired = (page, message) => _report.Add(null, page.PageID, page.PageType == PageV7.TYPE_EXTEND ? PageType.Data : (PageType)page.PageType, message);
+
             if (header.Damage != null)
             {
                 _report.Add(null, 0, PageType.Header, $"The list of collections is damaged behind entry {header.Collections.Count}: {header.Damage}");
@@ -273,6 +278,9 @@ namespace LiteDB.Engine
         {
             var used = new HashSet<uint>(_collections.Values.Select(x => x.PageID));
 
+            // the header of v4 has room for less, but the names in it can be damaged
+            var space = MAX_COLLECTIONS_SIZE - _names.Sum(GetHeaderSize);
+
             // page 1 is reserved for the file locks of v4
             for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
             {
@@ -283,6 +291,14 @@ namespace LiteDB.Engine
                 var name = page.CollectionName;
 
                 if (IsValidName(name) == false || _collections.ContainsKey(name)) continue;
+
+                space -= GetHeaderSize(name);
+
+                if (space < 0)
+                {
+                    _report.Add(null, pageID, PageType.Collection, $"The page {pageID} of a collection `{name}` was found, but not its entry in the header, which has no room for more collections. It was not read");
+                    return;
+                }
 
                 var entry = failed.FindIndex(x => IsSameName(x.Key, name));
 
@@ -351,6 +367,8 @@ namespace LiteDB.Engine
 
             return name;
         }
+
+        private static int GetHeaderSize(string name) => Encoding.UTF8.GetByteCount(name) + 8;
 
         private static bool IsSameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 

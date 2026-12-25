@@ -223,7 +223,9 @@ namespace LiteDB.Tests.Issues
             foreach (var position in Issue2823_Tests.FindAll(bytes, "2nd").ToList()) Encoding.ASCII.GetBytes("_1x").CopyTo(bytes, position);
             // the page of "my-data": the length of its first index field
             var page = Issue2823_Tests.FindAll(bytes, "my-data").Select(x => x / 4096 * 4096).Single(x => bytes[x + 4] == 2);
-            bytes[Issue2823_Tests.FindAll(bytes, "_id=").First(x => x > page) - 2] = 0x7f;
+            var field = Issue2823_Tests.FindAll(bytes, "_id=").First(x => x > page);
+            bytes[field - 2] = 0x7f;
+            bytes[field] = (byte)'x'; // one wrong value alone would be repaired
             file.Write(bytes);
 
             using var db = file.Open();

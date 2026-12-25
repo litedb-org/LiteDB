@@ -74,6 +74,11 @@ namespace LiteDB.Engine
         /// </summary>
         public string Damage { get; private set; }
 
+        /// <summary>
+        /// A damaged value of the page that was repaired, so that the content is complete
+        /// </summary>
+        public string Repair { get; }
+
         // header page
         public uint LastPageID { get; private set; }
         public ushort UserVersion { get; private set; }
@@ -95,8 +100,10 @@ namespace LiteDB.Engine
         // extend page
         public byte[] Data { get; private set; }
 
-        public PageV7(uint pageID, byte[] buffer)
+        public PageV7(uint pageID, byte[] buffer, string repair = null)
         {
+            this.Repair = repair;
+
             var reader = new ByteReader(buffer);
 
             this.PageID = pageID;
@@ -113,10 +120,10 @@ namespace LiteDB.Engine
             {
                 switch (this.PageType)
                 {
-                    case TYPE_HEADER: this.ReadHeader(reader); break;
+                    case TYPE_HEADER: this.ReadHeader(reader, buffer); break;
                     case TYPE_COLLECTION: this.ReadCollection(reader); break;
-                    case TYPE_INDEX: this.ReadNodes(reader, buffer); CheckRest(reader, buffer); break;
-                    case TYPE_DATA: this.ReadBlocks(reader); CheckRest(reader, buffer); break;
+                    case TYPE_INDEX: this.ReadNodes(reader, buffer); CheckRest(reader, buffer, buffer.Length); break;
+                    case TYPE_DATA: this.ReadBlocks(reader); CheckRest(reader, buffer, buffer.Length); break;
                     case TYPE_EXTEND: this.Data = reader.ReadBytes(this.ItemCount); break;
                 }
             }
@@ -136,7 +143,7 @@ namespace LiteDB.Engine
 
         public static LiteException Damaged(string message) => new LiteException(LiteException.INVALID_DATABASE, message);
 
-        private void ReadHeader(ByteReader reader)
+        private void ReadHeader(ByteReader reader, byte[] buffer)
         {
             this.Collections = new List<KeyValuePair<string, uint>>();
 
@@ -162,6 +169,9 @@ namespace LiteDB.Engine
 
                 this.Collections.Add(new KeyValuePair<string, uint>(name, reader.ReadUInt32()));
             }
+
+            // the last byte is the recovery flag
+            CheckRest(reader, buffer, buffer.Length - 1);
         }
 
         private void ReadCollection(ByteReader reader)
@@ -171,6 +181,8 @@ namespace LiteDB.Engine
 
             // skip FreeDataPageID
             reader.Skip(4);
+
+            var wrong = 0;
 
             for (var slot = 0; slot < COLLECTION_INDEXES; slot++)
             {
@@ -192,6 +204,12 @@ namespace LiteDB.Engine
 
                 // the _id index is always in the first slot, whatever a damaged name says
                 if (field.Length > 0 || slot == 0) this.Indexes.Add(index);
+
+                // One damaged address hides nothing. A wrong length can hide indexes behind it: it moves all others, so what
+                // follows looks like free slots without the mark of a free slot.
+                if (field.Length == 0 ? index.Head.IsEmpty == false : index.Head.PageID < 2) wrong++;
+
+                if (wrong > 1 || field.IndexOf('\0') >= 0 || (slot == 0 && index.Name != "_id")) throw Damaged("an entry in its list of indexes is not valid");
             }
         }
 
@@ -248,9 +266,9 @@ namespace LiteDB.Engine
         /// <summary>
         /// v4 writes zeros behind the last item. Anything else there is an item that a damaged count hides.
         /// </summary>
-        private static void CheckRest(ByteReader reader, byte[] buffer)
+        private static void CheckRest(ByteReader reader, byte[] buffer, int end)
         {
-            for (var i = reader.Position; i < buffer.Length; i++)
+            for (var i = reader.Position; i < end; i++)
             {
                 if (buffer[i] != 0) throw Damaged("there is more content than its header counts");
             }

@@ -22,12 +22,27 @@ namespace LiteDB.Engine
 
         private readonly HashSet<uint> _misnamed = new HashSet<uint>();
 
+        // what was found out about pages that do not follow the rules of v4
+        private readonly Dictionary<uint, PageRepairV7> _repairs = new Dictionary<uint, PageRepairV7>();
+        private readonly HashSet<uint> _checked = new HashSet<uint>();
+        private readonly Dictionary<uint, bool> _exchanged = new Dictionary<uint, bool>();
+
         private PageV7 _last;
 
         /// <summary>
         /// Called once for each page whose header does not name its position
         /// </summary>
         public Action<PageV7> OnMisnamed { get; set; }
+
+        /// <summary>
+        /// Called once for each page that was repaired, with a message
+        /// </summary>
+        public Action<PageV7, string> OnRepaired { get; set; }
+
+        /// <summary>
+        /// A page behind the last page of the database was asked for, so that number can be damaged
+        /// </summary>
+        public bool IsEndExceeded { get; private set; }
 
         public PageV7 Header { get; private set; }
 
@@ -94,27 +109,81 @@ namespace LiteDB.Engine
 
             if (_last != null && _last.PageID == pageID) return _last;
 
-            var inJournal = _journal.TryGetValue(pageID, out var position);
+            var buffer = this.ReadContent(pageID);
 
-            if (inJournal == false) position = pageID;
-
-            if (position >= _filePages)
+            if (buffer == null)
             {
                 error = $"page {pageID} is past the end of the file ({_filePages} pages)";
                 return null;
             }
 
+            if (pageID >= this.ExpectedPages) this.IsEndExceeded = true;
+
+            return _last = pageID == 0 ? new PageV7(pageID, buffer) : this.CreatePage(pageID, buffer);
+        }
+
+        /// <summary>
+        /// Get the decrypted bytes of a page, or null if it is not in the file
+        /// </summary>
+        private byte[] ReadContent(uint pageID)
+        {
+            var inJournal = _journal.TryGetValue(pageID, out var position);
+
+            if (inJournal == false) position = pageID;
+            if (position >= _filePages) return null;
+
             var buffer = this.ReadBuffer(position);
 
             // v4 writes its journal without encryption, and the header is never encrypted
-            if (_aes != null && pageID > 0 && inJournal == false)
+            return _aes != null && pageID > 0 && inJournal == false ? _aes.Decrypt(buffer) : buffer;
+        }
+
+        /// <summary>
+        /// Create a page from its bytes. Repair what the rest of the file proves to be damaged.
+        /// </summary>
+        private PageV7 CreatePage(uint pageID, byte[] buffer)
+        {
+            var named = BitConverter.ToUInt32(buffer, 0);
+
+            // Each of two pages names the place of the other one: they were written to the wrong places
+            if (named != pageID && named > 1 && (_exchanged.TryGetValue(pageID, out var isExchanged) == false || isExchanged))
             {
-                buffer = _aes.Decrypt(buffer);
+                var other = this.ReadContent(named);
+
+                isExchanged = other != null && BitConverter.ToUInt32(other, 0) == pageID;
+
+                if (_exchanged.ContainsKey(pageID) == false)
+                {
+                    _exchanged[pageID] = isExchanged;
+
+                    if (isExchanged && _exchanged.ContainsKey(named) == false)
+                    {
+                        this.OnRepaired?.Invoke(new PageV7(pageID, other), $"Pages {pageID} and {named} were exchanged, as both page headers tell. Each was read from the place of the other");
+                    }
+                }
+
+                if (isExchanged) buffer = other;
             }
 
-            var page = new PageV7(pageID, buffer);
+            var isNew = _checked.Add(pageID);
 
-            return _last = page;
+            if (isNew)
+            {
+                var found = PageRepairV7.Find(buffer);
+
+                if (found != null) _repairs[pageID] = found;
+            }
+
+            if (_repairs.TryGetValue(pageID, out var repair) == false) return new PageV7(pageID, buffer);
+
+            repair.Apply(buffer);
+
+            var page = new PageV7(pageID, buffer, repair.Message);
+
+            // the pages behind the end are old copies
+            if (isNew && pageID < this.ExpectedPages) this.OnRepaired?.Invoke(page, $"Page {pageID} was repaired: {repair.Message}");
+
+            return page;
         }
 
         /// <summary>

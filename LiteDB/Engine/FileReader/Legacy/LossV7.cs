@@ -52,6 +52,12 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// Nothing is damaged: the user can shorten the document in v4, but not after an upgrade without it
+        /// </summary>
+        public static LiteException TooLarge(string collection, IndexNodeV7 node, bool primary, ContentV7 content) =>
+            new LiteException(0, $"The document of {Describe(node, primary)} in collection `{ReportV7.Shorten(collection)}` has {content.Bytes.Length} bytes, and the limit of this version is {Constants.MAX_DOCUMENT_SIZE} bytes. Make it smaller or delete it with the version of LiteDB that wrote it (v3 or v4), then upgrade again.");
+
+        /// <summary>
         /// Split a list into parts for one report each, so that no report gets too large
         /// </summary>
         public static IEnumerable<List<T>> Split<T>(IEnumerable<T> items)

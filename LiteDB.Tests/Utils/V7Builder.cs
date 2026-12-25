@@ -50,7 +50,12 @@ namespace LiteDB.Tests
         }
 
         public byte[] this[uint page] => _pages[(int)page];
-        public byte[] ToArray() => _pages.SelectMany(x => x).ToArray();
+        public byte[] ToArray()
+        {
+            var result = new byte[_pages.Count * V7Image.PageSize];
+            for (var i = 0; i < _pages.Count; i++) Buffer.BlockCopy(_pages[i], 0, result, i * V7Image.PageSize, V7Image.PageSize);
+            return result;
+        }
         public uint CollectionPage(int ordinal) => (uint)ordinal + 2;
         public void Set(uint page, int offset, uint value) => BitConverter.GetBytes(value).CopyTo(this[page], offset);
         public void Set(uint page, int offset, ushort value) => BitConverter.GetBytes(value).CopyTo(this[page], offset);
@@ -62,7 +67,7 @@ namespace LiteDB.Tests
             this.Set(entry.NodePage, entry.LinkOffset + 4, target.Index);
         }
 
-        public V7Builder Build()
+        public V7Builder Build(int headerEntries = int.MaxValue)
         {
             for (var i = 0; i < 2 + _collections.Count; i++) this.NewPage(0);
             Array.Clear(_pages[1], 0, V7Image.PageSize); // v4 never writes the page of its file locks
@@ -85,8 +90,9 @@ namespace LiteDB.Tests
                 w.Write((uint)_pages.Count - 1);
                 w.Write((ushort)0);
                 w.Write(new byte[36]);
-                w.Write((byte)_collections.Count);
-                for (var i = 0; i < _collections.Count; i++)
+                var count = Math.Min(_collections.Count, headerEntries);
+                w.Write((byte)count);
+                for (var i = 0; i < count; i++)
                 {
                     WriteText(w, _collections[i].Key);
                     w.Write(this.CollectionPage(i));
@@ -211,7 +217,7 @@ namespace LiteDB.Tests
             this.Set(page, offset + 4, address.Item2);
         }
 
-        private void WriteCollection(int ordinal, (uint, ushort) head, (uint, ushort) tail) => this.WritePage(this.CollectionPage(ordinal), 2, 0, w =>
+        private void WriteCollection(int ordinal, (uint, ushort) head, (uint, ushort) tail) => this.WritePage(this.CollectionPage(ordinal), 2, 1, w =>
         {
             WriteText(w, _collections[ordinal].Key);
             w.Write((long)_collections[ordinal].Value.Count);

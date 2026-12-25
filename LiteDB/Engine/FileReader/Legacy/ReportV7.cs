@@ -51,6 +51,14 @@ namespace LiteDB.Engine
             });
         }
 
+        public void AddWarnings(string collection, DataBlockV7 block, ContentV7 content)
+        {
+            foreach (var warning in content.Bytes.Warnings)
+            {
+                this.Add(collection, block.Position.PageID, PageType.Data, $"The document at {block.Position} (_id {Shorten(content.Id)}) was read, but {warning}");
+            }
+        }
+
         /// <summary>
         /// The document of an _id index entry was found at another place than the entry names
         /// </summary>

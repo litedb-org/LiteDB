@@ -65,20 +65,47 @@ namespace LiteDB.Tests
         {
             this.Password = encrypted ? Corpus.Password : null;
 
-            using (var zip = ZipFile.OpenRead(ArtifactFixtures.Path("litedb-4.1.4-" + (encrypted ? "encrypted" : "plain") + ".zip")))
+            var pages = encrypted ? _encryptedPages.Value : _plainPages.Value;
+
+            if (encrypted) _aes = new AesEncryption(this.Password, GetSalt(pages[0]));
+
+            _pages = pages.Select(x => (byte[])x.Clone()).ToArray();
+        }
+
+        // the decrypted fixtures: tests build hundreds of images
+        private static readonly Lazy<byte[][]> _plainPages = new Lazy<byte[][]>(() => ReadPages(null));
+        private static readonly Lazy<byte[][]> _encryptedPages = new Lazy<byte[][]>(() => ReadPages(Corpus.Password));
+
+        private static byte[] GetSalt(byte[] header) => header.Skip(25 + 27 + 1 + 12 + 20).Take(16).ToArray();
+
+        private static byte[][] ReadPages(string password)
+        {
+            byte[] bytes;
+
+            using (var zip = ZipFile.OpenRead(ArtifactFixtures.Path("litedb-4.1.4-" + (password != null ? "encrypted" : "plain") + ".zip")))
             using (var source = zip.Entries.Single().Open())
             using (var target = new MemoryStream())
             {
                 source.CopyTo(target);
-                var bytes = target.ToArray();
-                _pages = Enumerable.Range(0, bytes.Length / PageSize)
-                    .Select(i => bytes.Skip(i * PageSize).Take(PageSize).ToArray()).ToArray();
+                bytes = target.ToArray();
             }
 
-            if (encrypted == false) return;
+            var pages = new byte[bytes.Length / PageSize][];
 
-            _aes = new AesEncryption(this.Password, _pages[0].Skip(25 + 27 + 1 + 12 + 20).Take(16).ToArray());
-            for (var i = 1; i < _pages.Length; i++) _pages[i] = _aes.Decrypt(_pages[i]);
+            for (var i = 0; i < pages.Length; i++)
+            {
+                pages[i] = new byte[PageSize];
+                Buffer.BlockCopy(bytes, i * PageSize, pages[i], 0, PageSize);
+            }
+
+            if (password == null) return pages;
+
+            using (var aes = new AesEncryption(password, GetSalt(pages[0])))
+            {
+                for (var i = 1; i < pages.Length; i++) pages[i] = aes.Decrypt(pages[i]);
+            }
+
+            return pages;
         }
 
         /// <summary>Decrypted content of a page. Changes are part of the image.</summary>
@@ -90,9 +117,19 @@ namespace LiteDB.Tests
         public void Set(uint page, int offset, uint value) => BitConverter.GetBytes(value).CopyTo(_pages[page], offset);
         public void Set(uint page, int offset, ushort value) => BitConverter.GetBytes(value).CopyTo(_pages[page], offset);
 
-        public byte[] ToArray(params byte[][] journal) => _pages
-            .Select((page, i) => i == 0 || _aes == null ? page : _aes.Encrypt(page))
-            .Concat(journal).SelectMany(x => x).ToArray();
+        public byte[] ToArray(params byte[][] journal)
+        {
+            var result = new byte[(_pages.Length + journal.Length) * PageSize];
+
+            for (var i = 0; i < _pages.Length; i++)
+            {
+                Buffer.BlockCopy(i == 0 || _aes == null ? _pages[i] : _aes.Encrypt(_pages[i]), 0, result, i * PageSize, PageSize);
+            }
+
+            for (var i = 0; i < journal.Length; i++) journal[i].CopyTo(result, (_pages.Length + i) * PageSize);
+
+            return result;
+        }
 
         /// <summary>Header entry of a collection: offset of its page id</summary>
         public int HeaderEntry(string collection)

@@ -13,6 +13,13 @@ namespace LiteDB.Engine
         private readonly PageReaderV7 _reader;
         private readonly ContentReaderV7 _contents;
         private readonly ReportV7 _report;
+        private readonly IndexMapV7 _indexes;
+        private readonly bool _hasLostCollection;
+        private readonly HashSet<uint> _missingPages = new HashSet<uint>();
+
+        // first extend pages, and those that a data block names
+        private readonly HashSet<uint> _starts = new HashSet<uint>();
+        private readonly HashSet<uint> _named = new HashSet<uint>();
         private readonly HashSet<uint> _damagedPages = new HashSet<uint>();
         private readonly List<Action> _unproven = new List<Action>();
 
@@ -31,8 +38,11 @@ namespace LiteDB.Engine
         /// <summary>A collection is lost, or has fewer documents than v4 counted</summary>
         public bool HasGaps { get; set; }
 
-        public AccountV7(PageReaderV7 reader, ContentReaderV7 contents, ReportV7 report)
+        public AccountV7(PageReaderV7 reader, ContentReaderV7 contents, IndexMapV7 indexes, ReportV7 report, bool hasLostCollection)
         {
+            _indexes = indexes;
+            _hasLostCollection = hasLostCollection;
+            this.HasGaps = hasLostCollection;
             _reader = reader;
             _contents = contents;
             _report = report;
@@ -76,7 +86,7 @@ namespace LiteDB.Engine
         /// </summary>
         public void AddUnproven(string collection, int count, string first)
         {
-            _unproven.Add(() => _report.Add(collection, 0, PageType.Data, $"{count} document(s) of collection `{ReportV7.Shorten(collection)}` were read, but only one index entry leads to their pages, and other parts of the file are lost. They can belong to another collection. The first is at {first}"));
+            _unproven.Add(() => _report.Add(collection, 0, PageType.Data, $"{count} document(s) of collection `{ReportV7.Shorten(collection)}` were read, but nothing but their own index entry confirms it, and other parts of the file are lost. They can belong to another collection. The first is at {first}"));
         }
 
         /// <summary>
@@ -85,11 +95,9 @@ namespace LiteDB.Engine
         /// </summary>
         public void ReportUnreachable()
         {
-            // a document of a lost collection with the right _id looks the same as the right one
-            if (this.HasGaps)
-            {
-                foreach (var add in _unproven) add();
-            }
+            // v4 leaves pages of an undone write behind the end of the database. They matter only if something is missing or
+            // leads to them.
+            var isTailUsed = _reader.IsEndExceeded || this.HasGaps;
 
             // the end of the database is a number in the header, and can be damaged as well
             var end = _reader.IsInterrupted ? _reader.UsedPages : _reader.FilePages;
@@ -108,6 +116,8 @@ namespace LiteDB.Engine
                     if (page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) continue;
 
                     last = pageID;
+
+                    if (isTailUsed == false) continue;
                 }
 
                 // tells about a wrong page id
@@ -119,6 +129,21 @@ namespace LiteDB.Engine
                 }
 
                 if (page.PageType == PageV7.TYPE_DATA) this.ReportUnreachable(page);
+                if (page.PageType == PageV7.TYPE_EXTEND && page.PrevPageID == uint.MaxValue && page.IsMisnamed == false) _starts.Add(pageID);
+                if (page.PageType == PageV7.TYPE_INDEX && _hasLostCollection && _indexes.IsUnowned(pageID)) this.ReportMissing(page);
+            }
+
+            // their data blocks are lost, or have a damaged link and lead to another document
+            foreach (var part in LossV7.Split(_starts.Where(x => _named.Contains(x) == false)))
+            {
+                this.HasGaps = true;
+                _report.Add(null, part[0], PageType.Data, $"No data block leads to the extend pages of {part.Count} document(s), so their data blocks are lost or damaged. The first page of each: {string.Join(", ", part)}");
+            }
+
+            // a document of a lost collection with the right _id looks the same as the right one
+            if (this.HasGaps)
+            {
+                foreach (var add in _unproven) add();
             }
 
             if (last > 0)
@@ -127,13 +152,40 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// An index of a lost collection is all that still tells about documents on pages that cannot be read
+        /// </summary>
+        private void ReportMissing(PageV7 indexPage)
+        {
+            foreach (var group in indexPage.Nodes.Where(x => x.DataBlock.IsEmpty == false).GroupBy(x => x.DataBlock.PageID))
+            {
+                if (_missingPages.Contains(group.Key)) continue;
+
+                var page = _reader.ReadPage(group.Key, PageV7.TYPE_DATA, out var error);
+
+                if (page != null)
+                {
+                    if (group.All(x => page.FindBlocks(x.DataBlock.Index).Count > 0)) continue;
+
+                    error = "some of its documents are missing";
+                }
+
+                _missingPages.Add(group.Key);
+                _report.Add(null, group.Key, PageType.Data, $"Data page {group.Key} is named by index page {indexPage.PageID}, whose collection is unknown, but {error}");
+            }
+        }
+
         private void ReportUnreachable(PageV7 page)
         {
             this.ReportDamagedPage(null, page);
             this.ReportSharedChains(page);
 
+            foreach (var block in page.Blocks.Where(x => x.IsExtended)) _named.Add(block.ExtendPageID);
+
             foreach (var part in LossV7.Split(page.Blocks.Where(x => this.Blocks.Add(x.Place))))
             {
+                this.HasGaps = true;
+
                 var names = part.Select(x =>
                 {
                     var content = _contents.GetKnown(x) ?? _contents.Read(x, null);

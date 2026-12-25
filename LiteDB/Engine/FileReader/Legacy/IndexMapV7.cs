@@ -35,6 +35,9 @@ namespace LiteDB.Engine
 
             public HashSet<Index> Claims = new HashSet<Index>();
             public Index Owner;
+
+            // a page that was written to a wrong place: its content belongs to another index
+            public bool IsForeign;
         }
 
         private readonly PageReaderV7 _reader;
@@ -99,6 +102,16 @@ namespace LiteDB.Engine
         /// An _id index entry names this data block
         /// </summary>
         public bool IsReferenced(AddressV7 block) => _owners.IsReferenced(block);
+
+        /// <summary>
+        /// The index page is not part of an index of any readable collection
+        /// </summary>
+        public bool IsUnowned(uint pageID)
+        {
+            this.LoadSecondary();
+
+            return _groups.TryGetValue(pageID, out var group) == false || group.Owner == null;
+        }
 
         /// <summary>
         /// Tell whether a data page belongs to the collection. v4 never puts documents of two collections into one page.
@@ -186,7 +199,7 @@ namespace LiteDB.Engine
             tail?.Claims.Add(index);
 
             // the first node has nothing before it, the last node has nothing behind it
-            index.Intact = head != null && head == tail &&
+            index.Intact = head != null && head == tail && head.IsForeign == false &&
                 this.FindNode(info.Head)?.Prev[0].IsEmpty == true &&
                 this.FindNode(info.Tail)?.Next[0].IsEmpty == true;
 
@@ -220,7 +233,7 @@ namespace LiteDB.Engine
                 {
                     var group = this.GetGroup(pageID);
 
-                    if (group != null && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
+                    if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.Count == 1) Assign(group, index);
                 }
             }
 
@@ -237,7 +250,7 @@ namespace LiteDB.Engine
                     {
                         var group = this.GetGroup(pageID);
 
-                        if (group != null && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
+                        if (group != null && group.IsForeign == false && group.Owner == null && group.Claims.All(x => x == index)) Assign(group, index);
                     }
                 }
             }
@@ -288,6 +301,8 @@ namespace LiteDB.Engine
                     AddProblem(group, page.PageID, $"Index page {page.PageID} is damaged behind entry {page.Nodes.Count} of {page.ItemCount}: {page.Damage}");
                 }
 
+                if (page.IsMisnamed && this.IsForeign(page)) group.IsForeign = true;
+
                 foreach (var node in page.Nodes)
                 {
                     for (var level = 0; level < node.Next.Length; level++)
@@ -300,6 +315,14 @@ namespace LiteDB.Engine
 
             return group;
         }
+
+        /// <summary>
+        /// The links between the entries of a page name the page itself. If they name another place, as the page header does,
+        /// and no entry confirms a link, the page is not where it belongs.
+        /// </summary>
+        private bool IsForeign(PageV7 page) =>
+            page.Nodes.Any(x => x.Next[0].PageID == page.NamedPageID) &&
+            page.Nodes.Any(x => IsConfirmed(x, this.FindNode(x.Next[0]), 0, true) || IsConfirmed(x, this.FindNode(x.Prev[0]), 0, false)) == false;
 
         private void Follow(Group group, IndexNodeV7 node, int level, bool next, Queue<uint> pending)
         {

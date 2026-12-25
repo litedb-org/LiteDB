@@ -59,11 +59,12 @@ internal static class Program
         {
             using var db = new LiteDatabase(new ConnectionString { Filename = databasePath, Upgrade = true });
             var documents = new[] { "integers", "guids", "objectids", "strings" }.Sum(x => db.GetCollection(x).FindAll().Count());
-            var errors = db.GetCollection("_rebuild_errors").Count();
+            var errors = db.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString).ToList();
 
-            if (documents != 1023 || errors != 1)
+            // one report names the document, and the other the count of its collection
+            if (documents != 1023 || errors.Count != 2 || !errors[0].Contains("(_id ") || !errors[1].EndsWith("and 255 were read"))
             {
-                throw new InvalidOperationException($"The upgrade kept {documents} documents and reported {errors} errors, expected 1023 and 1.");
+                throw new InvalidOperationException($"The upgrade kept {documents} of 1024 documents and reported: {string.Join(" | ", errors)}");
             }
 
             return false;

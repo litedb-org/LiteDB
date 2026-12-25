@@ -20,6 +20,9 @@ namespace LiteDB.Engine
         public BlockSetV7 LostAddresses = new BlockSetV7();
         public List<LossV7> Losses = new List<LossV7>();
 
+        // documents that are in the file and in the right place, but not in the result
+        public long Refused;
+
         // ids of returned documents that have no _id index entry with this key
         public HashSet<BsonValue> ExtraIds = new HashSet<BsonValue>();
 
@@ -32,12 +35,36 @@ namespace LiteDB.Engine
         // documents whose _id is damaged, or that another one has as well. They come last, so that the upgrade keeps the
         // other one.
         public List<LateDocumentV7> Late = new List<LateDocumentV7>();
+        public BlockSetV7 LatePlaces = new BlockSetV7();
 
         // documents that only their own index entry confirms, although parts of other indexes are lost
         public int Unproven;
         public string FirstUnproven;
 
+        // documents that lost a field, because the name of another one differs only in case
+        public int LostFields;
+        public string FirstLostField;
+
         public bool IsChunks => this.Collection == "_chunks";
+
+        public void AddUnproven(DataBlockV7 block, ContentV7 content)
+        {
+            this.FirstUnproven = this.FirstUnproven ?? $"{block.Position} (_id {ReportV7.Shorten(content.Id)})";
+            this.Unproven++;
+        }
+
+        public void AddLostField(DataBlockV7 block, ContentV7 content)
+        {
+            this.FirstLostField = this.FirstLostField ?? $"the one at {block.Position} (_id {ReportV7.Shorten(content.Id)}) with `{ReportV7.Shorten(content.LostField)}`";
+            this.LostFields++;
+        }
+
+        public void ReportLostFields(ReportV7 report)
+        {
+            if (this.LostFields == 0) return;
+
+            report.Add(this.Collection, 0, PageType.Data, $"{this.LostFields} document(s) of collection `{this.Collection}` have fields whose names differ only in case. This version keeps one of them. The first is {this.FirstLostField}");
+        }
 
         public void AddLoss(IndexNodeV7 node, bool primary, string reason, Exception error = null, bool isPageLoss = false)
         {

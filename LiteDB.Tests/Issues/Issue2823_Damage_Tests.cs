@@ -134,9 +134,9 @@ namespace LiteDB.Tests.Issues
             builder.Build();
             SetId(builder, rows[1], 3);
 
-            // the length of the document, or that of the block
+            // the length of the document, and that of the block: one of them alone would be repaired
             if (isPageDamaged) builder.Set(rows[2].Page, rows[2].BlockOffset + 6, (ushort)60000);
-            else builder.Set(rows[2].Page, rows[2].BlockOffset + 8, 2147483647u);
+            builder.Set(rows[2].Page, rows[2].BlockOffset + 8, 2147483647u);
 
             var (docs, errors) = Read(builder);
 
@@ -365,11 +365,12 @@ namespace LiteDB.Tests.Issues
             builder.Add("rows", Document(1, "a"));
             builder.Build();
             builder[0][GetCountOffset(builder[0], "rows")] = 0;
+            Array.Clear(builder[builder.CollectionPage(0)], 25, 4096 - 25);
             builder[builder.CollectionPage(0)][4] = 77;
 
             var messages = Issue2826_Fixture.UpgradeAny(builder.ToArray()).Messages();
 
-            messages.Should().OnlyHaveUniqueItems().And.Contain(x => x.Contains("unknown type 77"));
+            messages.Should().OnlyHaveUniqueItems().And.Contain(x => x.Contains("its type is 77"));
         }
 
         internal static V7Builder BuildWithSecondIndex(out List<V7Builder.Entry> rows, int second = 2, int third = 3, int size = 20)

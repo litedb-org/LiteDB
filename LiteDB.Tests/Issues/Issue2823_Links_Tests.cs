@@ -20,23 +20,23 @@ namespace LiteDB.Tests.Issues
         [InlineData("1 2 3 4", 900, "id2=2 0>1 1>page1", "1 r0, 4 r3, 2 r1, 2 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "at r2 was read last: its _id is 2")]
         [InlineData("1 2 3 3 5", 900, "key0=5 2>0 3>x 0>3", "2 r1, 5 r4, 3 r3, 1 r0, 3 r2", ":4 (_id 3) was read at r3", ":3 (_id 3) has _id 1", "at r2 was read last: its _id is 3", ":1 (_id 5) was not found")]
         [InlineData("1 2 2", 900, "1>0 0>x", "2 r2, 1 r0, 2 r1", "(_id 1) was read at r0", ":2 (_id 2) was read at r1")]
-        [InlineData("1 2 3", 3900, "1>2 2>none", "1 r0, 2 r1", "(_id 2) was read at r1", "1 document(s) on page 5 were not copied", "v4 counted 3 documents")]
+        [InlineData("1 2 3", 3900, "1>2 2>none", "1 r0, 2 r1", "(_id 2) was read at r1", "1 document(s) on page 4 were not copied", "The first is at r0 (_id 1)", "v4 counted 3 documents")]
         [InlineData("1 2 3 4", 20, "size2 index2=1", "1 r0, 3 r2, 4 r3", "(_id 3) was read at r1 (number 3", "(_id 2) at r1 cannot be read", "v4 counted 4 documents")]
         [InlineData("1 2 3 3", 20, "size2 index2=1", "1 r0, 3 r3, 3 r2", ":3 (_id 3) was read at r1 (number 3", "(_id 2) at r1 cannot be read", "v4 counted 4 documents")]
         [InlineData("1 2 2 2 2 3", 20, "index1=3", "1 r0, 2 r2, 2 r1, 2 r4, 3 r5, 2 r3", ":2 (_id 2) was read at r3 (number 4")]
         [InlineData("1 2 3 4 4", 20, "3>2 4>0", "1 r0, 2 r1, 3 r2, 4 r3, 4 r4", ":4 (_id 4) was read at r3", ":5 (_id 4) was read at r4")]
         [InlineData("1 2 3 4", 900, "0>x 1>0 2>1 3>2", "4 r3, 1 r0, 2 r1, 3 r2", "(_id 1) was read at r0", "(_id 2) was read at r1", "(_id 3) was read at r2", "(_id 4) was read at r3")]
         [InlineData("1 2 2 2 3", 20, "key1=2 id3=2 1>3 0>1 3>0 2>4 4>2", "2 r3, 1 r0, 2 r1, 2 r2, 3 r4", ":1 (_id 1) was read at r0", ":3 (_id 2) was read at r1", ":4 (_id 2) was read at r2", ":5 (_id 3) was read at r4")]
-        [InlineData("1 1 1 2", 9000, "extend0=2 1>0 3>2", "1 r2, 2 r3, 1 r1", "(_id 2) was read at r3", "(_id 1) was read at r1", "their collection is unknown: r2 (_id 1)", "v4 counted 4 documents")]
-        [InlineData("1 1 3", 9000, "extend1=0", "1 r0, 3 r2", "(_id 1) at r1 cannot be read: its extend page", "One of them has the content of the other", "v4 counted 3 documents")]
+        [InlineData("1 1 1 2", 9000, "extend0=2 1>0 3>2", "1 r2, 2 r3, 1 r1", "(_id 2) was read at r3", "(_id 1) was read at r1", "their collection is unknown: r2 (_id 1)", "No data block leads to the extend pages of 1 document(s)", "v4 counted 4 documents")]
+        [InlineData("1 1 1", 9000, "extend2=0", "1 r0, 1 r1", "(_id 1) at r2 cannot be read: its extend page", "One of them has the content of the other", "No data block leads to the extend pages of 1 document(s)", "v4 counted 3 documents")]
         public void Documents_arrive_once_and_the_report_names_the_right_entries(string ids, int size, string damages, string documents, params string[] rows)
         {
             var builder = new V7Builder();
             var entries = builder.Add("rows", ids.Split(' ').Select((x, i) => Issue2823_Damage_Tests.Document(int.Parse(x), "r" + i, size > 3000 && i % 2 == 1 ? 20 : size)).ToArray());
-            var temp = builder.Add("temp", Issue2823_Damage_Tests.Document(11, "t", size));
+            var temp = damages.Contains("temp") ? builder.Add("temp", Issue2823_Damage_Tests.Document(11, "t", size)) : null;
             builder.Build();
 
-            foreach (var damage in damages.Split(' ')) Damage(builder, entries, temp[0], damage);
+            foreach (var damage in damages.Split(' ')) Damage(builder, entries, temp?[0], damage);
 
             var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
             for (var i = 0; i < entries.Count; i++) errors = errors.Select(x => x.Replace(entries[i].Address + " ", "r" + i + " ")).ToList();
@@ -97,7 +97,7 @@ namespace LiteDB.Tests.Issues
             var (docs, errors) = Issue2823_Damage_Tests.Read(builder);
 
             docs["_chunks"].Select(x => x.Split(' ').Last()).Should().BeEquivalentTo("0", "1", "2");
-            errors.Should().ContainSingle(x => x.Contains("is not the id of a file chunk"));
+            errors.Should().HaveCount(3).And.ContainSingle(x => x.Contains("(_id \"fx00001\") was not found"));
         }
 
         private static void Damage(V7Builder builder, List<V7Builder.Entry> entries, V7Builder.Entry other, string damage)
