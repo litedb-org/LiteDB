@@ -488,8 +488,9 @@ namespace LiteDB.Engine
 
         protected virtual void Dispose(bool disposing)
         {
-            if (disposing) _monitor?.DrainHandleCalls();
+            // First: a handle call can wait for a thread that waits behind the Rebuild.
             if (disposing) _host?.BeginDispose(_lifetime);
+            if (disposing) _monitor?.DrainHandleCalls();
             if (_host == null) this.Close();
             else _lifetime?.Dispose();
         }
