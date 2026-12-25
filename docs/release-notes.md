@@ -724,8 +724,9 @@ already saved in the log: the document was there after a reopen, and a retry ins
 succeeds. The failure stays visible:
 
 - The event `AutomaticCheckpointFailed` is raised on [`LiteDB.Shared`](#litedbshared-diagnostic-events), for Direct databases too.
-- A Direct database is stopped, and its next call throws the `IOException` above. A Shared connection starts the
-  next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
+- A Direct database is stopped, and its next call throws the `IOException` above, or a `LiteException`
+  (`ENGINE_DISPOSED`) with the cause inside when that was no I/O error, for example denied access. A Shared connection
+  starts the next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
 - The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
 - A two-file Shared connection (`Shared One File=false`, and always below .NET 8) also checkpoints when a call closes its
   engine, from 50 log pages on. A failure of that checkpoint raises the same event: the log stays for the next call.
