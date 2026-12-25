@@ -369,7 +369,11 @@ namespace LiteDB
             {
                 object dictKey;
                 TypeConverter keyConverter = TypeDescriptor.GetConverter(keyType);
-                if (keyConverter.CanConvertFrom(typeof(string)))
+                if (keyType == typeof(DateTimeOffset) && TryReadDateTimeOffsetKey(element.Key, out var date))
+                {
+                    dictKey = date;
+                }
+                else if (keyConverter.CanConvertFrom(typeof(string)))
                 {
                     // Here, we deserialize the key based on its type, even though it's a string. This is because
                     // BsonDocuments only support string keys (not BsonValue).
@@ -388,6 +392,14 @@ namespace LiteDB
                 dict[dictKey] = dictValue;
             }
         }
+
+        /// <summary>
+        /// The round-trip format, or the spelling of earlier versions: they wrote the current culture, which is most
+        /// likely still the reader's. "03.04.2024" and "03/04/2024" are valid, but other dates, in the invariant culture.
+        /// </summary>
+        private static bool TryReadDateTimeOffsetKey(string key, out DateTimeOffset date) =>
+            DateTimeOffset.TryParseExact(key, "o", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ||
+            DateTimeOffset.TryParse(key, CultureInfo.CurrentCulture, DateTimeStyles.None, out date);
 
         /// <summary>
         /// Populate a mapped object from its BSON fields.

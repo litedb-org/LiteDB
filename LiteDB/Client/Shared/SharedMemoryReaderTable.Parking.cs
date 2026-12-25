@@ -84,11 +84,28 @@ namespace LiteDB.Client.Shared
         private void LeaveIdleLocked()
         {
             Authority.Rebind(Admission.Identity);
+            this.HoldFiles(true);
             _idle = false;
             _stamp = null;
             SharedIdleTicker.Unregister(this);
             this.PublishIdleUntil(0);
             Interlocked.Exchange(ref ReadCache.LingerDeadline, 0);
+        }
+
+        /// <summary>
+        /// Idle, the retained snapshots keep their open files but not .NET's lock on them (Unix, <see
+        /// cref="LiteEngine.HoldReadLocks"/>): the files may be replaced, and the stamp notices it. Taken back before
+        /// the stamp is compared, so nothing can be replaced between that and the reuse. Nobody else uses the
+        /// snapshots here: the participant is idle, its cache timer at most closes one.
+        /// </summary>
+        private void HoldFiles(bool hold)
+        {
+            try
+            {
+                ReadCache.Snapshot?.Engine.HoldReadLocks(hold);
+                ProtectedSnapshot.HoldReadLocks(hold);
+            }
+            catch (Exception) { /* A snapshot without its lock back is not used (ReadLocksReleased). */ }
         }
 
         // Caller holds the gate.
@@ -130,8 +147,7 @@ namespace LiteDB.Client.Shared
             {
                 if (!this.ParkableLocked()) return Refused("participant-in-use");
                 if (!this.TryEnterIdle(stamp)) { facade.RefuseStamp(); return Refused("not-clean"); }
-                _facades--;
-                if (facade.Writable) _writableFacades--;
+                this.RemoveFacadeLocked(facade);
                 facade.SurrenderLocked(this);
                 _parked = connection;
                 _parkedFingerprint = fingerprint;

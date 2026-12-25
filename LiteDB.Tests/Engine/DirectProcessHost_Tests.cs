@@ -120,38 +120,34 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData("password")]
-        [InlineData("readonly")]
-        [InlineData("durability")]
-        [InlineData("cache")]
-        [InlineData("collation")]
-        [InlineData("pages")]
-        [InlineData("upgrade")]
-        [InlineData("compact")]
-        [InlineData("temp-stream")]
-        [InlineData("log-stream")]
-        [InlineData("read-transform")]
-        public void Incompatible_attach_fails_without_releasing_or_modifying_owner(string setting)
+        [InlineData("readonly", "ReadOnly")]
+        [InlineData("durability", "DurableCommits")]
+        [InlineData("cache", "CacheSize")]
+        [InlineData("collation", "Collation")]
+        [InlineData("pages", "TransactionPageLimit")]
+        [InlineData("compact", "CompactStorage")]
+        [InlineData("temp-stream", "TempStream")]
+        [InlineData("log-stream", "LogStream")]
+        [InlineData("read-transform", "ReadTransform")]
+        public void Incompatible_attach_fails_without_releasing_or_modifying_owner(string setting, string named)
         {
             using var first = Open();
             first.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
             var settings = new EngineSettings { Filename = Filename };
             switch (setting)
             {
-                case "password": settings.Password = "wrong"; break;
                 case "readonly": settings.ReadOnly = true; break;
                 case "durability": settings.DurableCommits = false; break;
                 case "cache": settings.CacheSize = 1024 * 1024; break;
                 case "collation": settings.Collation = new Collation("en-US/None"); break;
                 case "pages": settings.TransactionPageLimit = 1; break;
-                case "upgrade": settings.Upgrade = true; break;
                 case "compact": settings.CompactStorage = CompactStorageMode.Legacy; break;
                 case "temp-stream": settings.TempStream = new MemoryStream(); break;
                 case "log-stream": settings.LogStream = new MemoryStream(); break;
                 case "read-transform": settings.ReadTransform = (collection, value) => value; break;
             }
             Action attach = () => { using var engine = new LiteEngine(settings); };
-            attach.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*");
+            attach.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Direct engine settings*: " + named + " differs*");
             Assert.NotNull(first.GetCollection("docs").FindById(1));
         }
 

@@ -134,19 +134,22 @@ namespace LiteDB.Internals
             using var detached = new ManualResetEventSlim();
             SharedMemoryFinalClose.FinalCloseStage = stage => { if (stage == "dms-released") detached.Set(); };
             var inspected = 0;
+            var released = false;
             SharedParticipantRegistry.AttachStage = stage =>
             {
                 if (stage != "inspecting" || Interlocked.Exchange(ref inspected, 1) != 0) return;
                 Expire();
                 SharedIdleTicker.Tick();
                 // Without a lifetime pin the drain unmaps the participant now. With one, it
-                // waits for this inspection and the wait below times out.
-                detached.Wait(TimeSpan.FromSeconds(1));
+                // waits for this inspection and the wait below times out. (A read-only participant
+                // has no final close, so it reaches no stage: its close says that it is over.)
+                released = SpinWait.SpinUntil(() => detached.IsSet || idle.Closed, TimeSpan.FromSeconds(1));
             };
             using (var db = new LiteDatabase(Connection(Lingering, readOnly)))
             {
                 SharedParticipantRegistry.AttachStage = null;
                 inspected.Should().Be(1);
+                released.Should().BeFalse("the drain releases nothing while an opener inspects the participant");
                 Engine(db).MappedReaderTable.Should().NotBeSameAs(idle, "the participant closed under the opener, which went cold");
                 Docs(db).Should().Equal("1=saved");
                 if (!readOnly) db.GetCollection("docs").Insert(Row(2));

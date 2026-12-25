@@ -135,7 +135,8 @@ namespace LiteDB.Client.Shared
                         // its first opener typed (D-33: a creator's path keeps the typed name).
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
-                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
+                                { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
                         if (!shared && entry.ReadOnly != settings.ReadOnly) return NamedOnly(entry);
                         if (NeedsWritableLock(entry, file))
@@ -216,7 +217,8 @@ namespace LiteDB.Client.Shared
             // Claim before probing: unlike concurrent claimants cannot both pass.
             file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
             if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
-                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching. " +
+                    "A .NET Framework, netstandard2.0 or 32-bit process next to a 64-bit .NET 8+ process needs Shared One File=false in the .NET 8+ process.");
         }
 
         // The caller also owns the path fence. Conversion proves absence of every
@@ -384,6 +386,7 @@ namespace LiteDB.Client.Shared
         private sealed class LocalConflictException : IOException
         {
             internal LocalConflictException(string message) : base(message) { }
+            internal string PreviousPath;
         }
     }
 }

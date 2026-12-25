@@ -110,6 +110,8 @@ namespace LiteDB.Client.Shared
                     (!table.Reads.TryRead(out _) || table.Authority.Map.Load(SharedMemoryLayout.WriterOwner) != 0)) return false;
             }
             catch (InvalidOperationException) { return false; }
+            // Another password: the file may have been replaced since. The cold open says what is wrong with it.
+            catch (LiteException) { return false; }
             // Never reuse anything retained across the interval unless the
             // files at the path are still the stamped ones (design v2 4.2).
             mismatch = admissionIdentity != null && admissionIdentity != table.Admission.Identity
@@ -280,6 +282,22 @@ namespace LiteDB.Client.Shared
             ReleaseIdleForOpen(settings.Filename, waitForClose: false);
         }
 
+        /// <summary>
+        /// Run an open that takes native admission, with no lock held. This process's idle participant holds the
+        /// file under the path it was opened with. When the file was moved since, the open at the new path finds it
+        /// only by the file's identity, in the refusal: release that participant, or wait for its close that began
+        /// from idle, and open once more. One in use stays, and so does the refusal.
+        /// </summary>
+        internal static T OpenAfterMove<T>(Func<T> open)
+        {
+            string previous;
+            try { return open(); }
+            catch (System.IO.IOException error) when (NativeAdmission.PreviousPath(error) != null) { previous = NativeAdmission.PreviousPath(error); }
+            LiteDB.Utils.Reachability.Sometimes("situation:linger-released-at-previous-path");
+            if (Entries.TryGetValue(previous, out var entry)) entry.Table?.ReleaseIdle(waitForClose: false);
+            return open();
+        }
+
         internal static void ReleaseAllIdle()
         {
             foreach (var entry in Entries.Values) entry.Table?.ReleaseIdle();
@@ -308,35 +326,29 @@ namespace LiteDB.Client.Shared
         private static void RequireCompatible(SharedMemoryReaderTable table, EngineSettings requested)
         {
             var captured = table.Settings;
-            try
-            {
-                Func<string, BsonValue, BsonValue> transform = null;
-                if (table.HasReadTransform && !table.ReadTransform.TryGetTarget(out transform) ||
-                    !ReferenceEquals(transform, requested.ReadTransform))
-                    throw new InvalidOperationException("Shared read transforms differ.");
-                var opening = requested.Clone();
-                opening.ReadTransform = null;
-                // Access is enforced by each facade's own core/snapshot settings.
-                // The table owns coordination, not a shared writable storage core.
-                // Final close follows the most capable access that attached (NoteAccess),
-                // not this first table's captured ReadOnly.
-                if (!captured.SharedOneFileOverride.HasValue && !requested.SharedOneFileOverride.HasValue)
-                    opening.ReadOnly = captured.ReadOnly;
-                // A sort-spill TempStream belongs to each facade's own core (CreateEngine uses the facade's
-                // settings), as on the lease-file path. Direct's same-stream rule guards one shared engine.
-                opening.TempStream = captured.TempStream;
-                // LegacyIndexScan is not compared: it acts in each facade's own core, which refuses an unmigrated file itself.
-                DirectHostSettings.RequireCompatible(captured, opening, captured.Collation.ToString(), legacyScan: false);
-                if (captured.SharedLingerMilliseconds != requested.SharedLingerMilliseconds)
-                    throw new InvalidOperationException("Shared linger settings differ.");
-                if (captured.SharedMutexNameStrategy != requested.SharedMutexNameStrategy ||
-                    !ReferenceEquals(captured.SharedReaderFiles, requested.SharedReaderFiles))
-                    throw new InvalidOperationException("Shared opening settings differ.");
-            }
-            catch (InvalidOperationException error)
-            {
-                throw new InvalidOperationException("Incompatible Shared engine settings for an already-open physical database. Close all facades and results before changing settings.", error);
-            }
+            DirectHostSettings.RequirePassword(captured.Password, requested.Password);
+            var opening = requested.Clone();
+            // Compared here: the table keeps the first facade's transform weakly.
+            opening.ReadTransform = null;
+            // Access is enforced by each facade's own core/snapshot settings.
+            // The table owns coordination, not a shared writable storage core.
+            // Final close follows the most capable access that attached (NoteAccess),
+            // not this first table's captured ReadOnly.
+            opening.ReadOnly = captured.ReadOnly;
+            // A sort-spill TempStream belongs to each facade's own core (CreateEngine uses the facade's
+            // settings), as on the lease-file path. Direct's same-stream rule guards one shared engine.
+            opening.TempStream = captured.TempStream;
+            // LegacyIndexScan is not compared: it acts in each facade's own core, which refuses an unmigrated file itself.
+            opening.EffectiveCheckpointSyncs();
+            Func<string, BsonValue, BsonValue> transform = null;
+            var option = table.HasReadTransform && !table.ReadTransform.TryGetTarget(out transform) || !ReferenceEquals(transform, requested.ReadTransform)
+                ? nameof(EngineSettings.ReadTransform)
+                : DirectHostSettings.FirstDifference(captured, opening, captured.Collation.ToString()) ??
+                  (captured.SharedLinger != requested.SharedLinger ? nameof(EngineSettings.SharedLinger)
+                  : captured.SharedMutexNameStrategy != requested.SharedMutexNameStrategy ? nameof(EngineSettings.SharedMutexNameStrategy)
+                  : !ReferenceEquals(captured.SharedReaderFiles, requested.SharedReaderFiles) ? nameof(EngineSettings.SharedReaderFiles) : null);
+            if (option != null) throw new InvalidOperationException("Incompatible Shared engine settings for an already-open physical database: " +
+                option + " differs. Close all facades and results before changing settings.");
             // Capacity/size requests deliberately do not participate: live header
             // declarations win for every later opener, including local facades.
         }

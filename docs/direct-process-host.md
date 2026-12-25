@@ -108,9 +108,13 @@ the page is read; on Windows that can only delay the deletion or replacement of 
 ## Settings and maintenance
 
 Attach validates password, read-only mode, durability, compact storage, legacy
-scan mode, effective cache/page limits, initial size, migration limit, requested
-collation, upgrade/rebuild flags, invalid-time policy/timezone, read transform and
-custom `LogStream`/`TempStream` (both by reference). The host holds a read transform
+scan mode, effective cache/page limits, requested collation, invalid-time
+policy/timezone, read transform and custom `LogStream`/`TempStream` (both by
+reference). A refusal names the first option that differs; another password fails
+with `LiteException` 217 (or 216 for a file without one), as the first open would.
+Options that only act while a file is opened, created or converted are not
+compared, because the host has the file open already: `Upgrade`, `AutoRebuild`,
+`InitialSize` and `IndexMigrationLimitSize`. The host holds a read transform
 only weakly, so a callback that captures its facade cannot keep that facade alive;
 each facade roots its own delegate. A host whose callback was collected while its
 final release is pending still counts as having one and refuses every attach.

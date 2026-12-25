@@ -132,12 +132,6 @@ namespace LiteDB.Client.Shared
         internal bool IdleCheckpointDue { get { lock (_gate) return _facades == 1 && _versions.Count == 0; } }
 
         /// <summary>
-        /// The disposing writable connection is the participant's last writable one (review r-linger-onp5-round2
-        /// G1): read-only connections of this process may remain, and they never write, so the step is due now.
-        /// </summary>
-        internal bool LastWritableFacade { get { lock (_gate) return _writableFacades == 1; } }
-
-        /// <summary>
         /// Another process is attached: a slot other than ours is marked ready and its owner
         /// holds the slot lock. This is attachment, not writer pressure: an attached process
         /// that asks for nothing counts, a request ticket or a queued local caller does not.
@@ -223,29 +217,6 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        // This process's last writable connection is leaving (SharedMemoryLayout.Leaving).
-        private volatile bool _leaving;
-
-        /// <summary>The last writable connection starts its idle step: from now on this process is not in use.</summary>
-        internal void PublishLeaving()
-        {
-            try
-            {
-                if (Authority.Slot < 0) return;
-                _leaving = true;
-                Authority.Map.Store(Authority.Block + SharedMemoryLayout.Leaving, 1);
-            }
-            catch (Exception) { /* A hint only: without it the process counts as in use. */ }
-        }
-
-        /// <summary>Another connection of this process attached: it may write, so the process is in use again.</summary>
-        internal void WithdrawLeaving()
-        {
-            if (!_leaving) return;
-            _leaving = false;
-            try { Authority.Map.Store(Authority.Block + SharedMemoryLayout.Leaving, 0); }
-            catch (Exception) { /* The next claim zeroes the block. */ }
-        }
         // Same-process exclusive openers wait this long for a close that began from idle.
 #if DEBUG || TESTING
         internal static TimeSpan IdleCloseWait = TimeSpan.FromSeconds(5); // tests shorten the bound
@@ -456,6 +427,7 @@ namespace LiteDB.Client.Shared
             {
                 if (!_idle) return SharedIdleMismatch.None;
                 stamp = _stamp;
+                this.HoldFiles(true);
             }
             return stamp?.Validate(this) ?? SharedIdleMismatch.Foreign;
         }
@@ -471,6 +443,7 @@ namespace LiteDB.Client.Shared
             _references = 1;
             Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
             _stamp = stamp;
+            this.HoldFiles(false);
             _idle = true;
             _committed = false;
             _optedOut = false;

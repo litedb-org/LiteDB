@@ -2916,7 +2916,7 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Reopen_while_the_idle_participant_drains_goes_cold_without_an_error",
           "model": "interleaving",
-          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends; the writable and the read-only opener go cold without an error."
+          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends (for one second neither its final close nor its close ends, for a writable and a read-only participant); the writable and the read-only opener then go cold without an error."
         }
       ],
       "gap": "In-process interleavings only; the attach itself is unchanged by linger slice S3a."

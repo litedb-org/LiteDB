@@ -28,25 +28,13 @@ namespace LiteDB.Engine
             try { filename = canonicalFilename ?? LiteDB.Client.Shared.DatabaseFileIdentity.CanonicalPath(settings.Filename); }
             catch (DirectoryNotFoundException) { return; } // no guard can exist in an absent parent
             var marker = GetMarkerFilename(filename);
-            try
-            {
-                // FileInfo returns -1 for absence without throwing on every open,
-                // but still throws on access/IO errors. File.Exists would hide those
-                // errors and could admit an incompletely installed database.
-                if (new FileInfo(marker).Attributes == (FileAttributes)(-1)) return;
-            }
-            catch (FileNotFoundException) { return; }
-            catch (DirectoryNotFoundException) { return; }
-            catch (PathTooLongException)
-            {
-                // The sidecar name can exceed a limit even when the data/WAL names
-                // fit. Establish absence by listing the parent, not by ignoring IO
-                // errors. Conservative case/Unicode matching also covers aliases.
-                var directory = Path.GetDirectoryName(Path.GetFullPath(settings.Filename));
-                var name = Path.GetFileName(marker).Normalize();
-                if (!Directory.EnumerateFileSystemEntries(directory).Any(entry =>
-                    string.Equals(Path.GetFileName(entry).Normalize(), name, StringComparison.OrdinalIgnoreCase))) return;
-            }
+            if (!MarkerExists(settings, marker)) return;
+
+            // The guard of a rebuild that another thread or process is just installing goes away by itself. Every
+            // rebuild holds the path fence for as long as its guard exists: a guard that is still there inside
+            // the fence was left behind. A rebuild that takes longer than the fence waits is reported as busy.
+            using var fence = LiteDB.Client.Shared.NativeAdmission.EnterPathOfRebuild(filename);
+            if (fence != null && !MarkerExists(settings, marker)) return;
 
             if (settings.SharedOneFile)
             {
@@ -61,6 +49,30 @@ namespace LiteDB.Engine
                 "Preserve all of them. The original database is its data file together with its log file, and each of the two " +
                 "can be at its live name or at its backup name: a backup that exists is the original. Put both back at their " +
                 "live names before removing this marker. The data file without its log can miss committed transactions.", marker);
+        }
+
+        private static bool MarkerExists(EngineSettings settings, string marker)
+        {
+            try
+            {
+                // FileInfo returns -1 for absence without throwing on every open,
+                // but still throws on access/IO errors. File.Exists would hide those
+                // errors and could admit an incompletely installed database.
+                if (new FileInfo(marker).Attributes == (FileAttributes)(-1)) return false;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (PathTooLongException)
+            {
+                // The sidecar name can exceed a limit even when the data/WAL names
+                // fit. Establish absence by listing the parent, not by ignoring IO
+                // errors. Conservative case/Unicode matching also covers aliases.
+                var directory = Path.GetDirectoryName(Path.GetFullPath(settings.Filename));
+                var name = Path.GetFileName(marker).Normalize();
+                if (!Directory.EnumerateFileSystemEntries(directory).Any(entry =>
+                    string.Equals(Path.GetFileName(entry).Normalize(), name, StringComparison.OrdinalIgnoreCase))) return false;
+            }
+            return true;
         }
 
         internal static void Begin(EngineSettings settings, string backup, string backupLog, string candidate)

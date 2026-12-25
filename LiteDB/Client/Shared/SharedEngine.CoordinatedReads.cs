@@ -165,7 +165,7 @@ namespace LiteDB
             lock (_snapshotGate)
             {
                 snapshot = _cachedSnapshot;
-                if (snapshot == null || !this.TryReadStatus(out var status, hint: true) ||
+                if (snapshot == null || snapshot.Engine.ReadLocksReleased || !this.TryReadStatus(out var status, hint: true) ||
                     status.Version != snapshot.Status.Version || !status.SameStorage(snapshot.Status)) return null;
 #if DEBUG || TESTING
                 CoordinationStage?.Invoke("cached-status");

@@ -57,14 +57,19 @@ namespace LiteDB.Client.Shared
             if (writable) this.WithdrawLeaving();
 #endif
         }
-        internal void DetachFacade(bool writable = false, bool stampRefused = false)
+        internal void DetachFacade(SharedMemoryReaders facade, bool stampRefused)
         {
-            lock (_gate)
-            {
-                _facades--;
-                if (writable) _writableFacades--;
-            }
+            lock (_gate) this.RemoveFacadeLocked(facade);
             this.Release(stampRefused);
+        }
+
+        // Caller holds the gate.
+        private void RemoveFacadeLocked(SharedMemoryReaders facade)
+        {
+            _facades--;
+            if (facade.Writable) _writableFacades--;
+            if (facade.Leaving) _leavingFacades--;
+            facade.Leaving = false;
         }
         internal IDisposable Maintain(EngineSettings settings) => new SharedMemoryMaintenance(this, settings);
         public IDisposable TryEnterTruncate() => SharedMemoryTruncate.TryEnter(Authority, Settings.Filename);

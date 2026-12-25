@@ -257,7 +257,7 @@ connection first runs one checkpoint (as 5.0.21 did on every close) and empties
 No writer tenure, main mutex or WRITE lock survives `Dispose`, and a commit by
 another process ends the idle state at the next 20 ms tick.
 
-**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
+**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file, also when `.db` and `-log` are copied together: a release between the two copies moves the commits from `-log` into `.db`, and the pair then misses them. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
 `DurableCommits=false` syncs and publishes its own commits when its tenure ends,
 then lingers next to that WAL while it is below 50 pages instead of running the
 idle checkpoint; the release completes the `.db` file. A killed process loses
@@ -294,7 +294,17 @@ another tool are refused (sharing violation) for up to the interval after the
 last `Dispose`, for at most 8 databases per process. Call
 `LiteDatabase.ReleaseIdle(filename)` (or `ReleaseAllIdle()`) after disposing
 every owner and before such an operation, or set `shared linger=0`. On Linux and
-macOS the operations succeed; the next open sees the new file.
+macOS the operations succeed, also `File.Copy` over the database and
+`File.Create`; the next open sees the new file.
+
+**A file moved while another process lingers (every platform).** A process that
+moves or renames a database after its own last `Dispose` opens it under the new
+name at once. When *another* process lingers on it, the new name does not lead to
+that process: the open is refused with an `IOException` until that process's
+interval ends. Call `LiteDatabase.ReleaseIdle` with the previous name, or
+`ReleaseAllIdle()`, in that process before the move, or set `shared linger=0`
+there. The message names this. On macOS FAT and exFAT volumes this applies to the
+same process as well.
 
 **Checking that `.db` alone is complete.** The contract belongs to the last
 writable connection to leave: when it was writable and no other process has the
@@ -307,14 +317,20 @@ example a read-only process left last, another writable process was attached, or
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
 (Informational, with a reason). Callers that need a hard guarantee call
 `Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
-together needs no check.
+together needs no check with durable commits (the default). With
+`durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
+release at the end of the interval can fall between the two copies.
 
 **Mixed runtimes.** The coordination that lets a process ask a lingering one to
 leave exists only in .NET 8 and later builds. A .NET Framework or netstandard2.0
 process that opens the file exclusively (Direct mode) next to a lingering .NET 8+
 process is refused until the interval ends, in every release. In mixed-runtime
-deployments set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle` there
-before the other process opens the file.
+deployments of that kind set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle`
+there before the other process opens the file. When both kinds of process open the file
+with `connection=shared`, set `Shared One File=false` in the .NET 8+ processes instead:
+.NET Framework, netstandard2.0 and 32-bit processes use the older coordination files, the
+two families refuse each other ("Incompatible Shared coordination ABI family"), and
+`shared linger=0` does not change that.
 
 **Reserved key.** The connection-string key `shared linger checkpoint` is
 reserved for a possible later opt-out from the idle checkpoint (lingering with
@@ -910,17 +926,17 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   typed collections work as before. See [AOT](AOT.md).
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
-- **Typed dictionary keys are read and written with the invariant culture**
-  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+- **Typed dictionary keys are read and written with the invariant culture.** 5.0.21 wrote them with the current
   culture: a `Dictionary<double, T>` written under a culture with a decimal comma
   stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
   the dictionary is a member of a mapped entity, and with the key converter's
   `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
   rewrite such documents (read them as `BsonDocument` and rename the keys to the
-  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
-  with the current culture but read with the invariant culture, so under a culture
-  such as de-DE they read back as a different date or fail (a known open bug of
-  the dev line).
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are written in the
+  round-trip format (`"2024-04-03T10:20:30.0000000+02:00"`). Earlier versions wrote
+  them with the current culture, and 5.0.21 could not read them back into an entity;
+  v6 reads such keys with the current culture, so read them once under the culture
+  that wrote them and save. Saving writes the new spelling.
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21

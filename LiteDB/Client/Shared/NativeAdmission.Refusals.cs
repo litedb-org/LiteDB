@@ -19,5 +19,14 @@ namespace LiteDB.Client.Shared
 
         internal static bool IsRefusedByAnotherProcess(Exception error) =>
             error != null && error.Data[RefusedByAnotherProcessKey] is bool refused && refused;
+
+        /// <summary>The path under which a one-file Shared participant of this process holds the file that an open
+        /// at another path was refused, or null for any other error: the file was moved, or it is an alias.</summary>
+        internal static string PreviousPath(Exception error) => (error.InnerException as LocalConflictException)?.PreviousPath;
+
+        /// <summary>For a file another process holds: nothing at its new name leads to a process that only lingers.</summary>
+        internal const string MovedFileHint = "If the file was moved or renamed, a process that closed it can still linger on its previous name " +
+            "for up to its linger time (shared linger, default 1000 ms): in that process call LiteDatabase.ReleaseAllIdle() before the move, " +
+            "or set shared linger=0.";
     }
 }

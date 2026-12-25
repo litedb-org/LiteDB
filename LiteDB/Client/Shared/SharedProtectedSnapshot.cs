@@ -24,7 +24,7 @@ namespace LiteDB.Client.Shared
             try
             {
                 var map = _authority.Map;
-                if (!abandoned && core.CanRetainSharedSnapshot &&
+                if (!abandoned && core.CanRetainSharedSnapshot && !core.ReadLocksReleased &&
                     _sequence == map.Load(SharedMemoryLayout.Control + 8) &&
                     _tenure == map.Load(SharedMemoryLayout.WriterTenureEpoch) &&
                     _reuse == map.Load(SharedMemoryLayout.ReuseEpoch) &&
@@ -40,6 +40,8 @@ namespace LiteDB.Client.Shared
             core.Dispose();
             return null;
         }
+
+        internal void HoldReadLocks(bool hold) => _engine?.HoldReadLocks(hold);
 
         internal void Park(LiteEngine core)
         {
