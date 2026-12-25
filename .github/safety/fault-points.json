@@ -2992,6 +2992,10 @@
     {
       "protocol": "shared reader leases",
       "transition": "Reader lease-file publication, renewal and expiry have observer stages only (CoordinationStage); no registered fault point interrupts them."
+    },
+    {
+      "protocol": "sort file",
+      "transition": "A leftover sort file that the password does not open is emptied before its first use. No hook interrupts it: the file holds nothing that anybody needs, and an open after a crash there finds it empty or as before."
     }
   ],
   "inheritedObserverDescriptions": {
