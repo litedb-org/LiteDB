@@ -540,6 +540,14 @@ Not affected: `ulong` members of mapped classes, which both versions store as In
 values that a Double holds exactly, such as everything up to 2^53. Field values above
 `long.MaxValue` become negative Int64s in v6, so `n > 0` and sorting change for them.
 
+To see whether a file has such keys, count them. Do the same for each other field that may
+hold a large `ulong`. Doubles that your application stored as Doubles are counted too:
+
+```csharp
+const double limit = 9007199254740992; // 2^53
+var affected = col.FindAll().Count(doc => doc["_id"].IsDouble && doc["_id"].AsDouble >= limit);
+```
+
 `(double)id` is the value 5.0.21 used. It finds the old documents, and
 `doc["_id"] = (double)id` keeps writing them as before:
 
@@ -548,8 +556,13 @@ var doc = col.FindById((double)id);
 var mine = col.Find(Query.EQ("user", (double)id));
 ```
 
+v6 does not look for the rounded value by itself: two IDs can round to the same Double, and
+an `Update` or `Delete` could then change the wrong document. So rewrite the keys once, or
+keep using `(double)id`.
+
 The file does not contain the exact ID, so a rewrite needs the IDs from your application.
-This loop gives each known ID its exact key. It can run again, also for IDs you learn later:
+**Run it on a copy of the database first**, and check the result there. This loop gives each
+known ID its exact key. It can run again, also for IDs you learn later:
 
 ```csharp
 var twice = new List<ulong>();
@@ -567,10 +580,19 @@ foreach (ulong id in knownIds)
 db.Commit();
 ```
 
+Then count again: what is left has an ID that was not in `knownIds`. `twice` lists the IDs
+that have an old and a new document; the loop changes neither.
+
 For another field, also one that refers to such a key, look the documents up with
-`(double)id`, assign `doc["user"] = id` and `Update` them. IDs that round to the same Double shared one document in 5.0.21, where the
-last write won: the loop gives it to the first of them, so check a field that tells them
-apart if your IDs can be that close (IDs around 10^18 round to steps of 128).
+`(double)id`, assign `doc["user"] = id` and `Update` them.
+
+**Two IDs that round to the same Double** shared one document in 5.0.21, where the last write
+won. IDs around 10^18 round to steps of 128. The loop gives that document to the first of the
+two in `knownIds`, which can be the wrong one, and the other ID finds nothing. In another
+field, the documents of both IDs hold the same number, and `(double)id` finds them all. The
+file cannot tell the two apart: if your IDs can be that close, compare a field that can
+before you rewrite.
+
 [Tests](../LiteDB.Tests/Document/UnsignedKeyMigration_Tests.cs) run the loop as it stands here.
 
 ### Compiled packages
