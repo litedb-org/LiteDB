@@ -204,12 +204,35 @@ is a local disk for the database:
 
 | Setup | Storage | Opt-in, or the local alternative |
 |---|---|---|
-| Azure App Service (Linux, and Windows `D:\home`) with the database under `/home` | SMB share (Azure Files) | Opt in, or keep the database on the instance's local disk (`/tmp`, `D:\local`) |
-| AWS EFS volumes (EC2, ECS, EKS, Lambda) | NFS v4 | Opt in, or use an EBS volume or instance storage |
+| Azure App Service (Linux, and Windows `D:\home`) with the database under `/home` | SMB share (Azure Files) | Opt in with a single writer ([what that takes](#azure-app-service)), or host the app where it gets a disk of its own, such as a VM or Kubernetes with Azure Disk. App Service has no local disk that keeps data: `/tmp` and `D:\local` are emptied |
+| AWS EFS volumes (EC2, ECS, EKS, Lambda) | NFS v4 | Opt in with a single writer, or use an EBS volume that outlives the instance, task or pod. Instance storage and the disk of a container or a Lambda function (`/tmp`) are lost with it: caches only. A Lambda function cannot attach EBS, and runs several copies at once |
 | Azure Files and GCP Filestore volumes, and other NFS or SMB persistent volumes in Kubernetes | SMB or NFS | Opt in, or use a block-storage volume (Azure Disk, Persistent Disk, EBS) |
 | Rootless Podman on `fuse-overlayfs`, with the database inside the container's own file system | FUSE | Opt in, or put the database on a volume (a host directory or a named volume) |
 | WSL2 with the database under `/mnt/c` (or any Windows drive) | 9p | Opt in, or keep the database in the WSL file system (`~`) |
 | Docker Desktop (macOS, Windows) bind mounts of host directories | virtiofs, gRPC FUSE or 9p | Opt in, or use a named volume |
+
+#### Azure App Service
+
+`/tmp` on Linux and `D:\local` (`%SystemDrive%\local`) on Windows are temporary. App
+Service empties them when the app restarts or moves to another machine, and each
+instance has its own. Put only a database there that you can lose, such as a cache
+or an index that the app can build again.
+
+A database with real data stays under `/home` (`D:\home`), opened with
+`Admission=unsafe-shared-storage`, as 5.0.21 opened it. No lock keeps a second
+process out there, and two processes that write at the same time can destroy the
+file. So make sure that there is one:
+
+- Run one instance: no scale-out, no autoscale.
+- Give every deployment slot its own database file.
+- A restart, a deployment or a move can start the new process before the old one
+  has ended. Stop the app before you deploy, and set the app setting
+  `WEBSITE_DISABLE_OVERLAPPED_RECYCLING=1`. App Service can still move the app to
+  another machine on its own, which that setting does not cover, so this risk never
+  goes away entirely.
+- Back up the file regularly, while the app is stopped.
+
+If you cannot accept that risk, use a host with its own disk, or a database server.
 
 Dispose every facade deterministically. Disposing one does not close its peers;
 the final release closes storage. Readers do not keep a Direct host alive after
