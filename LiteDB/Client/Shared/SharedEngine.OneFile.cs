@@ -71,6 +71,17 @@ namespace LiteDB
             }
         }
 
+        // Created by an account that may not write the database, -shm would belong to that account, and the
+        // accounts that do write could not open it. One that is there already is used or refused as usual.
+        private bool WouldLockOutWriters()
+        {
+#if NET8_0_OR_GREATER
+            return !File.Exists(SharedMemoryAuthority.PathFor(_settings.Filename)) && DatabaseFileRights.IsReaderOnly(_settings.Filename);
+#else
+            return false;
+#endif
+        }
+
         // Darwin keeps admission in <directory>/.litedb-admission/<identity>.lock, so in a directory
         // without create rights the default read-only open fails at admission, before the mapped
         // authority (UnauthorizedAccess, or EACCES/EROFS/EPERM from the lock file). It keeps the

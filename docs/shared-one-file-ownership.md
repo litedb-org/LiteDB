@@ -373,7 +373,8 @@ file that is being created, a wrong password), 60 seconds count.
    last visible change: once per second the opener compares length and write time of
    the data file, the log, and the temporary files of sorting and rebuild. While they
    change it goes on waiting; a process that hangs or is suspended ends the wait
-   after `TIMEOUT`. A 200 MB file of 5.0.21 converted in 37 to 44 seconds here, with
+   after `TIMEOUT`, unless another process, attached already, writes to the database
+   meanwhile: its changes count too. A 200 MB file of 5.0.21 converted in 37 to 44 seconds here, with
    pauses of up to 3.6 seconds between two changes. Pauses grow with the file: raise
    `TIMEOUT` before the upgrade of a file of several gigabytes, or open it once alone.
 2. **For the writer** (the request's turn, the turnstile and main), when another

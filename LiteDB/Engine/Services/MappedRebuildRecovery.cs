@@ -38,6 +38,8 @@ namespace LiteDB.Engine
             using (var marker = new FileStream(pending, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
+                // Any account that may write to the database can finish the recovery, and has to read this.
+                DatabaseFileRights.Copy(pending, filename);
                 marker.Write(payload, 0, payload.Length);
                 using var sha = SHA256.Create();
                 var hash = sha.ComputeHash(payload);
@@ -84,7 +86,7 @@ namespace LiteDB.Engine
                 {
                     mainHeld = main.TryEnter(TimeSpan.FromSeconds(5), out _);
                     if (!mainHeld) return false;
-                    locks.EnterWrite(abandonedOwner: true);
+                    locks.EnterWrite(wait: true);
                     Stage("recovery-exclusive");
                     var marker = RebuildRecovery.GetMarkerFilename(settings.Filename);
                     if (!FileHelper.ExistsOrThrow(marker)) return true;
