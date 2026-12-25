@@ -62,7 +62,8 @@ namespace LiteDB.Tests.Engine
             var seen = new List<UnixFileMode>();
             FileStreamFactory.AroundOpen = (path, access, share, stream) =>
             {
-                if (path == Log && access != FileAccess.Read && File.Exists(Log)) lock (seen) seen.Add(File.GetUnixFileMode(Log));
+                // macOS: the temporary directory is behind a link, and the engine opens the real path.
+                if (path.EndsWith(Log, StringComparison.Ordinal) && access != FileAccess.Read && File.Exists(Log)) lock (seen) seen.Add(File.GetUnixFileMode(Log));
             };
             try
             {

@@ -21,7 +21,11 @@ namespace LiteDB.Tests.Engine
 
         public WindowsRamDisk_Tests() => Directory.CreateDirectory(_directory);
 
-        public void Dispose() => Directory.Delete(_directory, true);
+        public void Dispose()
+        {
+            LiteDatabase.ReleaseAllIdle(); // Windows deletes no file that a lingering Shared engine keeps open
+            Directory.Delete(_directory, true);
+        }
 
         // Before: "Canonical database path failed (native error 1)" in every mode, also with the opt-in.
         [Theory]

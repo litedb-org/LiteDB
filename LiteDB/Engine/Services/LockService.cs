@@ -145,13 +145,18 @@ namespace LiteDB.Engine
 #endif
             using var own = TransactionWaitBudget.Of(_budgetKey);
             var timeout = TransactionWaitBudget.Timeout(_getTimeout());
-            if (_transaction.TryEnterWriteLock(timeout) == false) throw LiteException.LockTimeout("exclusive", timeout);
+            if (_transaction.TryEnterWriteLock(timeout, refusable: true) == false) throw LiteException.LockTimeout("exclusive", timeout);
 
 #if DEBUG || TESTING
             AfterExclusiveAdmission?.Invoke();
 #endif
             return true;
         }
+
+        /// <summary>
+        /// The database is closing: a thread that waits in <see cref="EnterExclusive"/>, or would, gets ENGINE_DISPOSED.
+        /// </summary>
+        internal void RefuseExclusiveWait(bool refuse) => _transaction.RefuseWriterWait(refuse);
 
         /// <summary>
         /// Try exclusive mode, optionally queueing briefly behind readers. Timeout returns false, and so

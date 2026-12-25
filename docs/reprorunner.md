@@ -89,11 +89,11 @@ ReproRunner) picks up the change automatically.
   - `tier` - `pr` selects one eligible image per platform; `full` selects all eligible images.
   - `include-regressions` - manual dispatch only; run historical repros retired in favor of normal tests.
 
-The main CI workflow on ordinary PRs runs the complete test suite on Linux .NET 8/.NET 10, Windows .NET 10,
-and Windows .NET Framework 4.8.1: six jobs including the two builds. They do not
-start ReproRunner's inventory or execution jobs. Separate migration compatibility
-and path-triggered fuzz/performance workflows retain their own jobs. The `full-ci` label opts into
-full coverage; pushes to `dev` and nightly CI also run the full tier. Full tests
+The main CI workflow on ordinary PRs runs the complete test suite on Linux .NET 8/.NET 10. Windows .NET 10,
+.NET Framework 4.8.1 and macOS .NET 10 run after a merge to `dev` or with the label `ci-platforms`
+([CI tiers](rules/safety-evidence.md#ci-tiers)). None of these runs
+start ReproRunner's inventory or execution jobs. Path-triggered fuzz/performance workflows retain
+their own jobs. The nightly CI runs the full tier with the repros, and the `full-ci` label does so on a PR. Full tests
 retain verified .NET 9 runtimes, x86, ARM64, macOS, and the second Windows image.
 Shared-process tests run in the normal suite; x86 diagnostics and repeated insert
 checks share the Windows test job instead of duplicating the matrix.
