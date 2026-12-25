@@ -45,8 +45,8 @@ namespace LiteDB.Tests.Engine
 
                 using var db = new LiteDatabase(file.Filename);
                 var rows = db.GetCollection("rows");
-                rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(right))).Count().Should().Be(1);
-                rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(wrong))).Count().Should().Be(0);
+                CountByIndex(rows, "t", "$.t = @0", right).Should().Be(1);
+                CountByIndex(rows, "t", "$.t = @0", wrong).Should().Be(0);
                 rows.Insert(new BsonDocument { ["t"] = wrong });
                 rows.Count().Should().Be(2);
             }
@@ -76,8 +76,8 @@ namespace LiteDB.Tests.Engine
 
             using var db = new LiteDatabase(file.Filename);
             var rows = db.GetCollection("rows");
-            rows.Query().Where(BsonExpression.Create("$.n = @0", new BsonValue(19.99m))).Count().Should().Be(1);
-            rows.Query().Where(BsonExpression.Create("$.t = @0", new BsonValue(instant))).Count().Should().Be(1);
+            CountByIndex(rows, "n", "$.n = @0", 19.99m).Should().Be(1);
+            CountByIndex(rows, "t", "$.t = @0", instant).Should().Be(1);
         }
 
         /// <summary>A stored null key has the size of the MinValue that the document holds now, but MinValue is no valid key.</summary>
@@ -174,7 +174,7 @@ namespace LiteDB.Tests.Engine
             using (var db = new LiteDatabase(file.Filename))
             {
                 var rows = db.GetCollection("rows");
-                int Count(string condition, DateTime value) => rows.Query().Where(BsonExpression.Create(condition, new BsonValue(value))).Count();
+                int Count(string condition, DateTime value) => CountByIndex(rows, condition.Substring(2, condition.IndexOf(' ') - 2), condition, value);
 
                 Count("$.t = @0", shifted).Should().Be(1);
                 Count("$.t = @0", shifted.AddHours(1)).Should().Be(0);
@@ -189,6 +189,13 @@ namespace LiteDB.Tests.Engine
                 Count("$.t = @0", DateTime.MaxValue).Should().Be(count / 2 - 1);
                 Count("$.t = @0", DateTime.MinValue).Should().Be(count / 2);
             }
+        }
+
+        private static int CountByIndex(ILiteCollection<BsonDocument> rows, string index, string condition, BsonValue value)
+        {
+            var query = rows.Query().Where(BsonExpression.Create(condition, value));
+            query.GetPlan()["index"]["name"].AsString.Should().Be(index);
+            return query.Count();
         }
     }
 }

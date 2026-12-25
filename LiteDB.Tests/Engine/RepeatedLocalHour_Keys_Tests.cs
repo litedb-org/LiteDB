@@ -153,10 +153,13 @@ namespace LiteDB.Tests.Engine
         public void Only_expressions_with_the_same_keys_for_utc_and_local_dates_read_utc()
         {
             using var local = new LocalZone("Europe/Vienna");
-            var stored = BsonSerializer.Serialize(Row(new DateTime(2020, 7, 1, 22, 30, 0, DateTimeKind.Utc), 7));
-            string Keys(string source, bool utcDate)
+            // an ordinary hour, and both passes of the repeated one
+            var ordinary = new DateTime(2020, 7, 1, 22, 30, 0, DateTimeKind.Utc);
+            var repeated = new DateTime(2020, 10, 25, 0, 30, 0, DateTimeKind.Utc);
+            string Keys(string source, DateTime instant, bool utcDate)
             {
-                var keys = BsonExpression.Create(source).GetIndexKeys(BsonSerializer.Deserialize(stored, utcDate), Collation.Binary);
+                var document = BsonSerializer.Deserialize(BsonSerializer.Serialize(Row(instant, 7)), utcDate);
+                var keys = BsonExpression.Create(source).GetIndexKeys(document, Collation.Binary);
                 return JsonSerializer.Serialize(new BsonArray(keys));
             }
 
@@ -171,7 +174,8 @@ namespace LiteDB.Tests.Engine
             }))
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeTrue(source);
-                Keys(source, true).Should().Be(Keys(source, false), source);
+                foreach (var instant in new[] { ordinary, repeated, repeated.AddHours(1) })
+                    Keys(source, instant, true).Should().Be(Keys(source, instant, false), "{0} at {1:u}", source, instant);
             }
 
             foreach (var source in new[]
@@ -182,7 +186,7 @@ namespace LiteDB.Tests.Engine
             })
             {
                 IndexDateKind.IsIrrelevant(BsonExpression.Create(source)).Should().BeFalse(source);
-                Keys(source, true).Should().NotBe(Keys(source, false), source);
+                Keys(source, ordinary, true).Should().NotBe(Keys(source, ordinary, false), source);
             }
 
             foreach (var source in new[] { "STRING($.t)", "DATEADD('h', 1, $.t)", "TO_LOCAL($.t)", "'' + $.t", "JSON(STRING($.t))" })
