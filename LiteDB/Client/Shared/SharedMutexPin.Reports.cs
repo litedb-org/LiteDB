@@ -45,7 +45,10 @@ namespace LiteDB.Client.Shared
             if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
         }
 
-        /// <summary>On the holder, after its last step: let the waiters go on.</summary>
+        /// <summary>
+        /// On the holder, after its last step: let the waiters go on. Without a waiter the holder raises the reports,
+        /// at once: a Dispose that finds the pin released may return and end the process.
+        /// </summary>
         private void SetReleased(CloseReports.Scope reports)
         {
             List<CloseReports.Report> mine;
@@ -56,7 +59,9 @@ namespace LiteDB.Client.Shared
                 UninterruptedLock.Set(_released);
                 mine = _waiters == 0 ? this.TakeReportsLocked() : null;
             }
-            CloseReports.Raise(mine);
+            if (mine == null) return;
+            // No interrupt of the application can wait on this thread, so nothing is looked for first.
+            foreach (var report in mine) report.Raise();
         }
 
         private List<CloseReports.Report> TakeReportsLocked()

@@ -758,7 +758,8 @@ whose log sync failed.
 A failed write or sync also stops a Direct engine or the current Shared engine, and the call that met it throws. No
 checkpoint may follow such a failure. If the connection is then disposed and its log still has content, `CloseFailed` names
 that earlier failure. After a writer in another process failed or was killed, the last Shared connection to leave runs no checkpoint
-either, because only the next open may repair its work: `CloseFailed` says so. With `CHECKPOINT = 0`, as the connection
+either, because only the next open may repair its work: `CloseFailed` says so. The same failure can be reported once in each process
+that met it. With `CHECKPOINT = 0`, as the connection
 last read it, neither is reported, because the log is left by choice. If only the checkpoint at the end of a Shared call failed, the connection goes on and event 6 reports
 it (#2821).
 
@@ -778,8 +779,8 @@ An application that closes the streams of a stream database before the database 
 A `Dispose` that met a call of another thread in its last moment could fail its final checkpoint with "Cannot access a
 closed file", without any disk fault. That is fixed.
 
-A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, or while another
-process has the database open. So an application that copies the `.db` file alone should:
+A close can also leave the log without a failure, for example with `CHECKPOINT = 0`, beside an open reader, while a call
+still runs on another thread, or while another process has the database open. So an application that copies the `.db` file alone should:
 
 1. close its readers and keep other writers out,
 2. call `Checkpoint()`, which throws when it fails, and then `Dispose`,

@@ -91,8 +91,12 @@ namespace LiteDB.Tests.Issues
             var report = events.All.Should().ContainSingle("one failure is reported once").Subject;
             // With linger on this close has had its own event since before #3047.
             report.Id.Should().Be(linger > 0 ? 1 : 7);
-            if (linger == 0) report.Log.Should().Be("kept");
             report.Message.Should().Contain("Device sync of");
+            if (linger == 0)
+            {
+                report.Log.Should().Be("kept");
+                report.Type.Should().Be("LiteDB.FileSyncException");
+            }
             new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
             file.VerifyRows(0, 1);
         }

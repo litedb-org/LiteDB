@@ -82,8 +82,13 @@ namespace LiteDB.Client.Shared
                 // A disposed facade may linger after POSIX unlink/replacement.
                 // Final close must never create a new file at that old name or
                 // checkpoint its retained WAL into a different physical file.
-                using (var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false))
+                try
+                {
+                    using var current = DatabaseFileIdentity.Open(table.Settings.Filename, true, false);
                     if (DatabaseFileIdentity.Read(current) != table.Admission.Identity) return SharedFinalCloseResult.Alone;
+                }
+                // The files were moved or deleted: nothing to checkpoint into, as with another file at the path.
+                catch (Exception gone) when (gone is FileNotFoundException || gone is DirectoryNotFoundException) { return SharedFinalCloseResult.Alone; }
                 // The stamp was compared before this close became exclusive. Nobody else is
                 // attached now, so the content words are final, and they alone decide whether an
                 // idle drain opens storage. Moved: a process committed and could not truncate

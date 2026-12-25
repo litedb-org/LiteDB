@@ -10,7 +10,7 @@ namespace LiteDB
     {
         /// <summary>What a final close reports when it met the unfinished work of a writer that nobody saw fail.</summary>
         internal static IOException WriterEndedEarly() => new IOException(
-            "The final checkpoint did not run, because an earlier writer failed, was killed or ended before it finished. The next open recovers the log file.");
+            "The final checkpoint did not run, because an earlier writer, in this or another process, failed, was killed or ended before it finished. The next open recovers the log file.");
 
         // CHECKPOINT = 0, as the last engine of this connection saw it: the log is left by the user's choice.
         private volatile bool _checkpointOff;

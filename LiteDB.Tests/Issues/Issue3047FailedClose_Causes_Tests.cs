@@ -79,7 +79,7 @@ namespace LiteDB.Tests.Issues
             {
                 var report = events.All.Should().ContainSingle().Subject;
                 report.Log.Should().Be("kept");
-                report.Message.Should().Contain("earlier writer failed, was killed or ended");
+                report.Message.Should().Contain("earlier writer, in this or another process, failed");
             }
             new FileInfo(file.Log).Length.Should().BeGreaterThan(0);
             file.VerifyAtLeast(0, 1);
@@ -108,7 +108,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>
-        /// A failure that a later open recovered from is over, whoever opened: a writer that then ends early is news.
+        /// A failure that a later open recovered from is over: a writer that then ends early is news.
         /// </summary>
         [Fact]
         public void Recovered_failure_hides_no_later_one()
@@ -130,7 +130,7 @@ namespace LiteDB.Tests.Issues
             db.Dispose();
             events.All.Should().HaveCount(2);
             events.All[0].Message.Should().Contain("Device sync of");
-            events.All[1].Message.Should().Contain("earlier writer failed, was killed or ended");
+            events.All[1].Message.Should().Contain("earlier writer, in this or another process, failed");
             file.VerifyAtLeast(0);
         }
 
@@ -206,7 +206,7 @@ namespace LiteDB.Tests.Issues
             var report = events.All.Should().ContainSingle().Subject;
             report.Id.Should().Be(7);
             report.Log.Should().Be("kept");
-            report.Message.Should().Contain("earlier writer failed, was killed or ended");
+            report.Message.Should().Contain("earlier writer, in this or another process, failed");
             file.VerifyRows(0, 1);
         }
 
