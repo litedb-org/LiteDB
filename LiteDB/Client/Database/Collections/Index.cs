@@ -167,11 +167,6 @@ namespace LiteDB
         {
             var expression = _mapper.GetIndexExpression(keySelector);
 
-            // `x => x.Phones.Select(y => y.Type)` is an index on array items, like `x => x.Phones` below. The model says
-            // that Phones is a collection, so the text can say `[*]`, which every query on these items searches.
-            if (convertEnumerableToMultiKey && expression.ConvertsOnlyInput)
-                expression = BsonExpression.Create(expression.Source, expression.Parameters);
-
             if (convertEnumerableToMultiKey && typeof(K).IsEnumerable() && expression.IsScalar == true)
             {
                 if (expression.Type == BsonExpressionType.Path)

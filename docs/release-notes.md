@@ -373,19 +373,21 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
 - An existing index on a computed value of the first form, such as `COUNT(MAP($.Tags => @))` or
   LINQ `x => x.Items.Sum(i => i.Price)`, is no longer used, because its keys may belong to either
   form. Queries scan instead. Drop the index and create it again to use it. The same holds for an
-  index on an expression that subtracts a negative number, `$.a - -1`. Indexes on fields and on
-  their array items are not affected.
-- An index that an earlier version stored on a computed value of the second form, such as
-  `COUNT(MAP($.Tags[*] => @))` or a computed vector, may hold keys of the first form. Run `Rebuild`
-  once, or drop the index and create it again.
+  index on an expression that subtracts a negative number, `$.a - -1`; drop that one before a
+  `Rebuild`, after which it cannot be ensured by name.
+- Indexes on fields, on array items and on mapped or filtered items are still used. If the path of
+  such an index, or of a computed value of the second form such as `COUNT(MAP($.Tags[*] => @))`, can
+  be anything but an array, an earlier version may have stored keys of the other form. Run
+  `Rebuild` once, or drop the index and create it again.
 - If such an index is unique, writes and `Rebuild` can fail with a duplicate key until it is dropped.
 - Ensuring a unique index on both forms under one name, or without a name, now fails for the
   second form when the first one was indexed first. Give the two indexes different names.
 - The implicit conversion of an expression to `string`, `ToSQL`, `EXPLAIN` and the `expression` column of
   `$indexes` show the form that was written: `$.Tags ALL>1`, not `$.Tags[*] ALL>1`.
-- A new text index on a mapped or filtered path, `MAP($.Address => @.City)`, always covers documents
-  in which the path is a single value. An index that an earlier version created may cover only
-  arrays; `ANY` queries still use it, so drop it and create it again if the path can be a single value.
+- A new index on a mapped or filtered path, `MAP($.Address => @.City)` or LINQ
+  `x => x.Items.Select(i => i.Name)`, always covers documents in which the path is a single value, null
+  or binary. One that an earlier version created may cover only arrays, and does so after `Rebuild`;
+  `ANY` queries still use it, so drop it and create it again if the path can be anything else.
 - An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
   version created from a text of the first form (other than a plain field) or with `- -1`, and its
   `Rebuild` can fail on the latter. If it writes to the file, it may give an index the keys of the

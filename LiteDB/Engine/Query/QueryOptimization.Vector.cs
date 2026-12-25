@@ -35,8 +35,9 @@ namespace LiteDB.Engine
 
             var candidates = _snapshot.CollectionPage.GetVectorIndexes().ToArray();
             var sameForm = candidates.Where(x => VectorExpressionIdentity.HasSameSource(x.Index.Expression, expression)).ToArray();
+            var field = sameForm.Length == candidates.Length ? null : BsonExpression.Create(expression);
             foreach (var (candidate, metadata) in sameForm.Concat(
-                candidates.Where(x => VectorExpressionIdentity.IsOtherForm(x.Index.BsonExpr, expression))))
+                candidates.Where(x => !sameForm.Contains(x) && VectorExpressionIdentity.IsOtherForm(x.Index, field))))
             {
                 if (metadata.Dimensions != target.Length)
                 {
@@ -62,7 +63,7 @@ namespace LiteDB.Engine
                     (_query.OrderBy.Count == 0 || _vectorOrderConsumed) ? _query.Limit : (int?)null;
 
                 index = new VectorIndexQuery(candidate.Name, _snapshot, candidate, metadata, target, maxDistance, limit, _collation,
-                    holdsField ? null : BsonExpression.Create(expression));
+                    holdsField ? null : field);
                 _vectorOrderConsumed &= limit.HasValue;
 
                 return true;

@@ -122,6 +122,8 @@ namespace LiteDB.Tests.Issues
                 rows.Count(map + " ANY != 'n7'").Should().Be(holdsSingleItem && form == "$.Items" ? 51 : 49);
                 var filter = map + " ANY = 'n7'";
                 IndexOf(rows.Query().Where(filter)).Should().Be("names", filter);
+                rows.Query().Where(filter).GetPlan().ContainsKey("filters").Should().Be(holdsSingleItem && form == "$.Items[*]",
+                    "the predicate is evaluated again only where the index holds more");
                 IndexOf(rows.Query().Include("$.Customer").Where(filter)).Should().Be("names", filter);
                 rows.Count(filter).Should().Be(1);
             }
@@ -159,7 +161,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void A_linq_index_on_items_says_so_and_serves_linq_and_text()
+        public void A_linq_index_on_items_serves_linq_and_text()
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection<Order>("rows");
@@ -169,7 +171,7 @@ namespace LiteDB.Tests.Issues
 
             var stored = db.Execute("SELECT name, expression FROM $indexes").ToEnumerable()
                 .ToDictionary(x => x["name"].AsString, x => x["expression"].AsString);
-            stored["names"].Should().Be("MAP($.Lines[*]=>@.Name)", "it did in every earlier version");
+            stored["names"].Should().Be("MAP($.Lines=>@.Name)");
             foreach (var query in new[]
             {
                 rows.Query().Where(x => x.Lines.Select(l => l.Name).Contains("n7")),
@@ -179,11 +181,40 @@ namespace LiteDB.Tests.Issues
                 IndexOf(query).Should().Be("names");
                 query.ToEnumerable().Single().Id.Should().Be(7);
             }
+
+            // Neither bytes nor a missing collection are an array.
+            rows.EnsureIndex("bytes", x => x.Bytes.Select(b => b)).Should().BeTrue();
+            rows.Insert(new Order { Id = 60, Bytes = new byte[] { 5, 7 } });
+            var bytes = rows.Query().Where(x => x.Bytes.Select(b => b).Contains((byte)5));
+            IndexOf(bytes).Should().Be("bytes");
+            bytes.ToEnumerable().Single().Id.Should().Be(60);
+            rows.Find(x => x.Lines.Select(l => l.Name).Contains(null)).Single().Id.Should().Be(60);
+        }
+
+        [Theory]
+        [InlineData("MAP($.a => @.b)", "MAP($.a[*] => @.b) ALL = 9")]
+        [InlineData("MAP($.a => @.b)", "MAP($.a[*] => @.b) ANY < $.k")]
+        [InlineData("MAP($.a => COUNT(MAP(@.b[*] => @)))", "MAP($.a[*] => COUNT(MAP(@.b => @))) ANY = 1")]
+        [InlineData("MAP($.a[*] => COUNT(MAP(@.b => @)))", "MAP($.a[*] => COUNT(MAP(@.b[*] => @))) ANY = 0")]
+        [InlineData("MAP($.a => @.c)", "MAP($.a[*] => @.b) ANY = 5")]
+        [InlineData("MAP($.a => @.b)", "MAP($.a[*] => @.b) ANY = 5")]
+        public void An_index_on_the_other_form_never_loses_a_row(string indexed, string filter)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection("rows");
+            rows.EnsureIndex("one", indexed);
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["k"] = 9, ["a"] = new BsonArray { new BsonDocument { ["b"] = 5 } } });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["k"] = 9, ["a"] = new BsonArray() });
+            rows.Insert(new BsonDocument { ["_id"] = 3, ["k"] = 9, ["a"] = new BsonDocument { ["b"] = 5 } });
+
+            var scan = rows.FindAll().Where(x => BsonExpression.Create(filter).ExecuteScalar(x).AsBoolean).Select(x => x["_id"].AsInt32).ToArray();
+            rows.Find(filter).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(scan);
         }
 
         public class Order
         {
             public int Id { get; set; }
+            public byte[] Bytes { get; set; }
             public Line[] Lines { get; set; }
         }
 

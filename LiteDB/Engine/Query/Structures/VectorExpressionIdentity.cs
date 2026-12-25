@@ -9,8 +9,8 @@ namespace LiteDB.Engine
         /// earlier version could store either text. The entries of such an index may belong to the other vector, but it
         /// still decides the metric: without it the query would silently measure cosine distance.
         /// </summary>
-        internal static bool IsOtherForm(BsonExpression indexed, string field) =>
-            HasSameSource(indexed.Source, BsonExpression.Create(field).Source);
+        internal static bool IsOtherForm(CollectionIndex index, BsonExpression field) =>
+            HasSameSource(index.BsonExpr.Source, field.Source);
 
         internal static bool HasSameSource(string left, string right)
         {

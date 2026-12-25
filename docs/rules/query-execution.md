@@ -24,8 +24,7 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   canonical text and existing keys. Keep new-index validation eager; maintain
   keys and execute vector expressions through the property.
 - The stored text of an index decides its keys, for the first build as for later writes.
-  It is the `ExactSource`. A LINQ index on a collection, `x => x.Items.Select(i => i.Name)`, is
-  the exception: it is stored as `MAP(Items[*]=>@.Name)` and holds array items only.
+  It is the `ExactSource`.
 - Both forms of an `ANY` predicate search an index on `Tags[*]` or `MAP(Tags[*] => ...)`, so
   where the path is no array an indexed `Tags ANY = 5` misses a row that a scan finds. An index
   on `MAP(Tags => ...)` has the keys of both forms; for the `[*]` form the predicate stays a
@@ -35,6 +34,8 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index
   and create it again. `Rebuild` gives it the keys of its text, the `[*]` form; on a unique
   index those can collide, and then writes and `Rebuild` fail until the index is dropped.
+  An old index on `a - -1` was stored as `a--1`, which reads as `a` and a comment: after a
+  `Rebuild` it is an index on `a`, and ensuring it by name fails.
 - `EnsureIndex` accepts an existing index on the other form, unless the call asks for a
   unique one and the index has a new, exact text: that index guarantees nothing about the
   other form. An index with the text of the `[*]` form is accepted even then, because it may

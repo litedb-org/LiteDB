@@ -27,7 +27,9 @@ namespace LiteDB.Engine
         /// </summary>
         internal static bool HoldsMore(CollectionIndex index, BsonExpression expression)
         {
-            return !expression.IsScalar && expression.IsSourceExact && index.Expression != expression.Source &&
+            // The texts differ by the one `[*]`. Their lengths tell most other indexes apart without parsing them.
+            return !expression.IsScalar && expression.IsSourceExact &&
+                index.Expression.Length + "[*]".Length == expression.Source.Length &&
                 index.BsonExpr.ConvertsOnlyInput && index.BsonExpr.Source == expression.Source;
         }
 
