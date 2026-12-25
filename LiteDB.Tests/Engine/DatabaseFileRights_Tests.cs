@@ -210,6 +210,9 @@ namespace LiteDB.Tests.Engine
             File.WriteAllText(inherited, "");
             using (var file = NativeFileRights.Api.OpenExisting(inherited)) NativeFileRights.Api.ReadAccessList(file).Should().NotBeNull();
 
+            // The data file can have a list of its own when the temp folder has a default one.
+            RemoveAttribute(Filename, "system.posix_acl_access");
+            using (var data = NativeFileRights.Api.OpenExisting(Filename)) NativeFileRights.Api.ReadAccessList(data).Should().BeNull();
             File.SetUnixFileMode(Filename, Octal("640"));
             DatabaseFileRights.Create(Log, Filename);
             using (var log = NativeFileRights.Api.OpenExisting(Log)) NativeFileRights.Api.ReadAccessList(log).Should().BeNull();
@@ -218,6 +221,9 @@ namespace LiteDB.Tests.Engine
 
         [DllImport("libc", EntryPoint = "setxattr", SetLastError = true)]
         private static extern int SetAttribute(string path, string name, byte[] value, UIntPtr size, int flags);
+
+        [DllImport("libc", EntryPoint = "removexattr", SetLastError = true)]
+        private static extern int RemoveAttribute(string path, string name);
 
         private static byte[] Entry(ushort tag, ushort permissions, uint id = uint.MaxValue) =>
             BitConverter.GetBytes(tag).Concat(BitConverter.GetBytes(permissions)).Concat(BitConverter.GetBytes(id)).ToArray();
