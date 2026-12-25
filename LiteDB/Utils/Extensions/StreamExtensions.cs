@@ -57,8 +57,9 @@ namespace LiteDB
 
         private static void SyncStorage(Stream stream)
         {
-            // Writes that the stream still buffers can be refused, by a full disk for example.
-            if (stream is FileStream) stream.Flush();
+            // Writes that the stream still buffers can be refused, by a full disk for example. A caller's
+            // subclass may sync in any flush.
+            if (stream.GetType() == typeof(FileStream)) stream.Flush();
             try
             {
                 if (stream is FileStream file) NativeFileSync.FlushToDisk(file);

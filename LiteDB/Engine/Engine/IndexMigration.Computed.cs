@@ -59,45 +59,38 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// The log of a caller stream can exist in memory only. A checkpoint that stops for lack of space
-        /// would then leave a part of the rebuild for good. So write to the end that the rebuild can reach
-        /// before anything else is written; setting the length alone reserves no space on a disk.
+        /// Without a log stream from the caller, the log of a data stream exists in memory only. A checkpoint
+        /// that stops for lack of space would then leave a part of the rebuild for good. Only a MemoryStream can
+        /// reserve its space beforehand; there is no harmless way to find out what another stream can take.
         /// </summary>
-        private void RequireGrowingDataStream(long maximumLength)
+        private void RequireRepeatableCheckpoint(long maximumLength)
         {
             var stream = _settings.DataStream;
             if (stream == null) return;
+            if (_settings.LogStream == null && stream.GetType() != typeof(MemoryStream))
+                throw new LiteException(0, "The rebuild could not be repeated after an interruption. Open the database " +
+                    "once by its file name, or pass a log stream.");
+            if (!(stream is MemoryStream memory)) return;
             // An encrypted file starts with one page for its salt.
             if (_settings.Password != null) maximumLength += Constants.PAGE_SIZE;
             lock (stream)
             {
-                var length = stream.Length;
-                if (maximumLength <= length) return;
-                var position = stream.Position;
-                stream.SetLength(length); // a stream without this operation could not be restored
                 try
                 {
-                    var zeros = new byte[Constants.PAGE_SIZE];
-                    stream.Position = length;
-                    for (var left = maximumLength - length; left > 0; left -= zeros.Length)
-                        stream.Write(zeros, 0, (int)Math.Min(left, zeros.Length));
-                    stream.Flush();
+                    // Refused by a stream over a caller's array. Contents, length and position stay.
+                    if (memory.Capacity < maximumLength) memory.Capacity = checked((int)maximumLength);
                 }
                 catch (OutOfMemoryException ex)
                 {
                     throw new LiteException(0, ex, "The data stream has no memory left for the rebuilt indexes.");
-                }
-                finally
-                {
-                    stream.SetLength(length);
-                    stream.Position = position;
                 }
             }
         }
 
         /// <summary>
         /// The rebuild itself stopped this engine. Damage, a full disk and a log that may not be created or
-        /// cannot grow only prevent the rebuild, so the file can be opened again without it. A failed sync or a failing device must not be hidden.
+        /// cannot grow only prevent the rebuild, so the file can be opened again without it. A failed sync
+        /// or a failing device must not be hidden.
         /// </summary>
         private bool CanOpenWithoutRebuild(Exception ex)
         {

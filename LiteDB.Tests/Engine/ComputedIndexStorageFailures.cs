@@ -41,33 +41,28 @@ namespace LiteDB.Tests.Engine
         internal static IOException Error(int code) =>
             new IOException("Injected storage failure", Windows ? unchecked((int)0x80070000) | code : code);
 
-        internal sealed class FailingFile : FileStream
-        {
-            internal bool FailSync, Closing;
-            internal FailingFile(string name) : base(name, FileMode.OpenOrCreate, FileAccess.ReadWrite) { }
-            public override void Flush() => this.Flush(false);
-            public override void Flush(bool flushToDisk)
-            {
-                if (!Closing && flushToDisk == FailSync) throw Error(Windows ? 0x70 : 28);
-                base.Flush(flushToDisk);
-            }
-        }
-
         internal sealed class FailingStream : MemoryStream, IDurableStream
         {
             internal int WriteError, SyncError, Failures;
             internal bool FailOnce;
-            internal long Quota = long.MaxValue, ErrorsBefore = long.MaxValue;
+            internal Exception SyncException;
+            internal long Quota = long.MaxValue;
 
             public override void Write(byte[] buffer, int offset, int count)
             {
-                if (this.Position < ErrorsBefore) this.Fail(WriteError);
+                this.Fail(WriteError);
                 // Like a disk: a longer length is accepted, the write behind the last free block is not.
                 if (this.Position + count > Quota) this.Fail(Windows ? 0x70 : 28);
                 base.Write(buffer, offset, count);
             }
 
-            public void FlushToDisk() => this.Fail(SyncError);
+            public void FlushToDisk()
+            {
+                var error = SyncException;
+                SyncException = null;
+                if (error != null) throw error;
+                this.Fail(SyncError);
+            }
 
             private void Fail(int code)
             {

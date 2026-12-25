@@ -13,71 +13,100 @@ namespace LiteDB.Tests.Engine
     /// <summary>The rebuild of computed indexes in databases that the caller opens from streams (#3191).</summary>
     public class ComputedIndexMigrationStreams_Tests
     {
-        [Fact]
-        public void A_checkpoint_that_fails_without_a_log_stream_is_not_hidden()
-        {
-            // The log of this engine is in memory only, so opening again could not repeat the checkpoint.
-            using var file = Create();
-            using var data = Failing(file);
-            data.WriteError = Windows ? 0x70 : 28;
-            data.ErrorsBefore = data.Length; // the space for the rebuild is there, the checkpoint fails
-            Action open = () => new LiteEngine(new EngineSettings { DataStream = data, CheckpointEachCommit = true }).Dispose();
-            open.Should().Throw<IOException>();
-        }
-
         [Theory]
-        [InlineData(null, 0, true)]
-        [InlineData(null, 2, true)]
-        [InlineData(Password, 2, true)]
-        [InlineData(null, 20, true)]
-        [InlineData(null, 2, false)]
-        public void A_disk_that_fills_up_does_not_keep_a_part_of_the_rebuild(string password, int sparePages, bool withoutLog)
+        [InlineData(null)]
+        [InlineData(Password)]
+        public void Without_a_log_stream_only_memory_is_rebuilt(string password)
         {
+            // A checkpoint that fails could not be repeated, so nothing may be written.
             using var file = Growing(password);
             using var data = Failing(file);
-            using var log = withoutLog ? null : new FailingStream();
             var before = data.ToArray();
-            data.Quota = before.Length + sparePages * Constants.PAGE_SIZE;
-            using (var db = Open(data, log, password)) Pending(db).Should().BeTrue();
-            data.Failures.Should().BeGreaterThan(0);
+            using (var db = Open(data, null, password))
+            {
+                Pending(db).Should().BeTrue();
+                Matches(db).Should().Be(1);
+            }
             data.ToArray().SequenceEqual(before).Should().BeTrue();
 
-            data.Quota = long.MaxValue;
+            using var log = new FailingStream();
             using (var db = Open(data, log, password))
             {
                 Pending(db).Should().BeFalse();
-                db.GetCollection("rows").Count("MAP($.Names[*] => UPPER(@)) ANY = 'N7-20'").Should().Be(1);
+                Matches(db).Should().Be(1);
             }
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Space_for_the_rebuild_is_asked_for_only_as_far_as_needed(bool roomy)
+        [Fact]
+        public void A_file_stream_without_a_log_stream_keeps_its_contents()
         {
-            using var file = roomy ? Growing(null) : Create(computed: false);
-            var bytes = File.ReadAllBytes(file.Filename);
-            using var data = new MemoryStream(roomy ? 64 << 20 : bytes.Length);
-            data.Write(bytes, 0, bytes.Length);
-            var capacity = data.Capacity;
-            using (var db = Open(data, null, null)) Pending(db).Should().BeFalse();
-            data.Capacity.Should().Be(capacity);
+            using var file = Create();
+            var before = Bytes(file.Filename);
+            using (var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.ReadWrite))
+            using (var db = new LiteDatabase(stream))
+            {
+                Verify(db);
+                Pending(db).Should().BeTrue();
+            }
+            Bytes(file.Filename).Should().Equal(before);
+
+            // Nothing to rebuild: only the header gets the revision.
+            using var plain = Create(computed: false);
+            using (var stream = new FileStream(plain.Filename, FileMode.Open, FileAccess.ReadWrite))
+            using (var db = new LiteDatabase(stream)) Pending(db).Should().BeFalse();
+            Revision(plain.Filename).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
         }
 
         [Fact]
-        public void A_full_disk_at_the_checkpoint_keeps_the_committed_rebuild_in_the_log()
+        public void Memory_for_the_rebuild_is_asked_for_only_as_far_as_needed()
         {
-            using var file = Create(count: 40);
+            using var file = Growing(null);
+            var bytes = File.ReadAllBytes(file.Filename);
+            using var data = new MemoryStream(64 << 20);
+            data.Write(bytes, 0, bytes.Length);
+            using (var db = Open(data, null, null)) Pending(db).Should().BeFalse();
+            data.Capacity.Should().Be(64 << 20);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(Password)]
+        public void Memory_for_the_rebuild_is_there_before_the_commit(string password)
+        {
+            using var file = Growing(password);
+            using var data = ChecksumTestFiles.Copy(File.ReadAllBytes(file.Filename));
+            using var log = new FailingStream { WriteError = Windows ? 0x70 : 28 };
+            var length = data.Length;
+            using (var db = Open(data, log, password)) Pending(db).Should().BeTrue();
+            data.Length.Should().Be(length);
+            var reserved = data.Capacity;
+            using (var db = Open(data, null, password)) Pending(db).Should().BeFalse();
+            data.Length.Should().BeGreaterThan(length);
+            data.Capacity.Should().Be(reserved);
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(20)]
+        public void A_full_disk_at_the_checkpoint_keeps_the_committed_rebuild_in_the_log(int sparePages)
+        {
+            using var file = Growing(null);
             CheckpointEveryCommit(file, null);
             using var data = Failing(file);
             using var log = new FailingStream();
-            data.WriteError = Windows ? 0x70 : 28;
-            data.ErrorsBefore = data.Length; // the space for the rebuild is there, the checkpoint fails
-            data.FailOnce = true;
-            using var db = Open(data, log, null);
-            data.Failures.Should().BeGreaterThan(0);
-            Verify(db, 40);
-            Pending(db).Should().BeFalse();
+            data.Quota = data.Length + sparePages * Constants.PAGE_SIZE;
+            using (var db = Open(data, log, null))
+            {
+                data.Failures.Should().BeGreaterThan(0);
+                Matches(db).Should().Be(1);
+            }
+            data.Quota = long.MaxValue;
+            using (var db = Open(data, log, null))
+            {
+                Pending(db).Should().BeFalse();
+                Matches(db).Should().Be(1);
+                db.GetCollection("rows").DeleteMany("$._id > 0").Should().Be(200);
+            }
         }
 
         [Theory]
@@ -114,7 +143,7 @@ namespace LiteDB.Tests.Engine
                 stream.SetLength(before.Length);
                 using var db = Open(stream, null, password);
                 Pending(db).Should().BeTrue();
-                db.GetCollection("rows").Count("MAP($.Names[*] => UPPER(@)) ANY = 'N7-20'").Should().Be(1);
+                Matches(db).Should().Be(1);
             }
             array.Take(before.Length).SequenceEqual(before).Should().BeTrue();
 
@@ -122,7 +151,7 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(stream, null, password))
             {
                 Pending(db).Should().BeFalse();
-                db.GetCollection("rows").Count("MAP($.Names[*] => UPPER(@)) ANY = 'N7-20'").Should().Be(1);
+                Matches(db).Should().Be(1);
             }
         }
 
@@ -137,5 +166,8 @@ namespace LiteDB.Tests.Engine
             Pending(db).Should().BeTrue();
             log.Length.Should().Be(0);
         }
+
+        private static int Matches(LiteDatabase db) =>
+            db.GetCollection("rows").Count("MAP($.Names[*] => UPPER(@)) ANY = 'N7-20'");
     }
 }

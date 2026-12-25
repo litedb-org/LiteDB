@@ -82,12 +82,17 @@ Until that has happened, queries do not use these indexes. They use indexes on p
 member paths or scan documents, so results are correct but can be slower. This applies to:
 
 - a read-only open, which needs no writable open first and no `legacy index scan`;
-- a rebuild that cannot succeed because unique keys collide, a key is invalid,
-  `LIMIT_SIZE`, the disk or a caller's stream leaves no room, the log may not be created, a
-  Shared connection that only reads may not write the file or its volume, a page is damaged or cannot be read, or a vector index of the same collection
-  has damaged metadata. Nothing of the rebuild is committed and the file opens
-  anyway. What was damaged before stays unusable: operations that need a damaged page fail,
-  and a collection with damaged vector metadata refuses writes and vector queries.
+- a rebuild that cannot succeed because unique keys collide, a key is invalid, `LIMIT_SIZE`
+  or the disk leaves no room, the log may not be created, a page is damaged or cannot be
+  read, or a vector index of the same collection has damaged metadata;
+- a Shared connection that only reads and may not write the file or its volume;
+- a database opened from a stream that is not a `MemoryStream`, without a log stream. Its log
+  is in memory only, so a rebuild that is interrupted could not be repeated. A `MemoryStream`
+  is rebuilt when it can grow; the space it reserves can be several times what it needs.
+
+Nothing of the rebuild is committed and the file opens anyway. What was damaged before stays
+unusable: operations that need a damaged page fail, and a collection with damaged vector
+metadata refuses writes and vector queries.
 
 `SELECT indexRebuildPending FROM $database` is then true, and a writable open also writes a
 trace warning with the reason. The next writable open tries again. A Shared connection tries
@@ -96,18 +101,20 @@ the reason:
 
 - Colliding or invalid keys: change the documents or drop the index. `Rebuild()` fails for
   the same reason. That closes a Direct connection, but the file is unchanged.
-- No room: raise `LIMIT_SIZE`, use `index migration limit size`, free disk space, or
-  pass a stream that can grow and supports `SetLength`.
+- No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
+- Opened from a stream: open the file once by its name, or pass a log stream. `Rebuild()` does
+  nothing for a stream; save the database to a file first.
 - Writing is not permitted: open the file once where the file, its folder and its volume can
   be written. A Direct connection to a file or volume without write access needs
   `readonly=true`, as before.
 - Damaged page or vector metadata: run `Rebuild()`. Make it the first call on a new
-  connection, because the first damaged page that is read stops a Direct one. It salvages what is readable, so
-  documents or indexes on a damaged page can be missing afterwards. The original file stays
-  as the backup, and the `_rebuild_errors` collection lists what was skipped.
+  connection, because the first damaged page that is read stops a Direct one. It salvages
+  what is readable, so documents or indexes on a damaged page can be missing afterwards. The
+  original file stays as the backup, and the `_rebuild_errors` collection lists what was skipped.
 
 A failed write (other than a full disk or a missing permission) or a failed sync still fails
-the open. Until the rebuild has happened, a
+the open. So does a caller's log stream with its own buffer on a full disk, because it keeps
+trying to write what was refused. Until the rebuild has happened, a
 unique computed index checks new keys against its outdated ones: it can reject a key that is
 free or accept a duplicate, which then makes the rebuild collide.
 

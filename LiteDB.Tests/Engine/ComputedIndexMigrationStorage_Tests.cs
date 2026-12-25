@@ -94,15 +94,30 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void A_buffered_write_that_is_refused_is_not_taken_for_a_failed_sync()
         {
-            using var file = new TempFile();
-            foreach (var sync in new[] { false, true })
-            {
-                using var stream = new FailingFile(file.Filename) { FailSync = sync };
-                var error = Record.Exception(() => stream.FlushToDisk());
-                stream.Closing = true;
-                WriteFailure.IsDiskFull(error).Should().BeTrue();
-                WriteFailure.IsSync(error).Should().Be(sync);
-            }
+            const string full = "/dev/full"; // Linux: accepts the open and refuses every write with ENOSPC
+            if (!File.Exists(full)) return;
+            var stream = new FileStream(full, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096);
+            GC.SuppressFinalize(stream);
+            var handle = stream.SafeFileHandle; // asking later would flush
+            stream.Write(new byte[17], 0, 17);
+            var error = Record.Exception(() => stream.FlushToDisk());
+            handle.Dispose();
+            WriteFailure.IsDiskFull(error).Should().BeTrue();
+            WriteFailure.IsSync(error).Should().BeFalse();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_failed_sync_is_not_hidden_whatever_it_throws(bool wrapped)
+        {
+            using var file = Create(count: 40);
+            using var data = Failing(file);
+            using var log = new FailingStream();
+            var error = new NotSupportedException("Injected sync failure");
+            log.SyncException = wrapped ? new IOException("Injected", error) : error;
+            Action open = () => Open(data, log, null).Dispose();
+            open.Should().Throw<IOException>();
         }
 
         [Fact]
@@ -126,7 +141,7 @@ namespace LiteDB.Tests.Engine
             using var file = Create();
             CheckpointEveryCommit(file, null);
             var failed = 0;
-            NativeFileSync.SimulateErrno = name => name == file.Filename && failed++ == 0 ? 30 : 0;
+            NativeFileSync.SimulateErrno = name => name == file.Filename && failed++ == 0 ? (Windows ? 19 : 30) : 0;
             try
             {
                 using var shared = new SharedEngine(new EngineSettings { Filename = file.Filename });

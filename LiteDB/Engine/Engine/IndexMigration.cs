@@ -137,7 +137,7 @@ namespace LiteDB.Engine
                     if (!computedOnly) this.FindStaleMemberPathDocuments(snapshot, indexer, capacity);
                 }
                 capacity.Validate(validation.CreateSnapshot(LockMode.Read, "$migration_capacity", false), _header);
-                if (computedOnly) this.RequireGrowingDataStream(capacity.MaximumLength);
+                if (computedOnly && collections.Count != 0) this.RequireRepeatableCheckpoint(capacity.MaximumLength);
                 return collections;
             }
             finally { _monitor.ReleaseTransaction(validation); }
