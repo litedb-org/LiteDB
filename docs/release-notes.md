@@ -741,10 +741,14 @@ stays readable.
 
 A failed statement rolls its transaction back. In 5.x, when that rollback failed too, for example on a full disk, the
 caller got only the rollback's error and never learned why the statement had failed. The first error is now the one that
-is thrown, also from `Commit`, a query, a FileStorage upload and the index migration of an old file:
+is thrown, also from `Commit`, a query, a failed write of a FileStorage upload and the index migration of an old file:
 
-- The rollback's error is in `Exception.Data["LiteDB.StatementRollback"]`: the exception, or its text on .NET Framework,
-  which takes only serializable values. An exception type of your own that refuses data is thrown without it.
+- The rollback's error is in `Exception.Data["LiteDB.StatementRollback"]`: the exception itself, or its text where .NET
+  Framework refuses the exception because its type is not serializable, as for a `LiteException`. An exception type of
+  your own that refuses data is thrown without it. When a query or your own code fails inside a call of a transaction
+  handle, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`.
+- An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
+  with both inside an `AggregateException`.
 - The failed rollback still stops the engine, and nothing of the statement is there after a reopen. The next call on a
   Direct database throws the rollback's error as described above; a Shared connection starts its next call from the log.
 - An error that may rest on an earlier commit whose sync failed is still replaced by that failure, which now carries it

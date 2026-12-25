@@ -235,14 +235,26 @@ namespace LiteDB
             }
             catch (Exception rollbackError)
             {
-                // An engine closed by the upload error, or by the failed rollback that this error carries,
-                // reports that same error again.
-                if (rollbackError == uploadError || rollbackError.InnerException == uploadError ||
-                    (rollbackError.InnerException != null && uploadError.Carries(SecondaryFailure.StatementRollback, rollbackError.InnerException))) return;
+                if (Reported(uploadError, rollbackError)) return;
 
                 throw new LiteException(0, new AggregateException(uploadError, rollbackError),
                     "Upload failed ({0}) and its transaction could not be rolled back ({1}).", uploadError.Message, rollbackError.Message);
             }
+        }
+
+        /// <summary>
+        /// An engine that stopped during the upload throws the failure that stopped it again, itself or as the
+        /// inner exception. The upload error can be that failure, wrap it, or carry it as the one of its own rollback.
+        /// </summary>
+        private static bool Reported(Exception uploadError, Exception rollbackError)
+        {
+            if (rollbackError == uploadError.InnerException) return true;
+            foreach (var stopped in new[] { rollbackError, rollbackError.InnerException })
+            {
+                if (stopped == null) continue;
+                if (stopped == uploadError || uploadError.Carries(SecondaryFailure.StatementRollback, stopped)) return true;
+            }
+            return false;
         }
 
         /// <summary>

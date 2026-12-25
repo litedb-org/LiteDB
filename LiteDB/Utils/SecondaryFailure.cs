@@ -21,12 +21,13 @@ namespace LiteDB.Utils
         /// <summary>
         /// Attach <paramref name="secondary"/> to <paramref name="primary"/>. Never throws: an exception type of
         /// the caller can refuse data, and .NET Framework takes only serializable values, which a LiteException
-        /// is not; its text is attached there.
+        /// is not; its text is attached there. An interrupt that ended the cleanup is given back to the thread.
         /// </summary>
         internal static void Attach(this Exception primary, string key, Exception secondary)
         {
             if (ReferenceEquals(primary, secondary)) return;
-            if (!TrySet(primary, key, secondary)) TrySet(primary, key, secondary.ToString());
+            UninterruptedLock.HandBack(secondary);
+            if (!TrySet(primary, key, () => secondary)) TrySet(primary, key, secondary.ToString);
         }
 
         /// <summary>Whether <see cref="Attach"/> attached <paramref name="secondary"/> under this key.</summary>
@@ -36,7 +37,9 @@ namespace LiteDB.Utils
             {
                 object value;
                 using (UninterruptedLock.Enter(_gate)) value = primary.Data?[key];
-                return ReferenceEquals(value, secondary) || value is string text && text == secondary.ToString();
+                // Its text starts with the type and the message; the stack trace changes when it is thrown again.
+                return ReferenceEquals(value, secondary) ||
+                    value is string text && text.StartsWith(secondary.GetType() + ": " + secondary.Message, StringComparison.Ordinal);
             }
             catch (Exception)
             {
@@ -44,13 +47,14 @@ namespace LiteDB.Utils
             }
         }
 
-        private static bool TrySet(Exception primary, string key, object value)
+        private static bool TrySet(Exception primary, string key, Func<object> value)
         {
             try
             {
                 IDictionary data = primary.Data;
                 if (data == null) return true;
-                using (UninterruptedLock.Enter(_gate)) data[key] = value;
+                var attached = value();
+                using (UninterruptedLock.Enter(_gate)) data[key] = attached;
                 return true;
             }
             catch (Exception)

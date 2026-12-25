@@ -40,7 +40,11 @@ namespace LiteDB.Tests.Issues
         {
             using var file = new Database(password);
             file.Seed();
-            var fault = new Fault(io ? new IOException("injected rollback failure") : new InvalidOperationException("injected rollback failure"));
+            byte[] data = null;
+            var fault = new Fault(io ? new IOException("injected rollback failure") : new InvalidOperationException("injected rollback failure"))
+            {
+                Before = () => data = TempFile.ReadAllBytesShared(file.Filename)
+            };
             var input = new FormatException("the caller's documents end here");
             ILiteEngine engine = shared ? new SharedEngine(file.Settings()) : new LiteEngine(file.Settings());
             using (engine)
@@ -66,10 +70,11 @@ namespace LiteDB.Tests.Issues
                     OnAnotherThread(() => peerFailure = Record.Exception(() => InsertWithPeer(file)));
                     peerFailure.Should().BeNull("the failed statement holds no lock");
                     db.GetCollection("rows").Insert(Row(21));
+                    fault.Hits.Should().Be(1, "nothing went through the handles of the stopped engine");
                 }
                 else
                 {
-                    var data = TempFile.ReadAllBytesShared(file.Filename);
+                    // The closed log can hold what its stream had buffered before the failing write.
                     var log = file.LogBytes();
                     Exception other = null;
                     OnAnotherThread(() => other = Record.Exception(() => db.GetCollection("rows").Insert(Row(20))));
@@ -81,7 +86,7 @@ namespace LiteDB.Tests.Issues
                     }
                     engine.Dispose();
                     fault.Hits.Should().Be(1, "no write goes through the handles of a stopped engine");
-                    TempFile.ReadAllBytesShared(file.Filename).Should().Equal(data);
+                    TempFile.ReadAllBytesShared(file.Filename).Should().Equal(data, "nothing was written to it since the failing write");
                     file.LogBytes().Should().Equal(log);
                 }
             }
@@ -183,38 +188,7 @@ namespace LiteDB.Tests.Issues
                 var closed = failure.Should().BeOfType<LiteException>().Which;
                 closed.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
                 closed.InnerException.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
-                closed.InnerException.Data.Contains(RollbackKey).Should().BeTrue();
-            }
-            file.Verify();
-        }
-
-        /// <summary>A transaction whose pages could not be written only rolls back; Commit says why, also when that fails.</summary>
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Commit_after_a_failed_safepoint_names_that_failure_when_the_rollback_fails(bool io)
-        {
-            using var file = new Database(null);
-            file.Seed();
-            var first = new UnauthorizedAccessException("injected EACCES on a safepoint");
-            var second = io ? new IOException("injected rollback failure") : (Exception)new InvalidOperationException("injected rollback failure");
-            var settings = file.Settings();
-            settings.TransactionPageLimit = 6;
-            using (var engine = new LiteEngine(settings))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
-            {
-                db.BeginTrans().Should().BeTrue();
-                db.GetCollection("rows").Insert(Row(10, 20000));
-                engine.SimulateDiskWriteFail = _ => throw first;
-                Record.Exception(() => db.GetCollection("rows").FindAll().ToList()).Should().BeSameAs(first);
-                engine.SimulateDiskWriteFail = _ => throw second;
-
-                var failure = Record.Exception(() => db.Commit());
-
-                failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("can only be rolled back");
-                failure.InnerException.Should().BeSameAs(first);
-                Attached(failure, second);
-                Record.Exception(() => db.GetCollection("rows").Count()).InnerException.Should().BeSameAs(second);
+                closed.InnerException.Data[RollbackKey].ToString().Should().Contain("injected rollback failure", "the storage failure stays visible");
             }
             file.Verify();
         }
@@ -301,29 +275,6 @@ namespace LiteDB.Tests.Issues
                 failure.Should().BeSameAs(input);
                 Attached(failure, fault.Error);
                 Record.Exception(() => survivor.Query("rows", new Query())).InnerException.Should().BeSameAs(fault.Error);
-            }
-            file.Verify();
-        }
-
-        /// <summary>FileStorage rolls its own transaction back after a failed write: it sees an engine that this write's rollback stopped.</summary>
-        [Fact]
-        public void Upload_reports_the_failed_write_itself()
-        {
-            using var file = new Database(null);
-            file.Seed();
-            using (var engine = new LiteEngine(file.Settings()))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
-            {
-                db.FileStorage.Upload("a", "a.bin", new MemoryStream(new byte[10]));
-                db.GetCollection("_chunks").EnsureIndex("n", "$._id.n", unique: true);
-                var fault = new Fault(new IOException("injected rollback failure"));
-                engine.SimulateDiskWriteFail = fault.Hit;
-
-                var failure = Record.Exception(() => db.FileStorage.Upload("b", "b.bin", new MemoryStream(new byte[600000])));
-
-                fault.Hits.Should().Be(1);
-                failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
-                Attached(failure, fault.Error);
             }
             file.Verify();
         }

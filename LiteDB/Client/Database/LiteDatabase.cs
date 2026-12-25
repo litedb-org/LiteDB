@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB
@@ -490,7 +491,7 @@ namespace LiteDB
                 if (_engine is Client.Shared.SharedConnectionLease lease) lease.DisposeWithoutParking();
                 else _engine.Dispose();
             }
-            catch (Exception cleanup) { failure.Data["LiteDB.EngineDisposeError"] = cleanup; }
+            catch (Exception cleanup) { failure.Attach("LiteDB.EngineDisposeError", cleanup); }
         }
     }
 }

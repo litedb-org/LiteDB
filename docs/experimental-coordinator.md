@@ -279,4 +279,6 @@ All of these are fixed, but that rate says more remain. Promotion needs at least
 - **A way to survive a hung coordinator,** or at least to detect and report it.
 - **A benchmark that counts coordinator plus client CPU,** so that work moved across the pipe is
   not hidden.
+- **Complete errors:** a reply carries the type, code and message of an error, not its inner exceptions or `Data`, so a
+  client does not see that the rollback after its failed statement failed too (#2803).
 - **A review round that finds no new High-severity issue.**

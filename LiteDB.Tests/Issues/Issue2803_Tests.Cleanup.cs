@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LiteDB.Engine;
+using LiteDB.Utils;
+using Xunit;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>The other places that roll back after a failure, and what an exception can carry.</summary>
+    public partial class Issue2803_Tests
+    {
+        /// <summary>A transaction whose pages could not be written only rolls back; Commit says why, also when that fails.</summary>
+        [Theory]
+        [InlineData("explicit", true)]
+        [InlineData("explicit", false)]
+        [InlineData("handle", true)]
+        [InlineData("handle", false)]
+        public void Commit_after_a_failed_safepoint_names_that_failure_when_the_rollback_fails(string owner, bool io)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var first = new UnauthorizedAccessException("injected EACCES on a safepoint");
+            var second = new Fault(io ? new IOException("injected rollback failure") : new InvalidOperationException("injected rollback failure"));
+            using (var engine = new LiteEngine(SmallTransactions(file)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                Exception failure;
+                if (owner == "explicit")
+                {
+                    FailSafepoint(db, engine, first);
+                    engine.SimulateDiskWriteFail = second.Hit;
+                    failure = Record.Exception(() => db.Commit());
+                }
+                else
+                {
+                    using var transaction = db.BeginTransaction();
+                    transaction.GetCollection("rows").Insert(Row(10, 20000));
+                    // A failed statement ends a handle; only the engine's own call leaves it open.
+                    using (TransactionContext.Enter(Context(transaction)))
+                    {
+                        engine.SimulateDiskWriteFail = _ => throw first;
+                        var pages = Context(transaction).Transaction;
+                        pages.MaxTransactionSize = 1;
+                        Record.Exception(() => pages.Safepoint()).Should().BeSameAs(first);
+                    }
+                    engine.SimulateDiskWriteFail = second.Hit;
+                    failure = Record.Exception(() => transaction.Commit());
+                    transaction.State.Should().Be(LiteTransactionState.Failed);
+                }
+
+                second.Hits.Should().Be(1);
+                failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("can only be rolled back");
+                failure.InnerException.Should().BeSameAs(first);
+                Attached(failure, second.Error);
+                Record.Exception(() => db.GetCollection("rows").Count()).InnerException.Should().BeSameAs(second.Error);
+            }
+            file.Verify();
+        }
+
+        [Fact]
+        public void Dispose_during_the_failing_rollback_of_a_commit_reports_a_closed_database_and_the_first_error()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            var first = new UnauthorizedAccessException("injected EACCES on a safepoint");
+            using (var engine = new LiteEngine(SmallTransactions(file)))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                FailSafepoint(db, engine, first);
+                Task closing = null;
+                using var begun = new ManualResetEventSlim();
+                ((EngineState)Field(engine, "_state")).CloseBegun = begun.Set;
+                var fault = new Fault(new IOException("injected rollback failure"))
+                {
+                    Before = () =>
+                    {
+                        closing = Task.Factory.StartNew(engine.Dispose, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                        begun.Wait(Bound).Should().BeTrue();
+                    }
+                };
+                engine.SimulateDiskWriteFail = fault.Hit;
+
+                var failure = Record.Exception(() => db.Commit());
+                closing.Wait(Bound).Should().BeTrue();
+
+                fault.Hits.Should().Be(1);
+                failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.ENGINE_DISPOSED);
+                failure.InnerException.InnerException.Should().BeSameAs(first);
+                failure.InnerException.Data[RollbackKey].ToString().Should().Contain("injected rollback failure");
+            }
+            file.Verify();
+        }
+
+        /// <summary>A write that waits for the collection of the failing transaction ends with it and saves nothing.</summary>
+        [Theory]
+        [InlineData("auto")]
+        [InlineData("explicit")]
+        [InlineData("handle")]
+        public void Waiting_writer_ends_when_the_rollback_fails(string owner)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using (var engine = new LiteEngine(file.Settings()))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                Exception waited = null;
+                var waiter = new Thread(() => waited = Record.Exception(() => db.GetCollection("rows").Insert(Row(20)))) { IsBackground = true };
+                var fault = new Fault(new IOException("injected rollback failure"))
+                {
+                    // The failing transaction still holds the collection here.
+                    Before = () =>
+                    {
+                        waiter.Start();
+                        SpinWait.SpinUntil(() => (waiter.ThreadState & ThreadState.WaitSleepJoin) != 0, Bound).Should().BeTrue();
+                    }
+                };
+
+                Fail(db, engine, owner, "insert", fault, null).Should().BeOfType<LiteException>();
+
+                waiter.Join(Bound).Should().BeTrue("nobody releases the lock later");
+                waited.Should().NotBeNull("a stopped engine saves nothing");
+                fault.Hits.Should().Be(1);
+            }
+            file.Verify();
+        }
+
+        /// <summary>Code of the caller that fails inside a handle call: the handle rolls back, not the engine.</summary>
+        [Theory]
+        [InlineData("plain")]
+        [InlineData("read-only")]
+        [InlineData("null")]
+        [InlineData("throws")]
+        [InlineData("text-only")]
+        public void Handle_reports_the_first_error_when_its_own_rollback_fails(string data)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using (var engine = new LiteEngine(file.Settings()))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using (var transaction = db.BeginTransaction())
+            {
+                transaction.GetCollection("rows").Insert(Row(9, 20000));
+                var fault = new Fault(new IOException("injected rollback failure"));
+                engine.SimulateDiskWriteFail = fault.Hit;
+                var first = data == "plain" ? new FormatException("the caller's code failed") : (Exception)new StubbornException(data);
+
+                var failure = Record.Exception(() => ((LiteTransaction)transaction).Run<int>(() => throw first));
+
+                fault.Hits.Should().Be(1);
+                failure.Should().BeSameAs(first);
+                if (data == "plain") Attached(failure, fault.Error, "LiteDB.TransactionCleanupError");
+                if (data == "text-only") failure.Data["LiteDB.TransactionCleanupError"].Should().BeOfType<string>().Which.Should().Contain(fault.Error.Message);
+                transaction.State.Should().Be(LiteTransactionState.Failed);
+                Record.Exception(() => db.GetCollection("rows").Count()).InnerException.Should().BeSameAs(fault.Error);
+            }
+            file.Verify();
+        }
+
+        /// <summary>FileStorage rolls its own transaction back after a failed write: it sees an engine that this write's rollback stopped.</summary>
+        [Theory]
+        [InlineData("io")]
+        [InlineData("other")]
+        [InlineData("damage")]
+        public void Upload_reports_the_failed_write_itself(string kind)
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using (var engine = new LiteEngine(file.Settings()))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                db.FileStorage.Upload("a", "a.bin", new MemoryStream(new byte[10]));
+                db.GetCollection("_chunks").EnsureIndex("n", "$._id.n", unique: true);
+                // The engine throws a damage failure again as it is, any other one inside a new exception.
+                var fault = new Fault(kind == "io" ? new IOException("injected rollback failure") :
+                    kind == "other" ? new InvalidOperationException("injected rollback failure") :
+                    (Exception)LiteException.InvalidDatafileState("injected rollback failure"));
+                engine.SimulateDiskWriteFail = fault.Hit;
+
+                var failure = Record.Exception(() => db.FileStorage.Upload("b", "b.bin", new MemoryStream(new byte[600000])));
+
+                fault.Hits.Should().Be(1);
+                failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                failure.Data[RollbackKey].ToString().Should().Contain("injected rollback failure");
+            }
+            // Damage marks the file; its next open refuses or repairs it, which other tests cover.
+            if (kind != "damage") file.Verify();
+        }
+
+        [Fact]
+        public void Interrupt_that_ends_the_rollback_stays_with_the_thread()
+        {
+            using var file = new Database(null);
+            file.Seed();
+            using (var engine = new LiteEngine(file.Settings()))
+            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            {
+                Exception failure = null, next = null;
+                OnAnotherThread(() =>
+                {
+                    failure = Fail(db, engine, "auto", "insert", new Fault(new ThreadInterruptedException()), null);
+                    next = Record.Exception(() => Thread.Sleep(1));
+                });
+                failure.Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+                next.Should().BeOfType<ThreadInterruptedException>();
+            }
+            file.Verify();
+        }
+
+        [Fact]
+        public void Attaching_never_throws_and_falls_back_to_text()
+        {
+            var cleanup = new IOException("cleanup");
+            var texts = new StubbornException("text-only");
+            texts.Attach("key", cleanup);
+            texts.Data["key"].Should().Be(cleanup.ToString());
+            texts.Carries("key", cleanup).Should().BeTrue();
+            Record.Exception((Action)(() => throw cleanup));
+            texts.Carries("key", cleanup).Should().BeTrue("throwing it again changes only its stack trace");
+            texts.Carries("key", new IOException("another")).Should().BeFalse();
+            texts.Attach("mute", new Mute());
+            texts.Data.Contains("mute").Should().BeFalse();
+
+            var plain = new FormatException("first");
+            plain.Attach("key", plain);
+            plain.Data.Count.Should().Be(0, "an exception does not carry itself");
+            plain.Attach("key", cleanup);
+            plain.Carries("key", cleanup).Should().BeTrue();
+            plain.Carries("other", cleanup).Should().BeFalse();
+        }
+
+        private static EngineSettings SmallTransactions(Database file)
+        {
+            var settings = file.Settings();
+            settings.TransactionPageLimit = 6;
+            return settings;
+        }
+
+        /// <summary>An explicit transaction whose query reached a safepoint that could not write.</summary>
+        private static void FailSafepoint(LiteDatabase db, LiteEngine engine, Exception error)
+        {
+            db.BeginTrans().Should().BeTrue();
+            db.GetCollection("rows").Insert(Row(10, 20000));
+            engine.SimulateDiskWriteFail = _ => throw error;
+            Record.Exception(() => db.GetCollection("rows").FindAll().ToList()).Should().BeSameAs(error);
+        }
+
+        private static TransactionContext Context(ILiteTransaction transaction) => (TransactionContext)Field(transaction, "_transaction");
+    }
+}

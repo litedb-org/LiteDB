@@ -25,7 +25,6 @@ namespace LiteDB.Engine
             // A read-only engine accepts explicit transactions, as 5.0.21 did, so that code which
             // reads in one works on it. Every write is still rejected, when it is made.
             var transacion = this.EnterTransaction(out var isNew);
-            Exception failure = null;
 
             try
             {
@@ -39,14 +38,9 @@ namespace LiteDB.Engine
 
                 return isNew;
             }
-            catch (Exception ex)
-            {
-                failure = ex;
-                throw;
-            }
             finally
             {
-                transacion.ExitCall(failure);
+                transacion.ExitCall();
             }
         }
 

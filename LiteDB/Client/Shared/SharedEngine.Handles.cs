@@ -188,7 +188,7 @@ namespace LiteDB
                     _pin.RequestRelease(force: true);
                     _pin.Exit(false);
                     try { _pin.WaitReleased(); }
-                    catch (Exception cleanup) { error.Data["LiteDB.SharedHandleCleanup"] = cleanup; }
+                    catch (Exception cleanup) { error.Attach("LiteDB.SharedHandleCleanup", cleanup); }
                     throw;
                 }
             }

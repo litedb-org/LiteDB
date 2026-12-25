@@ -241,7 +241,7 @@ namespace LiteDB
         private static void Throw(List<Exception> errors)
         {
             if (errors == null) return;
-            for (var i = 1; i < errors.Count; i++) errors[0].Data["LiteDB.TransactionCloseCleanup." + i] = errors[i];
+            for (var i = 1; i < errors.Count; i++) errors[0].Attach("LiteDB.TransactionCloseCleanup." + i, errors[i]);
             ExceptionDispatchInfo.Capture(errors[0]).Throw();
         }
     }

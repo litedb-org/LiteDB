@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -34,14 +35,31 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        /// <summary>An exception type of the caller that takes no data.</summary>
+        /// <summary>As .NET Framework's for a type that is not serializable: takes text, not exceptions.</summary>
+        private sealed class TextOnly : ListDictionary, IDictionary
+        {
+            object IDictionary.this[object key]
+            {
+                get => base[key];
+                set => base[key] = value is Exception ? throw new ArgumentException("not serializable") : value;
+            }
+        }
+
+        private sealed class Mute : Exception
+        {
+            public override string ToString() => throw new NotSupportedException("no text");
+        }
+
+        /// <summary>An exception type of the caller that takes no data, or text only.</summary>
         private sealed class StubbornException : Exception
         {
             private readonly string _data;
 
             internal StubbornException(string data) : base("the caller's documents end here") => _data = data;
 
-            public override IDictionary Data => _data == "null" ? null :
+            private readonly TextOnly _texts = new TextOnly();
+
+            public override IDictionary Data => _data == "text-only" ? _texts : _data == "null" ? null :
                 _data == "throws" ? throw new NotSupportedException("no data") :
                 new System.Collections.ObjectModel.ReadOnlyDictionary<object, object>(new Dictionary<object, object>());
         }
@@ -82,6 +100,7 @@ namespace LiteDB.Tests.Issues
                     var rows = db.GetCollection("rows");
                     rows.Query().OrderBy("_id").ToArray().Select(x => JsonSerializer.Serialize(x)).Should().Equal(expected);
                     rows.Query().Where("$.key > 0").OrderBy("$.key").ToArray().Select(x => JsonSerializer.Serialize(x)).Should().Equal(expected);
+                    rows.Query().Where("$.key = 1").GetPlan()["index"]["name"].AsString.Should().Be("key", "the queries above read the index");
                     db.GetCollection("$indexes").Find("$.collection = 'rows'").Select(x => x["name"].AsString)
                         .Should().BeEquivalentTo("_id", "key");
                     db.Checkpoint();
@@ -126,13 +145,8 @@ namespace LiteDB.Tests.Issues
             peer.Insert("rows", new[] { Row(20) }, BsonAutoId.Int32);
         }
 
-        /// <summary>The exception itself, except where the platform takes only serializable values: there its text.</summary>
-        private static void Attached(Exception failure, Exception rollback)
-        {
-            var attached = failure.Data[RollbackKey];
-            if (attached is string text) text.Should().Contain(rollback.Message);
-            else attached.Should().BeSameAs(rollback);
-        }
+        private static void Attached(Exception failure, Exception rollback, string key = RollbackKey) =>
+            failure.Data[key].Should().BeSameAs(rollback);
 
         private static LiteEngine Core(ILiteEngine engine) => engine as LiteEngine ?? (LiteEngine)Field(engine, "_engine");
 
