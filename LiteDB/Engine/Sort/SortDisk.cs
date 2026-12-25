@@ -38,7 +38,7 @@ namespace LiteDB.Engine
 
             _lastContainerPosition = -containerSize;
 
-            _pool = new StreamPool(_factory, false, reopenWriter: true);
+            _pool = new StreamPool(_factory, false);
         }
 
         /// <summary>

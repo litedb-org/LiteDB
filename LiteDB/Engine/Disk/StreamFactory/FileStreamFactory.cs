@@ -23,7 +23,6 @@ namespace LiteDB.Engine
         private readonly bool _mappedShared;
         private readonly bool _sharedSidecar;
         private readonly string _database;
-        private readonly bool _scratch;
         private readonly Action<string> _setHiddenAttribute;
         private readonly SharedFileHandles _handles;
 #if DEBUG || TESTING
@@ -47,8 +46,7 @@ namespace LiteDB.Engine
             bool durableCommits = true,
             bool mappedShared = false,
             bool sharedSidecar = false,
-            string database = null,
-            bool scratch = false)
+            string database = null)
         {
             _filename = filename;
             _password = password;
@@ -60,7 +58,6 @@ namespace LiteDB.Engine
             _mappedShared = mappedShared;
             _sharedSidecar = sharedSidecar;
             _database = database;
-            _scratch = scratch;
             _setHiddenAttribute = setHiddenAttribute ?? (value => File.SetAttributes(value, FileAttributes.Hidden));
             _handles = handles;
             if (mappedShared && !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
@@ -160,41 +157,8 @@ namespace LiteDB.Engine
             if (!write) this.TrackRead(stream);
             Stream reader = validationOnly ? new ValidationReadStream(stream) : (Stream)stream;
             if (_password == null || !_useAesStream) return reader;
-            if (_isLog) return EncryptedLogPreamble.Open(_password, reader, _filename);
-            try { return new AesStream(_password, reader, allowRecovery: false); }
-            catch (LiteException error) when (_scratch && write)
-            {
-                if (!this.TryStartOver(out var cause))
-                    throw new LiteException(error.ErrorCode, error,
-                        "The sort file '{0}' is a leftover that this password does not open, and it cannot be emptied: {1} " +
-                        "Close every program that has it open and try again.", _filename, cause.Message);
-                return this.GetStream(canWrite, sequencial, validationOnly);
-            }
-        }
-
-        /// <summary>
-        /// Empty a scratch file that this password does not open: a crash left it, and the database beside it has
-        /// another password now. Nobody needs its content. Fails when somebody has the file open.
-        /// </summary>
-        private bool TryStartOver(out Exception cause)
-        {
-            cause = null;
-            try
-            {
-                // Waits out a virus scanner or sync client that looks at the file.
-                FileHelper.Exec(1, () =>
-                {
-                    using (var file = new FileStream(_filename, System.IO.FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                        file.SetLength(0);
-                });
-                return true;
-            }
-            catch (FileNotFoundException) { return true; }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                cause = ex;
-                return false;
-            }
+            return _isLog ? EncryptedLogPreamble.Open(_password, reader, _filename) :
+                new AesStream(_password, reader, allowRecovery: false);
         }
 
         /// <summary>

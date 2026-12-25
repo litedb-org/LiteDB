@@ -73,10 +73,12 @@ namespace LiteDB.Engine
             var backupFilename = FileHelper.GetSuffixFile(_settings.Filename, "-backup", true);
             var backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
             var tempFilename = FileHelper.GetFreeDatabaseFile(_settings.Filename, "-temp");
+            string callerLog = null;
 
             try
             {
                 this.BuildReplacement(tempFilename, options, currentCollation);
+                callerLog = this.BackupCallerLog(backupLogFilename);
             }
             catch (Exception buildException)
             {
@@ -84,7 +86,39 @@ namespace LiteDB.Engine
                 throw;
             }
 
-            return this.Install(backupFilename, backupLogFilename, tempFilename);
+            // A log file that lies beside the database although the log is a stream is moved away too.
+            if (callerLog != null) backupLogFilename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
+            try { return this.Install(backupFilename, backupLogFilename, tempFilename); }
+            catch (Exception error) when (callerLog != null && (error.Data[LiveStateDataKey] as string ?? LiveStateOriginal) == LiveStateOriginal)
+            {
+                RebuildRecovery.Discard(callerLog);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// The open of the replacement overwrites the log. A log file is renamed before that; of a caller's stream
+        /// only this copy keeps the commits that the rebuild could not read.
+        /// </summary>
+        private string BackupCallerLog(string filename)
+        {
+            if (_settings.LogStream == null || _settings.SharedLogIsEmpty()) return null;
+            try
+            {
+                LiteDB.Client.Shared.DatabaseFileRights.Create(filename, _settings.Filename);
+                using (var backup = new FileStream(filename, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+                {
+                    _settings.LogStream.Position = 0;
+                    _settings.LogStream.CopyTo(backup);
+                    backup.FlushToDisk();
+                }
+                return filename;
+            }
+            catch
+            {
+                RebuildRecovery.Discard(filename);
+                throw;
+            }
         }
 
         /// <summary>

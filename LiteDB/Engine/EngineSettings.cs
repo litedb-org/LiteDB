@@ -177,13 +177,15 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Get/Set custom stream to be used as log file. If is null, use a new TempStream (for TempStream datafile) or MemoryStream (for MemoryStream datafile).
-        /// A rebuild of a database file keeps no backup of this stream: call Checkpoint before it.
+        /// A rebuild of a database file saves the commits in this stream to a "-log-backup" file; one that changes the
+        /// password refuses to start while there are any: call Checkpoint before it.
         /// </summary>
         public Stream LogStream { get; set; } = null;
 
         /// <summary>
         /// Get/Set custom stream to be used as temp file. If is null, will create new FileStreamFactory with "-tmp" on name.
-        /// The engine overwrites the content and may empty the stream. Do not give one stream to two open engines.
+        /// The engine overwrites the content, and a rebuild that changes the password empties the stream. Do not give one
+        /// stream to two open engines.
         /// </summary>
         public Stream TempStream { get; set; } = null;
 
@@ -462,7 +464,7 @@ namespace LiteDB.Engine
             }
             if (this.TempStream != null)
             {
-                return new StreamFactory(this.TempStream, this.Password, false, scratch: true);
+                return new StreamFactory(this.TempStream, this.Password, false);
             }
             else if (this.Filename == ":memory:")
             {
@@ -476,7 +478,7 @@ namespace LiteDB.Engine
             {
                 var tempName = FileHelper.GetTempFile(this.Filename);
 
-                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename, scratch: true);
+                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename);
             }
 
             return new StreamFactory(new TempStream(), this.Password, true);

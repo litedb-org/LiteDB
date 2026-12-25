@@ -70,8 +70,9 @@ A rebuild that sets, changes or removes a password does not touch other copies o
 - **Backup files.** `data-backup.db` and `data-log-backup.db` (with a number after more rebuilds) are the original
   files. After a first password they hold the whole database **unencrypted**; after a change they still open with the
   old password. LiteDB never deletes them. Verify the rebuilt database, then delete them yourself.
-  With a caller's `LogStream` there is no log backup, so call `Checkpoint()` before the rebuild. Changing the password
-  while that stream holds commits is refused with `InvalidOperationException`.
+  If the closed engine leaves commits in a caller's `LogStream`, for example with `CHECKPOINT` 0, the rebuild copies
+  them to `data-log-backup.db`; one that changes the password throws `InvalidOperationException` instead and changes
+  nothing. Call `Checkpoint()` first.
 - **Files of a killed rebuild or upgrade.** While one runs, `data-temp.db` and `data-temp-log.db` hold the new
   database. If it removes a password, they are readable. When the process dies before the recovery marker exists, they
   stay, and LiteDB neither removes nor reports them: it cannot know whether a file with this name is its own, or
@@ -79,10 +80,6 @@ A rebuild that sets, changes or removes a password does not touch other copies o
   service that is killed during every upgrade leaves one more copy each time. Delete them when no process has the
   database open and there is no recovery marker (`data-rebuild.db`). A marker names its replacement; a one-file
   Shared open that recovers the database deletes that one.
-
-`data-tmp.db` is different: it is the name of the sort file. LiteDB overwrites a file with that name when a large
-sort needs it, and deletes it when the database closes, whatever it holds. Do not give a database of your own that
-name.
 
 Deleting a file does not erase its blocks from the disk.
 

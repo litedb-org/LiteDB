@@ -472,8 +472,11 @@ rebuild ran on. A `null` value keeps what the database has.
 On Unix a rebuild now syncs the directory after every rename. A failed sync fails the rebuild, and when the syncs go
 on failing the database can stay guarded (139): see [rebuild recovery](rebuild-recovery.md).
 
-A sort file or a temporary log that a crash left behind no longer fails large sorts or the next rebuild when the
-password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
+With a caller's `LogStream` that still holds commits when the engine closes, a rebuild that changes the password throws
+`InvalidOperationException` and changes nothing: call `Checkpoint()` first. Any other rebuild saves them to
+`data-log-backup.db`.
+
+A temporary log that a crash left behind no longer fails the next rebuild when the password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
 that an older version left that way (16384 bytes from 5.x, 8192 from a v6 prerelease) opens only with that password:
 delete it to use another. Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
 

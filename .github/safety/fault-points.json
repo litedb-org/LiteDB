@@ -2994,8 +2994,8 @@
       "transition": "Reader lease-file publication, renewal and expiry have observer stages only (CoordinationStage); no registered fault point interrupts them."
     },
     {
-      "protocol": "sort file",
-      "transition": "A leftover sort file that the password does not open is emptied before its first use. No hook interrupts it: the file holds nothing that anybody needs, and an open after a crash there finds it empty or as before."
+      "protocol": "caller streams at a password change",
+      "transition": "A rebuild that changes the password empties a caller's LogStream without commits, and the TempStream, before it builds the replacement. No hook interrupts it: neither holds anything that a crash could lose."
     }
   ],
   "inheritedObserverDescriptions": {

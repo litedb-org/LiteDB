@@ -55,7 +55,7 @@ namespace LiteDB.Engine
             if (_settings.SharedOneFile && (this.StorageUncertain || closeErrors.Count != 0))
                 throw new AggregateException("Mapped rebuild refused after an unsuccessful storage close.", closeErrors);
 
-            this.RequireEmptyCallerLog(password);
+            this.PrepareCallerStreams(password);
 
             // run build service
             var rebuilder = new RebuildService(_settings);
@@ -72,7 +72,6 @@ namespace LiteDB.Engine
                 // failed inner engine. Match it to a replacement left at the live path.
                 if (ex.Data[RebuildService.LiveStateDataKey] as string == RebuildService.LiveStateReplacement)
                 {
-                    this.EmptyCallerLog(password != _settings.Password);
                     _settings.Password = password;
                     _settings.Collation = collation;
                 }
@@ -80,7 +79,6 @@ namespace LiteDB.Engine
             }
 
             // SharedEngine retains this same settings instance for subsequent opens.
-            this.EmptyCallerLog(password != _settings.Password);
             _settings.Password = password;
             _settings.Collation = collation;
 
@@ -191,27 +189,26 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A log file is moved away with the original data file, a caller's log stream stays. With another password
-        /// it would refuse to open, and emptying it could destroy the only copy of a commit the rebuild cannot read.
-        /// The engine is closed here: the caller of the rebuild opens the original again.
+        /// The files of the log and of the sorts go with the original data file, a caller's streams stay. What they
+        /// hold was encrypted with the old password, so another one needs them empty. A log that still has commits
+        /// is not emptied: until the replacement is live, the original needs them. The engine is closed
+        /// here, and nothing is installed yet: after a failure the caller of the rebuild opens the original again.
         /// </summary>
-        private void RequireEmptyCallerLog(string password)
+        private void PrepareCallerStreams(string password)
         {
-            if (_settings.LogStream == null || password == _settings.Password) return;
-            if (_settings.CreateLogFactory().GetLength() == 0) return;
-            throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +
-                "holds commits, and nothing was changed. Call Checkpoint() first.");
+            if (password == _settings.Password) return;
+            if (_settings.LogStream != null && !_settings.SharedLogIsEmpty())
+                throw new InvalidOperationException("Rebuild cannot change the password while the LogStream of this database " +
+                    "is not empty, and nothing was changed. Call Checkpoint() first.");
+            Empty(_settings.LogStream);
+            Empty(_settings.TempStream);
         }
 
-        /// <summary>
-        /// Remove what an encrypted log without commits still holds: its preamble, made for the old password.
-        /// Whatever goes wrong here, the open that follows reports.
-        /// </summary>
-        private void EmptyCallerLog(bool passwordChanged)
+        private static void Empty(Stream stream)
         {
-            if (_settings.LogStream == null || !passwordChanged) return;
-            try { _settings.LogStream.SetLength(0); }
-            catch (Exception) { }
+            if (stream == null || stream.Length == 0) return;
+            stream.SetLength(0);
+            stream.FlushToDisk();
         }
 
         // Callers match on codes such as REBUILD_INCOMPLETE.

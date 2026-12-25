@@ -4,7 +4,7 @@
   "issues": [
     "https://github.com/litedb-org/LiteDB/issues/2549"
   ],
-  "failingSince": "5.0.21",
+  "failingSince": "5.0.18",
   "timeoutSeconds": 120,
   "requiresParallel": false,
   "defaultInstances": 1,

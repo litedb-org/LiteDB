@@ -4,7 +4,6 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
-using LiteDB.Tests.Safety;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -41,234 +40,140 @@ namespace LiteDB.Tests.Engine
             sorted.Should().HaveCount(SortedRows).And.Equal(sorted.OrderBy(value => value, StringComparer.Ordinal));
         }
 
-        private byte[] SortFileOf(string password)
+        public static TheoryData<ConnectionType, bool, string, string> LogStreams()
         {
-            var other = Path.Combine(_directory, "other.db");
-            using (var db = Open(other, password))
-            {
-                Fill(db);
-                using var rows = db.GetCollection("big").Query().OrderBy("value").ToEnumerable().GetEnumerator();
-                rows.MoveNext().Should().BeTrue();
-                var bytes = TempFile.ReadAllBytesShared(FileHelper.GetTempFile(other));
-                bytes.Length.Should().BeGreaterThan(8192, "the sort must have used its file");
-                return bytes;
-            }
+            var data = new TheoryData<ConnectionType, bool, string, string>();
+            foreach (var connection in new[] { ConnectionType.Direct, ConnectionType.Shared })
+                foreach (var file in new[] { false, true })
+                {
+                    data.Add(connection, file, null, "new");
+                    data.Add(connection, file, "old", "new");
+                    data.Add(connection, file, "old", null);
+                    data.Add(connection, file, "old", "old");
+                    data.Add(connection, file, null, null);
+                }
+            return data;
         }
+
+        private static LiteDatabase Over(EngineSettings settings, ConnectionType connection) =>
+            new LiteDatabase(connection == ConnectionType.Shared ? (ILiteEngine)new SharedEngine(settings) : new LiteEngine(settings));
+
+        private static BsonDocument[] Rows(int first, int count) => Enumerable.Range(first, count)
+            .Select(id => new BsonDocument { ["_id"] = id, ["value"] = new string('x', 400) }).ToArray();
+
+        private static int[] Ids(LiteDatabase db) => db.GetCollection("rows").FindAll().Select(row => row["_id"].AsInt32).OrderBy(id => id).ToArray();
 
         [Theory]
-        [InlineData("other-password", ConnectionType.Direct)]
-        [InlineData("other-password", ConnectionType.Shared)]
-        [InlineData("plain", ConnectionType.Direct)]
-        [InlineData("plain", ConnectionType.Shared)]
-        [InlineData("same-password", ConnectionType.Direct)]
-        [InlineData("zeros", ConnectionType.Direct)]
-        [InlineData("short", ConnectionType.Direct)]
-        [InlineData("empty", ConnectionType.Direct)]
-        public void A_leftover_sort_file_does_not_block_a_sort(string leftover, ConnectionType connection)
+        [MemberData(nameof(LogStreams))]
+        public void A_callers_log_stream_works_after_a_rebuild(ConnectionType connection, bool file, string before, string after)
         {
-            var bytes = leftover == "zeros" ? new byte[20000] : leftover == "short" ? new byte[] { 1, 2, 3 } :
-                leftover == "empty" ? new byte[0] : SortFileOf(leftover == "plain" ? null : leftover == "same-password" ? "new" : "old");
-            using (var db = Open(_live, "new")) Fill(db);
-            File.WriteAllBytes(FileHelper.GetTempFile(_live), bytes);
-
-            using (var db = Open(_live, "new", connection))
-            {
-                // A plain Shared read sorts in a file of its own. Only a transaction that has written uses the sort file.
-                // These rows are controls: opening the connection already deletes the leftover.
-                if (connection == ConnectionType.Shared)
-                {
-                    db.BeginTrans().Should().BeTrue();
-                    db.GetCollection("other").Insert(new BsonDocument { ["_id"] = 1 });
-                }
-                VerifySort(db);
-                VerifySort(db);
-                TempFile.ReadAllBytesShared(FileHelper.GetTempFile(_live)).SequenceEqual(bytes).Should().BeFalse("the sort must have used its file");
-                if (connection == ConnectionType.Shared) db.Commit().Should().BeTrue();
-            }
-
-            using (var db = Open(_live, "new", connection)) VerifySort(db);
-        }
-
-        [Fact]
-        public void A_plain_database_sorts_over_an_encrypted_leftover()
-        {
-            var bytes = SortFileOf("old");
-            using (var db = Open(_live, null)) Fill(db);
-            File.WriteAllBytes(FileHelper.GetTempFile(_live), bytes);
-            using (var db = Open(_live, null)) VerifySort(db);
-        }
-
-        [Fact]
-        public void A_sort_file_that_somebody_uses_is_not_emptied()
-        {
-            var bytes = SortFileOf("old");
-            var scratch = FileHelper.GetTempFile(_live);
-            using (var db = Open(_live, "new")) Fill(db);
-            File.WriteAllBytes(scratch, bytes);
-            using (var db = Open(_live, "new"))
-            {
-                using (new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    Action sort = () => VerifySort(db);
-                    var failure = sort.Should().Throw<LiteException>().Which;
-                    failure.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
-                    failure.Message.Should().Contain(scratch).And.Contain("open");
-                    sort.Should().Throw<LiteException>("a second refusal must not be the last try");
-                    TempFile.ReadAllBytesShared(scratch).Should().Equal(bytes);
-                }
-                db.GetCollection("big").Count().Should().Be(SortedRows);
-                VerifySort(db); // the same engine, once the other program is gone
-            }
-        }
-
-        [Fact]
-        public void A_sort_waits_for_a_program_that_looks_at_the_leftover()
-        {
-            var scratch = FileHelper.GetTempFile(_live);
-            using (var db = Open(_live, "new")) Fill(db);
-            File.WriteAllBytes(scratch, new byte[20000]);
-            using (var db = Open(_live, "new"))
-            {
-                using var scanner = new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                System.Threading.Timer release = null;
-                // Called right before the sort opens its file.
-                try
-                {
-                    using (OracleSelfTestHooks.CountSortSpills(() => release ??= new System.Threading.Timer(
-                        _ => scanner.Dispose(), null, 50, System.Threading.Timeout.Infinite))) VerifySort(db);
-                    release.Should().NotBeNull("the sort must have used its file");
-                }
-                finally { release?.Dispose(); }
-            }
-        }
-
-        [Fact]
-        public void A_sort_stream_that_cannot_be_emptied_reports_the_password()
-        {
-            using var scratch = new FixedStream();
-            scratch.Write(new byte[20000], 0, 20000);
-            using var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = "new", TempStream = scratch });
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            Fill(db);
-            Action sort = () => VerifySort(db);
-            var failure = sort.Should().Throw<LiteException>().Which;
-            failure.ErrorCode.Should().Be(LiteException.NOT_ENCRYPTED);
-            failure.Message.Should().Contain("sort stream");
-        }
-
-        [Fact]
-        public void A_sort_interrupted_while_another_opens_the_file_does_not_lose_the_writer()
-        {
-            using var pool = new StreamPool(new FileStreamFactory(FileHelper.GetTempFile(_live), "new", false, false, scratch: true), false, reopenWriter: true);
-            using var opening = new System.Threading.ManualResetEventSlim();
-            using var go = new System.Threading.ManualResetEventSlim();
-            pool.BeforeOpen = () => { opening.Set(); go.Wait(30_000); };
-            Stream first = null;
-            Exception interrupted = null;
-            var opener = new System.Threading.Thread(() => Record.Exception(() => first = pool.Writer.Value)) { IsBackground = true };
-            var waiter = new System.Threading.Thread(() => interrupted = Record.Exception(() => pool.Writer.Value)) { IsBackground = true };
-            opener.Start();
-            opening.Wait(30_000).Should().BeTrue();
-            waiter.Start();
-            waiter.Interrupt();
-            waiter.Join(20_000).Should().BeTrue();
-            go.Set();
-            opener.Join(30_000).Should().BeTrue();
-
-            interrupted.Should().BeOfType<System.Threading.ThreadInterruptedException>();
-            first.Should().NotBeNull();
-            pool.Writer.Value.Should().BeSameAs(first);
-            pool.Dispose();
-            first.CanWrite.Should().BeFalse("the pool closes the writer it opened");
-        }
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Only_a_sort_file_is_opened_again_after_a_failure(bool reopen)
-        {
-            var calls = 0;
-            using var pool = new StreamPool(new FileStreamFactory(FileHelper.GetTempFile(_live), null, false, false), false, reopen);
-            pool.BeforeOpen = () => { if (++calls <= 2) throw new IOException("open " + calls); };
-            for (var i = 0; i < 2; i++) Record.Exception(() => pool.Writer.Value).Should().BeOfType<IOException>();
-            var third = Record.Exception(() => pool.Writer.Value);
-            if (reopen) third.Should().BeNull();
-            else third.Should().BeOfType<IOException>();
-            calls.Should().Be(reopen ? 3 : 1);
-        }
-
-        [Fact]
-        public void A_sort_stream_that_another_engine_uses_is_not_emptied()
-        {
-            using var scratch = new MemoryStream();
-            var other = Path.Combine(_directory, "other.db");
-            using var second = new LiteEngine(new EngineSettings { Filename = other, Password = "second", TempStream = scratch });
-            using var db2 = new LiteDatabase(second, disposeOnClose: false);
-            Fill(db2);
-            Action sort = () => VerifySort(db2);
-            using (var first = new LiteEngine(new EngineSettings { Filename = _live, Password = "first", TempStream = scratch }))
-            using (var db1 = new LiteDatabase(first, disposeOnClose: false))
-            {
-                Fill(db1);
-                using var rows = db1.GetCollection("big").Query().OrderBy("value").ToEnumerable().GetEnumerator();
-                rows.MoveNext().Should().BeTrue();
-                sort.Should().Throw<LiteException>().WithMessage("*Another open engine*").Which.ErrorCode.Should().Be(LiteException.INVALID_PASSWORD);
-                var read = 1;
-                while (rows.MoveNext()) read++;
-                read.Should().Be(SortedRows);
-            }
-            VerifySort(db2); // the other engine is closed
-        }
-
-        [Theory]
-        [InlineData(null, "new")]
-        [InlineData("old", "new")]
-        [InlineData("old", null)] // a control: a plain log starts over by itself
-        public void A_callers_log_stream_works_after_the_password_changed(string before, string after)
-        {
-            using var log = new MemoryStream();
-            using (var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = before, LogStream = log }))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
+            using var log = file ? new FileStream(Path.Combine(_directory, "caller.log"), FileMode.CreateNew, FileAccess.ReadWrite) : (Stream)new MemoryStream();
+            var settings = new EngineSettings { Filename = _live, Password = before, LogStream = log };
+            using (var db = Over(settings, connection))
             {
                 db.CheckpointSize = 0;
-                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
-                log.Length.Should().BeGreaterThan(0);
+                db.GetCollection("rows").Insert(Rows(1, 50));
+                log.Length.Should().BeGreaterThan(8192);
                 var options = new RebuildOptions { Password = after, RemovePassword = after == null };
-                Action rebuild = () => db.Rebuild(options);
-                rebuild.Should().Throw<InvalidOperationException>("the stream has the only copy of the commit").WithMessage("*Checkpoint()*");
-                db.GetCollection("rows").Count().Should().Be(1);
-                db.Checkpoint();
+                if (before != after)
+                {
+                    Action rebuild = () => db.Rebuild(options);
+                    rebuild.Should().Throw<InvalidOperationException>("the stream has the only copy of the commit").WithMessage("*Checkpoint()*");
+                    Ids(db).Should().Equal(Enumerable.Range(1, 50));
+                    db.Checkpoint();
+                }
                 db.Rebuild(options);
-                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
-                db.GetCollection("rows").Count().Should().Be(2);
-                db.Checkpoint();
+                db.GetCollection("rows").Insert(Rows(51, 1));
+                Ids(db).Should().Equal(Enumerable.Range(1, 51));
             }
-            using (var db = Open(_live, after)) db.GetCollection("rows").Count().Should().Be(2);
+            LiteDatabase.ReleaseAllIdle();
+            settings = new EngineSettings { Filename = _live, Password = after, LogStream = log };
+            using (var db = Over(settings, connection))
+            {
+                db.GetCollection("rows").Insert(Rows(52, 1));
+                Ids(db).Should().Equal(Enumerable.Range(1, 52));
+            }
         }
 
         [Fact]
-        public void A_sort_stream_of_an_engine_that_was_never_disposed_can_be_used_again()
+        public void A_callers_log_stream_that_cannot_be_emptied_refuses_the_password_change()
         {
-            using var scratch = new MemoryStream();
-            Abandon(scratch);
-            for (var i = 0; i < 5; i++)
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-            }
-            using var engine = new LiteEngine(new EngineSettings { Filename = _live, Password = "new", TempStream = scratch });
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            Fill(db);
-            VerifySort(db);
+            using var log = new FixedStream();
+            using var db = Over(new EngineSettings { Filename = _live, Password = "old", LogStream = log }, ConnectionType.Direct);
+            db.GetCollection("rows").Insert(Rows(1, 5));
+            db.Checkpoint();
+            log.Refuse = true;
+            Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+            rebuild.Should().Throw<UnauthorizedAccessException>();
+            log.Refuse = false;
+            db.GetCollection("rows").Insert(Rows(6, 1));
+            Ids(db).Should().Equal(1, 2, 3, 4, 5, 6);
+            File.Exists(Beside("-backup")).Should().BeFalse();
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static void Abandon(Stream scratch)
+        private sealed class FixedStream : MemoryStream
         {
-            var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), Password = "old", TempStream = scratch });
-            var db = new LiteDatabase(engine, disposeOnClose: false);
-            Fill(db);
-            VerifySort(db);
+            public bool Refuse;
+
+            public override void SetLength(long value)
+            {
+                if (Refuse) throw new UnauthorizedAccessException();
+                base.SetLength(value);
+            }
+        }
+
+        [Theory]
+        [InlineData(null, false, false)]
+        [InlineData("old", false, false)]
+        [InlineData(null, true, false)]
+        [InlineData("old", true, false)]
+        [InlineData("old", false, true)] // a log file of nobody is moved away as well
+        public void A_rebuild_keeps_a_backup_of_a_callers_log(string password, bool damaged, bool stray)
+        {
+            using var log = new MemoryStream();
+            byte[] bytes;
+            using (var db = Over(new EngineSettings { Filename = _live, Password = password, LogStream = log }, ConnectionType.Direct))
+            {
+                db.CheckpointSize = 0;
+                db.GetCollection("rows").Insert(Rows(1, 1));
+                db.Checkpoint();
+                for (var id = 2; id < 100; id++) db.GetCollection("rows").Insert(Rows(id, 1));
+                if (damaged) log.GetBuffer()[log.Length / 2] ^= 0x55;
+                if (stray) File.WriteAllBytes(FileHelper.GetLogFile(_live), new byte[] { 1, 2, 3 });
+                bytes = log.ToArray();
+
+                db.Rebuild();
+                if (damaged) Ids(db).Length.Should().BeInRange(1, 98);
+                else Ids(db).Should().Equal(Enumerable.Range(1, 99));
+            }
+
+            var backup = Beside("-backup");
+            var logBackup = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false);
+            File.ReadAllBytes(logBackup).Should().Equal(bytes);
+            if (stray) File.ReadAllBytes(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup-1", false)).Should().Equal(1, 2, 3);
+            if (damaged) return;
+            var restored = Path.Combine(_directory, "restored.db");
+            File.Copy(backup, restored);
+            File.Copy(logBackup, FileHelper.GetLogFile(restored));
+            using (var db = Open(restored, password)) Ids(db).Should().Equal(Enumerable.Range(1, 99));
+        }
+
+        [Fact]
+        public void A_failed_rebuild_keeps_the_callers_log_and_no_copy_of_it()
+        {
+            using var log = new MemoryStream();
+            using var db = Over(new EngineSettings { Filename = _live, LogStream = log }, ConnectionType.Direct);
+            db.CheckpointSize = 0;
+            db.GetCollection("rows").Insert(Rows(1, 9));
+            RebuildService.SimulateInstallFailure = stage => { if (stage == "after-source-backup") throw new IOException("stop"); };
+            try
+            {
+                Action rebuild = () => db.Rebuild();
+                rebuild.Should().Throw<IOException>();
+            }
+            finally { RebuildService.SimulateInstallFailure = null; }
+            Ids(db).Should().Equal(Enumerable.Range(1, 9));
+            File.Exists(FileHelper.GetSuffixFile(FileHelper.GetLogFile(_live), "-backup", false)).Should().BeFalse();
         }
 
         [Theory]
@@ -289,11 +194,6 @@ namespace LiteDB.Tests.Engine
                 // The creation of an encrypted file that stopped within its salt is completed, never cleared.
                 stream.ToArray().Take(length).Should().Equal(foreign, "length {0}, first byte {1}", length, foreign[0]);
             }
-        }
-
-        private sealed class FixedStream : MemoryStream
-        {
-            public override void SetLength(long value) => throw new NotSupportedException();
         }
 
         [Theory]

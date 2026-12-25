@@ -11,7 +11,6 @@ namespace LiteDB
         private const int ERROR_SHARING_VIOLATION = 32;
         private const int ERROR_LOCK_VIOLATION = 33;
         private const int LINUX_EAGAIN = 11;
-        private const int MACOS_EAGAIN = 35;
 
         /// <summary>
         /// Detect if exception is an Locked exception
@@ -23,9 +22,8 @@ namespace LiteDB
             return 
                 errorCode == ERROR_SHARING_VIOLATION ||
                 errorCode == ERROR_LOCK_VIOLATION ||
-                // Unix file locks report the raw errno, not a Win32 HRESULT.
-                (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && ex.HResult == LINUX_EAGAIN) ||
-                (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) && ex.HResult == MACOS_EAGAIN);
+                // Unix byte-range locks report the raw errno, not a Win32 HRESULT.
+                (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && ex.HResult == LINUX_EAGAIN);
         }
 
         /// <summary>

@@ -19,44 +19,17 @@ namespace LiteDB.Engine
         private readonly string _password;
         private readonly bool _ownsStream;
         private readonly bool _isLog;
-        private readonly bool _scratch;
         // Shared by this factory's wrappers (a MemoryStream holds nothing): what the stream may still
         // hold for a writer. Per factory, so an engine reopened over the same stream starts clean.
         private readonly HeldWrites _held;
         private int _disposed;
 
-        // The open engines that sort in a caller's stream: nothing else protects it from being emptied under one.
-        // Weak, because an engine that was dropped without Dispose uses nothing any more.
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Stream, SortUsers> _sortUsers =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<Stream, SortUsers>();
-        private readonly SortUsers _users;
-
-        private sealed class SortUsers
-        {
-            private readonly List<WeakReference<StreamFactory>> _factories = new List<WeakReference<StreamFactory>>();
-
-            // Under the lock of this instance.
-            public void Remove(StreamFactory factory) =>
-                _factories.RemoveAll(entry => !entry.TryGetTarget(out var other) || ReferenceEquals(other, factory));
-
-            public void Add(StreamFactory factory) => _factories.Add(new WeakReference<StreamFactory>(factory));
-
-            public bool HasOther(StreamFactory factory) =>
-                _factories.Exists(entry => entry.TryGetTarget(out var other) && !ReferenceEquals(other, factory));
-        }
-
-        public StreamFactory(Stream stream, string password, bool ownsStream = false, bool isLog = false, bool scratch = false)
+        public StreamFactory(Stream stream, string password, bool ownsStream = false, bool isLog = false)
         {
             _stream = stream ?? throw new ArgumentNullException(nameof(stream));
             _password = password;
             _ownsStream = ownsStream;
             _isLog = isLog;
-            _scratch = scratch;
-            if (scratch)
-            {
-                _users = _sortUsers.GetOrCreateValue(stream);
-                using (UninterruptedLock.Enter(_users)) _users.Add(this);
-            }
             _held = stream is MemoryStream ? null : new HeldWrites(isLog ? FileOrigin.Log : FileOrigin.Data);
         }
 
@@ -84,40 +57,8 @@ namespace LiteDB.Engine
             {
                 Stream stream = new ConcurrentStream(_stream, canWrite, true, _held);
                 if (validationOnly) stream = new ValidationReadStream(stream);
-                if (_isLog) return EncryptedLogPreamble.Open(_password, stream, this.Name);
-                try { return new AesStream(_password, stream, allowRecovery: false); }
-                catch (LiteException error) when (_scratch && canWrite)
-                {
-                    if (!this.TryStartOver(out var cause))
-                        throw new LiteException(error.ErrorCode, error,
-                            "The sort stream holds old content that this password does not open, and it cannot be emptied: {0}", cause.Message);
-                    return new AesStream(_password, new ConcurrentStream(_stream, canWrite, true, _held), allowRecovery: false);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Empty a caller's sort stream that this password does not open: it outlives a password change, and nobody
-        /// needs what it holds. Fails when the stream cannot be resized.
-        /// </summary>
-        private bool TryStartOver(out Exception cause)
-        {
-            cause = null;
-            using var users = UninterruptedLock.Enter(_users);
-            if (_users.HasOther(this))
-            {
-                cause = new IOException("Another open engine has the same TempStream.");
-                return false;
-            }
-            try
-            {
-                using (var old = new ConcurrentStream(_stream, true, true, _held)) old.SetLength(0);
-                return true;
-            }
-            catch (Exception ex) when (ex is NotSupportedException || ex is IOException)
-            {
-                cause = ex;
-                return false;
+                return _isLog ? EncryptedLogPreamble.Open(_password, stream, this.Name) :
+                    new AesStream(_password, stream, allowRecovery: false);
             }
         }
 
@@ -215,8 +156,6 @@ namespace LiteDB.Engine
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            if (_users != null)
-                using (UninterruptedLock.Enter(_users)) _users.Remove(this);
 
             if (_ownsStream) _stream.Dispose();
         }

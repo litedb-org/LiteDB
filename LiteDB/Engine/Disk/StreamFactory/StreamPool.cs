@@ -15,7 +15,7 @@ namespace LiteDB.Engine
     internal class StreamPool : IDisposable
     {
         private readonly Stack<Stream> _pool = new Stack<Stream>();
-        private Lazy<Stream> _writer;
+        private readonly Lazy<Stream> _writer;
         private readonly IStreamFactory _factory;
         private Stream _createdWriter;
         private int _disposed;
@@ -29,30 +29,13 @@ namespace LiteDB.Engine
         internal Action BeforeOpen;
 #endif
 
-        /// <summary>
-        /// <paramref name="reopenWriter"/>: after a failed open the next call tries again. Only for a sort file, and
-        /// only useful after a refusal: an I/O error of the open stops the engine anyway. The writers of the
-        /// database files keep a failed open.
-        /// </summary>
-        public StreamPool(IStreamFactory factory, bool appendOnly, bool reopenWriter = false)
+        public StreamPool(IStreamFactory factory, bool appendOnly)
         {
             _factory = factory;
             this.OpensByPath = factory is FileStreamFactory || factory is ChecksummedWalFactory { IsFile: true };
 
-            _writer = this.NewWriter(appendOnly, reopenWriter);
+            _writer = new Lazy<Stream>(() => this.CreateWriter(appendOnly), true);
         }
-
-        private Lazy<Stream> NewWriter(bool appendOnly, bool reopen) => new Lazy<Stream>(() =>
-        {
-            try { return this.CreateWriter(appendOnly); }
-            catch when (reopen)
-            {
-                // Lazy repeats a failure for ever. Replaced here, by the open that failed, and not by a caller: one
-                // that is interrupted while it waits for this open must not discard the writer it returns.
-                Volatile.Write(ref _writer, this.NewWriter(appendOnly, true));
-                throw;
-            }
-        }, true);
 
         /// <summary>
         /// This pool opens a file by its name. Otherwise it wraps a stream that exists already: nothing is
@@ -63,7 +46,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get single Stream writer instance
         /// </summary>
-        public Lazy<Stream> Writer => Volatile.Read(ref _writer);
+        public Lazy<Stream> Writer => _writer;
 
         /// <summary>
         /// Rent a Stream reader instance
