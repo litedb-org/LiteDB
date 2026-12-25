@@ -4,7 +4,8 @@ namespace LiteDB.Engine
 {
     /// <summary>
     /// A write or sync that failed. The device is taken as bad: the engine stops, performs no further
-    /// write or sync on its handles, and every later operation throws the original failure. A cold
+    /// write or sync on its handles (after a failed sync it writes once more what that one should have saved, see
+    /// DiskService.UnsyncedFiles.cs), and every later operation throws the original failure. A cold
     /// reopen recovers the previously acknowledged state.
     /// </summary>
     internal sealed class WriteFailure
@@ -47,12 +48,8 @@ namespace LiteDB.Engine
         // Exception.Data key: opening a stream failed because its device sync did.
         private const string SyncDataKey = "LiteDB.FailedSync";
 
-        /// <summary>For an exception filter around the device sync of a stream being opened. Lets the failure pass.</summary>
-        internal static bool MarkSync(Exception error)
-        {
-            error.Data[SyncDataKey] = true;
-            return false;
-        }
+        /// <summary>The device sync of a stream being opened failed.</summary>
+        internal static void MarkSync(Exception error) => error.Data[SyncDataKey] = true;
 
         /// <summary>See <see cref="MarkSync"/>.</summary>
         internal static bool IsSync(Exception error) => error.Data.Contains(SyncDataKey);

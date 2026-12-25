@@ -20,7 +20,7 @@ namespace LiteDB.Engine
         public Stream GetStream(bool canWrite, bool sequential, bool validationOnly = false)
         {
             try { return new ChecksummedWalStream(_inner.GetStream(canWrite, sequential, validationOnly), _checksum); }
-            // Opening an encrypted log syncs it. That sync can report the lost writes of a commit, as any other.
+            // Opening an encrypted log for writing syncs it. That sync can report the lost writes of a commit, as any other.
             catch (Exception ex) when (_noteSyncFailure != null && WriteFailure.IsSync(ex) && _noteSyncFailure(ex)) { throw; }
         }
         private long ContentLength => System.Math.Max(0, _inner.GetLength() - _checksum.JournalBytes);

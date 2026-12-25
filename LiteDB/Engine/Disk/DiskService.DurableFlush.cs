@@ -230,6 +230,7 @@ namespace LiteDB.Engine
             this.RequireNoLogSyncFailure();
             this.SyncCreatedHeader();
             this.FlushLogBuffer(log);
+            var alone = false;
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
@@ -239,7 +240,7 @@ namespace LiteDB.Engine
                     _logSyncProven = true;
                     if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
                 }
-                this.LogSynced();
+                alone = this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -255,7 +256,7 @@ namespace LiteDB.Engine
             }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
-            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
+            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
         }
 
         /// <summary>
@@ -280,7 +281,6 @@ namespace LiteDB.Engine
         private bool NoteLogSyncFailure(Exception error)
         {
             Interlocked.CompareExchange(ref _logSyncFailure, error, null);
-            _logRewriteDue = true;
             return false;
         }
 
