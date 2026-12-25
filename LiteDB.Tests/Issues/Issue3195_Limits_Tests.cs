@@ -149,7 +149,7 @@ namespace LiteDB.Tests.Issues
             {
                 ILiteQueryableResult<BsonDocument> Query() => col.Query().OrderBy(order).Select("{ k }");
                 Query().GetPlan()["lookup"]["loader"].AsString.Should().Be("index");
-                var expected = Query().ToEnumerable().Select(x => x.ToString()).ToList();
+                var expected = Query().ToEnumerable().Select(Describe).ToList();
 
                 db.BeginTrans();
                 col.Insert(new BsonDocument { ["_id"] = 1000 });
@@ -157,12 +157,21 @@ namespace LiteDB.Tests.Issues
                 var actual = new List<string>();
                 foreach (var row in Query().ToEnumerable())
                 {
-                    actual.Add(row.ToString());
+                    actual.Add(Describe(row));
                     if (actual.Count == 2) col.Insert(new BsonDocument { ["_id"] = 1001 });
                 }
                 db.Rollback();
 
                 actual.Should().Equal(expected);
+                actual.Should().Contain(x => x.EndsWith(utc ? "Utc" : "Local"));
+            }
+
+            // the text of a document does not show the kind of its dates
+            string Describe(BsonDocument row)
+            {
+                var key = row["k"];
+                var value = key.IsDocument ? key["d"] : key;
+                return value.IsDateTime ? $"{row} {value.AsDateTime:O} {value.AsDateTime.Kind}" : row.ToString();
             }
         }
 
@@ -187,6 +196,25 @@ namespace LiteDB.Tests.Issues
             }
             // 400 rows need more than 150 data pages
             transaction.Snapshots.Sum(x => x.LocalPages.Count).Should().BeLessThan(40);
+            db.Rollback();
+        }
+
+        [Fact]
+        public void Reading_ahead_keeps_the_page_limit_of_the_transaction()
+        {
+            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), TransactionPageLimit = 8 });
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            var col = Fill(db, 10000);
+
+            db.BeginTrans();
+            col.Update(col.FindById(10000));
+            using (var rows = col.FindAll().GetEnumerator())
+            {
+                rows.MoveNext().Should().BeTrue();
+                col.Delete(5000);
+                // the primary key alone fills more than 40 pages
+                engine.GetMonitor().GetThreadTransaction().Snapshots.Sum(x => x.LocalPages.Count).Should().BeLessThan(20);
+            }
             db.Rollback();
         }
 
@@ -247,9 +275,9 @@ namespace LiteDB.Tests.Issues
                 yield return new PageAddress(2, 0);
             }
 
-            var open = new OpenRows(snapshot, () => { });
+            var open = new OpenRows(snapshot, engine.GetMonitor().GetThreadTransaction());
             open.Open();
-            using var rows = open.Follow(Source(), x => x, x => x, x => x, x => true).GetEnumerator();
+            using var rows = open.Follow(Source(), x => x, x => x, x => x, x => true, false).GetEnumerator();
             rows.MoveNext().Should().BeTrue();
 
             var endedAtClose = false;

@@ -54,7 +54,8 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   deletes or inserts a row, or drops an index, it calls `Snapshot.BeforeUpdate`, `BeforeDelete`
   or `BeforeInsertOrDropIndex`. Unless only the returned row changes, each open query of that write
   snapshot then reads the rest of its result as data-block addresses, after its filters, offset and
-  limit. So membership, order and window are those of the start; a deleted row is left out
+  limit (a sorted one has them already). Errors of the query wait for the loop; storage failures
+  prevent the change. So membership, order and window are those of the start; a deleted row is left out
   (its address may belong to a new row), and an updated one is tested again with the original
   `Where`. Groups and aggregates are computed to the end instead. A new way to change rows or
   indexes needs this call, before it holds a page; a new query stage that keeps addresses or

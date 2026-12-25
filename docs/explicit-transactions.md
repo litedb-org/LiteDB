@@ -34,12 +34,17 @@ transaction. Each row that matched when the loop started is returned once, in th
 order. Rows added by the loop are not returned.
 
 A query opened before the transaction first writes to the collection keeps the view of
-that moment. One opened later, or with `ForUpdate`, reads the current rows: a row that the
+that moment. One opened later, or in a transaction with `ForUpdate`, reads the current rows: a row that the
 loop deleted, or changed so that it does not match the query anymore, is not returned, and
 another changed row is returned with its new content. `OFFSET` and `LIMIT` choose rows at the
 start, so such a loop can return fewer rows than its limit. Groups and aggregates are computed
 from the rows of the start.
 
+A condition on an included document is tested when the row is returned, so a loop that changes
+included documents can leave out rows that it did not change itself.
+
 A loop that changes only the row it just received streams. The first other change reads
-the rest of the result ahead and keeps an address (about 8 bytes) per row, or the results themselves
-for groups.
+the rest of the result ahead, also when the loop ends right after it. It keeps an address (about
+8 bytes) per row and an entry (about 40 bytes) per other changed row, or the results themselves for
+groups. To take one row and then change others, use `Limit(1)` or `First()`. If a condition fails
+with an error for a row read ahead, the loop throws it when it gets there; the change succeeds.

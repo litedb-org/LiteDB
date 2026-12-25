@@ -154,9 +154,6 @@ namespace LiteDB.Engine
             // if is an aggregate query, run select transform over all resultset - will return a single value
             if (query.Select.All)
             {
-                // `SELECT *` alone: every row is a result
-                if (this.OpenRows != null) return source;
-
                 return this.SelectAll(source, query);
             }
             // run select transform in each document and return a new document or value

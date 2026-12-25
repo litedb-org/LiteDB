@@ -18,7 +18,7 @@ namespace LiteDB.Engine
         /// </summary>
         protected IEnumerable<BsonDocument> LoadSorted(IEnumerable<PageAddress> addresses)
         {
-            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches);
+            if (this.OpenRows != null) return this.OpenRows.FollowAddresses(addresses, _lookup.Load, this.StillMatches, this.TestsIncluded);
 
             return Load();
 
@@ -34,15 +34,18 @@ namespace LiteDB.Engine
 
         protected IEnumerable<BsonDocument> FollowNodes(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             this.LoadDocument(nodes) :
-            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, _lookup.Load, this.StillMatches);
+            this.OpenRows.Follow(nodes, GetAddress, _lookup.Load, _lookup.Load, this.StillMatches, this.TestsIncluded);
 
         protected IEnumerable<PageAddress> FollowAddresses(IEnumerable<IndexNode> nodes) => this.OpenRows == null ?
             nodes.Select(x => x.DataBlock) :
-            this.OpenRows.Follow(nodes, GetAddress, GetAddress, x => x, this.StillMatches);
+            this.OpenRows.Follow(nodes, GetAddress, GetAddress, x => x, this.StillMatches, this.TestsIncluded);
 
         protected IEnumerable<BsonDocument> FollowDocuments(IEnumerable<BsonDocument> documents) => this.OpenRows == null ?
             documents :
-            this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches);
+            this.OpenRows.Follow(documents, x => x.RawId, x => x, address => this.LoadIncluded(address).Single(), this.StillMatches, this.TestsIncluded);
+
+        // a condition on an included document can change without a change of the row
+        private bool TestsIncluded => _plan.IncludeBefore.Count > 0 && _plan.Where.Count > 0;
 
         // the node of a vector search is no index node: its key is the document
         private static PageAddress GetAddress(IndexNode node) => node.DataBlock.IsEmpty ? node.Key.AsDocument.RawId : node.DataBlock;

@@ -85,12 +85,13 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
-        /// The conditions of the query as the caller wrote them: Filters without those the index answers
+        /// All conditions of a query on a write snapshot, also those the index answers. They are a copy, because the
+        /// caller can change the query and its parameters while the result is open.
         /// </summary>
         internal IReadOnlyList<BsonExpression> Where { get; set; }
 
         /// <summary>
-        /// True if the result combines documents. `SELECT *` alone returns them one by one.
+        /// True if the result combines documents. The source alone, as in Query().Select("*"), returns them one by one.
         /// </summary>
         internal bool IsComputed => this.GroupBy != null || (this.Select.All && this.Select.Expression.Type != BsonExpressionType.Source);
 

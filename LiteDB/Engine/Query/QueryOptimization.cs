@@ -36,8 +36,7 @@ namespace LiteDB.Engine
                 ForUpdate = query.ForUpdate,
                 Limit = query.Limit,
                 Offset = query.Offset,
-                VectorScore = query.VectorScore,
-                Where = query.Where
+                VectorScore = query.VectorScore
             };
         }
 
@@ -250,9 +249,15 @@ namespace LiteDB.Engine
 
             // fill filter using all expressions (remove selected term used in Index)
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
-            // the vector index compares with its own metric, which the expression of its condition does not
-            if (_queryPlan.Index is VectorIndexQuery && selected != null)
-                _queryPlan.Where = _query.Where.Where(x => !ReferenceEquals(x, selected)).ToArray();
+            // rows changed while the query is open are tested again. The vector index compares with its own metric,
+            // which the expression of its condition does not.
+            if (_snapshot.Mode == LockMode.Write)
+            {
+                _queryPlan.Where = _query.Where
+                    .Where(x => !(_queryPlan.Index is VectorIndexQuery && ReferenceEquals(x, selected)))
+                    .Select(IsolateParameters)
+                    .ToArray();
+            }
 
             if (_constantFalse) this.UseEmptyInput();
         }

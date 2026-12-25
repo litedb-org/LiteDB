@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB.Engine
 {
@@ -12,10 +13,13 @@ namespace LiteDB.Engine
     internal sealed class OpenRows
     {
         private readonly Snapshot _snapshot;
-        private readonly Action _safepoint;
+        private readonly TransactionService _transaction;
 
         // Reads the rest of the result. Null when nothing is left to read or it was read already.
         private Action _readRest;
+
+        // False when no change can matter to the rows that are left
+        private bool _followsChanges;
 
         // The row the caller holds. A scan has left it before returning it, so changing it is safe.
         private PageAddress _current = PageAddress.Empty;
@@ -23,10 +27,10 @@ namespace LiteDB.Engine
         // Other rows changed since the query opened. True = deleted, and stays so when an insert reuses the address.
         private Dictionary<PageAddress, bool> _changed;
 
-        public OpenRows(Snapshot snapshot, Action safepoint)
+        public OpenRows(Snapshot snapshot, TransactionService transaction)
         {
             _snapshot = snapshot;
-            _safepoint = safepoint;
+            _transaction = transaction;
         }
 
         /// <summary>
@@ -41,7 +45,7 @@ namespace LiteDB.Engine
         public void Close() => _snapshot.RemoveOpenRows(this);
 
         /// <summary>
-        /// Called before a document is changed or deleted, or with an empty address before any other change of an index.
+        /// Called before a document is changed or deleted, or with an empty address before one is added or an index dropped
         /// </summary>
         public void BeforeChange(PageAddress address, bool deleted)
         {
@@ -51,7 +55,7 @@ namespace LiteDB.Engine
             _readRest = null;
             readRest?.Invoke();
 
-            if (address.IsEmpty) return;
+            if (address.IsEmpty || !_followsChanges) return;
 
             _changed ??= new Dictionary<PageAddress, bool>();
             _changed[address] = deleted || (_changed.TryGetValue(address, out var gone) && gone);
@@ -64,30 +68,28 @@ namespace LiteDB.Engine
         /// <param name="getAddress">Document address of a source row</param>
         /// <param name="load">Result of a source row</param>
         /// <param name="reload">Result of a document address, once the source was read to its end</param>
-        /// <param name="matches">Tests a changed document against the query's filters</param>
+        /// <param name="matches">Tests a changed document against the query's conditions</param>
+        /// <param name="matchAll">Test every row that was read ahead, not only changed ones</param>
         public IEnumerable<TResult> Follow<TSource, TResult>(IEnumerable<TSource> source, Func<TSource, PageAddress> getAddress,
-            Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches)
+            Func<TSource, TResult> load, Func<PageAddress, TResult> reload, Func<PageAddress, bool> matches, bool matchAll)
         {
             List<PageAddress> rest = null;
+            ExceptionDispatchInfo error = null;
 
             using (var rows = source.GetEnumerator())
             {
                 _readRest = () =>
                 {
                     rest = new List<PageAddress>();
-
-                    while (rows.MoveNext())
-                    {
-                        rest.Add(getAddress(rows.Current));
-                        _safepoint();
-                    }
+                    error = this.ReadToEnd(rows, row => rest.Add(getAddress(row)));
+                    _followsChanges = rest.Count > 0;
                 };
 
                 while (rest == null && rows.MoveNext())
                 {
                     _current = getAddress(rows.Current);
                     yield return load(rows.Current);
-                    _safepoint();
+                    _transaction.Safepoint();
                 }
 
                 _readRest = null;
@@ -95,27 +97,36 @@ namespace LiteDB.Engine
 
             if (rest == null) yield break;
 
-            foreach (var row in this.FollowAddresses(rest, reload, matches)) yield return row;
+            foreach (var row in this.FollowAddresses(rest, reload, matches, matchAll)) yield return row;
+
+            error?.Throw();
         }
 
         /// <summary>
         /// Return the rows of a result whose addresses are all known, such as a sorted one
         /// </summary>
         public IEnumerable<TResult> FollowAddresses<TResult>(IEnumerable<PageAddress> addresses,
-            Func<PageAddress, TResult> load, Func<PageAddress, bool> matches)
+            Func<PageAddress, TResult> load, Func<PageAddress, bool> matches, bool matchAll)
         {
+            _followsChanges = true;
+
             foreach (var address in addresses)
             {
-                if (_changed != null && _changed.TryGetValue(address, out var deleted) && (deleted || !matches(address)))
+                var deleted = false;
+                var changed = _changed != null && _changed.TryGetValue(address, out deleted);
+
+                if (deleted || ((changed || matchAll) && !matches(address)))
                 {
-                    _safepoint();
+                    _transaction.Safepoint();
                     continue;
                 }
 
                 _current = address;
                 yield return load(address);
-                _safepoint();
+                _transaction.Safepoint();
             }
+
+            _followsChanges = false;
         }
 
         /// <summary>
@@ -124,14 +135,14 @@ namespace LiteDB.Engine
         public IEnumerable<BsonDocument> FollowComputed(IEnumerable<BsonDocument> source)
         {
             List<BsonDocument> rest = null;
+            ExceptionDispatchInfo error = null;
 
             using (var results = source.GetEnumerator())
             {
                 _readRest = () =>
                 {
                     rest = new List<BsonDocument>();
-
-                    while (results.MoveNext()) rest.Add(results.Current);
+                    error = this.ReadToEnd(results, rest.Add);
                 };
 
                 while (rest == null && results.MoveNext()) yield return results.Current;
@@ -142,6 +153,31 @@ namespace LiteDB.Engine
             if (rest == null) yield break;
 
             foreach (var result in rest) yield return result;
+
+            error?.Throw();
+        }
+
+        /// <summary>
+        /// Read a source to its end. Returns an error of the query itself, such as a condition that fails for one row: it
+        /// belongs to the loop, once that reaches the row, and not to the change that is about to start. A failure of the
+        /// storage or of the transaction is thrown and prevents the change.
+        /// </summary>
+        private ExceptionDispatchInfo ReadToEnd<T>(IEnumerator<T> source, Action<T> add)
+        {
+            while (true)
+            {
+                try
+                {
+                    if (!source.MoveNext()) return null;
+                    add(source.Current);
+                }
+                catch (Exception ex) when (!EngineState.IsFatal(ex) && _transaction.WriteFailure == null)
+                {
+                    return ExceptionDispatchInfo.Capture(ex);
+                }
+
+                _transaction.Safepoint();
+            }
         }
     }
 }

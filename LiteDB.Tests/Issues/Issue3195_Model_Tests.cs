@@ -83,7 +83,7 @@ namespace LiteDB.Tests.Issues
                 _shape = shape;
                 _seed = seed;
                 _random = new Random(seed);
-                _because = $"{name}, seed {seed}".Replace("{", "{{");
+                _because = $"{name}, seed {seed}";
             }
 
             public void Execute()
@@ -208,11 +208,13 @@ namespace LiteDB.Tests.Issues
 
             private BsonDocument Create(int id)
             {
+                var code = new byte[16];
+                _random.NextBytes(code);
                 var document = new BsonDocument
                 {
                     ["_id"] = id,
                     ["n"] = _random.Next(15),
-                    ["code"] = Guid.NewGuid(),
+                    ["code"] = new Guid(code),
                     ["name"] = (_random.Next(2) == 0 ? "a" : "b") + new string('x', _random.Next(5)),
                     ["tags"] = new BsonArray(Enumerable.Range(0, _random.Next(4)).Select(_ => new BsonValue(_random.Next(9)))),
                     ["free"] = _random.Next(100),

@@ -124,7 +124,7 @@ namespace LiteDB.Engine
                 var pipe = queryPlan.GetPipe(transaction, snapshot, _sortDisk, _pragmas, _disk.MAX_ITEMS_COUNT);
 
                 // only a write snapshot can change before this query ends
-                var openRows = snapshot.Mode == LockMode.Write && _source == null ? new OpenRows(snapshot, transaction.Safepoint) : null;
+                var openRows = snapshot.Mode == LockMode.Write && _source == null ? new OpenRows(snapshot, transaction) : null;
 
                 IEnumerable<BsonDocument> documents;
 

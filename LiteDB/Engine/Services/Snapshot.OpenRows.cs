@@ -6,14 +6,17 @@ namespace LiteDB.Engine
     {
         // Open queries that read this write snapshot. The lock also keeps a result that is disposed on another
         // thread from closing its pipeline while a change on the owner thread reads from it.
-        private readonly List<OpenRows> _openRows = new List<OpenRows>();
+        // The owner thread creates it with the first such query and is the only one to add queries or change rows.
+        private List<OpenRows> _openRows;
 
 #if DEBUG || TESTING
-        internal int OpenRowsCount { get { lock (_openRows) return _openRows.Count; } }
+        internal int OpenRowsCount => _openRows?.Count ?? 0;
 #endif
 
         internal void AddOpenRows(OpenRows rows)
         {
+            _openRows ??= new List<OpenRows>();
+
             lock (_openRows) _openRows.Add(rows);
         }
 
@@ -39,6 +42,8 @@ namespace LiteDB.Engine
 
         private void BeforeChange(PageAddress dataBlock, bool deleted)
         {
+            if (_openRows == null) return;
+
             lock (_openRows)
             {
                 foreach (var rows in _openRows) rows.BeforeChange(dataBlock, deleted);
