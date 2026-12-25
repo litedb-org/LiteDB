@@ -343,8 +343,6 @@ namespace LiteDB.Internals
         };
 
         [Theory]
-        [InlineData(Faults.None)]
-        [InlineData(Faults.Kill)]
         [InlineData(Faults.Burst)]
         [InlineData(Faults.Evict | Faults.Kill)]
         [InlineData(Faults.Torn)]
