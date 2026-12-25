@@ -304,7 +304,7 @@ namespace LiteDB.Tests.Issues
                     for (var i = 0; i < 2; i++)
                     {
                         Action open = () => new LiteDatabase(settings).Dispose();
-                        open.Should().Throw<IOException>().WithMessage("injected");
+                        open.Should().Throw<IOException>().Which.Message.Should().Be("injected");
                         directory.GetFiles().Select(x => x.Name).Should().Equal("old.db");
                         File.ReadAllBytes(path).Should().Equal(bytes);
                     }
