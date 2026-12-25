@@ -82,6 +82,60 @@ namespace LiteDB.Engine
             }
         }
 
+        /// <summary>
+        /// Make the storage below a caller's stream take <paramref name="length"/> bytes now, before anything it
+        /// already holds is overwritten. Throws, with the old length again, when it cannot. The length alone
+        /// promises nothing (a file becomes sparse), so zeros are written and synced: some file systems
+        /// report a full disk only then.
+        /// </summary>
+        internal void Reserve(long length)
+        {
+            using (UninterruptedLock.Enter(_stream))
+            {
+                // Memory and temporary files are gone with the engine anyway.
+                if (_stream is MemoryStream || _stream is TempStream) return;
+                this.BeforeWrite();
+                var current = _stream.Length;
+                if (length <= current) return;
+                try
+                {
+                    this.WriteZeros(current, length);
+                    _stream.FlushToDisk();
+                }
+                catch
+                {
+                    _held?.Heard();
+                    // Unused pages behind the last one are harmless, if the stream refuses this too.
+                    try { _stream.SetLength(current); } catch (Exception) { }
+                    throw;
+                }
+                _held?.Flushed();
+            }
+        }
+
+        private void WriteZeros(long position, long end)
+        {
+            var zeros = new byte[(int)Math.Min(end - position, 128 * PAGE_SIZE)];
+#if NET6_0_OR_GREATER
+            // Past the buffer of the stream: it keeps bytes that the disk refused and writes them on later.
+            // A subclass may define its own writes.
+            var file = _stream.GetType() == typeof(FileStream) ? ((FileStream)_stream).SafeFileHandle : null;
+#endif
+            for (; position < end; position += zeros.Length)
+            {
+                var count = (int)Math.Min(end - position, zeros.Length);
+#if NET6_0_OR_GREATER
+                if (file != null)
+                {
+                    RandomAccess.Write(file, new ReadOnlySpan<byte>(zeros, 0, count), position);
+                    continue;
+                }
+#endif
+                _stream.Position = position;
+                _stream.Write(zeros, 0, count);
+            }
+        }
+
         /// <summary>Before a write, flush or truncation: hear that a held write of this wrapper was torn, and write on another's.</summary>
         private void BeforeWrite()
         {

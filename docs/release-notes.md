@@ -739,6 +739,15 @@ checkpoint size, also when the stream-based instance was never disposed). `Dispo
 can be called twice, and disposing with an open explicit transaction rolls it back
 and releases the engine's use of the caller-owned stream without disposing it.
 
+A full disk no longer destroys such a database. The log is in memory, so a copy into
+the stream that stopped halfway could not be repeated: after a refused insert, or a
+refused upgrade of a 5.x file, the database could not be opened again (5.0.21 did this
+too, silently in `Dispose`). The copy now gets its space first. When the disk is full,
+the commit throws and the stream keeps everything from before it. A crash or a device
+error during the copy is still not repairable: supply a log stream for that. On file
+systems that write changed blocks to a new place (btrfs, ZFS, APFS clones) a full disk
+can still stop the copy.
+
 A caller's data or log stream that cannot be written (`LiteDatabase(Stream)` or
 `EngineSettings` streams, e.g. a `FileStream` opened with `FileAccess.Read`) opens as
 before while opening changes nothing. When opening would have to change a stream

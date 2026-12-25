@@ -252,6 +252,12 @@ namespace LiteDB.Engine
         // Encrypted page writes are complete blocks; preserve durable flush requests at the file boundary.
         internal void FlushToDisk() => _stream.FlushToDisk();
 
+        /// <summary>See <see cref="ConcurrentStream.Reserve"/>. The first page of the stream holds the salt.</summary>
+        internal void Reserve(long length)
+        {
+            if (_stream is ConcurrentStream caller) caller.Reserve(checked(length + PAGE_SIZE));
+        }
+
         public override void Flush()
         {
             _stream.Flush();

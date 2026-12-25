@@ -574,6 +574,18 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_3242_StreamFullDisk",
+      "knownBad": {
+        "kind": "package",
+        "version": "6.0.0-prerelease.355"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#Upgrade_of_a_5_0_21_file_can_be_repeated_after_a_full_disk",
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit",
+        "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint"
+      ]
     }
   ],
   "inheritedParentEntries": [

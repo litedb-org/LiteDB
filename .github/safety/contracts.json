@@ -31,6 +31,7 @@
         "LiteDB/Client/Storage/**"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_commit_refused_by_a_full_disk_leaves_every_earlier_commit", "model": "exception", "proves": "A stream database without a log stream, plain or encrypted, buffered or not, whose disk is full at every half page of the commit's checkpoint: the refused commit throws IOException, and the stream reopens with every earlier acknowledged commit and takes new ones. Fails before the fix with an unreadable database."},
         {
           "test": "LiteDB.Tests/Engine/DirectHostAdmissionStrength_Tests.cs#Two_processes_that_switch_from_reading_to_writing_never_both_write",
           "model": "exception",
@@ -380,6 +381,7 @@
         "LiteDB/Client/Shared/SharedCoordination*.cs"
       ],
       "evidence": [
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#A_close_refused_by_a_full_disk_leaves_the_last_checkpoint", "model": "exception", "proves": "With the log only in memory and no checkpoint per commit, a full disk at every half page of the closing checkpoint leaves the caller's stream at the last complete checkpoint, never a mix of old and new pages. The commits since then are lost with the log, as documented."},
         {
           "test": "LiteDB.Tests/Internals/SharedOneFileRebuildGuardInput_Tests.cs#Valid_checksum_does_not_authorize_malformed_or_foreign_recovery",
           "model": "corrupt-input",
@@ -870,6 +872,7 @@
         {"test": "LiteDB.Tests/Internals/SharedOneFileMaintenanceUpgradeReview_Tests.cs#Explicit_upgrade_must_still_run_before_read_only_mapped_open", "proves": "Real plaintext/encrypted v7 files match an independent Direct explicit-read-only-upgrade control, retain all documents and forbid writes after upgrade on repeated mapped opens."},
         {"test": "LiteDB.Tests/Regressions/ConvertedWalFormat_Tests.cs#Genuine_5_0_21_wal_recovers_both_rows_and_reopens", "proves": "Authentic plain/encrypted 5.0.21 data and WAL recover both complete documents twice; data-only control proves the second row was WAL-only."},
         {"test": "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#First_open_brings_the_whole_log_into_the_database", "proves": "Plain and encrypted logs written by released 5.0.6, 5.0.9, 5.0.12, 5.0.17 and 5.0.21 arrive in full on the first writable Direct, default Shared and two-file Shared open and on the next: documents, deletes, new, dropped, unique, computed and multikey indexes walked in key order, dropped and new collections, stored file bytes and the user version, and nothing of a transaction with pages in the log that never committed. After a checkpoint the data file alone holds all of it."},
+        {"test": "LiteDB.Tests/Engine/StreamFullDisk_Tests.cs#Upgrade_of_a_5_0_21_file_can_be_repeated_after_a_full_disk", "model": "exception", "proves": "A plain or encrypted 5.0.21 file opened through a caller's stream without a log stream, directly or behind a buffering stream, meets a full disk at every half page of its upgrade: the open throws IOException or succeeds, and afterwards the same stream and a copy of its bytes open with every document and index entry of an undisturbed upgrade and take new writes. Fails before the fix with an unreadable database."},
         {"test": "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#Without_its_log_the_data_file_has_the_older_state", "proves": "Control for the logs of the five released 5.x packages: the data file without its log has the older documents, indexes, collections, files and user version."},
         {"test": "LiteDB.Tests/Regressions/LegacyLogFirstOpen_Tests.cs#Every_crash_image_of_the_first_open_still_has_the_whole_log", "model": "modeled-power-loss", "proves": "Every durable image of the modelled device during the first Direct open of the ten 5.0.6 to 5.0.21 pairs opens twice with the whole log content, including indexes and stored files."},
         {"test": "LiteDB.Tests/Regressions/LegacyLogFirstOpenProcess_Tests.cs#A_process_killed_during_the_first_open_loses_nothing_of_the_log", "model": "process-death", "proves": "A process killed at four points of the first Direct, default Shared or two-file Shared open of a 5.0.6 plain or 5.0.21 encrypted pair leaves files from which the same mode and then every other mode read the whole log content, including indexes and stored files."},
