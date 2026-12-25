@@ -153,13 +153,10 @@ namespace LiteDB.Engine
                         Volatile.Write(ref _readVersionLimit, target == _appended ? int.MaxValue : version);
                     }
                 }
-                catch (LiteException error) when (error.ErrorCode == LiteException.ENGINE_DISPOSED && _state.ClosedByDispose)
-                {
-                    // Nothing failed: a Dispose closed the engine before the sync, and no sync starts after
-                    // that. The commit is in the log, so only the next open decides about it.
-                    throw;
-                }
-                catch (Exception error)
+                // Not caught: a Dispose closed the engine before the sync, and no sync starts after that. Nothing
+                // failed. The commit is in the log, so only the next open decides about it. (A filter, because .NET 8
+                // Native AOT sends the "throw;" of an earlier catch into a later one that contains a lock.)
+                catch (Exception error) when (!(error is LiteException { ErrorCode: LiteException.ENGINE_DISPOSED } && _state.ClosedByDispose))
                 {
                     // Publish before another waiter can become leader. Teardown
                     // runs below, outside both monitors, as for ordinary commits.
