@@ -8,8 +8,8 @@ namespace LiteDB.Engine
     {
         private readonly IStreamFactory _inner;
         private readonly WalChecksum _checksum;
-        private readonly Func<bool> _noteSyncFailure;
-        internal ChecksummedWalFactory(IStreamFactory inner, WalChecksum checksum, Func<bool> noteSyncFailure = null)
+        private readonly Func<Exception, bool> _noteSyncFailure;
+        internal ChecksummedWalFactory(IStreamFactory inner, WalChecksum checksum, Func<Exception, bool> noteSyncFailure = null)
         {
             _inner = inner;
             _checksum = checksum;
@@ -21,7 +21,7 @@ namespace LiteDB.Engine
         {
             try { return new ChecksummedWalStream(_inner.GetStream(canWrite, sequential, validationOnly), _checksum); }
             // Opening an encrypted log syncs it. That sync can report the lost writes of a commit, as any other.
-            catch (Exception ex) when (_noteSyncFailure != null && WriteFailure.IsSync(ex) && _noteSyncFailure()) { throw; }
+            catch (Exception ex) when (_noteSyncFailure != null && WriteFailure.IsSync(ex) && _noteSyncFailure(ex)) { throw; }
         }
         private long ContentLength => System.Math.Max(0, _inner.GetLength() - _checksum.JournalBytes);
         public long GetLength() => _checksum.Enabled ? ContentLength / WalChecksum.FrameSize * PAGE_SIZE : ContentLength;

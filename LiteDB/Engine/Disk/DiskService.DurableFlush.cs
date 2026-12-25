@@ -60,7 +60,10 @@ namespace LiteDB.Engine
         private volatile bool _logSyncProven;
 
         // A device sync of the log failed: what no earlier sync covered may be lost, also when a later one succeeds.
-        private volatile bool _logSyncFailed;
+        private volatile Exception _logSyncFailure;
+
+        // Syncs of the log or its name that are running, of the log's writer and of the commit group.
+        private int _logSyncsRunning;
 
         // The log holds commits that no proven sync covers: the caller opted out, or the storage cannot sync.
         private volatile bool _unsyncedCommits;
@@ -74,13 +77,15 @@ namespace LiteDB.Engine
         /// </summary>
         internal void RequireNoLogSyncFailure()
         {
-            if (!_logSyncFailed) return;
+            var failure = _logSyncFailure;
+            if (failure == null) return;
+            // The thread that got it records it only after it has the writer.
+            this.RecordWriteFailure("A device sync of the log", WriteFailure.InFile(failure, FileOrigin.Log));
             this.RequireNoWriteFailure();
-            throw new IOException("An earlier device sync of the log failed: its content may be lost.");
         }
 
         /// <summary>Commits that reached the OS cache only may be lost, because the sync that should save them failed.</summary>
-        internal bool UnsyncedCommitsInDoubt => _logSyncFailed && _unsyncedCommits;
+        internal bool UnsyncedCommitsInDoubt => _logSyncFailure != null && _unsyncedCommits;
 
         // Set once this engine made the WAL's directory entry durable. Until then a durable
         // commit is not acknowledged: syncing a new WAL does not persist its name on Unix.
@@ -212,6 +217,7 @@ namespace LiteDB.Engine
         private void SyncLogBarrier(Stream log)
         {
             this.RequireNoLogSyncFailure();
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 log.FlushToDisk();
@@ -227,13 +233,20 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
         }
 
+        /// <summary>
+        /// A sync of the log just succeeded, and no other one ran beside it or failed before. The system reports
+        /// lost writes only once, but to nobody else here: a sync that fails later says nothing about this one.
+        /// </summary>
+        private bool LogSyncStandsAlone => Volatile.Read(ref _logSyncsRunning) == 0 && _logSyncFailure == null;
+
         /// <summary>For an exception filter: remember the failed sync and let its failure pass.</summary>
-        private bool NoteLogSyncFailure()
+        private bool NoteLogSyncFailure(Exception error)
         {
-            _logSyncFailed = true;
+            Interlocked.CompareExchange(ref _logSyncFailure, error, null);
             return false;
         }
 
@@ -252,6 +265,7 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 raw.FlushToDisk();
@@ -262,7 +276,8 @@ namespace LiteDB.Engine
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
             return _logSyncProven;
         }
 
@@ -298,6 +313,7 @@ namespace LiteDB.Engine
             // An engine never deletes its WAL while open, and the WAL existed at the sync that
             // set the flag: its name is already durable.
             if (!this.LogDirectorySyncPending) return;
+            Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 ((ChecksummedWalFactory)_logFactory).SyncDirectory();
@@ -310,7 +326,8 @@ namespace LiteDB.Engine
                 LOG($"log directory rejected a durable sync ({ex.GetType().Name} 0x{ex.HResult:X8}); a new WAL's name is not claimed durable", "DISK");
             }
             // Without its name, the log is lost with everything in it.
-            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
+            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            finally { Interlocked.Decrement(ref _logSyncsRunning); }
         }
 
         /// <summary>

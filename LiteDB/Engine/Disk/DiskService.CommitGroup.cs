@@ -76,7 +76,11 @@ namespace LiteDB.Engine
             return file.SafeFileHandle;
         }
 
-        internal void FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
+        /// <summary>
+        /// The commit group's sync, beside the log's writer. True when it covers the log for certain; false when
+        /// another sync of the log ran or failed meanwhile, so that only that one's end tells.
+        /// </summary>
+        internal bool FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
             try
             {
@@ -87,16 +91,17 @@ namespace LiteDB.Engine
             {
                 MarkLogFlushDegraded(error);
             }
-            catch (System.Exception) when (this.NoteGroupSyncFailure()) { throw; }
+            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
-            if (!this.LogDirectorySyncPending) return;
+            if (!this.LogDirectorySyncPending) return this.LogSyncStandsAlone;
             _state.ThrowIfStopped();
             try { SyncLogDirectory(); }
-            catch (System.Exception) when (this.NoteGroupSyncFailure()) { throw; }
+            catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
+            return this.LogSyncStandsAlone;
         }
 
-        private bool NoteGroupSyncFailure() => this.NoteLogSyncFailure() || _commitGroup.NoteFailedSync();
+        private bool NoteGroupSyncFailure(System.Exception error) => this.NoteLogSyncFailure(error) || _commitGroup.NoteFailedSync();
     }
 }

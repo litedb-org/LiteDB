@@ -154,7 +154,7 @@ namespace LiteDB.Client.Direct
 #if DEBUG || TESTING
                             BeforeHostWait?.Invoke(settings.Filename);
 #endif
-                            Monitor.Wait(Gate);
+                            UninterruptedLock.WaitOn(Gate);
                         }
                         else if (!admission.Admits(settings.ReadOnly))
                         {

@@ -35,6 +35,10 @@ namespace LiteDB.Tests.Internals
         // succeeds beside it proves nothing.
         [InlineData(true, "log-sync", false)]
         [InlineData(false, "log-sync", false)]
+        // It was still running when the waiting commit's own sync ended.
+        [InlineData(true, "overlapping-log-sync", false)]
+        // It failed after the waiting commit's own sync had ended, with nothing running beside that one.
+        [InlineData(true, "later-log-sync", true)]
         // The checkpoint found a damaged file: what a sync covered may be unreadable too.
         [InlineData(true, "damage", false)]
         [InlineData(false, "damage", false)]
@@ -56,9 +60,11 @@ namespace LiteDB.Tests.Internals
             using (var commit = new ManualResetEventSlim())
             using (var held = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
+            using (var ended = new ManualResetEventSlim())
             {
                 Thread waiter = null;
                 var failed = 0;
+                var holdAt = failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? null : "wal-before-durable-flush";
                 void Hold()
                 {
                     if (Thread.CurrentThread != waiter) return;
@@ -76,12 +82,23 @@ namespace LiteDB.Tests.Internals
                 });
                 open.Wait(Bound).Should().BeTrue();
 
-                engine.SimulateCrashPoint = point => { if (!syncing && point == "wal-before-durable-flush") Hold(); };
+                engine.SimulateCrashPoint = point =>
+                {
+                    if (point == holdAt) Hold();
+                    if (point == "wal-after-durable-flush" && Thread.CurrentThread == waiter) ended.Set();
+                };
                 NativeFileSync.SimulateErrno = path =>
                 {
                     if (path != log) return 0;
-                    if (Thread.CurrentThread == waiter) { if (syncing) Hold(); return 0; }
-                    return failure == "log-sync" && commit.IsSet && Interlocked.Increment(ref failed) > 0 ? 5 : 0;
+                    if (Thread.CurrentThread == waiter) { if (syncing && holdAt == null) Hold(); return 0; }
+                    if (!failure.EndsWith("log-sync") || !commit.IsSet) return 0;
+                    if (failure == "overlapping-log-sync")
+                    {
+                        release.Set();
+                        ended.Wait(Bound).Should().BeTrue();
+                    }
+                    Interlocked.Increment(ref failed);
+                    return 5;
                 };
                 engine.SimulateDataWriteFail = page =>
                 {
@@ -235,7 +252,7 @@ namespace LiteDB.Tests.Internals
             db.CheckpointSize = 0;
             db.GetCollection("rows").Insert(Row(0));
             var disk = (DiskService)typeof(LiteEngine).GetField("_disk", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
-            bool Noted() => (bool)typeof(DiskService).GetField("_logSyncFailed", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(disk);
+            bool Noted() => typeof(DiskService).GetField("_logSyncFailure", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(disk) != null;
             using var held = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             Thread waiter = null;
@@ -264,8 +281,10 @@ namespace LiteDB.Tests.Internals
                 });
                 held.Wait(Bound).Should().BeTrue();
                 var checkpointing = GroupCommitBarrierGate.Run(() => engine.Checkpoint());
-                (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
+                (await Ends(checkpointing)).Should().BeAssignableTo<IOException>().Which.Message.Should().Contain("Device sync of");
                 (await Ends(waiting)).Should().BeAssignableTo<IOException>();
+                Action next = () => db.GetCollection("rows").Count();
+                next.Should().Throw<IOException>("every later call names the cause").WithMessage("*Device sync of*");
                 writes.Should().Be(0);
                 syncs.Should().Be(sync, "a failed sync is not tried again");
             }

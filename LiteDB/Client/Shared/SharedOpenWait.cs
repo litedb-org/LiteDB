@@ -93,14 +93,15 @@ namespace LiteDB.Client.Shared
             return DefaultLimit;
         }
 
-        // Length and write time of what a conversion, a recovery, a checkpoint or a rebuild writes. Through
+        // Length and write time of what a conversion (also while it sorts, see LiteEngine.ShowProgress), a
+        // recovery, a checkpoint or a rebuild writes. Through
         // a handle: Windows updates the directory entry of an open file late.
         private string Files()
         {
             var text = new StringBuilder();
             foreach (var path in new[]
             {
-                _settings.Filename, FileHelper.GetLogFile(_settings.Filename), FileHelper.GetTempFile(_settings.Filename),
+                _settings.Filename, FileHelper.GetLogFile(_settings.Filename),
                 FileHelper.GetSuffixFile(_settings.Filename, "-temp", false)
             })
             {

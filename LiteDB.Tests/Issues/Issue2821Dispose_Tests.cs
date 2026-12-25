@@ -1,0 +1,121 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using FluentAssertions;
+using LiteDB.Engine;
+using Xunit;
+using static LiteDB.Tests.Issues.Issue2821SavedCommit_Tests;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>
+    /// A Dispose on another thread begins while a call commits (#2821): the answer of the call still says whether
+    /// the commit is saved, and the close still finds a log that matches its index.
+    /// </summary>
+    [Trait("Category", "IoSafety")]
+    [Collection(NativeFileSyncCollection.Name)]
+    public class Issue2821Dispose_Tests
+    {
+        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
+
+        /// <summary>The whole close runs between the commit and its checkpoint, and its own checkpoint fails.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Commit_lost_by_the_checkpoint_of_a_Dispose_is_reported_as_failed(bool inMemory)
+        {
+            using var file = new SeededFile(null);
+            using var data = new LimitedStream(long.MaxValue);
+            using var engine = new LiteEngine(inMemory ? new EngineSettings { DataStream = data } : file.Settings(durable: false));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 1000;
+            db.GetCollection("rows").Insert(Row(1));
+            engine.Checkpoint();
+            var failing = false;
+            using var sync = new SyncErrno(path => failing && path == file.Log ? 5 : 0);
+            var insert = AfterCommit(() => db.GetCollection("rows").Insert(Row(2)), () =>
+            {
+                failing = true;
+                data.Limit = 0;
+                engine.Dispose();
+            });
+            insert.Should().BeAssignableTo<IOException>();
+            if (!inMemory) return;
+            using var reopened = new LiteDatabase(new MemoryStream(data.ToArray()));
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1);
+        }
+
+        /// <summary>Control: the close saved the commit, or the commit was synced before it.</summary>
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        public void Commit_kept_beside_a_Dispose_is_reported_as_saved(bool inMemory, bool failing)
+        {
+            using var file = new SeededFile(null);
+            using var data = new LimitedStream(long.MaxValue);
+            using var engine = new LiteEngine(inMemory ? new EngineSettings { DataStream = data } : file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.CheckpointSize = 1000;
+            using (new SyncErrno(path => failing && State(engine).Disposed && path == file.Log ? 5 : 0))
+                AfterCommit(() => db.GetCollection("rows").Insert(Row(0)), engine.Dispose).Should().BeNull();
+            if (!inMemory) file.VerifyRows();
+            else using (var reopened = new LiteDatabase(new MemoryStream(data.ToArray())))
+                reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(0);
+        }
+
+        /// <summary>
+        /// A commit that creates a collection syncs the log itself. When the Dispose begins before that sync, the
+        /// call fails, but the log holds the whole transaction: the close must know it, or its checkpoint takes
+        /// the log for damaged.
+        /// </summary>
+        [Fact]
+        public void Dispose_before_the_sync_of_a_new_collection_checkpoints_the_log()
+        {
+            using var file = new SeededFile(null);
+            using var engine = new LiteEngine(file.Settings(durable: true));
+            using var db = new LiteDatabase(engine, disposeOnClose: false);
+            db.GetCollection("rows").Insert(Row(0));
+            var state = State(engine);
+            Thread close = null;
+            Exception closed = null;
+            var errors = -1;
+            state.AtCrashPoint = point =>
+            {
+                if (point != "wal-confirmation-after-write" || close != null) return;
+                close = new Thread(() => closed = Record.Exception(() => errors = engine.Close().Count));
+                close.Start();
+                SpinWait.SpinUntil(() => state.Disposed, Bound).Should().BeTrue();
+            };
+            var insert = Record.Exception(() => db.GetCollection("fresh").Insert(Row(1)));
+            close.Join(Bound).Should().BeTrue();
+            closed.Should().BeNull();
+            errors.Should().Be(0, "the close's checkpoint finds a log that matches its index");
+            if (insert != null) insert.Should().BeOfType<LiteException>().Which.Message.Should().Contain("while a commit was running");
+            engine.Dispose();
+            using var reopened = file.Open(ConnectionType.Direct);
+            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(0);
+            if (insert == null) reopened.GetCollection("fresh").Count().Should().Be(1);
+        }
+
+        private static Exception AfterCommit(Action write, Action other)
+        {
+            var writer = Thread.CurrentThread;
+            TransactionService.AfterCommitStateSet = transaction =>
+            {
+                if (Thread.CurrentThread != writer) return;
+                TransactionService.AfterCommitStateSet = null;
+                var thread = new Thread(() => Record.Exception(other)) { IsBackground = true };
+                thread.Start();
+                thread.Join(Bound).Should().BeTrue();
+            };
+            try { return Record.Exception(write); }
+            finally { TransactionService.AfterCommitStateSet = null; }
+        }
+
+        private static EngineState State(LiteEngine engine) => (EngineState)typeof(LiteEngine)
+            .GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+    }
+}

@@ -179,7 +179,7 @@ namespace LiteDB.Engine
         public Stream LogStream { get; set; } = null;
 
         /// <summary>
-        /// Get/Set custom stream to be used as temp file. If is null, will create new FileStreamFactory with "-tmp" on name
+        /// Get/Set custom stream to be used as temp file. If is null, a sort uses memory first, then a file of its own beside the database
         /// </summary>
         public Stream TempStream { get; set; } = null;
 
@@ -454,7 +454,7 @@ namespace LiteDB.Engine
         {
             if (this.SharedReadSnapshot)
             {
-                return new StreamFactory(new TempStream(), this.Password, true);
+                return new StreamFactory(Engine.TempStream.Beside(this.Filename), this.Password, true);
             }
             if (this.TempStream != null)
             {
@@ -470,9 +470,7 @@ namespace LiteDB.Engine
             }
             else if (!string.IsNullOrEmpty(this.Filename))
             {
-                var tempName = FileHelper.GetTempFile(this.Filename);
-
-                return new FileStreamFactory(tempName, this.Password, false, true, database: this.Filename);
+                return new StreamFactory(Engine.TempStream.Beside(this.Filename), this.Password, true);
             }
 
             return new StreamFactory(new TempStream(), this.Password, true);

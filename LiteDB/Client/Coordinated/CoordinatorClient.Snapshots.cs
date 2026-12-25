@@ -367,7 +367,7 @@ namespace LiteDB.Client.Coordinated
         /// <summary>Caller holds <c>_leaseLock</c>. Open readers close their snapshot when they finish.</summary>
         private void CloseSnapshots()
         {
-            _idle?.Dispose();
+            Shared.SharedBackground.End(_idle);
             _idle = null;
             Retire(_current);
             _current = null;

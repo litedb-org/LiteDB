@@ -279,7 +279,9 @@ namespace LiteDB.Tests.Issues
                 db.GetCollection("rows").Insert(Row(0));
                 db.CheckpointSize = saved ? 0 : 1;
             }
-            using (var engine = new LiteEngine(file.Settings(durable: false)))
+            var settings = file.Settings(durable: false);
+            settings.CheckpointSyncs = 4; // the modes with fewer syncs do not sync the log twice
+            using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 // The first checkpoint of an engine syncs the log's name after its second sync, a later one has it.
@@ -343,6 +345,7 @@ namespace LiteDB.Tests.Issues
         [InlineData(ConnectionType.Direct, null)]
         [InlineData(ConnectionType.Direct, "secret")]
         [InlineData(ConnectionType.Shared, null)]
+        [InlineData(ConnectionType.Shared, "secret")]
         public void Open_reports_the_failed_checkpoint_of_an_index_migration(ConnectionType connection, string password)
         {
             const int count = 2000;
@@ -366,14 +369,15 @@ namespace LiteDB.Tests.Issues
             using (new SyncErrno(path =>
                 path == file.Filename && File.Exists(file.Log) && new FileInfo(file.Log).Length > 100_000 && ++hits > 0 ? EIO : 0))
             {
-                Action open = () => file.Open(connection).Dispose();
-                if (connection == ConnectionType.Direct) open.Should().Throw<IOException>();
-                else
+                // A Shared connection opens the storage with its first call. (With one file, that call leaves the
+                // checkpoint to the idle writer.)
+                using var db = connection == ConnectionType.Shared ? file.Open(connection, oneFile: false) : null;
+                Action open = () =>
                 {
-                    // A Shared call opens the storage again by itself, and finds the migrated indexes in the log.
-                    using var db = file.Open(connection);
-                    db.GetCollection("rows").Count().Should().Be(count);
-                }
+                    if (db != null) db.GetCollection("rows").Count();
+                    else file.Open(connection).Dispose();
+                };
+                open.Should().Throw<IOException>();
                 hits.Should().BeGreaterThan(0);
             }
             for (var pass = 0; pass < 2; pass++)

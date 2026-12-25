@@ -78,6 +78,7 @@ namespace LiteDB.Tests.Mapper
                 // operators of the application and of integers
                 x => (x.Price + x.Price).Amount < 1,
                 x => (decimal)x.Price < 1,
+                x => (x.MaybeWeight ?? 1m) < 2,
                 x => (x.Number & 4) != 4,
                 x => (x.Number | 4) != 4
             }.Select(x => new object[] { x });
@@ -245,6 +246,13 @@ namespace LiteDB.Tests.Mapper
             public static explicit operator decimal(Money value) => value.Amount;
         }
 
+        public struct Weight
+        {
+            public decimal Grams { get; set; }
+
+            public static implicit operator decimal(Weight value) => value.Grams;
+        }
+
         public class Child
         {
             public DateTime Created { get; set; }
@@ -276,6 +284,7 @@ namespace LiteDB.Tests.Mapper
             public decimal Decimal { get; set; }
             public Level Level { get; set; }
             public Money Price { get; set; }
+            public Weight? MaybeWeight { get; set; }
             public int[] Ints { get; set; }
             public List<Level> Levels { get; set; }
             public List<Child> Rows { get; set; }
@@ -308,6 +317,7 @@ namespace LiteDB.Tests.Mapper
                 Decimal = id,
                 Level = (Level)id,
                 Price = new Money { Amount = id },
+                MaybeWeight = id == 1 ? (Weight?)null : new Weight { Grams = id },
                 Ints = new[] { id },
                 Levels = new List<Level> { (Level)id },
                 Rows = new List<Child> { new Child { Created = new DateTime(2024, 1, 1).AddDays(id), Length = TimeSpan.FromHours(id), Level = (Level)id } },

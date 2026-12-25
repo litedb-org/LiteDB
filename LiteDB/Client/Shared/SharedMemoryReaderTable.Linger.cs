@@ -262,10 +262,10 @@ namespace LiteDB.Client.Shared
                         var remaining = deadline - Environment.TickCount64;
                         if (!waitForIdleClose || !_closeFromIdle || remaining <= 0) return false;
                         Reachability.Sometimes("situation:linger-idle-close-waited");
-                        Monitor.Wait(_gate, TimeSpan.FromMilliseconds(remaining));
+                        UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(remaining));
                         continue;
                     }
-                    Monitor.Wait(_gate);
+                    UninterruptedLock.WaitOn(_gate);
                 }
                 if (!_idle) return false;
                 stamp = this.BeginIdleClose();
@@ -444,7 +444,7 @@ namespace LiteDB.Client.Shared
             var interval = ++_idleIntervals;
             var deadline = SharedIdleTicker.Now + Settings.SharedLingerMilliseconds;
             try { if (!SharedIdleTicker.Register(this, interval)) return false; }
-            catch (Exception) { return false; }
+            catch (Exception ex) { UninterruptedLock.HandBack(ex); return false; }
             _references = 1;
             Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
             _stamp = stamp;

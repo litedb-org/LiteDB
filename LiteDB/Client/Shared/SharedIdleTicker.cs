@@ -383,7 +383,7 @@ namespace LiteDB.Client.Shared
                 _shutdown = true;
                 _armed = false;
                 Set.Clear();
-                _timer?.Dispose();
+                SharedBackground.End(_timer);
                 _timer = null;
             }
             using (UninterruptedLock.Enter(WorkGate))

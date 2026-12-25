@@ -241,7 +241,14 @@ namespace LiteDB.Engine
             }
 
             if (commitTicket != 0 && !(transactionState?.DeferCommitSync ?? false))
-                group.EnsureDurable(commitTicket);
+            {
+                try { group.EnsureDurable(commitTicket); }
+                // A Dispose closed the engine before this commit's sync. The log holds the whole transaction, so the
+                // index must get it before the close's checkpoint compares the two. Like a grouped commit, it
+                // ends with this error when it completes its ticket.
+                catch (LiteException ex) when (ex.ErrorCode == LiteException.ENGINE_DISPOSED &&
+                    transactionState != null && _state.ClosedByDispose) { }
+            }
 
             return count;
         }
