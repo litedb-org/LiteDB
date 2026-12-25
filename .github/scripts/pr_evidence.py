@@ -33,7 +33,8 @@ HARNESS_FILES = {
     ".github/scripts/regression_proof.py", ".github/scripts/pr_evidence.py", ".github/scripts/repro_scaffold.py",
     ".github/scripts/proof_provenance.py", ".github/scripts/safety_common.py",
 }
-HARNESS_DIRS = ("LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/", "LiteDB.ReproRunner/LiteDB.ReproRunner.Shared/")
+HARNESS_DIRS = ("LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/", "LiteDB.ReproRunner/LiteDB.ReproRunner.Shared/",
+                ".github/actions/pinned-fixtures/")
 
 
 def test_counts(base, head):
