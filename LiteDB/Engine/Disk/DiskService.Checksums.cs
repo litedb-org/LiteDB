@@ -249,6 +249,8 @@ namespace LiteDB.Engine
             // Close marks the engine disposed before checkpointing, so BeginStop
             // deliberately declines ownership there. Its structural unwind must
             // still never clear the mapped fence after a failed final checkpoint.
+            // Without a stop, the record keeps the close from retrying on the failed handle.
+            if (!owned && (exception is IOException || exception is UnauthorizedAccessException)) this.RecordWriteFailure("A checkpoint", exception);
             (_signals as IWriteAdmissionSignals)?.FenceUncertain();
             return true;
         }

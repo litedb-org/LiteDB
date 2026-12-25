@@ -217,9 +217,14 @@ namespace LiteDB.Tests.Internals
             Ids(reopened, "second").First().Should().Be(0);
         }
 
-        /// <summary>The same for the sync of the directory that holds the log's name, on an engine that never synced it.</summary>
-        [Fact]
-        public async Task Commit_whose_directory_sync_failed_is_not_saved_by_the_sync_of_a_checkpoint()
+        /// <summary>
+        /// The same for the sync of the directory that holds the log's name, on an engine that never synced it:
+        /// whichever thread gets the failure, the other one's success does not count.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Failed_directory_sync_is_not_undone_by_one_that_succeeds(bool ownFails)
         {
             if (Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no directory syncs there
             using var file = new TempFile();
@@ -239,13 +244,13 @@ namespace LiteDB.Tests.Internals
             {
                 Thread waiter = null;
                 var covered = 0;
-                engine.SimulateDataWriteFail = page => throw new IOException(Failure);
+                if (ownFails) engine.SimulateDataWriteFail = page => throw new IOException(Failure);
                 NativeFileSync.SimulateDirectoryErrno = path =>
                 {
-                    if (Thread.CurrentThread != waiter) { Interlocked.Increment(ref covered); return 0; }
+                    if (Thread.CurrentThread != waiter) { Interlocked.Increment(ref covered); return ownFails ? 0 : 5; }
                     held.Set();
                     release.Wait(Bound).Should().BeTrue();
-                    return 5;
+                    return ownFails ? 5 : 0;
                 };
                 try
                 {
@@ -260,7 +265,7 @@ namespace LiteDB.Tests.Internals
                     covered.Should().BeGreaterThan(0, "the checkpoint synced the log and its name");
                     release.Set();
                     (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
-                    (await Ends(waiting)).Should().BeAssignableTo<IOException>("the commit's own directory sync failed");
+                    (await Ends(waiting)).Should().BeAssignableTo<IOException>("a sync of the log's name failed");
                 }
                 finally
                 {

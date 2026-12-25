@@ -365,7 +365,7 @@ namespace LiteDB.Tests.Issues
         }
 
         /// <summary>A file on a disk with room up to <see cref="Limit"/>.</summary>
-        private sealed class LimitedStream : MemoryStream
+        internal sealed class LimitedStream : MemoryStream
         {
             internal LimitedStream(long limit) => this.Limit = limit;
 
@@ -393,7 +393,7 @@ namespace LiteDB.Tests.Issues
             }
         }
 
-        private sealed class CheckpointEvents : EventListener
+        internal sealed class CheckpointEvents : EventListener
         {
             private readonly string _filename;
             private readonly List<string> _messages = new List<string>();

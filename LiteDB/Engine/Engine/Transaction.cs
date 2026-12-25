@@ -276,8 +276,9 @@ namespace LiteDB.Engine
                     if (context != null) context.Outcome = LiteTransactionState.Indeterminate;
                     throw;
                 }
-                // A close that began meanwhile takes the files from this checkpoint and does its own.
-                if (state.ClosedByDispose) LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
+                // A close that began meanwhile takes the files from this checkpoint and does its own, unless a
+                // write or sync failed.
+                if (state.ClosedByDispose && state.WriteFailure == null) LOG($"checkpoint after a commit ended by a close: {ex.Message}", "CHECKPOINT");
                 else
                 {
                     Reachability.Sometimes("maintenance:commit-saved-checkpoint-failed");

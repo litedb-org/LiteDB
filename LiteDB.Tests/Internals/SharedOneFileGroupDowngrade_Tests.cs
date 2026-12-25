@@ -20,11 +20,16 @@ namespace LiteDB.Internals
         /// A failure stops the engine between a commit's sync and its publication (#2821). The commit is saved and
         /// reported so; the stopped engine leaves its publication to the next opener's recovery.
         /// </summary>
-        [OneFileFact]
-        public void Commit_synced_before_a_failure_stops_the_engine_is_reported_as_saved()
+        [OneFileTheory]
+        [InlineData(null, true)]
+        [InlineData("secret", true)] // no commit group
+        [InlineData(null, false)]
+        public void Commit_written_before_a_failure_stops_the_engine_is_reported_as_saved(string password, bool durable)
         {
-            using var files = new SharedOneFilePublicationFixture();
-            using (var engine = new SharedEngine(files.Settings))
+            using var files = new SharedOneFilePublicationFixture(password);
+            var settings = files.Settings;
+            settings.DurableCommits = durable;
+            using (var engine = new SharedEngine(settings))
             using (var shared = new LiteDatabase(engine, disposeOnClose: false))
             {
                 shared.BeginTrans().Should().BeTrue(); // retain native main + WRITE
@@ -35,13 +40,17 @@ namespace LiteDB.Internals
                 var state = State(core);
                 var failure = new IOException("another thread's failure");
                 var stopped = false;
-                state.AtCrashPoint = stage => { if (stage == "wal-after-durable-flush") stopped = state.BeginStop(failure); };
+                state.AtCrashPoint = stage =>
+                {
+                    if (stage == "wal-after-durable-flush" || stage == "wal-before-index-confirmation" && (password != null || !durable))
+                        stopped |= state.BeginStop(failure);
+                };
                 db.GetCollection("docs").Update(Row(1, 1)).Should().BeTrue();
                 stopped.Should().BeTrue();
                 state.CompleteStop(failure, true);
                 try { shared.Rollback(); } catch (IOException) { }
             }
-            using var cold = new LiteDatabase(files.Filename);
+            using var cold = new LiteDatabase(new ConnectionString { Filename = files.Filename, Password = password });
             Verify(cold, 1);
         }
 
