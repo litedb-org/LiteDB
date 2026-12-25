@@ -7,9 +7,9 @@ namespace LiteDB.Tests.Engine
 {
     public class TransactionHandleReaderMask_Tests
     {
-        private static IBsonDataReader Wrap(IBsonDataReader inner) => (IBsonDataReader)Activator.CreateInstance(
+        private static IBsonDataReader Wrap(IBsonDataReader inner, LiteDB.Client.Shared.SharedCallFailure failures = null) => (IBsonDataReader)Activator.CreateInstance(
             typeof(UnboundEngine).GetNestedType("Reader", BindingFlags.NonPublic),
-            BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { inner, new LiteDB.Client.Shared.SharedCallFailure() }, null);
+            BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { inner, failures }, null);
 
         [Theory]
         [InlineData(false)]
@@ -88,7 +88,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void Ordinary_reader_access_allocates_no_delegates_per_row()
         {
-            using var reader = Wrap(new Probe());
+            using var reader = Wrap(new Probe(), new LiteDB.Client.Shared.SharedCallFailure());
             for (var i = 0; i < 100; i++) { reader.Read(); _ = reader.Current; }
             var before = GC.GetAllocatedBytesForCurrentThread();
             for (var i = 0; i < 1000; i++) { reader.Read(); _ = reader.Current; }
