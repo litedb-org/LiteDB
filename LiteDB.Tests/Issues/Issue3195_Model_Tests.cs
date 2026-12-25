@@ -11,7 +11,8 @@ namespace LiteDB.Tests.Issues
     /// <summary>
     /// Random changes inside loops over every kind of query, compared with a plain in-memory model: a row that matched
     /// when the loop started is returned once, in the order of the start, unless it was deleted or changed so that it does
-    /// not match anymore. New rows are never returned.
+    /// not match anymore. New rows are never returned. Rows with equal keys have no order of their own: only IN, which
+    /// looks up one key after the other while the loop runs, can return them in another order than an earlier query.
     /// </summary>
     public class Issue3195_Model_Tests
     {
@@ -23,6 +24,7 @@ namespace LiteDB.Tests.Issues
             public string Select;
             public int Offset;
             public int Limit = int.MaxValue;
+            public Func<BsonDocument, BsonValue> EqualKeys; // orders the rows, when those with an equal key have no order
         }
 
         private static readonly Dictionary<string, Shape> _shapes = new Dictionary<string, Shape>
@@ -33,7 +35,7 @@ namespace LiteDB.Tests.Issues
             ["range"] = new Shape { Index = "n", Query = c => c.Query().Where("n BETWEEN 3 AND 12"), Matches = x => x["n"] >= 3 && x["n"] <= 12 },
             ["range-descending"] = new Shape { Index = "n", Query = c => c.Query().Where("n >= 3").OrderByDescending("n"), Matches = x => x["n"] >= 3 },
             ["equals"] = new Shape { Index = "n", Query = c => c.Query().Where("n = 4"), Matches = x => x["n"] == 4 },
-            ["in"] = new Shape { Index = "n", Query = c => c.Query().Where("n IN [2,4,6,8,9]"), Matches = x => new[] { 2, 4, 6, 8, 9 }.Contains(x["n"].AsInt32) },
+            ["in"] = new Shape { Index = "n", Query = c => c.Query().Where("n IN [2,4,6,8,9]"), Matches = x => new[] { 2, 4, 6, 8, 9 }.Contains(x["n"].AsInt32), EqualKeys = x => x["n"] },
             ["not-equals"] = new Shape { Index = "n", Query = c => c.Query().Where("n != 4"), Matches = x => x["n"] != 4 },
             ["unique"] = new Shape { Index = "code", Query = c => c.Query().OrderBy("code") },
             ["like"] = new Shape { Index = "name", Query = c => c.Query().Where("name LIKE 'a%'"), Matches = x => x["name"].AsString.StartsWith("a") },
@@ -137,6 +139,7 @@ namespace LiteDB.Tests.Issues
                 if (_shape.Limit < int.MaxValue) start.Should().OnlyHaveUniqueItems().And.BeSubsetOf(matching, _because);
                 else start.Should().BeEquivalentTo(matching, _because);
                 start.Count.Should().BeGreaterThan(0, _because);
+                var keys = _shape.EqualKeys == null ? null : start.ToDictionary(x => x, x => _shape.EqualKeys(_model[x]));
 
                 var position = -1;
                 var results = _shape.Select == null ? Query().ToEnumerable() : Query().Select(_shape.Select).ToEnumerable();
@@ -146,6 +149,15 @@ namespace LiteDB.Tests.Issues
                     var id = result["_id"].AsInt32;
                     position = this.NextExpected(start, position);
                     position.Should().BeLessThan(start.Count, "row {0} is unexpected in {1}", id, _because);
+                    if (keys != null)
+                    {
+                        // any row of the same key that is still due may come now
+                        var found = start.IndexOf(id, position);
+                        found.Should().BeGreaterThanOrEqualTo(position, "row {0} is unexpected in {1}", id, _because);
+                        keys[id].Should().Be(keys[start[position]], _because);
+                        start.RemoveAt(found);
+                        start.Insert(position, id);
+                    }
                     id.Should().Be(start[position], _because);
                     if (_shape.Select == null) result["payload"].Should().Be(_model[id]["payload"], _because);
                     if (_shape.Select == null || _shape.Select.Contains("free")) result["free"].Should().Be(_model[id]["free"], _because);

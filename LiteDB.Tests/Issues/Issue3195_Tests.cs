@@ -117,7 +117,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Insert_from_a_query_on_the_same_collection_ends()
+        public async Task Insert_from_a_query_on_the_same_collection_ends()
         {
             using var db = new LiteDatabase(":memory:");
             var col = db.GetCollection("rows");
@@ -125,8 +125,8 @@ namespace LiteDB.Tests.Issues
 
             // it used to read its own inserts for ever: run it off-thread, so a hang fails instead of blocking the suite
             var copy = Task.Run(() => db.Execute("SELECT { n: n } INTO rows : int FROM rows").Current.AsInt32);
-            copy.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
-            copy.Result.Should().Be(200);
+            (await Task.WhenAny(copy, Task.Delay(TimeSpan.FromSeconds(30)))).Should().BeSameAs(copy);
+            (await copy).Should().Be(200);
 
             col.Count().Should().Be(400);
             col.Find("_id > 200").Select(x => x["n"].AsInt32).Should().Equal(Enumerable.Range(1, 200));

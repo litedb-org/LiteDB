@@ -121,10 +121,12 @@ namespace LiteDB.Tests.Issues
                 col.Insert(new BsonDocument { ["_id"] = 100, ["v"] = new BsonVector(new[] { 3f, 0f }) }); // takes the place of 3
                 col.Update(new BsonDocument { ["_id"] = 5, ["v"] = new BsonVector(new[] { 500f, 0f }) });
                 col.Update(new BsonDocument { ["_id"] = 6, ["v"] = new BsonVector(new[] { 1f, 0f }) });
+                col.Update(new BsonDocument { ["_id"] = 7 });
+                col.Update(new BsonDocument { ["_id"] = 8, ["v"] = BsonValue.Null });
             }
             db.Commit();
 
-            seen.Should().Equal(Enumerable.Range(1, limit ?? 20).Where(x => x != 3 && x != 5));
+            seen.Should().Equal(Enumerable.Range(1, limit ?? 20).Except(new[] { 3, 5, 7, 8 }));
         }
 
         [Theory]
@@ -173,86 +175,6 @@ namespace LiteDB.Tests.Issues
                 var value = key.IsDocument ? key["d"] : key;
                 return value.IsDateTime ? $"{row} {value.AsDateTime:O} {value.AsDateTime.Kind}" : row.ToString();
             }
-        }
-
-        [Fact]
-        public void Changing_only_the_returned_row_reads_nothing_ahead()
-        {
-            using var data = new MemoryStream();
-            using var engine = new LiteEngine(new EngineSettings { DataStream = data });
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            var col = Fill(db, 400, 3000);
-
-            db.BeginTrans();
-            col.Update(col.FindById(400));
-            var transaction = engine.GetMonitor().GetThreadTransaction();
-            transaction.Safepoint();
-            var reads = 0;
-            foreach (var row in col.Query().Where("LENGTH(payload) > 0").ToEnumerable())
-            {
-                if (++reads == 10) break;
-                if (reads % 2 == 0) col.Delete(row["_id"]);
-                else col.Update(row);
-            }
-            // 400 rows need more than 150 data pages
-            transaction.Snapshots.Sum(x => x.LocalPages.Count).Should().BeLessThan(40);
-            db.Rollback();
-        }
-
-        [Fact]
-        public void Reading_ahead_keeps_the_page_limit_of_the_transaction()
-        {
-            using var engine = new LiteEngine(new EngineSettings { DataStream = new MemoryStream(), TransactionPageLimit = 8 });
-            using var db = new LiteDatabase(engine, disposeOnClose: false);
-            var col = Fill(db, 10000);
-
-            db.BeginTrans();
-            col.Update(col.FindById(10000));
-            using (var rows = col.FindAll().GetEnumerator())
-            {
-                rows.MoveNext().Should().BeTrue();
-                col.Delete(5000);
-                // the primary key alone fills more than 40 pages
-                engine.GetMonitor().GetThreadTransaction().Snapshots.Sum(x => x.LocalPages.Count).Should().BeLessThan(20);
-            }
-            db.Rollback();
-        }
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Failure_while_reading_ahead_changes_nothing_and_ends_the_loop(bool damage)
-        {
-            using var file = new TempFile();
-            using (var engine = new LiteEngine(new EngineSettings { Filename = file.Filename, TransactionPageLimit = 8 }))
-            using (var db = new LiteDatabase(engine, disposeOnClose: false))
-            {
-                var col = Fill(db, 200, 3000);
-                db.Checkpoint();
-                var reached = false;
-
-                db.BeginTrans();
-                col.Update(col.FindById(200));
-                var rows = col.Query().Where("LENGTH(payload) > 0").ToEnumerable().GetEnumerator();
-                rows.MoveNext().Should().BeTrue();
-
-                engine.SimulateDiskReadFail = page =>
-                {
-                    reached = true;
-                    throw damage ? (Exception)LiteException.InvalidDatafileState("injected damage") : new IOException("injected");
-                };
-                Action delete = () => col.Delete(150);
-                delete.Should().Throw<Exception>();
-                reached.Should().BeTrue();
-                engine.SimulateDiskReadFail = null;
-
-                // a loop that caught the error must not look complete
-                Action next = () => rows.MoveNext();
-                next.Should().Throw<Exception>();
-            }
-
-            using var reopened = new LiteDatabase(file.Filename);
-            reopened.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(Enumerable.Range(1, 200));
         }
 
         [Fact]

@@ -8,6 +8,8 @@ namespace LiteDB.Engine
     {
         protected QueryPlan _plan;
 
+        private Dictionary<string, (CollectionIndex, IndexService, IDocumentLookup)> _included;
+
         /// <summary>
         /// Set when the query reads a write snapshot and returns its rows one by one
         /// </summary>
@@ -49,6 +51,27 @@ namespace LiteDB.Engine
 
         // the node of a vector search is no index node: its key is the document
         private static PageAddress GetAddress(IndexNode node) => node.DataBlock.IsEmpty ? node.Key.AsDocument.RawId : node.DataBlock;
+
+        /// <summary>
+        /// Open an included collection. The whole query reads the same view of it, also when the transaction first writes
+        /// to it later: a row is tested and returned with the same included document.
+        /// </summary>
+        private (CollectionIndex, IndexService, IDocumentLookup) OpenIncluded(string collection)
+        {
+            _included ??= new Dictionary<string, (CollectionIndex, IndexService, IDocumentLookup)>(StringComparer.OrdinalIgnoreCase);
+
+            if (!_included.TryGetValue(collection, out var included))
+            {
+                var snapshot = _transaction.CreateSnapshot(LockMode.Read, collection, false);
+                var data = new DataService(snapshot, _maxItemsCount);
+
+                _included[collection] = included = (snapshot.CollectionPage?.PK,
+                    new IndexService(snapshot, _pragmas.Collation, _maxItemsCount),
+                    new DatafileLookup(data, _pragmas.UtcDate, null));
+            }
+
+            return included;
+        }
 
         private IEnumerable<BsonDocument> LoadIncluded(PageAddress address)
         {

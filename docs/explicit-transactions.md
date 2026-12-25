@@ -31,7 +31,9 @@ is still alive preserves that owner's transaction: `Commit` throws, `Rollback` r
 
 A loop may insert, update and delete rows of the collection it reads, also in a
 transaction. Each row that matched when the loop started is returned once, in that
-order. Rows added by the loop are not returned.
+order. Rows added by the loop are not returned. Rows with equal keys have no fixed order
+without a further `ORDER BY` key, and an `IN` over an index can still order them differently
+when the loop changes that key.
 
 A query opened before the transaction first writes to the collection keeps the view of
 that moment. One opened later, or in a transaction with `ForUpdate`, reads the current rows: a row that the
@@ -40,11 +42,13 @@ another changed row is returned with its new content. `OFFSET` and `LIMIT` choos
 start, so such a loop can return fewer rows than its limit. Groups and aggregates are computed
 from the rows of the start.
 
-A condition on an included document is tested when the row is returned, so a loop that changes
-included documents can leave out rows that it did not change itself.
+A condition on an included document is tested when the row is reached, so a loop that changes
+included documents can add or leave out rows that it did not change itself. If the transaction first
+writes to the included collection inside the loop, the loop keeps the earlier view of it.
 
 A loop that changes only the row it just received streams. The first other change reads
 the rest of the result ahead, also when the loop ends right after it. It keeps an address (about
 8 bytes) per row and an entry (about 40 bytes) per other changed row, or the results themselves for
 groups. To take one row and then change others, use `Limit(1)` or `First()`. If a condition fails
-with an error for a row read ahead, the loop throws it when it gets there; the change succeeds.
+with an error for a row read ahead, the loop throws it when it gets there, even if the loop
+deleted or repaired that row in the meantime; the change succeeds.

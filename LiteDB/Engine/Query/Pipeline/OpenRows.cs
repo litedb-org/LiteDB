@@ -21,7 +21,7 @@ namespace LiteDB.Engine
         // False when no change can matter to the rows that are left
         private bool _followsChanges;
 
-        // The row the caller holds. A scan has left it before returning it, so changing it is safe.
+        // The row the caller holds. A scan goes on without reading it again, so changing it is safe.
         private PageAddress _current = PageAddress.Empty;
 
         // Other rows changed since the query opened. True = deleted, and stays so when an insert reuses the address.
@@ -159,8 +159,8 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Read a source to its end. Returns an error of the query itself, such as a condition that fails for one row: it
-        /// belongs to the loop, once that reaches the row, and not to the change that is about to start. A failure of the
-        /// storage or of the transaction is thrown and prevents the change.
+        /// belongs to the loop, once that reaches the row, and not to the change that is about to start. A failure to read
+        /// the file, whatever its type, or to write the transaction is thrown and prevents the change.
         /// </summary>
         private ExceptionDispatchInfo ReadToEnd<T>(IEnumerator<T> source, Action<T> add)
         {
@@ -171,7 +171,7 @@ namespace LiteDB.Engine
                     if (!source.MoveNext()) return null;
                     add(source.Current);
                 }
-                catch (Exception ex) when (!EngineState.IsFatal(ex) && _transaction.WriteFailure == null)
+                catch (Exception ex) when (!EngineState.IsFatal(ex) && !ReadFailure.Is(ex) && _transaction.WriteFailure == null)
                 {
                     return ExceptionDispatchInfo.Capture(ex);
                 }

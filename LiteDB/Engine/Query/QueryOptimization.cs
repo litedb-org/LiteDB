@@ -119,8 +119,12 @@ namespace LiteDB.Engine
             }
 
             // check all where predicate for AND operators
-            foreach(var original in _query.Where)
+            foreach(var condition in _query.Where)
             {
+                // a loop over a write snapshot tests rows until its end, while the caller can change the parameters.
+                // The vector filter is found again by its reference, and only the query itself knows it.
+                var original = _snapshot.Mode == LockMode.Write && !ReferenceEquals(condition, _query.VectorFilter) ?
+                    IsolateParameters(condition) : condition;
                 if (original.UseSource) { add(original); continue; }
                 var predicate = this.SimplifyPredicate(original, out var constant);
                 if (!constant.HasValue) add(predicate);
@@ -249,13 +253,12 @@ namespace LiteDB.Engine
 
             // fill filter using all expressions (remove selected term used in Index)
             _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
-            // rows changed while the query is open are tested again. The vector index compares with its own metric,
-            // which the expression of its condition does not.
+            // rows changed while the query is open are tested again, first with the conditions the index answered: a
+            // filter can fail for rows that these exclude. The vector index tests rows itself, with its own metric.
             if (_snapshot.Mode == LockMode.Write)
             {
-                _queryPlan.Where = _query.Where
-                    .Where(x => !(_queryPlan.Index is VectorIndexQuery && ReferenceEquals(x, selected)))
-                    .Select(IsolateParameters)
+                _queryPlan.Where = (_queryPlan.Index is VectorIndexQuery ? Enumerable.Empty<BsonExpression>() : _terms.Except(_queryPlan.Filters))
+                    .Concat(_queryPlan.Filters)
                     .ToArray();
             }
 
@@ -350,17 +353,6 @@ namespace LiteDB.Engine
             }
 
             _queryPlan.GroupBy = new GroupBy(expression, select, having, groupOrderBy);
-        }
-
-        private static BsonExpression IsolateParameters(BsonExpression expression)
-        {
-            if (expression?.Parameters == null) return expression;
-
-            var parameters = new BsonDocument();
-
-            foreach (var parameter in expression.Parameters) parameters[parameter.Key] = parameter.Value;
-
-            return expression.Bind(parameters);
         }
 
         #endregion

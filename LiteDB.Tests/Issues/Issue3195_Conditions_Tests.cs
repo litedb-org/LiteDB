@@ -103,6 +103,89 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData(false, 1)]
+        [InlineData(true, 1)]
+        [InlineData(false, 5)]
+        [InlineData(true, 5)]
+        public void Included_collection_first_written_in_the_loop_keeps_its_view(bool sorted, int before)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var others = db.GetCollection("others");
+            var col = db.GetCollection("rows");
+            BsonDocument Row(int id, int other) => new BsonDocument { ["_id"] = id, ["o"] = new BsonDocument { ["$id"] = other, ["$ref"] = "others" } };
+            others.Insert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
+            others.Insert(new BsonDocument { ["_id"] = 2, ["v"] = before });
+            col.Insert(Enumerable.Range(1, 6).Select(i => Row(i, 1)));
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(Row(1, 1));
+            var query = col.Query().Include("$.o").Where("$.o.v = 1");
+            if (sorted) query.OrderBy("_id + 0");
+            foreach (var row in query.ToEnumerable())
+            {
+                row["o"]["v"].AsInt32.Should().Be(1, "row {0} must match as it is returned", row["_id"]);
+                seen.Add(row["_id"]);
+                if (seen.Count > 1) continue;
+                others.Update(new BsonDocument { ["_id"] = 1, ["v"] = 9 });
+                others.Update(new BsonDocument { ["_id"] = 2, ["v"] = 1 });
+                col.Update(Row(4, 2));
+            }
+            db.Commit();
+
+            seen.Should().Equal(before == 1 ? new[] { 1, 2, 3, 4, 5, 6 } : new[] { 1, 2, 3, 5, 6 });
+        }
+
+        [Fact]
+        public void Changed_row_outside_the_index_range_is_not_tested_with_the_filter()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            col.EnsureIndex("n");
+            col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i, ["t"] = "2020-01" }));
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(10));
+            foreach (var row in col.Find("SUBSTRING(t, 0, 4) = '2020' AND n < 9"))
+            {
+                seen.Add(row["_id"]);
+                // the filter fails for this text, but its row is no longer in the range
+                if (seen.Count == 1) col.Update(new BsonDocument { ["_id"] = 5, ["n"] = 50, ["t"] = "z" });
+            }
+            db.Commit();
+
+            seen.Should().Equal(1, 2, 3, 4, 6, 7, 8);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Parameters_changed_in_the_loop_do_not_change_the_open_result(bool indexed)
+        {
+            using var db = new LiteDatabase(":memory:");
+            var col = db.GetCollection("rows");
+            if (indexed) col.EnsureIndex("n");
+            col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["n"] = i }));
+            var ids = new BsonArray(Enumerable.Range(1, 8).Select(x => new BsonValue(x)));
+            var condition = BsonExpression.Create("n IN @0 AND n != @1", ids, 2);
+            var seen = new List<int>();
+
+            db.BeginTrans();
+            col.Update(col.FindById(1));
+            foreach (var row in col.Find(condition))
+            {
+                seen.Add(row["_id"]);
+                if (seen.Count == 1) { condition.Parameters["1"] = 4; ids.Remove(5); }
+                if (seen.Count == 2) col.UpdateMany("{ q: 1 }", "n > 5").Should().Be(5);
+                if (seen.Count == 3) ids.Clear();
+            }
+            db.Commit();
+
+            seen.Should().Equal(1, 3, 4, 5, 6, 7, 8);
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void Query_reused_inside_its_own_loop_does_not_change_the_open_result(bool indexed)
@@ -128,12 +211,14 @@ namespace LiteDB.Tests.Issues
             seen.Should().Equal(Enumerable.Range(1, 10));
         }
 
-        [Fact]
-        public void Expression_with_new_parameters_does_not_change_the_open_results()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Expression_with_new_parameters_does_not_change_the_open_results(bool indexed)
         {
             using var db = new LiteDatabase(":memory:");
             var col = db.GetCollection("rows");
-            col.EnsureIndex("parent");
+            if (indexed) col.EnsureIndex("parent");
             col.Insert(Enumerable.Range(1, 10).Select(i => new BsonDocument { ["_id"] = i, ["parent"] = i / 3 }));
             var children = BsonExpression.Create("parent = @0", 0);
             var seen = new List<int>();

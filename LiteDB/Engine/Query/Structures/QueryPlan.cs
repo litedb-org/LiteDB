@@ -85,8 +85,8 @@ namespace LiteDB.Engine
         internal bool UseIndexAggregate { get; set; }
 
         /// <summary>
-        /// All conditions of a query on a write snapshot, also those the index answers. They are a copy, because the
-        /// caller can change the query and its parameters while the result is open.
+        /// All conditions of a query on a write snapshot, in the order the plan applies them: those the index answers,
+        /// then the filters. Their parameters are a copy, because the caller can change them while the result is open.
         /// </summary>
         internal IReadOnlyList<BsonExpression> Where { get; set; }
 

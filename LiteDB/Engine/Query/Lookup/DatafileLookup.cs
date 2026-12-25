@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -45,6 +46,7 @@ namespace LiteDB.Engine
 
                 return doc;
             }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
             finally { reader.Dispose(); }
         }
 
@@ -83,7 +85,11 @@ namespace LiteDB.Engine
 
             values.Reset(slotCount);
 
-            return documentReader.Read(dataBlock, values);
+            try
+            {
+                return documentReader.Read(dataBlock, values);
+            }
+            catch (Exception ex) when (ReadFailure.Mark(ex)) { throw; }
         }
     }
 }

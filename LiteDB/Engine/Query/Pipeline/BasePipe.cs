@@ -49,9 +49,7 @@ namespace LiteDB.Engine
         {
             // cached services
             string last = null;
-            Snapshot snapshot = null;
             IndexService indexer = null;
-            DataService data = null;
             CollectionIndex index = null;
             IDocumentLookup lookup = null;
 
@@ -96,14 +94,7 @@ namespace LiteDB.Engine
                 {
                     last = refCol.AsString;
 
-                    // initialize services
-                    snapshot = _transaction.CreateSnapshot(LockMode.Read, last, false);
-                    indexer = new IndexService(snapshot, _pragmas.Collation, _maxItemsCount);
-                    data = new DataService(snapshot, _maxItemsCount);
-
-                    lookup = new DatafileLookup(data, _pragmas.UtcDate, null);
-
-                    index = snapshot.CollectionPage?.PK;
+                    (index, indexer, lookup) = this.OpenIncluded(last);
                 }
 
                 // fill only if index and ref node exists
