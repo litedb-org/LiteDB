@@ -3,13 +3,21 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
     internal partial class DiskService
     {
-        internal object WalWriterLock => _writer.Value;
+        internal object WalWriterLock => this.WalWriter;
+
+        /// <summary>
+        /// The log's writer. Its first use opens it, and a second thread waits for that on a lock of
+        /// <see cref="Lazy{T}"/>: a commit must not end there.
+        /// </summary>
+        private Stream WalWriter => _writer.IsValueCreated ? _writer.Value : UninterruptedLock.Finish(() => _writer.Value);
+
         internal WalRetirement Retirement => _checksums.Retirement;
 
         internal WalRetirement PrepareRetirement(IReadOnlyCollection<long> positions)

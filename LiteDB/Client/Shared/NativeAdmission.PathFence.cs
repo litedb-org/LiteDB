@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -11,7 +13,11 @@ namespace LiteDB.Client.Shared
         private const string PathLockRequirement =
             "Database creation, maintenance and replacement on Unix exclude other processes";
 
+#if DEBUG || TESTING
+        internal static TimeSpan PathTimeout = TimeSpan.FromSeconds(5); // tests of a refusal shorten the bound
+#else
         internal static readonly TimeSpan PathTimeout = TimeSpan.FromSeconds(5);
+#endif
 
         /// <summary>
         /// The file whose exclusive flock is the cross-process half of the path fence on Unix:
@@ -23,39 +29,39 @@ namespace LiteDB.Client.Shared
                 "path-" + SharedMutexNameFactory.CreateUsingSha1(canonical) + ".lock");
 
         /// <summary>
-        /// Fences one canonical path across processes: database creation, Direct maintenance,
-        /// rebuild replacement and mapped recovery. The named mutex orders this process's threads,
-        /// and on Windows it is machine-wide. On Unix a named mutex is shared only among processes
-        /// with the same runtime backing store, and under Native AOT not even that: it is process-local.
-        /// So on Unix the owner also takes an exclusive flock on <see cref="PathLockFilename"/> after the
-        /// mutex and drops it before the mutex, as <see cref="SharedMainMutex"/> does with
-        /// <c>&lt;database&gt;-lock</c>. Every runtime takes the flock, so a JIT and a Native AOT process,
-        /// or two processes with different mutex stores, exclude each other. Within one mutex domain the
-        /// flock is always free when the mutex is acquired.
+        /// Fences one canonical path: database creation, Direct maintenance, rebuild replacement and mapped
+        /// recovery. On Windows a named mutex, which is machine-wide. On Unix <see cref="PathGate"/> orders this
+        /// process's threads and an exclusive flock on <see cref="PathLockFilename"/>, taken after it and dropped
+        /// before it, orders processes, whatever their runtime, account or mutex store. No named mutex there:
+        /// .NET keeps those below XDG_RUNTIME_DIR or the user's home, and a Direct connection must also work
+        /// for an account that has neither (a container with a numeric user or a read-only root file system).
         /// </summary>
-        internal sealed class PathMutex : IDisposable
+        internal sealed class PathFence : IDisposable
         {
             private readonly Mutex _mutex;
+            private readonly PathGate _gate;
             private readonly SharedLockFile _file;
 
-            /// <param name="lockFile">False: keep the mutex alone and leave the lock file untouched
+            /// <param name="lockFile">False: order this process alone and leave the lock file untouched
             /// (see <see cref="EnterOpenPath"/>).</param>
-            internal PathMutex(string filename, bool readOnly, bool lockFile = true)
+            /// <param name="wait">How long to wait for the fence; <see cref="PathTimeout"/> when not given.</param>
+            internal PathFence(string canonical, bool readOnly, bool lockFile = true, TimeSpan? wait = null)
             {
-                _mutex = SharedMutexFactory.CreateFileFenced("LiteDB.Admission.Path." + SharedMutexNameFactory.CreateUsingSha1(filename));
-                try
+                var timeout = wait ?? PathTimeout;
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    var waited = Stopwatch.StartNew();
-                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, PathTimeout)) throw PathBusy(); }
+                    FencesCreation = true;
+                    _mutex = SharedMutexFactory.Create("LiteDB.Admission.Path." + SharedMutexNameFactory.CreateUsingSha1(canonical));
+                    try { if (!SharedNamedMutexWait.WaitOne(_mutex, timeout)) throw PathBusy(); }
                     catch (AbandonedMutexException) { }
-                    if (lockFile)
-                    {
-                        try { _file = EnterPathLock(filename, PathTimeout - waited.Elapsed, readOnly); }
-                        catch { _mutex.ReleaseMutex(); throw; }
-                    }
-                    FencesCreation = lockFile || RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+                    catch { _mutex.Dispose(); throw; }
+                    return;
                 }
-                catch { _mutex.Dispose(); throw; }
+                FencesCreation = lockFile;
+                var waited = Stopwatch.StartNew();
+                _gate = PathGate.Enter(PathLockFilename(canonical), timeout);
+                try { if (lockFile) _file = EnterPathLock(_gate, canonical, timeout - waited.Elapsed, readOnly); }
+                catch { _gate.Exit(); throw; }
             }
 
             /// <summary>False when the cross-process half was skipped on Unix: the holder must not create
@@ -64,50 +70,93 @@ namespace LiteDB.Client.Shared
 
             public void Dispose()
             {
-                try { if (_file != null) ExitPathLock(_file); }
-                finally { try { _mutex.ReleaseMutex(); } finally { _mutex.Dispose(); } }
+                if (_mutex != null)
+                {
+                    try { _mutex.ReleaseMutex(); } finally { _mutex.Dispose(); }
+                    return;
+                }
+                try
+                {
+                    _file?.Exit();
+                    if (_file?.IsHeld == false) _gate.File = null;
+                }
+                finally { _gate.Exit(); }
+            }
+        }
+
+        /// <summary>
+        /// The threads of this process at one path on Unix. Recursive, because maintenance enters the fence again
+        /// (Maintain -> Rebuild -> LockReplacement), and owned by a thread, like the named mutex on Windows.
+        /// </summary>
+        private sealed class PathGate
+        {
+            private static readonly Dictionary<string, PathGate> Gates = new Dictionary<string, PathGate>(StringComparer.Ordinal);
+            private readonly string _path;
+            private int _users;
+
+            private PathGate(string path) => _path = path;
+
+            /// <summary>The lock file this gate's owner holds, for its nested entries: the flock of a second
+            /// descriptor would conflict with the owner's own. Only the owner reads or writes it.</summary>
+            internal SharedLockFile File;
+
+            internal static PathGate Enter(string path, TimeSpan timeout)
+            {
+                PathGate gate;
+                lock (Gates)
+                {
+                    if (!Gates.TryGetValue(path, out gate)) Gates[path] = gate = new PathGate(path);
+                    gate._users++;
+                }
+                var entered = false;
+                try { Monitor.TryEnter(gate, timeout, ref entered); }
+                finally { if (!entered) gate.Leave(); }
+                return entered ? gate : throw PathBusy();
+            }
+
+            internal void Exit()
+            {
+                Monitor.Exit(this);
+                this.Leave();
+            }
+
+            private void Leave()
+            {
+                using (UninterruptedLock.Enter(Gates)) if (--_users == 0) Gates.Remove(_path);
             }
         }
 
         /// <param name="readOnly">A read-only open, which creates and replaces nothing: where the path lock
-        /// file cannot be created (no create right, read-only file system) it keeps the mutex alone.</param>
+        /// file cannot be created (no create right, read-only file system) it orders this process alone.</param>
         internal static IDisposable EnterPath(string filename, bool readOnly = false) =>
-            new PathMutex(DatabaseFileIdentity.CanonicalPath(filename), readOnly);
+            new PathFence(DatabaseFileIdentity.CanonicalPath(filename), readOnly);
 
         /// <summary>
         /// The path fence of an ordinary Shared open, which creates nothing unless the database is missing.
         /// It takes the lock file only where it already exists (creation, maintenance or replacement made it
-        /// for this directory) or where this open will create the database. Otherwise it keeps the mutex
+        /// for this directory) or where this open will create the database. Otherwise it orders this process
         /// alone, so a refused or read-only open of an existing database leaves no new file, as before the
-        /// lock file existed. Such an open cannot create the database: <see cref="PathMutex.FencesCreation"/>
+        /// lock file existed. Such an open cannot create the database: <see cref="PathFence.FencesCreation"/>
         /// is false, and a database that disappears under it (a replacement in progress in another process,
         /// which holds the lock file) is refused as busy instead of being created afresh. Every operation that
         /// replaces files takes the lock file itself, and its native admission on both inodes refuses this
         /// open's admission while it runs.
         /// </summary>
-        internal static PathMutex EnterOpenPath(string filename, bool readOnly, bool create)
+        internal static PathFence EnterOpenPath(string filename, bool readOnly, bool create)
         {
             var canonical = DatabaseFileIdentity.CanonicalPath(filename);
             var lockFile = System.IO.File.Exists(PathLockFilename(canonical)) || (!readOnly && create && !System.IO.File.Exists(canonical));
-            return new PathMutex(canonical, readOnly, lockFile);
+            return new PathFence(canonical, readOnly, lockFile);
         }
 
-        // The mutex is recursive (Maintain -> Rebuild -> LockReplacement), but a second descriptor's
-        // flock would conflict with the owner's own. Holding the mutex excludes every other thread of
-        // this process, so a lock file present here belongs to this owner and is entered recursively.
-        // Removed before the mutex is released.
-        private static readonly System.Collections.Generic.Dictionary<string, SharedLockFile> PathLocks =
-            new System.Collections.Generic.Dictionary<string, SharedLockFile>(StringComparer.Ordinal);
-
-        private static void ExitPathLock(SharedLockFile file)
-        {
-            lock (PathLocks)
-            {
-                file.Exit();
-                if (!file.IsHeld && PathLocks.TryGetValue(file.Path, out var current) && ReferenceEquals(current, file))
-                    PathLocks.Remove(file.Path);
-            }
-        }
+        /// <summary>
+        /// The path fence for a look at a rebuild's guard: it creates nothing. The native registry gate comes after
+        /// the fence in the lock order, so a caller inside it does not wait: a rebuild that runs is busy at once.
+        /// Null on a platform without the fence.
+        /// </summary>
+        internal static IDisposable EnterPathOfRebuild(string canonical) => !DatabaseFileIdentity.SupportedFor(canonical) ? null :
+            new PathFence(canonical, readOnly: true, lockFile: System.IO.File.Exists(PathLockFilename(canonical)),
+                wait: Monitor.IsEntered(Gate) ? TimeSpan.Zero : PathTimeout);
 
         private const string BusyKey = "LiteDB.NativeAdmission.PathBusy";
 
@@ -118,28 +167,23 @@ namespace LiteDB.Client.Shared
             return busy;
         }
 
-        // Null (the mutex alone) on Windows, and where the lock file cannot serve:
+        // Null (this process alone is ordered) where the lock file cannot serve:
         // - no flock on the file system: such storage also has no native admission (D-23);
-        // - the database directory is not writable by this process, or is read-only: this process can
-        //   create neither the database nor a replacement there, which is what the fence's cross-process
-        //   half orders, so it keeps the fence it had before the lock file existed (an explicit checkpoint
-        //   of an existing WAL still works); a read-only open also when only the lock file cannot be made;
+        // - the database directory is not writable by this process, or is read-only: it can neither create
+        //   nor rename a file there, so all it does under the fence is an explicit checkpoint, and it holds the
+        //   database's native admission for that. A process that may replace the file needs that admission too;
+        //   a read-only open also when only the lock file cannot be made: it creates and replaces nothing;
         // - any other failure on storage that cannot hold native admission (network, virtual, unknown): an
-        //   open there is refused, or opted in (D-23), and such storage has no native admission for the fence
-        //   to agree with.
+        //   open there is refused, or opted in (D-23), and then nothing orders processes, as in 5.0.21.
         // A holder in another process is never a fallback: it refuses as busy.
-        private static SharedLockFile EnterPathLock(string canonical, TimeSpan timeout, bool readOnly)
+        private static SharedLockFile EnterPathLock(PathGate gate, string canonical, TimeSpan timeout, bool readOnly)
         {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return null;
-            var path = PathLockFilename(canonical);
-            lock (PathLocks)
+            if (gate.File != null)
             {
-                if (PathLocks.TryGetValue(path, out var held) && held.IsHeld)
-                {
-                    held.Enter(TimeSpan.Zero);
-                    return held;
-                }
+                gate.File.Enter(TimeSpan.Zero);
+                return gate.File;
             }
+            var path = PathLockFilename(canonical);
             try
             {
                 try { AdmissionDirectory.Ensure(Path.GetDirectoryName(path)); }
@@ -158,10 +202,9 @@ namespace LiteDB.Client.Shared
                     // SharedLockFile could not create the file; it reopens an existing one with read access only.
                     return null;
                 }
-                lock (PathLocks) PathLocks[path] = file;
-                return file;
+                return gate.File = file;
             }
-            catch (Exception error) when (!(error.Data[BusyKey] is bool) && OnUnqualifiedStorage(canonical))
+            catch (Exception error) when (!(error.Data[BusyKey] is bool) && !(error is ThreadInterruptedException) && OnUnqualifiedStorage(canonical))
             {
                 return null;
             }

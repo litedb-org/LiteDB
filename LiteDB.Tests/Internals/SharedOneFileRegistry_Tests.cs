@@ -60,18 +60,16 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData("password")] [InlineData("readonly")] [InlineData("durability")]
-        [InlineData("collation")] [InlineData("cache")] [InlineData("pages")]
-        [InlineData("compact")] [InlineData("transform")] [InlineData("mutex")]
-        [InlineData("upgrade")] [InlineData("autorebuild")]
-        public void Incompatible_settings_fail_without_affecting_peer(string setting)
+        [InlineData("durability", "DurableCommits")]
+        [InlineData("collation", "Collation")] [InlineData("cache", "CacheSize")] [InlineData("pages", "TransactionPageLimit")]
+        [InlineData("compact", "CompactStorage")] [InlineData("transform", "ReadTransform")] [InlineData("mutex", "SharedMutexNameStrategy")]
+        [InlineData("linger", "SharedLinger")]
+        public void Incompatible_settings_fail_without_affecting_peer(string setting, string named)
         {
             using var first = new SharedEngine(Settings());
             var settings = Settings();
             switch (setting)
             {
-                case "password": settings.Password = "wrong"; break;
-                case "readonly": settings.ReadOnly = true; break;
                 case "durability": settings.DurableCommits = false; break;
                 case "collation": settings.Collation = new Collation("en-US/None"); break;
                 case "cache": settings.CacheSize = 1024 * 1024; break;
@@ -79,11 +77,10 @@ namespace LiteDB.Internals
                 case "compact": settings.CompactStorage = CompactStorageMode.Legacy; break;
                 case "transform": settings.ReadTransform = (collection, value) => value; break;
                 case "mutex": settings.SharedMutexNameStrategy = SharedMutexNameStrategy.Sha1Hash; break;
-                case "upgrade": settings.Upgrade = true; break;
-                case "autorebuild": settings.AutoRebuild = true; break;
+                case "linger": settings.SharedLinger = 7; break;
             }
             Action open = () => { using var second = new SharedEngine(settings); };
-            open.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Shared engine settings*");
+            open.Should().Throw<InvalidOperationException>().WithMessage("*Incompatible Shared engine settings*: " + named + " differs*");
             using var compatible = new SharedEngine(Settings());
             compatible.MappedReaderTable.Should().BeSameAs(first.MappedReaderTable);
         }

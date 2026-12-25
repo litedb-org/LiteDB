@@ -91,7 +91,7 @@ namespace LiteDB.Engine
             while (true)
             {
                 Entry candidate = null;
-                lock (_lock)
+                using (UninterruptedLock.Enter(_lock))
                 {
                     // A closing engine may still open streams after the connection disposed.
                     if (_disposed) return new FileStream(path, mode, access, Share, bufferSize, options);
@@ -103,7 +103,7 @@ namespace LiteDB.Engine
                 // The identity check and CloseHandle are kernel calls that a slow volume can
                 // stall, so they run outside the lock that every stream of this connection uses.
                 var valid = candidate.StillNamesItsPath();
-                lock (_lock) valid &= generation == _generation;
+                using (UninterruptedLock.Enter(_lock)) valid &= generation == _generation;
                 if (valid)
                 {
                     entry = candidate;
@@ -111,7 +111,7 @@ namespace LiteDB.Engine
                 }
                 candidate.Close();
 #if DEBUG || TESTING
-                lock (_lock) Invalidated++;
+                using (UninterruptedLock.Enter(_lock)) Invalidated++;
 #endif
             }
 
@@ -119,11 +119,11 @@ namespace LiteDB.Engine
             {
                 entry = Entry.Open(path, mode, access, options);
 #if DEBUG || TESTING
-                lock (_lock) Opened++;
+                using (UninterruptedLock.Enter(_lock)) Opened++;
 #endif
             }
 #if DEBUG || TESTING
-            else lock (_lock) Reused++;
+            else using (UninterruptedLock.Enter(_lock)) Reused++;
 #endif
 
             try
@@ -143,7 +143,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal void CloseIdle()
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 _generation++;
                 foreach (var idle in _idle.Values)
@@ -156,7 +156,7 @@ namespace LiteDB.Engine
 
         private void Return(Key key, Entry entry, int generation)
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 if (!_disposed && generation == _generation)
                 {
@@ -173,7 +173,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
-            lock (_lock)
+            using (UninterruptedLock.Enter(_lock))
             {
                 if (_disposed) return;
                 _disposed = true;

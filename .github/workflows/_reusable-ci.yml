@@ -1049,6 +1049,11 @@ jobs:
         shell: bash
         run: bash .github/scripts/storage-matrix-linux.sh
 
+      - name: Direct in containers without a directory for named mutexes (numeric user, www-data, read-only root)
+        if: ${{ matrix.item.name == 'linux' }}
+        shell: bash
+        run: bash .github/scripts/direct-container-accounts.sh
+
       - name: Windows SMB share (UNC path)
         if: ${{ matrix.item.name == 'windows-smb' }}
         shell: pwsh

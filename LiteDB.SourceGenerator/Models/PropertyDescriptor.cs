@@ -10,7 +10,5 @@ internal sealed record PropertyDescriptor(
     ScalarConversionKind EnumUnderlyingKind,
     string ScalarTypeName,
     bool IsNullableScalar,
-    bool HasBsonId,
-    bool IsDeclaringTypeId,
     bool AutoId,
     bool IsId);

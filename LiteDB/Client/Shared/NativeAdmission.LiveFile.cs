@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -36,7 +37,7 @@ namespace LiteDB.Client.Shared
             this.EnsureValid();
             if (this.IsFileAtPath()) return;
             using var pathGate = EnterOpenPath(settings.Filename, settings.ReadOnly, create: true);
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 try { Follow(_entry, settings, pathGate); }
                 catch (AdmissionConflictException error) { throw RefusedByOther(error, null); }
@@ -46,7 +47,7 @@ namespace LiteDB.Client.Shared
 
         // Under Gate: a legacy Shared open takes the process's older connections to the new file, which they would
         // follow at their next operation, instead of being refused beside them.
-        private static void FollowOldEntry(EngineSettings settings, PathMutex pathGate, bool create)
+        private static void FollowOldEntry(EngineSettings settings, PathFence pathGate, bool create)
         {
             var old = FindByPath(settings.Filename, null);
             if (old == null || !old.Shared || old.OneFile || old.Faulted) return;
@@ -54,7 +55,7 @@ namespace LiteDB.Client.Shared
         }
 
         // Under Gate. A failure leaves the entry on the old file.
-        private static void Follow(Entry entry, EngineSettings settings, PathMutex pathGate)
+        private static void Follow(Entry entry, EngineSettings settings, PathFence pathGate)
         {
             if (DatabaseFileIdentity.At(entry.Path) == entry.Key) return;
             RebuildRecovery.EnsureAvailable(settings);
@@ -90,7 +91,9 @@ namespace LiteDB.Client.Shared
             if (old == null) return;
             if (old.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
             throw new LocalConflictException("The file at this path was replaced, moved or deleted while it was open: first close the " +
-                "connections that still use the old file. Two databases must not write to one log file.");
+                "connections that still use the old file. Two databases must not write to one log file.")
+                // A participant that only lingers on the old file is released, and the open tried again (OpenAfterMove).
+                { PreviousPath = old.OneFile ? old.Path : null };
         }
 
         // Under Gate: the entry of this path that holds another file than the key names. Not one on macOS FAT or
@@ -101,19 +104,6 @@ namespace LiteDB.Client.Shared
                 if (entry.File != null && entry.Folder == null && entry.Key != key && string.Equals(entry.Path, path,
                     DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return entry;
             return null;
-        }
-
-        /// <summary>
-        /// This process has a file open that is no longer at this path. A participant that only lingers on it (Shared
-        /// linger) is released before a one-file open then, as the open after it was deleted always worked.
-        /// </summary>
-        internal static bool HoldsOldFile(string path)
-        {
-            lock (Gate)
-            {
-                var entry = FindByPath(path, null);
-                return entry != null && DatabaseFileIdentity.At(path) != entry.Key;
-            }
         }
     }
 }

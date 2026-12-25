@@ -49,7 +49,7 @@ namespace LiteDB
                     // new transaction.
                     bool previous;
                     SharedMutexPin previousUse;
-                    lock (_transactionEnd)
+                    using (UninterruptedLock.Enter(_transactionEnd))
                     {
                         previous = _transactionRunning;
                         previousUse = _transactionUse;
@@ -64,7 +64,7 @@ namespace LiteDB
                         pending = null;
                     }
                     // Published as one step against every claim (see ReconcileTransaction).
-                    lock (_transactionEnd)
+                    using (UninterruptedLock.Enter(_transactionEnd))
                     {
                         _transactionThread = Thread.CurrentThread;
                         _transactionRunning = true;
@@ -123,7 +123,7 @@ namespace LiteDB
             {
                 // Dispose ended the transaction with the connection; a rollback in a catch
                 // block must not replace the error it handles.
-                lock (_useLock)
+                using (UninterruptedLock.Enter(_useLock))
                 {
                     if (!commit && Volatile.Read(ref _disposed) != 0) return false;
                     this.AdmitLocked();
@@ -235,7 +235,7 @@ namespace LiteDB
         private void EndTransaction(bool releaseHold, bool waitForStopped = true)
         {
             TransactionClaim claim;
-            lock (_transactionEnd) claim = this.ClaimTransaction();
+            using (UninterruptedLock.Enter(_transactionEnd)) claim = this.ClaimTransaction();
             this.ReleaseClaim(claim, releaseHold, waitForStopped);
         }
 
@@ -316,7 +316,7 @@ namespace LiteDB
         /// <summary>The stop failure that discarded this thread's last transaction, once; else null.</summary>
         private Exception TakeLostTransaction()
         {
-            lock (_transactionEnd) return this.RemoveLostLocked(Thread.CurrentThread);
+            using (UninterruptedLock.Enter(_transactionEnd)) return this.RemoveLostLocked(Thread.CurrentThread);
         }
 
         /// <summary>
@@ -355,7 +355,7 @@ namespace LiteDB
         /// </summary>
         private void ForgetEndedTransactionThread()
         {
-            lock (_transactionEnd)
+            using (UninterruptedLock.Enter(_transactionEnd))
             {
                 if (_transactionRunning) return;
                 this.AtOwnershipStage("ended-transaction-thread");
@@ -398,13 +398,13 @@ namespace LiteDB
         {
             TransactionClaim claim;
             bool stopped;
-            lock (_useLock)
+            using (UninterruptedLock.Enter(_useLock))
             {
                 // A retained reader's Dispose can run after its Read triggered
                 // deferred teardown. Hold the same gate as core detachment, so
                 // checking the core and ending its transaction form one transition.
                 // _transactionEnd stays the leaf lock inside it.
-                lock (_transactionEnd)
+                using (UninterruptedLock.Enter(_transactionEnd))
                 {
                     if (!ReferenceEquals(_transactionThread, Thread.CurrentThread)) return;
                     var engine = _engine;

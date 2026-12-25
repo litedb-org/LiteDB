@@ -1830,6 +1830,19 @@
       "reason": "Adds one step after the partitions; its filter and its 5-minute limit belong only to that step. It repeats Issue3206_Tests with DOTNET_EnableArm64Atomics=0, because the hosted cores have LSE atomics and the JIT otherwise never emits the code that lost admission leases (#3206). Issue3206_Tests also stays in the ordinary issues partition, and the step's result file is judged like any other. No test, leg, limit or timeout is removed or changed."
     },
     {
+      "id": "index-compatibility-interrupted-drain",
+      "kind": "harness-changed",
+      "subjects": [
+        "scripts/test-index-compatibility.py",
+        "tools/IndexCompatibility/Current/Current.csproj",
+        "tools/IndexCompatibility/Legacy/Legacy.csproj",
+        "tools/IndexCompatibility/Program.cs"
+      ],
+      "disposition": "strengthened",
+      "invariant": "The four existing steps (create, migrate, refuse, verify) run with the same arguments, fixtures and checks, and a failing step still fails the script.",
+      "reason": "Adds six databases after those steps: LiteDB 5.0.21 is killed with commits in its log, the current engine is killed while it drains that log, 5.0.21 commits and is killed, and the current engine must return every commit. The projects compile one more file and the program dispatches its modes. Each child process now has a limit of 600 seconds; it had none."
+    },
+    {
       "id": "3208-vector-compatibility-open-transaction",
       "kind": "harness-changed",
       "subjects": [
@@ -2212,6 +2225,16 @@
       "reason": "Owner decisions D-23 and D-27 (2026-12-21): network and virtual storage is refused unless opted in, native admission covers every local file system, and 32-bit ARM Linux gets native admission. The forced-classification sessions keep the opt-in path from rotting; the real mounts are the only evidence that classification and the enforcement probe match what the kernel reports, and the arm32v7 containers the only evidence that the 32-bit lock and stat layouts are right. storage-admission and storage-matrix have timeout-minutes: 30, storage-linux-arm32 40 (QEMU); each session stays within the unchanged 300 s limit."
     },
     {
+      "id": "v6-direct-container-accounts",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/workflows/_reusable-ci.yml"
+      ],
+      "disposition": "strengthened",
+      "invariant": "No existing CI job, step, test selection or timeout changes. The Linux item of the storage-matrix job gets one step more: direct-container-accounts.sh runs the harness mode direct-host-container-account in the official .NET 8 runtime image as a numeric user, as www-data and as app on a read-only root file system. Direct must create, checkpoint, rebuild and reopen a database there, and Shared must refuse with the message that names XDG_RUNTIME_DIR; an account that can open Shared fails the step.",
+      "reason": "Finding H2 of the review of litedb-org/LiteDB#3131: current .NET versions cannot create a named mutex for an account without a usable home directory, and the Direct path fence used one. Only a container with such an account and a serviced runtime shows the real failure; DirectWithoutNamedMutex_Tests simulate it everywhere else."
+    },
+    {
       "id": "v6-storage-arm32-abi-less-and-cross-arch",
       "kind": "ci-test-config-changed",
       "subjects": [
@@ -2416,6 +2439,60 @@
       "coveredBy": [
         "LiteDB.Tests/Internals/DirectHostGroupCommit_Tests.cs#Final_facade_close_waits_for_the_running_sync_and_saves_what_it_covers",
         "LiteDB.Tests/Issues/Issue3208CommitSync_Tests.cs#The_sync_decides_what_a_commit_under_the_last_Dispose_reports"
+      ]
+    },
+    {
+      "id": "v6-review-file-storage-mapper",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Database.Storage_Mapping_Tests.A_Customized_Mapper_Does_Not_Affect_File_Storage"
+      ],
+      "disposition": "replaced",
+      "invariant": "An ID type with a registered converter works with a customized mapper, and a customized mapper shapes the file records exactly as 5.0.21 did.",
+      "reason": "Renamed without changing its checks. The old name stated the defect that a review found: a customized mapper must affect file storage, as in 5.0.21.",
+      "coveredBy": [
+        "LiteDB.Tests/Database/Storage_Mapping_Tests.cs#An_Id_With_A_Converter_Works_With_A_Customized_Mapper",
+        "LiteDB.Tests/Database/Compatibility5021_Tests.cs#File_storage_answers_as_5_0_21"
+      ]
+    },
+    {
+      "id": "v6-review-date-offset-dictionary-keys",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Issues.Issue2255_Tests.Resaving_a_dictionary_should_keep_its_existing_field_name"
+      ],
+      "disposition": "replaced",
+      "invariant": "A Dictionary<DateTimeOffset, T> member comes back with the keys it was saved with, under every current culture, also when an earlier version wrote the keys.",
+      "reason": "The removed test asserted that a key written by an earlier version keeps its culture-dependent field name. Read with the invariant culture, that name is another date under cultures such as de-DE (review of #3174, finding M6). Keys are now written in the round-trip format, and the new tests check the values instead of the spelling.",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_round_trip_under_every_culture",
+        "LiteDB.Tests/Issues/Issue2255_Tests.cs#DateTimeOffset_dictionary_keys_of_earlier_versions_are_read_in_the_culture_that_wrote_them"
+      ]
+    },
+    {
+      "id": "v6-interrupt-release-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Tests.Engine.DirectHostReleaseReentry_Tests.Interrupted_release_before_admission_is_retryable_and_counts_once"
+      ],
+      "disposition": "replaced",
+      "invariant": "An interrupted release of a Direct facade gives back its reference exactly once: the last release closes the engine, and a repeated release changes nothing.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends a release. The release finishes and the thread gets its interrupt back, so there is nothing to retry. The replacement interrupts the release at the same lock and keeps the assertions on the reference count, the repeated release and the closed engine.",
+      "coveredBy": [
+        "LiteDB.Tests/Engine/DirectHostReleaseReentry_Tests.cs#Interrupted_release_before_admission_finishes_and_counts_once"
+      ]
+    },
+    {
+      "id": "v6-interrupt-cap-eviction-finishes",
+      "kind": "test-removed",
+      "subjects": [
+        "LiteDB.Internals.SharedLingerTickerRaces_Tests.Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker"
+      ],
+      "disposition": "replaced",
+      "invariant": "A lingering connection that the cap evicts is closed even when the evicting thread is interrupted; it is never forgotten.",
+      "reason": "Decided by the orchestrating agent (docs/v6-decisions.md, D-39), not by the owner: an interrupt no longer ends the eviction, so the oldest connection does not go back to the ticker but is closed by the interrupted call. The replacement interrupts the eviction at the same lock.",
+      "coveredBy": [
+        "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Interrupted_cap_eviction_still_closes_the_oldest"
       ]
     }
   ]

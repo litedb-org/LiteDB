@@ -54,7 +54,11 @@ namespace LiteDB
             // Storage without native admission is refused unless opted in (D-23). There, and on platforms
             // without native locks, OpenShared refuses an explicit one-file request and falls back to legacy
             // (an unlocked admission) for the default selection.
+#if NET8_0_OR_GREATER
+            return SharedParticipantRegistry.OpenAfterMove(() => NativeAdmission.OpenShared(_settings));
+#else
             return NativeAdmission.OpenShared(_settings);
+#endif
         }
 
         private bool CanFallBackToLegacyReadOnly(Exception error)

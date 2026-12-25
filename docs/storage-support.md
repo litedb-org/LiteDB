@@ -205,6 +205,9 @@ Samba without `strict sync`, a FUSE file system that ignores fsync).
   [MacReadOnlyVolume_Tests](../LiteDB.Tests/Engine/MacReadOnlyVolume_Tests.cs).
 - Refusal and opt-in: [DirectHostSafety_Tests](../LiteDB.Tests/Engine/DirectHostSafety_Tests.cs),
   [UnsafeSharedStorage_Tests](../LiteDB.Tests/Engine/UnsafeSharedStorage_Tests.cs).
+- Accounts without a directory for named mutexes (a numeric user, `www-data`, a read-only
+  root file system) in the official .NET 8 runtime image, Direct create, checkpoint, rebuild and reopen:
+  `.github/scripts/direct-container-accounts.sh` (CI `storage-matrix` job, Linux).
 - Real mounts across processes (CI `storage-matrix` job, each session listed in
   the job summary): exFAT, vfat and `ntfs-3g` (`fuseblk`, over another mount) loop images (with a
   rebuild), bindfs default and lock-forwarding mounts (Direct and Shared trial

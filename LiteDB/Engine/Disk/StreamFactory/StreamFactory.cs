@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -66,7 +67,7 @@ namespace LiteDB.Engine
         /// </summary>
         public long GetLength()
         {
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 _held?.WriteOn(_stream, this);
                 var length = _stream.Length;
@@ -108,7 +109,7 @@ namespace LiteDB.Engine
         public bool Exists()
         {
             // Under the wrappers' lock: a buffering stream's length query writes on what it holds.
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 _held?.WriteOn(_stream, this);
                 return _stream.Length > 0;
@@ -139,7 +140,7 @@ namespace LiteDB.Engine
 
             // Capacity changes must use the same monitor as ConcurrentStream
             // readers, including when TempStream still stores data in memory.
-            lock (_stream)
+            using (UninterruptedLock.Enter(_stream))
             {
                 if (_stream is MemoryStream memory)
                 {

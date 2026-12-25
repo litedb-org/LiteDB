@@ -52,7 +52,7 @@ namespace LiteDB.Engine
         /// uses it changes the two collections, and does so under this lock, also when it is interrupted:
         /// a snapshot that is missing here is never released.
         /// </summary>
-        internal Snapshot[] CopySnapshots() { lock (_snapshots) return this.Snapshots.ToArray(); }
+        internal Snapshot[] CopySnapshots() { using (UninterruptedLock.Enter(_snapshots)) return this.Snapshots.ToArray(); }
 
         public bool QueryOnly { get; }
         internal int MaxObservedTransactionSize { get; private set; }
@@ -80,7 +80,7 @@ namespace LiteDB.Engine
             {
                 // The copy reads the size and then the items: a removal between the two
                 // would leave a null or a duplicate in it. The lock excludes that.
-                lock (_openCursors)
+                using (UninterruptedLock.Enter(_openCursors))
                 {
                     var copy = new CursorInfo[_openCursors.Count];
 #if DEBUG || TESTING
@@ -101,11 +101,11 @@ namespace LiteDB.Engine
         // value it returns is one the list held at some instant, before or after a concurrent
         // add or removal. No caller holds the lock across its decision, so that is all the
         // answer can mean. The lock only orders the read with those updates.
-        public int OpenCursorCount { get { lock (_openCursors) return _openCursors.Count; } }
+        public int OpenCursorCount { get { using (UninterruptedLock.Enter(_openCursors)) return _openCursors.Count; } }
 
-        public void AddCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Add(cursor); }
+        public void AddCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Add(cursor); }
 
-        public void RemoveCursor(CursorInfo cursor) { lock (_openCursors) _openCursors.Remove(cursor); }
+        public void RemoveCursor(CursorInfo cursor) { using (UninterruptedLock.Enter(_openCursors)) _openCursors.Remove(cursor); }
 
         // 1 while this transaction is in the monitor's registry
         private int _registered;
@@ -384,14 +384,15 @@ namespace LiteDB.Engine
             if (this.HasChanges &&
                 !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
-                lock (_header)
+                // A commit that ended here could be neither finished nor rolled back in order.
+                using (UninterruptedLock.Enter(_header))
                 {
                     // Header callbacks republish the collection map, so only those commits keep new
                     // snapshots out until the WAL index confirms them. No other commit may make
                     // readers wait for the durable log flush.
                     if (_transPages.HasCommitCallbacks)
                     {
-                        lock (_header.PublicationLock) this.PersistAndConfirm();
+                        using (UninterruptedLock.Enter(_header.PublicationLock)) this.PersistAndConfirm();
                     }
                     else this.PersistAndConfirm();
                 }

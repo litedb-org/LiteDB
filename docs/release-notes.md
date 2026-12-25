@@ -257,7 +257,7 @@ connection first runs one checkpoint (as 5.0.21 did on every close) and empties
 No writer tenure, main mutex or WRITE lock survives `Dispose`, and a commit by
 another process ends the idle state at the next 20 ms tick.
 
-**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the bare `.db` file. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
+**Non-durable connections (owner decision 2026-12-17).** With `DurableCommits=false`, the last writer's changes reach the `.db` file when the lingering participant is released (interval, process exit, another process's commit or exclusive need, or `LiteDatabase.ReleaseIdle`). Call `ReleaseIdle(file)` before copying, moving or deleting the `.db` file, also when `.db` and `-log` are copied together: a release between the two copies moves the commits from `-log` into `.db`, and the pair then misses them. Before restoring or overwriting the `.db` file in place, call `ReleaseIdle(file)` too: the `-log` of a lingering non-durable writer holds commits that are not in `.db` yet, and the next open would replay them over a restore of the same WAL generation. After a killed holder `ReleaseIdle` cannot help: open the database once and call `Checkpoint()` before restoring. The release completes `.db` when this process is then the last one attached and `CHECKPOINT` is above 0. Otherwise the WAL stays, synced, for whoever completes it next: another process still attached (a writable one completes the file when it leaves; after a read-only one the next opener replays the WAL), files that no longer match the stamp (foreign: storage is not touched), the main mutex not available within 2 s, an exclusive requester elsewhere (it opens the files itself and replays the WAL), or a killed holder (the next opener replays the WAL). A writer with
 `DurableCommits=false` syncs and publishes its own commits when its tenure ends,
 then lingers next to that WAL while it is below 50 pages instead of running the
 idle checkpoint; the release completes the `.db` file. A killed process loses
@@ -294,7 +294,17 @@ another tool are refused (sharing violation) for up to the interval after the
 last `Dispose`, for at most 8 databases per process. Call
 `LiteDatabase.ReleaseIdle(filename)` (or `ReleaseAllIdle()`) after disposing
 every owner and before such an operation, or set `shared linger=0`. On Linux and
-macOS the operations succeed; the next open sees the new file.
+macOS the operations succeed, also `File.Copy` over the database and
+`File.Create`; the next open sees the new file.
+
+**A file moved while another process lingers (every platform).** A process that
+moves or renames a database after its own last `Dispose` opens it under the new
+name at once. When *another* process lingers on it, the new name does not lead to
+that process: the open is refused with an `IOException` until that process's
+interval ends. Call `LiteDatabase.ReleaseIdle` with the previous name, or
+`ReleaseAllIdle()`, in that process before the move, or set `shared linger=0`
+there. The message names this. On macOS FAT and exFAT volumes this applies to the
+same process as well.
 
 **Checking that `.db` alone is complete.** The contract belongs to the last
 writable connection to leave: when it was writable and no other process has the
@@ -307,14 +317,20 @@ example a read-only process left last, another writable process was attached, or
 event 1 `IdleCheckpointFailed` (Warning) and event 2 `IdleCheckpointSkipped`
 (Informational, with a reason). Callers that need a hard guarantee call
 `Checkpoint()` themselves, which throws normally. Copying `.db` and `-log`
-together needs no check.
+together needs no check with durable commits (the default). With
+`durable commits=false` call `ReleaseIdle(file)` first, also for that copy: the
+release at the end of the interval can fall between the two copies.
 
 **Mixed runtimes.** The coordination that lets a process ask a lingering one to
 leave exists only in .NET 8 and later builds. A .NET Framework or netstandard2.0
 process that opens the file exclusively (Direct mode) next to a lingering .NET 8+
 process is refused until the interval ends, in every release. In mixed-runtime
-deployments set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle` there
-before the other process opens the file.
+deployments of that kind set `shared linger=0` on the .NET 8+ side, or call `ReleaseIdle`
+there before the other process opens the file. When both kinds of process open the file
+with `connection=shared`, set `Shared One File=false` in the .NET 8+ processes instead:
+.NET Framework, netstandard2.0 and 32-bit processes use the older coordination files, the
+two families refuse each other ("Incompatible Shared coordination ABI family"), and
+`shared linger=0` does not change that.
 
 **Reserved key.** The connection-string key `shared linger checkpoint` is
 reserved for a possible later opt-out from the idle checkpoint (lingering with
@@ -496,12 +512,18 @@ that is not a page of its type (an unknown type, or page 0 that is not the heade
 names a page beyond both files and every page a committed header counts, and a committed
 header of another database (another creation time), fail the open with `INVALID_DATABASE`,
 changing neither file (5.0.21 wrote it over the header, that far into the data file, or
-replayed the other database into it). Committed pages that concurrent 5.x writers allocated
+replayed the other database into it). Keep both files then: the log can hold commits that the
+data file does not have. Committed pages that concurrent 5.x writers allocated
 above the data file's last page stay valid, and a torn tail after the last commit is ignored
 as before. The creation time identifies the database that was created, not each copy of it: a
 log left beside a fresh copy of the same seed file still passes, as in 5.0.21 (#3043 tracks
 the ambiguous ownership cases). A 5.x data file found beside its conversion's WAL (whose
 converted header never reached the device) fails to open instead of being replayed.
+
+The first writable open can be stopped while it copies the 5.x WAL into the data file (a killed
+process, a power cut). 5.0.21 can still open that database, commit to it and end without closing.
+v6 recognises what its own stopped open appended to that WAL, between the commits of both 5.0.21
+sessions, and replays every commit. The v6 prereleases refused this WAL as damaged.
 
 ## Breaking change: exact numeric comparison
 
@@ -791,6 +813,32 @@ the next section; some of them break 5.0.21-compiled callers as well.
 - **`<`, `<=`, `>` and `>=` on a nullable member do not match null**, as in C#. Add
   `|| x.N == null` where the rows are wanted. See
   [LINQ comparisons](shared-query-ir.md#linq-numeric-and-nullable-comparisons).
+- **A query that the engine cannot compute throws** `NotSupportedException`. For the
+  shapes below, 5.0.21 mostly read a field that does not exist or used an operator
+  that does not fit the value. The result was null, or a value of another type. Null
+  sorts below every value, so `<` matched every document, and `DeleteMany` deleted it.
+  - The length of a period: `x.End - x.Start`, `(DateTime.Now - x.Created).TotalDays`.
+    Compare the dates: `x.Created > DateTime.Now.AddDays(-30)`.
+  - Members of a `TimeSpan`, `DateTimeOffset` or `Uri`, which are stored as one value:
+    `x.Length.TotalHours`, `x.Offset.Year`, `x.Address.Host`. Compare the whole value.
+  - Elements of a string, a `byte[]` or a dictionary: `x.Name.First()`, `x.Bytes[0]`,
+    `x.Numbers.Any(pair => pair.Value == 2)`, and the indexer of a dictionary whose key
+    is not a string. `x.Numbers["a"]`, `ContainsKey`, `Count` and `Any()` work.
+  - Casts without a function: a fraction to anything but `int` or `long`
+    (`(short)x.Price`), a `char` to a number (`x.Code < 'c'`), an enum stored by name to
+    a number outside `==` and `!=` (`OrderBy(x => (int)x.Level)`), and
+    `Convert.ToInt32` and its siblings for `bool`, `char` or a number base.
+  - Operators that you defined for a class (`x.Price + x.Tax`), and `&` and `|` on
+    integers.
+
+  Only shapes that read the document are refused. Without a member of it, the client
+  computes the value: `x.Length > end - start` works. A converter registered with
+  `BsonMapper.RegisterType` keeps the members and operators of its type available,
+  because only the application knows what it stores.
+- **`x.Code == 'b'` works for a `char` member.** 5.0.21 compared the stored text with a
+  number and never matched. `Count` of a dictionary or a `BsonDocument` member is its
+  number of entries; it was always 1. `(int)` and `(long)` also convert `float` and
+  nullable fractions; 5.0.21 dropped those casts.
 
 ## Connection strings from LiteDB 4
 
@@ -847,8 +895,15 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Mapping failures throw `LiteException` 221** (`MAPPING_ERROR`), which names the
   member. 5.0.21 threw `InvalidCastException`, `ArgumentException` and others.
   `mapper.ToDocument(...)` of an array or list throws it too; 5.0.21 returned null.
-- **A `ulong` assigned to a `BsonValue`** (`doc["n"] = 5UL`) becomes an Int64 (a
-  Double in 5.0.21). Members of mapped classes are not affected.
+- **A `ulong` converted to a `BsonValue`** (`doc["n"] = 5UL`, `FindById(5UL)`) becomes
+  an Int64 (a Double in 5.0.21). Raw documents of 5.0.21 with a `ulong` key or field
+  above 2^53 hold the rounded Double and are not found by the exact value: use
+  `(double)id`, or
+  [rewrite them](migration-v6.md#large-ulong-values-in-raw-documents). Members of
+  mapped classes are not affected.
+- **A pragma value that the pragma cannot hold** is refused in every spelling. 5.0.21
+  took a negative number as text and a fraction below 1 (`PRAGMA TIMEOUT = '-5'`,
+  `PRAGMA TIMEOUT = 0.4`); after the first of these every call failed.
 - **`Min` and `Max` of an empty collection** return null or the default instead of
   throwing.
 - **Other exception types**: use after `Dispose` throws `LiteException` 137 instead
@@ -863,19 +918,25 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
   `BeginTransaction()` extension method on `ILiteDatabase` is hidden by the new
   method: rename it. The misspelled parameter `rigth` of `Collation.Compare` is now
   `right`.
+- **LINQ on a `BsonDocument` collection or on `FileStorage` does not map your own
+  objects.** `col.Find(x => owners.Contains(x["owner"]))` with captured `Person`
+  objects throws `NotSupportedException`; 5.0.21 mapped them through reflection.
+  Register a converter for the type, or convert the objects to `BsonDocument`
+  before the query. BSON-native values, values with a registered converter and
+  typed collections work as before. See [AOT](AOT.md).
 - **Trimmed and Native AOT applications get new warnings** (IL2026, IL3050) from
   typed collections. 5.0.21 gave none, though it was no safer. See [AOT](AOT.md).
-- **Typed dictionary keys are read and written with the invariant culture**
-  (except `DateTimeOffset` keys, below). 5.0.21 wrote them with the current
+- **Typed dictionary keys are read and written with the invariant culture.** 5.0.21 wrote them with the current
   culture: a `Dictionary<double, T>` written under a culture with a decimal comma
   stored `"9,9"`, which v6 refuses: with `LiteException` 221 (`MAPPING_ERROR`) when
   the dictionary is a member of a mapped entity, and with the key converter's
   `ArgumentException` when the dictionary itself is deserialized. Before upgrading,
   rewrite such documents (read them as `BsonDocument` and rename the keys to the
-  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are still written
-  with the current culture but read with the invariant culture, so under a culture
-  such as de-DE they read back as a different date or fail (a known open bug of
-  the dev line).
+  invariant spelling, for example `"9.9"`). `DateTimeOffset` keys are written in the
+  round-trip format (`"2024-04-03T10:20:30.0000000+02:00"`). Earlier versions wrote
+  them with the current culture, and 5.0.21 could not read them back into an entity;
+  v6 reads such keys with the current culture, so read them once under the culture
+  that wrote them and save. Saving writes the new spelling.
 - **Id inference also accepts `<ReflectedType>Id`** (#2867). For `class Invoice : InvoiceBase`
   where `InvoiceBase` declares `InvoiceId`, 5.0.21 mapped `InvoiceId` as an ordinary field
   and stored a generated `_id`; v6 maps `InvoiceId` to `_id`, so documents 5.0.21
@@ -904,3 +965,21 @@ against 5.0.21 can fail with `MissingMethodException` at the first call below.
 - **Targets: `netstandard2.0`, `net8.0` and `net10.0`.** The `net45` and
   `netstandard1.3` assets are gone; .NET Framework applications need 4.6.2 or
   later (through `netstandard2.0`).
+
+### JSON text is read strictly
+
+`JsonSerializer.Deserialize(string)` reads a text that holds exactly one value. These
+texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKEN`):
+
+- anything but whitespace and comments after the value: `{a:1};`, `{a:1} {b:2}`. 5.0.21
+  ignored it, with whatever data it held;
+- a backslash before a character that JSON does not escape, such as `"it\'s"` or `"\q"`.
+  5.0.21 dropped both characters. A backslash before the quote that encloses the string is
+  still read: `'it\'s'`;
+- `\u` without four hexadecimal digits, which 5.0.21 read as some other character;
+- a text that is one string without its closing quote: `'abc`.
+
+The expression function `JSON()` returns null for such a text, as for any text it cannot
+read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
+without looking at what follows.

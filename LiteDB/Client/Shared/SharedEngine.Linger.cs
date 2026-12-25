@@ -51,7 +51,8 @@ namespace LiteDB
 #if NET8_0_OR_GREATER
             // Shared linger off: nothing of this step exists.
             if (_settings.SharedLinger <= 0) return;
-            var table = (_readers as SharedMemoryReaders)?.Table;
+            var facade = _readers as SharedMemoryReaders;
+            var table = facade?.Table;
             if (table == null) return;
             // A read-only connection never writes, so it is never made to; it leaves the decision of
             // the participant's last writable connection, which the close reports, as it is.
@@ -62,7 +63,7 @@ namespace LiteDB
             {
                 // The participant's last writable connection (read-only connections of this process may
                 // remain: the step uses this connection's own tenure and core, never theirs).
-                if (!table.LastWritableFacade) { IdleStage("skip:not-due"); return; }
+                if (!table.LastWritableToLeave(facade)) { IdleStage("skip:not-due"); return; }
                 // A result of this process is still open: the step is not attempted, and the close
                 // that ends with that result says so if it leaves WAL content.
                 if (table.HasReaders)
@@ -165,6 +166,7 @@ namespace LiteDB
             catch (Exception error)
             {
                 // Not clean: the participant will not linger and the WAL stays authoritative.
+                UninterruptedLock.HandBack(error);
                 Reachability.Sometimes("refusal:linger-idle-checkpoint-failed");
                 table.IdleDecision = SharedMemoryReaderTable.IdleFailed;
                 SharedDiagnostics.Failed(_settings.Filename, error);

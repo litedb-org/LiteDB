@@ -2916,13 +2916,14 @@
         {
           "test": "LiteDB.Tests/Internals/SharedLingerTickerRaces_Tests.cs#Reopen_while_the_idle_participant_drains_goes_cold_without_an_error",
           "model": "interleaving",
-          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends; the writable and the read-only opener go cold without an error."
+          "proves": "A drain that begins while an opener inspects the idle participant releases nothing until the inspection ends (for one second neither its final close nor its close ends, for a writable and a read-only participant); the writable and the read-only opener then go cold without an error."
         }
       ],
       "gap": "In-process interleavings only; the attach itself is unchanged by linger slice S3a."
     }
   ],
   "observers": {
+    "BeforeHostRegistry": "Pauses a Direct open between its native admission and the host registry; DirectHostAdmissionStrength_Tests forces the last close, or a failed replacement, of the host it found and checks from other processes that the new host holds an admission of its own strength.",
     "BeforeHostConstruction": "Pauses a reserved Direct cold open outside the registry; DirectProcessHostLifecycle_Tests.Cold_open_releases_registry_and_wakes_same_file_waiters_after_success_or_failure proves unrelated progress and same-file cleanup on success/failure.",
     "BeforeHostWait": "Observes a same-file opener queued behind cold construction; the lifecycle cold-open test proves wakeup after success or failure with file-backed sentinel preservation.",
     "BeforeWait": "CollectionLock waiter observer, compiled only in DEBUG/TESTING; OwnershipLease_Tests.Collection_waiter_advances_only_after_final_owner_release forces a contended lock before exact-owner release.",
@@ -2953,7 +2954,7 @@
     "SnapshotCaptured": "Interleaving hook after checkpoint captures its snapshot; checkpoint persistence is covered by checkpoint-stage and process-crash hooks.",
     "BeforeFinalClose": "Pauses the last Direct facade close before engine disposal; DirectProcessHost_Tests.Open_during_last_close_waits_then_opens_fresh forces the open/close interleaving.",
     "BeforeReleaseCompletion": "Observes a non-final Direct facade release after its owner cleanup returned and before it waits for the host lifecycle monitor; it never injects a fault and adds no persistent transition. DirectHostReleaseReentry_Tests.Interrupted_release_after_owner_cleanup_still_releases_the_reference uses it to interrupt exactly that wait.",
-    "MonitorEntryInterrupted": "Observes a Direct host monitor entry that caught an interrupt and keeps waiting (EnterUninterruptibly); it never injects a fault and adds no persistent transition. DirectHostReleaseReentry_Tests.Interrupted_release_after_owner_cleanup_still_releases_the_reference uses it to hold the lifecycle monitor until the interrupt reached that wait.",
+    "EntryInterrupted": "Observes a wait of UninterruptedLock that caught an interrupt of its thread and goes on; it never injects a fault and adds no persistent transition. InterruptedWait in LiteDB.Tests keeps the contended lock until this point, so InterruptedRelease_Tests, SharedInterruptedRelease_Tests, DirectHostReleaseReentry_Tests and SharedLingerTickerRaces_Tests interrupt a thread exactly at the lock of a release or publication.",
     "UnsupportedPlatform": "Treats this process as a platform without native admission for one path (D-23); opens then take the no-admission path that real unsupported platforms take. No fault is injected and no persistent transition is added. DirectHostSafety_Tests.Unsupported_platform_creates_opens_and_rebuilds_without_native_admission covers Direct create/open/rebuild and Shared legacy.",
     "Reports": "Observes each once-per-file EventSource warning of a database opened without native admission (AdmissionDiagnostics); it never injects a fault and adds no persistent transition. UnsafeSharedStorage_Tests asserts the warning fires once per file with path, class, file system and reason.",
     "ForcedVolume": "Replaces the storage classification of one canonical path (or, from LITEDB_TEST_STORAGE_CLASS, of every path) with network, virtual, unknown or native storage (D-23, docs/storage-support.md). Opens then take the refusal or, with Admission=unsafe-shared-storage, the no-admission path that real storage of that class takes. No fault is injected and no persistent transition is added. DirectHostSafety_Tests, UnsafeSharedStorage_Tests and the storage-admission CI job use it.",

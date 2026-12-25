@@ -19,6 +19,7 @@ namespace LiteDB.Engine
     /// </summary>
     internal sealed class TransactionGate : IDisposable
     {
+        // Only entering may end by an interrupt, and then it has taken nothing.
         private readonly object _sync = new object();
         // A cursor can outlive its originating thread. Numeric managed IDs can
         // be recycled after that thread is collected, so retain its identity
@@ -37,24 +38,24 @@ namespace LiteDB.Engine
 
         public bool IsReadLockHeld
         {
-            get { lock (_sync) return _readers.ContainsKey(Thread.CurrentThread); }
+            get { using (UninterruptedLock.Enter(_sync)) return _readers.ContainsKey(Thread.CurrentThread); }
         }
 
         public bool IsWriteLockHeld
         {
-            get { lock (_sync) return _writer == Thread.CurrentThread; }
+            get { using (UninterruptedLock.Enter(_sync)) return _writer == Thread.CurrentThread; }
         }
 
         public int CurrentReadCount
         {
-            get { lock (_sync) return _readerCount; }
+            get { using (UninterruptedLock.Enter(_sync)) return _readerCount; }
         }
 
         public int RecursiveReadCount
         {
             get
             {
-                lock (_sync) return _readers.TryGetValue(Thread.CurrentThread, out var lease) ? lease.Count : 0;
+                using (UninterruptedLock.Enter(_sync)) return _readers.TryGetValue(Thread.CurrentThread, out var lease) ? lease.Count : 0;
             }
         }
 
@@ -62,7 +63,7 @@ namespace LiteDB.Engine
 
         internal bool HasReadLease(object owner)
         {
-            lock (_sync) return _readers.ContainsKey(owner);
+            using (UninterruptedLock.Enter(_sync)) return _readers.ContainsKey(owner);
         }
 
         /// <summary>
@@ -71,7 +72,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal bool IsHeldByExecutingHandle
         {
-            get { lock (_sync) return this.HasExecutingReader(beforeWriterWait: false); }
+            get { using (UninterruptedLock.Enter(_sync)) return this.HasExecutingReader(beforeWriterWait: false); }
         }
 
         private bool HasExecutingReader(bool beforeWriterWait)
@@ -105,7 +106,7 @@ namespace LiteDB.Engine
 
         public void ExitReadLock(object owner)
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 // Transactions created within an exclusive operation do not take
                 // separate leases. Disposal after engine shutdown is also harmless.
@@ -154,7 +155,7 @@ namespace LiteDB.Engine
 
         public void ExitWriteLock()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 if (_writer != Thread.CurrentThread) throw new SynchronizationLockException();
                 _writer = null;
@@ -187,7 +188,7 @@ namespace LiteDB.Engine
 
         public void Dispose()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _disposed = true;
                 _readers.Clear();

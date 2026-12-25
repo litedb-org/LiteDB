@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using LiteDB.Utils;
 using static LiteDB.Constants;
 
 namespace LiteDB.Engine
@@ -57,15 +58,9 @@ namespace LiteDB.Engine
         {
             get
             {
-                _indexLock.TryEnterReadLock(-1);
-
-                try
+                using (UninterruptedLock.EnterRead(_indexLock))
                 {
                     return Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
-                }
-                finally
-                {
-                    _indexLock.ExitReadLock();
                 }
             }
         }
@@ -84,7 +79,7 @@ namespace LiteDB.Engine
             if (_signals is IWriteAdmissionSignals && truncate == null)
                 throw new InvalidOperationException("WAL truncation requires the only Shared participant.");
             _signals?.StructuralBegin();
-            _indexLock.TryEnterWriteLock(-1);
+            var index = UninterruptedLock.EnterWrite(_indexLock);
 
             try
             {
@@ -108,7 +103,7 @@ namespace LiteDB.Engine
             }
             finally
             {
-                _indexLock.ExitWriteLock();
+                index.Dispose();
                 _signals?.StructuralEnd(0);
             }
         }
@@ -134,9 +129,7 @@ namespace LiteDB.Engine
             }
 
             // to get page position, enter _index in read mode
-            _indexLock.TryEnterReadLock(-1);
-
-            try
+            using (UninterruptedLock.EnterRead(_indexLock))
             {
                 // get page slot in cache
                 if (_index.TryGetValue(pageID, out var list))
@@ -171,10 +164,6 @@ namespace LiteDB.Engine
 
                 return long.MaxValue;
             }
-            finally
-            {
-                _indexLock.ExitReadLock();
-            }
         }
 
         /// <summary>
@@ -184,9 +173,7 @@ namespace LiteDB.Engine
         {
             int visible;
             // must lock commit operation to update WAL-Index (memory only operation)
-            _indexLock.TryEnterWriteLock(-1);
-
-            try
+            using (UninterruptedLock.EnterWrite(_indexLock))
             {
                 // Confirmation frames always append. Their physical sequence is
                 // stable even after obsolete transactions are removed from the WAL.
@@ -211,10 +198,6 @@ namespace LiteDB.Engine
                     slot.Add(new KeyValuePair<int, long>(_currentReadVersion, pos.Position));
                 }
                 visible = _currentReadVersion;
-            }
-            finally
-            {
-                _indexLock.ExitWriteLock();
             }
             // A grouped writer has only appended the confirmation here. Its
             // publication is deferred until TransactionService has waited for the
@@ -254,6 +237,9 @@ namespace LiteDB.Engine
                 if (legacy && (!blank || buffer.ReadByte(BasePage.P_PAGE_FORMAT) != PageChecksum.Legacy))
                 {
                     DiskService.EnsureLegacyWalPageFormat(buffer, current);
+                    // The drain appends its header journal to this log. When it was interrupted and 5.x then
+                    // appended commits, that journal is no longer the footer, and none of it is redo.
+                    if (HeaderJournal.IsDrainDescriptor(buffer, current)) continue;
                     if (!IsLegacyPage(buffer, buffer.ReadUInt32(BasePage.P_PAGE_ID)))
                         throw LegacyPageInvalid(buffer.ReadUInt32(BasePage.P_PAGE_ID));
                 }
@@ -354,21 +340,28 @@ namespace LiteDB.Engine
         }
 
         private static LiteException LegacyPageInvalid(uint pageID) => new LiteException(LiteException.INVALID_DATABASE,
-            "Cannot open this database: its log file commits a page (ID {0}) that is not a valid page of its type, so " +
-            "the log is damaged or belongs to another data file. Replaying it would overwrite the data file with it. " +
-            "Nothing was changed; move the log file aside to open the database without its uncheckpointed transactions.", pageID);
+            "Cannot open this database: its log file holds a page (ID {0}) that is not a valid page of its type, so " +
+            "the log is damaged or belongs to another data file. Replaying it could overwrite the data file with it. " +
+            KEEP_BOTH_FILES + "LiteDB 5.0.21 may still read them: open and close copies of both files with it, check their data " +
+            "and open the copies here.", pageID);
+
+        // Moving the log away and going on without it would drop the commits only the log holds.
+        private const string KEEP_BOTH_FILES =
+            "Nothing was changed. Keep both files: the log can hold committed transactions that the data file does not have. ";
 
         private static LiteException LegacyForeignLog() => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file commits the header of another database (created at another " +
             "time), so the log belongs to another data file. Replaying it would overwrite the data file with that " +
-            "database's pages. Nothing was changed; move the log file aside to open the database without its " +
-            "uncheckpointed transactions.");
+            "database's pages, and so would LiteDB 5.0.21. " + KEEP_BOTH_FILES + "Put the data file that belongs to this log " +
+            "back beside it. If this data file is the one you need, move the log to a safe place, do not delete it, and " +
+            "put this data file's own log back, if it had one.");
 
         private static LiteException LegacyPageOutOfRange(uint pageID, uint limit) => new LiteException(LiteException.INVALID_DATABASE,
             "Cannot open this database: its log file holds a committed page (ID {0}) beyond any page the data and log " +
             "files can hold (up to {1}), so the log is damaged or belongs to another data file. Replaying it would write " +
-            "that page far past the end of the data file. Nothing was changed; move the log file aside to open the " +
-            "database without its uncheckpointed transactions.", pageID, limit);
+            "that page far past the end of the data file, and so would LiteDB 5.0.21. " + KEEP_BOTH_FILES +
+            "Restore a data file and its log that were copied together. A copy of the data file alone, in another " +
+            "place, opens without the transactions in the log.", pageID, limit);
 
         private static void CopyConfirmedHeader(ref HeaderPage header, PageBuffer buffer)
         {

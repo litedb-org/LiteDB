@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LiteDB.Engine;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -16,7 +17,7 @@ namespace LiteDB.Client.Shared
 
         private NativeAdmission(Entry entry) { _entry = entry; }
         internal string Identity => _entry.File.Identity;
-        internal Entry RegistryKey => _entry;
+        internal Entry RegistryKey => _entry ?? _named;
 
 #if DEBUG || TESTING
         internal static Action<string, string> ReplacementStage;
@@ -100,7 +101,7 @@ namespace LiteDB.Client.Shared
             // A Shared create takes the path fence's lock file: refuse unqualified storage first, as Direct does.
             if (shared) RefuseUnqualifiedCreate(settings, create, allowUnqualified);
             using var pathGate = shared ? EnterOpenPath(settings.Filename, settings.ReadOnly, create) : null;
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 RebuildRecovery.EnsureAvailable(settings);
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) DatabaseVolumePolicy.RequireDatabaseMount(settings.Filename);
@@ -138,8 +139,10 @@ namespace LiteDB.Client.Shared
                         // its first opener typed (D-33: a creator's path keeps the typed name).
                         if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
-                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.");
+                            throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
+                                { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
                         if (entry.Faulted) throw new LocalConflictException("Native replacement failed. Close all local connections before reopening.");
+                        if (!shared && entry.ReadOnly != settings.ReadOnly) return NamedOnly(entry);
                         if (NeedsWritableLock(entry, file))
                         {
                             MoveLocks(entry, file);
@@ -177,7 +180,7 @@ namespace LiteDB.Client.Shared
                         }
                         RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
                     }
-                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
+                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
                     Entries.Add(entry.Key, entry);
                     if (file.FolderKeyed) Enter(entry);
                     file = null;
@@ -209,14 +212,15 @@ namespace LiteDB.Client.Shared
             // Claim before probing: unlike concurrent claimants cannot both pass.
             file.Lock(oneFile ? DatabaseFileLock.MappedFamily : DatabaseFileLock.Family, false);
             if (file.Conflicts(oneFile ? DatabaseFileLock.Family : DatabaseFileLock.MappedFamily))
-                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching.");
+                throw new AdmissionConflictException("Incompatible Shared coordination ABI family; stop all participants before switching. " +
+                    "A .NET Framework, netstandard2.0 or 32-bit process next to a 64-bit .NET 8+ process needs Shared One File=false in the .NET 8+ process.");
         }
 
-        // The caller also owns the path mutex. Conversion proves absence of every
+        // The caller also owns the path fence. Conversion proves absence of every
         // remote Direct/Shared participant, including an idle legacy facade.
         internal IDisposable ExclusiveOffline()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 // Facade, transient registry probe, and initializing table.
@@ -232,7 +236,7 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// The caller owns the path mutex. Whether any other process still holds this database's native
+        /// The caller owns the path fence. Whether any other process still holds this database's native
         /// admission: this process's shared admission is converted to exclusive, without waiting
         /// (<see cref="TryConvertExclusive"/>), and back. A Shared participant that leaves drops its
         /// coordination lock (DMS) before its native admission, so a maintenance that just became the only
@@ -240,7 +244,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal bool TryProbeExclusive()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 EnsureValid();
                 if (!_entry.Shared) return true;
@@ -254,7 +258,7 @@ namespace LiteDB.Client.Shared
         // An OFD conversion (Linux, macOS) is atomic, and a refused one keeps the read lock. Windows
         // cannot convert a range in place: it drops and retakes Admission while it holds Pending
         // exclusively, which every admission passes (DatabaseFileLock.Admit). So no opener can start in
-        // that window, including a Direct or alias opener the path mutex does not fence, the only
+        // that window, including a Direct or alias opener the path fence does not cover, the only
         // conflicts are holders that were already shared, and restoring the shared lock cannot conflict.
         // If admission is lost anyway, the entry faults: no local reference may keep using storage.
         private static bool TryConvertExclusive(Entry entry)
@@ -292,7 +296,7 @@ namespace LiteDB.Client.Shared
 
         internal NativeAdmission Retain()
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 this.EnsureValid();
                 var reference = new NativeAdmission(_entry);
@@ -303,7 +307,7 @@ namespace LiteDB.Client.Shared
 
         internal void EnsureValid()
         {
-            var entry = _entry;
+            var entry = RegistryKey;
             if (entry == null) throw new ObjectDisposedException(nameof(NativeAdmission));
             if (entry.Faulted) throw new IOException("Native replacement failed. Close all local connections before reopening.");
         }
@@ -315,11 +319,13 @@ namespace LiteDB.Client.Shared
             GC.SuppressFinalize(this);
             var entry = Interlocked.Exchange(ref _entry, null);
             if (entry == null) return;
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 if (--entry.References != 0) return;
-                Entries.Remove(entry.Key);
-                Release(entry);
+                // A failed replacement can leave a key that another file's entry uses now.
+                if (Entries.TryGetValue(entry.Key, out var current) && current == entry) Entries.Remove(entry.Key);
+                try { Release(entry); }
+                finally { entry.Stranded?.Dispose(); }
             }
         }
 
@@ -330,7 +336,7 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static IDisposable BindCoordination(string identity, string coordination)
         {
-            lock (Gate)
+            using (UninterruptedLock.Enter(Gate))
             {
                 var entry = FindByIdentity(identity, coordination);
                 if (entry == null || !entry.Shared)
@@ -360,7 +366,7 @@ namespace LiteDB.Client.Shared
             {
                 var entry = Interlocked.Exchange(ref _entry, null);
                 if (entry == null) return;
-                lock (Gate)
+                using (UninterruptedLock.Enter(Gate))
                 {
                     if (--entry.CoordinationUsers != 0) return;
                     entry.Coordination = null;
@@ -375,6 +381,7 @@ namespace LiteDB.Client.Shared
         private sealed class LocalConflictException : IOException
         {
             internal LocalConflictException(string message) : base(message) { }
+            internal string PreviousPath;
         }
     }
 }

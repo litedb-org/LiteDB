@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using LiteDB.Engine;
 using LiteDB.Vector;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Shared
 {
@@ -203,14 +204,14 @@ namespace LiteDB.Client.Shared
                     release = Volatile.Read(ref _inFlight) != 0 ? SharedLeaseRelease.InFlight : SharedLeaseRelease.Idle;
                     Volatile.Write(ref _release, (int)release);
                 }
-                catch { _releaseDone.Set(); throw; }
+                catch { UninterruptedLock.Set(_releaseDone); throw; }
                 if (release == SharedLeaseRelease.Idle && _fingerprint != null && Volatile.Read(ref _refusePark) == 0)
                 {
                     try { _parked = _engine.ReleaseFromLease(_fingerprint); }
-                    finally { _releaseDone.Set(); }
+                    finally { UninterruptedLock.Set(_releaseDone); }
                     return;
                 }
-                _releaseDone.Set();
+                UninterruptedLock.Set(_releaseDone);
                 _engine.Dispose();
                 return;
             }
@@ -218,7 +219,7 @@ namespace LiteDB.Client.Shared
             // The first release owns the outcome: past the bound it may still park the connection, or
             // another database may have adopted it, so a late release that times out returns without
             // disposing (as SharedEngine.AwaitDisposeCompletion does for a later engine Dispose).
-            if (!ReferenceEquals(_releaser, Thread.CurrentThread) && !_releaseDone.Wait(SharedEngine.DisposeCallWait)) return;
+            if (!ReferenceEquals(_releaser, Thread.CurrentThread) && !UninterruptedLock.Wait(_releaseDone, SharedEngine.DisposeCallWait)) return;
             if (_parked) return;
             _engine.Dispose();
         }

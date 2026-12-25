@@ -238,8 +238,8 @@ namespace LiteDB
         /// </summary>
         public ILiteStorage<string> FileStorage
         {
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string, which uses BSON-native conversion; LiteFileInfo<string> has a statically authored map. No application type is reflected.")]
-            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "String IDs and the statically authored LiteFileInfo<string> map require no runtime type construction.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The ID type is string. LiteStorage keeps the members of LiteFileInfo<string>, all of which are BSON-native. No application type is reflected.")]
+            [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "LiteFileInfo<string> has only BSON-native members, so mapping it constructs no array or generic type at run time.")]
             get { return _fs ??= this.GetStorage<string>(); }
         }
 

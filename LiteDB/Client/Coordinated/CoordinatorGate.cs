@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Threading;
+using LiteDB.Utils;
 
 namespace LiteDB.Client.Coordinated
 {
@@ -39,7 +40,7 @@ namespace LiteDB.Client.Coordinated
         internal void Exit()
         {
             if (--_depth.Value > 0) return;
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _active--;
                 Monitor.PulseAll(_sync);
@@ -71,7 +72,7 @@ namespace LiteDB.Client.Coordinated
 
         internal void Open()
         {
-            lock (_sync)
+            using (UninterruptedLock.Enter(_sync))
             {
                 _closed = false;
                 Monitor.PulseAll(_sync);

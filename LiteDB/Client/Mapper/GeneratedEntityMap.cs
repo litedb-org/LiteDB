@@ -33,12 +33,6 @@ namespace LiteDB
             _deserializeWithOptions = deserialize ?? throw new ArgumentNullException(nameof(deserialize));
         }
 
-        /// <summary>
-        /// Set for LiteDB's own models, whose maps fix every field name and therefore do not depend on naming
-        /// conventions, member callbacks, or type registrations of the mapper they are registered with.
-        /// </summary>
-        internal bool IsConfigurationIndependent { get; set; }
-
         BsonDocument IGeneratedEntityMap.Serialize(object entity, GeneratedExecutionOptions options) =>
             this.Serialize((T)entity, options);
 

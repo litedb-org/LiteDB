@@ -235,8 +235,11 @@ Deployment requirements on Unix:
 - Containers must share the database directory itself (a bind mount of the same
   inodes). The lock then works even with private `/tmp` or separate accounts.
 - On the serviced runtimes above, a process whose UID has no user-database entry
-  (`docker run -u <uid>`, Kubernetes `runAsUser`) cannot create named mutexes at
-  all unless `XDG_RUNTIME_DIR` points to a writable directory it owns.
+  (`docker run -u <uid>`, Kubernetes `runAsUser`) or whose home it cannot write
+  (`www-data`, a read-only root file system) cannot create named mutexes at
+  all unless `XDG_RUNTIME_DIR` points to a writable directory it owns. A Shared
+  open then fails with an `IOException` that says so. Direct mode needs no named
+  mutex on Unix ([Direct process host](direct-process-host.md)).
 - Older builds, including 5.0.21, do not take the flock. Mixed versions remain
   unsupported: they do not exclude each other.
 - Process-isolated Windows containers have private object namespaces as well;

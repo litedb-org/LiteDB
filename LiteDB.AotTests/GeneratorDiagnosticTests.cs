@@ -307,7 +307,7 @@ namespace LiteDB.AotTests
             StringAssert.Contains(diagnostic.GetMessage(), expectedMessageFragment);
         }
 
-        private static MetadataReference[] GetMetadataReferences()
+        internal static MetadataReference[] GetMetadataReferences()
         {
             var trustedPlatformAssemblies = (string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!;
             var runtimeReferences = trustedPlatformAssemblies

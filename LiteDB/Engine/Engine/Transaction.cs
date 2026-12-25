@@ -191,7 +191,7 @@ namespace LiteDB.Engine
                 {
                     // Constraint errors can also reveal a pending predecessor.
                     // Establish that dependency before returning the original error.
-                    // The wait can be interrupted or fail; the statement's transaction must
+                    // The wait can fail; the statement's transaction must
                     // still be rolled back and unregistered, or the next write on this thread
                     // would reuse it and be acknowledged without a commit. A dependency
                     // failure then replaces the original error; a rollback failure after it

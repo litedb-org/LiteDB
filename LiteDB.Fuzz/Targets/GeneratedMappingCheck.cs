@@ -34,7 +34,8 @@ internal static class GeneratedMappingCheck
             var decoded = generatedRows.FindById(row.Id);
             var reference = runtime.ToObject<GeneratedFuzzRecord>(expected);
             context.Check(decoded != null && decoded.Name == reference.Name && decoded.Score == reference.Score &&
-                decoded.State == reference.State && decoded.Optional == reference.Optional,
+                decoded.State == reference.State && decoded.Optional == reference.Optional &&
+                decoded.Ratio.Equals(reference.Ratio) && decoded.Amount == reference.Amount,
                 $"Source-generated object for {row.Id} differed from the runtime mapper's object.");
         }
 
@@ -47,7 +48,7 @@ internal static class GeneratedMappingCheck
         context.Trace("mapper-generated", new { rows = rows.Count, serializeNulls, enumAsInteger });
     }
 
-    // GetStorage<TFileId> maps a scalar custom ID without runtime model mapping.
+    // GetStorage<TFileId> maps file records with a scalar custom ID through the ordinary mapper.
     private static void VerifyCustomIdStorage(FuzzContext context, LiteDatabase db)
     {
         var storage = db.GetStorage<int>("generated_files", "generated_chunks");
@@ -68,7 +69,9 @@ internal static class GeneratedMappingCheck
         Name = random.Next(5) switch { 0 => null, 1 => "", 2 => " padded ", _ => "g" + random.Next(1000) },
         Score = random.NextInt64(-1000, 1000),
         State = (GeneratedFuzzState)random.Next(3),
-        Optional = random.Next(3) == 0 ? null : random.Next(-50, 50)
+        Optional = random.Next(3) == 0 ? null : random.Next(-50, 50),
+        Ratio = random.NextDouble() * 1000,
+        Amount = random.Next(-5000, 5000) / 100m
     };
 }
 
@@ -82,4 +85,6 @@ public sealed class GeneratedFuzzRecord
     public long Score { get; set; }
     public GeneratedFuzzState State { get; set; }
     public int? Optional { get; set; }
+    public double Ratio { get; set; }
+    public decimal Amount { get; set; }
 }

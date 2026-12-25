@@ -79,44 +79,34 @@ namespace LiteDB.Internals
         }
 
         // AS2-INPROC-07: the cap's eviction of the oldest is interrupted while it waits for that
-        // participant's gate (an opener inspecting it holds the gate). The eviction never began,
-        // so the participant must stay registered: the ticker is what closes it at its deadline.
+        // participant's gate (an opener inspecting it holds the gate). It must finish all the same:
+        // a participant that stays in the idle set exceeds the cap, one that only left it never closes.
         [OneFileFact]
-        public void Interrupted_cap_eviction_keeps_the_oldest_registered_for_the_ticker()
+        public void Interrupted_cap_eviction_still_closes_the_oldest()
         {
             var tables = new List<SharedMemoryReaderTable>();
             for (var i = 0; i < SharedIdleTicker.Cap; i++) tables.Add(Request(Other("db" + i + ".db")));
             var victim = tables[0];
             SharedIdleTicker.Count.Should().Be(SharedIdleTicker.Cap);
-            using var cap = new ManualResetEventSlim();
-            SharedIdleTicker.TickerStage = (stage, table) => { if (stage == "cap" && ReferenceEquals(table, victim)) cap.Set(); };
-            var gate = typeof(SharedMemoryReaderTable).GetField("_gate", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(victim);
-            Exception failure = null;
-            Thread ninth;
-            lock (gate)
+            var gate = InterruptedWait.Field(victim, "_gate");
+            InterruptedWait interrupted = null;
+            SharedIdleTicker.TickerStage = (stage, table) =>
             {
-                ninth = new Thread(() =>
-                {
-                    try { Request(Other("db" + SharedIdleTicker.Cap + ".db")); }
-                    catch (Exception error) { failure = error; }
-                }) { IsBackground = true };
-                ninth.Start();
-                cap.Wait(TimeSpan.FromSeconds(20)).Should().BeTrue("the ninth idle entry evicts the oldest");
-                SpinWait.SpinUntil(() => ninth.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)).Should().BeTrue();
-                ninth.Interrupt();
-                ninth.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
-            }
-            SharedIdleTicker.TickerStage = null;
-            failure.Should().BeNull("the Dispose that enforced the cap never fails");
-            victim.Closed.Should().BeFalse("the interrupted eviction never began to close it");
-            SharedIdleTicker.Contains(victim).Should().BeTrue("a participant leaves the idle set only on a completed transition");
+                if (stage == "cap" && ReferenceEquals(table, victim) && interrupted == null) interrupted = InterruptedWait.Arm(gate);
+            };
 
-            Expire();
-            SharedIdleTicker.Tick();
-            SharedIdleTicker.Tick();
+            var outcome = InterruptedWait.Outcome(() =>
+            {
+                Request(Other("db" + SharedIdleTicker.Cap + ".db"));
+                interrupted.Should().NotBeNull("the ninth idle entry evicts the oldest");
+                using (interrupted) interrupted.ReturnedToCaller();
+            });
+            SharedIdleTicker.TickerStage = null;
+
+            SharedIdleTicker.Contains(victim).Should().BeFalse("the eviction finishes, and the oldest leaves the idle set");
             SpinWait.SpinUntil(() => SharedIdleTicker.Draining == 0, TimeSpan.FromSeconds(20)).Should().BeTrue();
-            victim.Closed.Should().BeTrue("the ticker closes the oldest participant once its linger expired");
-            SharedIdleTicker.Contains(victim).Should().BeFalse();
+            victim.Closed.Should().BeTrue();
+            outcome.Should().BeNull("the call finishes and gets its interrupt back");
         }
 
         // Lead 2: an opener inspects an idle participant (its map, admission and stamp) while the
@@ -134,19 +124,22 @@ namespace LiteDB.Internals
             using var detached = new ManualResetEventSlim();
             SharedMemoryFinalClose.FinalCloseStage = stage => { if (stage == "dms-released") detached.Set(); };
             var inspected = 0;
+            var released = false;
             SharedParticipantRegistry.AttachStage = stage =>
             {
                 if (stage != "inspecting" || Interlocked.Exchange(ref inspected, 1) != 0) return;
                 Expire();
                 SharedIdleTicker.Tick();
                 // Without a lifetime pin the drain unmaps the participant now. With one, it
-                // waits for this inspection and the wait below times out.
-                detached.Wait(TimeSpan.FromSeconds(1));
+                // waits for this inspection and the wait below times out. (A read-only participant
+                // has no final close, so it reaches no stage: its close says that it is over.)
+                released = SpinWait.SpinUntil(() => detached.IsSet || idle.Closed, TimeSpan.FromSeconds(1));
             };
             using (var db = new LiteDatabase(Connection(Lingering, readOnly)))
             {
                 SharedParticipantRegistry.AttachStage = null;
                 inspected.Should().Be(1);
+                released.Should().BeFalse("the drain releases nothing while an opener inspects the participant");
                 Engine(db).MappedReaderTable.Should().NotBeSameAs(idle, "the participant closed under the opener, which went cold");
                 Docs(db).Should().Equal("1=saved");
                 if (!readOnly) db.GetCollection("docs").Insert(Row(2));

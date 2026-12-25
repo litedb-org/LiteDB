@@ -22,9 +22,7 @@ namespace LiteDB.Engine
             var serial = mapped.OptedOutSerial;
             if (serial == 0) return false;
             int version;
-            _indexLock.TryEnterReadLock(-1);
-            try { version = _currentReadVersion; }
-            finally { _indexLock.ExitReadLock(); }
+            using (UninterruptedLock.EnterRead(_indexLock)) { version = _currentReadVersion; }
             version = Math.Min(version, _disk.CommitReadVersionLimit);
             bool synced;
             try { synced = _disk.SyncOptedOutLog(); }

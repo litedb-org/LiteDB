@@ -8,8 +8,8 @@ using Xunit;
 namespace LiteDB.Tests.Database
 {
     /// <summary>
-    /// File storage maps LiteFileInfo with hand-written code instead of runtime member discovery. Data files and
-    /// behaviour must stay exactly what the reflection mapper produced.
+    /// File storage maps LiteFileInfo with the ordinary mapper, so data files stay what earlier versions wrote.
+    /// Compatibility5021_Tests compares it with 5.0.21 for many mapper configurations.
     /// </summary>
     public class Storage_Mapping_Tests
     {
@@ -107,7 +107,7 @@ namespace LiteDB.Tests.Database
         }
 
         [Fact]
-        public void A_Customized_Mapper_Does_Not_Affect_File_Storage()
+        public void An_Id_With_A_Converter_Works_With_A_Customized_Mapper()
         {
             var mapper = new BsonMapper().UseCamelCase();
             mapper.IncludeFields = true;
@@ -186,6 +186,22 @@ namespace LiteDB.Tests.Database
             Encoding.UTF8.GetString(target.ToArray()).Should().Be("abc");
             storage.Delete(key).Should().BeTrue();
             db.GetCollection("_chunks").Count().Should().Be(0);
+        }
+
+        [Fact]
+        public void Predicates_On_String_Ids_Convert_Captured_Values_But_Reject_Application_Objects()
+        {
+            // FileStorage carries no trimming warning, so it must not map a captured object through reflection.
+            var mapper = new BsonMapper();
+            mapper.RegisterType<Version>(v => v.ToString(), v => Version.Parse(v.AsString));
+            using var db = new LiteDatabase(new MemoryStream(), mapper);
+            db.FileStorage.Upload("one", "a.txt", Content("a"), new BsonDocument { ["release"] = "1.2" });
+
+            var versions = new object[] { new Version(1, 2) };
+            var objects = new object[] { new CompositeId { Tenant = 1, Name = "a" } };
+
+            db.FileStorage.Find(x => versions.Contains(x.Metadata["release"])).Should().ContainSingle();
+            db.FileStorage.Invoking(x => x.Find(y => objects.Contains(y.Metadata["release"])).ToArray()).Should().Throw<NotSupportedException>();
         }
     }
 }

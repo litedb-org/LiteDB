@@ -47,7 +47,9 @@ namespace LiteDB.Client.Shared
                 // 1. Its own lock descriptor (on macOS the lock file), opened without creating either.
                 try { locks = new DatabaseFileLock(path, false, false, createLockFile: false); }
                 catch (Exception) { return null; }
-                bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap");
+                // An account that cannot create named mutexes cannot ask either: the refusal it got says more.
+                try { bootstrap = SharedMutexFactory.Create(SharedMutexNameFactory.CreateUsingSha1(path) + ".Bootstrap"); }
+                catch (IOException) { return null; }
                 while (true)
                 {
                     // 2. The bootstrap mutex: busy means a bootstrap, a close or a maintenance runs.

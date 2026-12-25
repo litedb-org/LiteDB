@@ -31,6 +31,10 @@ namespace LiteDB.Engine
         private IStreamFactory _dataFactory;
         private readonly IStreamFactory _logFactory;
 
+        /// <summary><see cref="FileStreamFactory.HoldReadLocks"/> for the data file and the WAL.</summary>
+        internal bool HoldReadLocks(bool hold) =>
+            (!(_dataFactory is FileStreamFactory data) || data.HoldReadLocks(hold)) & ((ChecksummedWalFactory)_logFactory).HoldReadLocks(hold);
+
         private StreamPool _dataPool;
         private readonly StreamPool _logPool;
         private readonly Lazy<Stream> _writer;
@@ -349,7 +353,7 @@ namespace LiteDB.Engine
         public void WriteDataDisk(IEnumerable<PageBuffer> pages, bool publishGeneration = false)
         {
             var stream = _dataPool.Writer.Value;
-            lock (stream)
+            using (UninterruptedLock.Enter(stream))
             {
                 if (publishGeneration) this.CopyGeneration(stream, pages);
                 else this.WriteDataPages(stream, pages);
