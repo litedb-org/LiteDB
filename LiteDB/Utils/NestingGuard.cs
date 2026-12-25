@@ -15,7 +15,8 @@ namespace LiteDB
         /// <summary>
         /// Stack still used once the runtime reports a low stack (128 KB left, 64 KB on 32-bit). A thread that starts
         /// with less than that must still handle ordinary documents, so the report alone is no reason to refuse.
-        /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper.
+        /// The rest is for the innermost call, for throwing, and for the exception filters of the mapper. The runtime does
+        /// not tell how much is left, so recursion that begins with less than about 100 KB is not protected.
         /// </summary>
         private static readonly long LowStackBytes = IntPtr.Size == 8 ? 64 * 1024 : 32 * 1024;
 
@@ -23,10 +24,11 @@ namespace LiteDB
         [ThreadStatic]
         private static long _lowStackStart;
 
-        internal static unsafe bool Enter()
-        {
-            if (_lowStackStart == 0 && HasStack()) return false;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Enter() => !HasStack() && EnterLowStack();
 
+        private static unsafe bool EnterLowStack()
+        {
             byte here;
             var position = (long)&here;
 

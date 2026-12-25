@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace LiteDB
@@ -96,6 +97,38 @@ namespace LiteDB
                 default:
                     return CombineHashCodes(value.Type.GetHashCode(), value.RawValue?.GetHashCode() ?? 0);
             }
+        }
+
+        private static BsonValue ConvertCollection(object value, out BsonType type)
+        {
+            // test first for dictionary (because IDictionary implements IEnumerable)
+            if (value is System.Collections.IDictionary dictionary)
+            {
+                var dict = new Dictionary<string, BsonValue>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var key in dictionary.Keys)
+                {
+                    dict[key.ToString()] = new BsonValue(dictionary[key]);
+                }
+
+                type = BsonType.Document;
+                return new BsonDocument(dict, true);
+            }
+
+            if (value is System.Collections.IEnumerable enumerable)
+            {
+                var list = new List<BsonValue>();
+
+                foreach (var x in enumerable)
+                {
+                    list.Add(new BsonValue(x));
+                }
+
+                type = BsonType.Array;
+                return new BsonArray(list, true);
+            }
+
+            throw new InvalidCastException("Value is not a valid BSON data type - Use Mapper.ToDocument for more complex types converts");
         }
 
         private static int GetArrayHashCode(BsonArray array)

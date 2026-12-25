@@ -95,9 +95,12 @@ so a result of many rows does not exceed the message limit.
 
 Every message is one BSON document and has the size limit of a stored document (16,683,050 bytes),
 including the fields around its content. A client therefore cannot insert a document that is only a
-few bytes below that limit, cannot send parameters above it, and cannot read such a document inside
-a transaction. It gets a "Document size exceed" error and stays connected. A write that is refused
-this way rolls back the open transaction, as a failed write does on the coordinator.
+few bytes below that limit, and cannot read one inside a transaction. The parameters of a statement
+are sent once with each of its expressions, and all of them together must fit; a value that cannot
+be stored, such as a vector of more than 65,535 values, cannot be sent either. The client reports
+an error ("Document size exceed" for the size) and stays connected. A statement that could not be
+sent has changed nothing, and an open transaction goes on. A refused document of an insert, update
+or upsert rolls the transaction back, as on the coordinator.
 
 Leases registered by the fast paths skip the registry scan and are deleted when their handle
 closes, so closed leases do not pile up. The coordinator's scan still fails closed if the

@@ -55,7 +55,6 @@ namespace LiteDB.Tests.Document
                 var two = NestedDocuments.Create(1, BeyondAnyStack, _ => array);
                 NestedDocuments.RunWithStack(1024, () =>
                 {
-                    // twice: the first refusal must leave no state behind on the thread
                     for (var i = 0; i < 2; i++)
                     {
                         Action operation = () => Operations[name](one, two);
@@ -65,6 +64,68 @@ namespace LiteDB.Tests.Document
                     var supported = NestedDocuments.Create(1, Limit, _ => array);
                     Operations[name](supported, NestedDocuments.Create(1, Limit, _ => array));
                 });
+            }
+        }
+
+        [Fact]
+        public void Converting_a_circular_collection_refuses()
+        {
+            NestedDocuments.RunWithStack(1024, () =>
+            {
+                var list = new List<object>();
+                list.Add(list);
+                var dictionary = new Dictionary<string, object>();
+                dictionary["self"] = dictionary;
+                foreach (object value in new object[] { list, dictionary })
+                {
+                    Action convert = () => new BsonValue(value);
+                    convert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.DOCUMENT_MAX_DEPTH);
+                }
+            });
+        }
+
+        [Fact]
+        public void Refusal_leaves_no_state_on_the_thread()
+        {
+            var document = NestedDocuments.Create(1, 5000);
+            NestedDocuments.RunWithStack(IntPtr.Size == 8 ? 128 : 64, () =>
+            {
+                Action hash = () => document.GetHashCode();
+                hash.Should().Throw<LiteException>();
+                // true for the outermost container on a low stack only
+                NestingGuard.Enter().Should().BeTrue();
+                NestingGuard.Exit();
+            });
+        }
+
+        // new BsonValue(object) wraps the container in a plain value. The size cached by an earlier count was written
+        // for it, which stored a document that could not be read.
+        [Fact]
+        public void Changed_values_are_counted_again_on_a_small_stack()
+        {
+            var wrapped = new BsonValue((object)new Dictionary<string, BsonValue> { ["x"] = "a" });
+            var list = new BsonValue((object)new List<BsonValue> { 1 });
+            var plain = new BsonDocument { ["x"] = "a" };
+            var document = new BsonDocument { ["_id"] = 1, ["wrapped"] = wrapped, ["list"] = list, ["plain"] = plain, ["again"] = wrapped };
+
+            using var db = new LiteDatabase(new MemoryStream());
+            db.GetCollection("rows").Insert(document);
+            wrapped.AsDocument["x"] = new string('b', 300);
+            wrapped.AsDocument["y"] = new BsonValue((object)new Dictionary<string, BsonValue> { ["z"] = 1 });
+            list.AsArray.Add("two");
+            plain["x"] = new string('c', 300);
+
+            NestedDocuments.RunWithStack(IntPtr.Size == 8 ? 128 : 64, () => db.GetCollection("rows").Update(document).Should().BeTrue());
+            db.GetCollection("rows").FindById(1).ToString().Should().Be(document.ToString());
+        }
+
+        [Fact]
+        public void Deepest_supported_document_is_read_on_a_small_stack()
+        {
+            foreach (var array in new[] { false, true })
+            {
+                var bytes = BsonSerializer.Serialize(NestedDocuments.Create(1, Limit, _ => array));
+                NestedDocuments.RunWithStack(96, () => NestedDocuments.Depth(Read(bytes, 8192, true)).Should().Be(Limit));
             }
         }
 
@@ -108,6 +169,13 @@ namespace LiteDB.Tests.Document
         [Fact]
         public void Encoders_write_the_same_on_every_stack_size()
         {
+            foreach (var array in new[] { false, true })
+            {
+                // more levels than the recursive methods have stack for, so each must hand over on the way down
+                var pure = NestedDocuments.Create(1, 20_000, _ => array);
+                NestedDocuments.RunWithStack(1024, () => NestedDocuments.Depth(Read(BsonSerializer.Serialize(pure), 8192, true)).Should().Be(20_000));
+            }
+
             var value = (BsonValue)AllTypes();
             for (var level = 0; level < 3000; level++)
             {
@@ -211,7 +279,7 @@ namespace LiteDB.Tests.Document
             }
         }
 
-        // The largest document a file can hold, one container per seven or eight bytes.
+        // 8 MB with one container per eight bytes. Only MAX_DOCUMENT_SIZE bounds the depth of a stored document.
         [Fact]
         public void Depth_is_bounded_by_the_document_size_only()
         {

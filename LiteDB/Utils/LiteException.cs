@@ -86,7 +86,7 @@ namespace LiteDB
         internal MappingFailure Mapping { get; set; }
 
         /// <inheritdoc/>
-        public override string Message => Mapping?.Describe(this.InnerException) ?? base.Message;
+        public override string Message => Mapping?.IsExtended == true ? Mapping.Describe(this.InnerException) : base.Message;
 
         // Refused by NestingGuard: handlers on the way up must not need more stack.
         internal bool StackExhausted { get; private set; }
@@ -102,7 +102,7 @@ namespace LiteDB
         }
 
         internal LiteException(int code, Exception inner, MappingFailure mapping)
-            : base(null, inner)
+            : base(mapping.CreateMessage(inner), inner)
         {
             this.ErrorCode = code;
             this.Mapping = mapping;

@@ -13,6 +13,12 @@ namespace LiteDB
         /// </summary>
         public const int MAX_CHUNK_SIZE = 255 * 1024; // 255kb like GridFS
 
+        /// <summary>
+        /// Largest file record. The reserve is for the message around the record in the experimental
+        /// coordinated mode, which would otherwise be refused after the old content is deleted.
+        /// </summary>
+        private const int MAX_RECORD_SIZE = Constants.MAX_DOCUMENT_SIZE - 64;
+
         private readonly ILiteCollection<LiteFileInfo<TFileId>> _files;
         private readonly ILiteCollection<BsonDocument> _chunks;
         private readonly LiteFileInfo<TFileId> _file;
@@ -25,7 +31,7 @@ namespace LiteDB
         private int _positionInChunk = 0;
         private MemoryStream _buffer;
 
-        internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, FileAccess mode, bool preserveExisting = false)
+        internal LiteFileStream(ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, LiteFileInfo<TFileId> file, BsonValue fileId, BsonMapper mapper, FileAccess mode, bool preserveExisting = false)
         {
             _files = files;
             _chunks = chunks;
@@ -43,18 +49,9 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 // The file record holds the metadata and is written last. Refuse it before the old content is deleted.
-                var record = new BsonDocument
-                {
-                    ["_id"] = _fileId,
-                    ["filename"] = _file.Filename,
-                    ["mimeType"] = _file.MimeType,
-                    ["length"] = _file.Length,
-                    ["chunks"] = _file.Chunks,
-                    ["uploadDate"] = _file.UploadDate,
-                    ["metadata"] = _file.Metadata
-                };
+                var record = mapper.ToDocument(_file);
                 DocumentWriteCheck.Validate(record);
-                if (record.GetBytesCount(true) > Constants.MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(Constants.MAX_DOCUMENT_SIZE);
+                if (record.GetBytesCount(true) > MAX_RECORD_SIZE) throw LiteException.DocumentSizeExceeded(MAX_RECORD_SIZE);
 
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);

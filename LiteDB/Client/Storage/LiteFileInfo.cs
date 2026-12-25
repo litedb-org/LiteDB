@@ -35,12 +35,14 @@ namespace LiteDB
         private BsonValue _fileId;
         private ILiteCollection<LiteFileInfo<TFileId>> _files;
         private ILiteCollection<BsonDocument> _chunks;
+        private BsonMapper _mapper;
 
-        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks)
+        internal void SetReference(BsonValue fileId, ILiteCollection<LiteFileInfo<TFileId>> files, ILiteCollection<BsonDocument> chunks, BsonMapper mapper)
         {
             _fileId = fileId;
             _files = files;
             _chunks = chunks;
+            _mapper = mapper;
         }
 
         /// <summary>
@@ -48,7 +50,7 @@ namespace LiteDB
         /// </summary>
         public LiteFileStream<TFileId> OpenRead()
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Read);
+            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, _mapper, FileAccess.Read);
         }
 
         /// <summary>
@@ -61,7 +63,7 @@ namespace LiteDB
 
         internal LiteFileStream<TFileId> OpenWrite(bool preserveExisting)
         {
-            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, FileAccess.Write, preserveExisting);
+            return new LiteFileStream<TFileId>(_files, _chunks, this, _fileId, _mapper, FileAccess.Write, preserveExisting);
         }
 
         /// <summary>

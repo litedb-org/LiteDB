@@ -70,64 +70,132 @@ namespace LiteDB.Tests.Engine
             hostDb.GetCollection("docs").Count().Should().Be(4);
         }
 
-        // The coordinator waits for the client's next message, so the client must always be able to tell it to stop.
+        public static IEnumerable<object[]> SourceErrors() => new[]
+        {
+            new object[] { "long text", new InvalidOperationException(new string('x', 20_000_000)) },
+            // Half of a surrogate pair cannot be encoded.
+            new object[] { "text that cannot be encoded", new InvalidOperationException("x\uD800") },
+            // These look like a broken connection, but the connection is fine.
+            new object[] { "file", new FileNotFoundException("source") },
+            new object[] { "timeout", new TimeoutException("source") },
+            new object[] { "disposed", new ObjectDisposedException("source") },
+            new object[] { "pipe", new InvalidOperationException("my pipeline failed") }
+        }.SelectMany(x => Enum.GetValues(typeof(SourceStep)).Cast<SourceStep>().Select(step => new[] { x[0], step, x[1] }));
+
+        public enum SourceStep { GetEnumerator, FirstDocument, SecondDocument, Dispose }
+
+        // The coordinator waits for the client's next message, so the client must always tell it to stop.
         [Theory]
-        [InlineData(20_000_000)]
-        [InlineData(1)]
-        public void Failing_source_of_a_client_blocks_nobody_whatever_its_error_text(int length)
+        [MemberData(nameof(SourceErrors), DisableDiscoveryEnumeration = true)]
+        public void Failing_source_of_a_client_blocks_nobody_and_reports_its_own_error(string name, SourceStep step, Exception expected)
         {
             using var file = new TempFile();
             using var host = new CoordinatedEngine(file.Filename);
             using var client = new CoordinatedEngine(file.Filename);
             using var hostDb = new LiteDatabase(host, disposeOnClose: false);
             using var clientDb = new LiteDatabase(client, disposeOnClose: false);
-            // Half of a surrogate pair cannot be encoded.
-            var text = new string('x', length) + "\uD800";
+            clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
 
-            IEnumerable<BsonDocument> Source()
-            {
-                yield return new BsonDocument { ["_id"] = 1 };
-                throw new InvalidOperationException(text);
-            }
-
-            var error = Record.Exception(() => clientDb.GetCollection("docs").Insert(Source()));
-            (error is InvalidOperationException && error.Message == text).Should().BeTrue("the caller gets its own error");
+            // The engine directly: a collection wraps the source in an enumerable of its own.
+            var error = Record.Exception(() => client.Insert("docs", new FailingSource(step, expected), BsonAutoId.ObjectId));
+            ReferenceEquals(error, expected).Should().BeTrue("the caller gets its own error: " + name);
 
             var write = System.Threading.Tasks.Task.Run(() => hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 }));
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the failed write released the coordinator");
             clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
-            clientDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(2, 3);
+
+            // Only a source that fails after its last document has been stored.
+            var stored = step == SourceStep.Dispose ? new[] { 1, 2, 3, 10, 11 } : new[] { 1, 2, 3 };
+            hostDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(stored);
         }
 
-        // The oracle is the host, which runs the same calls on its own engine.
+        [Fact]
+        public void Failing_source_does_not_disturb_another_thread_of_the_client()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            clientDb.BeginTrans().Should().BeTrue();
+            clientDb.GetCollection("mine").Insert(new BsonDocument { ["_id"] = 1 });
+
+            var other = System.Threading.Tasks.Task.Run(() => Record.Exception(() =>
+                client.Insert("other", new FailingSource(SourceStep.SecondDocument, new IOException("source")), BsonAutoId.ObjectId)));
+            other.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            other.Result.Message.Should().Be("source");
+
+            clientDb.Commit().Should().BeTrue();
+            clientDb.GetCollection("mine").Count().Should().Be(1);
+        }
+
+        [Fact]
+        public void Missing_source_of_a_client_blocks_nobody()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+
+            Action insert = () => client.Insert("docs", null, BsonAutoId.ObjectId);
+            insert.Should().Throw<ArgumentNullException>();
+
+            var write = System.Threading.Tasks.Task.Run(() => host.Insert("docs", new[] { new BsonDocument { ["_id"] = 2 } }, BsonAutoId.ObjectId));
+            write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the failed write released the coordinator");
+        }
+
+        // The statement never reached the coordinator, so it changed nothing there.
         [Theory]
         [InlineData("UPDATE docs SET v = @value WHERE _id = 1")]
         [InlineData("SELECT { v: @value } INTO copy FROM docs")]
-        public void Refused_write_ends_the_transaction_of_a_client_as_it_does_on_the_host(string sql)
+        [InlineData("SELECT $ FROM docs WHERE v = @value")]
+        public void Statement_that_cannot_be_sent_leaves_the_transaction_open(string sql)
         {
-            var value = new BsonDocument { ["value"] = new BsonVector(new float[ushort.MaxValue + 1]) };
-            Script(true).Should().Equal(Script(false));
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var hostDb = new LiteDatabase(host, disposeOnClose: false);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            var docs = clientDb.GetCollection("docs");
 
-            List<string> Script(bool remote)
+            clientDb.BeginTrans().Should().BeTrue();
+            docs.Insert(new BsonDocument { ["_id"] = 1 });
+            foreach (var value in new BsonValue[] { new byte[20_000_000], new BsonVector(new float[ushort.MaxValue + 1]) })
             {
-                using var file = new TempFile();
-                using var host = new CoordinatedEngine(file.Filename);
-                using var client = new CoordinatedEngine(file.Filename);
-                using var hostDb = new LiteDatabase(host, disposeOnClose: false);
-                using var clientDb = new LiteDatabase(client, disposeOnClose: false);
-                hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
-                var db = remote ? clientDb : hostDb;
-                var docs = db.GetCollection("docs");
+                Action statement = () => clientDb.Execute(sql, new BsonDocument { ["value"] = value }).ToList();
+                statement.Should().Throw<LiteException>().WithMessage(value.IsBinary ? "Document size exceed*" : "Vector has*");
+            }
+            docs.Insert(new BsonDocument { ["_id"] = 2 });
+            clientDb.Commit().Should().BeTrue();
 
-                var log = new List<string> { db.BeginTrans().ToString() };
-                docs.Insert(new BsonDocument { ["_id"] = 2 });
-                Action write = () => db.Execute(sql, value).ToList();
-                log.Add(write.Should().Throw<LiteException>().Which.Message);
-                docs.Insert(new BsonDocument { ["_id"] = 3 });
-                log.Add(db.Commit().ToString());
-                log.AddRange(hostDb.GetCollection("docs").FindAll().Select(x => x.ToString()));
-                log.AddRange(hostDb.GetCollectionNames());
-                return log;
+            hostDb.GetCollection("docs").FindAll().Select(x => x.ToString()).Should().Equal("{\"_id\":1}", "{\"_id\":2}");
+            hostDb.GetCollectionNames().Should().Equal("docs");
+        }
+
+        // The coordinator's message around the record must not be what refuses it, after the old content is gone.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void File_record_is_accepted_or_refused_before_the_old_content_is_deleted(bool remote)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(remote ? client : host, disposeOnClose: false);
+            db.FileStorage.Upload("file", "old.bin", new MemoryStream(new byte[] { 1 }));
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", new BsonDocument { ["b"] = Array.Empty<byte>() })) stream.WriteByte(2);
+            var largest = Constants.MAX_DOCUMENT_SIZE - 64 - db.GetCollection("_files").FindById("file").GetBytesCount(true);
+
+            Action refused = () => db.FileStorage.OpenWrite("file", "new.bin", new BsonDocument { ["b"] = new byte[largest + 1] });
+            refused.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            Content().Should().Equal(2);
+
+            using (var stream = db.FileStorage.OpenWrite("file", "new.bin", new BsonDocument { ["b"] = new byte[largest] })) stream.WriteByte(3);
+            Content().Should().Equal(3);
+
+            byte[] Content()
+            {
+                var content = new MemoryStream();
+                db.FileStorage.Download("file", content);
+                return content.ToArray();
             }
         }
 
@@ -144,7 +212,7 @@ namespace LiteDB.Tests.Engine
             Action frame = () => CoordinatorProtocol.Frame(message);
             frame.Should().Throw<LiteException>().WithMessage("Document size exceed*");
 
-            // A peer without this check may still send one: that ends its session, not the process.
+            // A peer without this check may still send one: the reader does not try to decode it.
             var header = BitConverter.GetBytes(Constants.MAX_DOCUMENT_SIZE + 1);
             Action read = () => CoordinatorProtocol.Read(new MemoryStream(header));
             read.Should().Throw<IOException>();
@@ -157,6 +225,7 @@ namespace LiteDB.Tests.Engine
             var chunks = CoordinatorProtocol.Chunk(new BsonArray(Enumerable.Repeat(tiny, 1_000_000)));
             chunks.Sum(x => x.Count).Should().Be(1_000_000);
             chunks.Should().OnlyContain(x => x.GetBytesCount(true) <= CoordinatorProtocol.MaxRowChunkBytes + 5);
+            CoordinatorProtocol.MaxRowChunkBytes.Should().BeLessThan(CoordinatorProtocol.MaxMessageBytes - 1_024);
 
             // Counts as more than 2 GB, so its size must not wrap around when it is added to the first row.
             var vector = new BsonVector(new float[ushort.MaxValue]);
@@ -195,6 +264,44 @@ namespace LiteDB.Tests.Engine
             write.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("the refused write released the coordinator");
             clientDocs.Insert(new BsonDocument { ["_id"] = 5 });
             clientDocs.FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
+        private sealed class FailingSource : IEnumerable<BsonDocument>, IEnumerator<BsonDocument>
+        {
+            private readonly SourceStep _step;
+            private readonly Exception _error;
+            private int _index;
+
+            public FailingSource(SourceStep step, Exception error)
+            {
+                _step = step;
+                _error = error;
+            }
+
+            public BsonDocument Current { get; private set; }
+            object System.Collections.IEnumerator.Current => this.Current;
+
+            public IEnumerator<BsonDocument> GetEnumerator()
+            {
+                if (_step == SourceStep.GetEnumerator) throw _error;
+                return this;
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this.GetEnumerator();
+
+            public bool MoveNext()
+            {
+                if (_index == 0 && _step == SourceStep.FirstDocument || _index == 1 && _step == SourceStep.SecondDocument) throw _error;
+                this.Current = new BsonDocument { ["_id"] = 10 + _index };
+                return _index++ < 2;
+            }
+
+            public void Reset() => throw new NotSupportedException();
+
+            public void Dispose()
+            {
+                if (_step == SourceStep.Dispose) throw _error;
+            }
         }
     }
 }

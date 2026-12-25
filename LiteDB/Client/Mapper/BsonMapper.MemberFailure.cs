@@ -36,10 +36,13 @@ namespace LiteDB
         {
             if (!(error is LiteException lite)) return false;
             if (lite.StackExhausted) return true;
-            if (lite.Mapping == null || lite.Mapping.Action != action) return false;
-            if (lite.Mapping.Depth < CopiedMembers && NestingGuard.HasStack()) return false;
+            if (lite.Mapping == null) return false;
 
-            lite.Mapping.AddOuter(entity.Name + "." + member.MemberName);
+            var extends = lite.Mapping.Action == action;
+            if ((!extends || lite.Mapping.Depth < CopiedMembers) && NestingGuard.HasStack()) return false;
+
+            // a callback switched between reading and writing, which starts a new path while there is stack for it
+            if (extends) lite.Mapping.AddOuter(entity.Name + "." + member.MemberName);
             return true;
         }
 

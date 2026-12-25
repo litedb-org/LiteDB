@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
@@ -28,9 +29,10 @@ namespace LiteDB.Client.Coordinated
         private Stream _lease;
         private int _disposed;
 
-        internal long DirectReads;
-        internal long IpcReads;
-        internal long SnapshotOpens;
+        // Only tests read these counts. A 32-bit process does not align a long, which can make counting slow.
+        internal int DirectReads;
+        internal int IpcReads;
+        internal int SnapshotOpens;
 
         private CoordinatorClient(string pipeName, EngineSettings settings)
         {
@@ -66,7 +68,7 @@ namespace LiteDB.Client.Coordinated
             var session = this.GetSession(connectTimeout);
             try
             {
-                WriteOperation(session.Stream, request);
+                Write(session.Stream, request);
                 return Result(Read(session.Stream));
             }
             catch (Exception ex) when (IsPipeFailure(ex))
@@ -76,67 +78,63 @@ namespace LiteDB.Client.Coordinated
             }
         }
 
-        /// <summary>
-        /// Send the request of a write. If it cannot be sent, the coordinator does not learn that the write failed.
-        /// Roll the transaction back there, as a local engine does after a failed write.
-        /// </summary>
-        private static void WriteOperation(Stream stream, BsonDocument request)
-        {
-            byte[] frame;
-            try { frame = Frame(request); }
-            catch (Exception)
-            {
-                Write(stream, new BsonDocument { ["op"] = "rollback" });
-                Read(stream);
-                throw;
-            }
-            Write(stream, frame);
-        }
-
         /// <summary>Send documents one at a time; see <c>CoordinatorHost.Pull</c>.</summary>
         internal int Stream(BsonDocument header, IEnumerable<BsonDocument> documents)
         {
             var session = this.GetSession(null);
             var stream = session.Stream;
+            IEnumerator<BsonDocument> source = null;
             try
             {
-                WriteOperation(stream, header);
-                using var e = documents.GetEnumerator();
-                BsonDocument previous = null;
-                while (true)
+                ExceptionDispatchInfo sourceError = null;
+                try
                 {
-                    var message = Read(stream);
-                    if (!message.ContainsKey("next")) return Result(message).AsInt32;
-                    if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
-                    byte[] frame = null;
-                    try
+                    Write(stream, header);
+                    BsonDocument previous = null;
+                    while (true)
                     {
-                        if (e.MoveNext())
+                        var message = Read(stream);
+                        if (!message.ContainsKey("next")) return Result(message).AsInt32;
+                        if (previous != null && !message["id"].IsNull) previous["_id"] = message["id"];
+                        byte[] frame = null;
+                        try
                         {
-                            previous = e.Current;
-                            frame = Frame(new BsonDocument { ["doc"] = previous });
+                            source ??= (documents ?? throw new ArgumentNullException(nameof(documents))).GetEnumerator();
+                            if (source.MoveNext())
+                            {
+                                previous = source.Current;
+                                frame = Frame(new BsonDocument { ["doc"] = previous });
+                            }
                         }
+                        catch (Exception ex)
+                        {
+                            // Let the engine roll the operation back, then report the caller's error. The coordinator
+                            // waits for this message, so it must not carry the error's text, which may be too long to send.
+                            sourceError = ExceptionDispatchInfo.Capture(ex);
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
+                            Read(stream);
+                            break;
+                        }
+                        if (frame == null)
+                        {
+                            Write(stream, new BsonDocument { ["end"] = true });
+                            return Result(Read(stream)).AsInt32;
+                        }
+                        Write(stream, frame);
                     }
-                    catch (Exception ex)
-                    {
-                        // Let the engine roll the operation back, then report the caller's error. The coordinator
-                        // waits for this message, so it must not carry the error's text, which may be too long to send.
-                        Write(stream, new BsonDocument { ["abort"] = ex.GetType().FullName });
-                        Read(stream);
-                        throw;
-                    }
-                    if (frame == null)
-                    {
-                        Write(stream, new BsonDocument { ["end"] = true });
-                        return Result(Read(stream)).AsInt32;
-                    }
-                    Write(stream, frame);
                 }
+                catch (Exception ex) when (IsPipeFailure(ex))
+                {
+                    session.Dispose();
+                    throw new CoordinatorLostException(ex);
+                }
+                // Outside the pipe's error handling: an IOException of the source is not a lost coordinator.
+                sourceError.Throw();
+                throw sourceError.SourceException;
             }
-            catch (Exception ex) when (IsPipeFailure(ex))
+            finally
             {
-                session.Dispose();
-                throw new CoordinatorLostException(ex);
+                source?.Dispose();
             }
         }
 
@@ -148,9 +146,7 @@ namespace LiteDB.Client.Coordinated
             BsonDocument result;
             try
             {
-                var request = new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) };
-                if (query.Into != null) WriteOperation(session.Stream, request);
-                else Write(session.Stream, request);
+                Write(session.Stream, new BsonDocument { ["op"] = "query", ["c"] = collection, ["q"] = QueryToBson(query) });
                 // Large results arrive as several frames; see CoordinatorProtocol.Chunk.
                 while (true)
                 {
