@@ -48,6 +48,20 @@ only after every participant has closed. A read-only account in a directory it
 cannot write needs the file to exist already: pre-create it (empty, readable by every
 participating account) or grant create rights; the refusal says so. See [cross-process exclusion on Unix](shared-mode-safety.md#cross-process-exclusion-on-unix).
 
+## Unix: the log has the rights of the data file
+
+The log, the sort file and the replacement that a rebuild writes were created with
+what the umask leaves, usually `0644`. Beside a data file of mode `0600` every
+account that may enter the directory could read the documents in them, and a rebuild
+made the data file itself `0644`. On Linux (x64, arm64, arm) and macOS new files now
+get the read and write bits, the group and, on Linux, the access list of the data
+file; root also hands them to the owner of the data file. 5.0.21 has the same
+defect. File formats are unchanged.
+
+Only new files are touched. Correct a log that is already there, and backups of
+earlier rebuilds, once: `chmod 600 test-log.db test-backup*.db`. After you change the
+rights of a data file, change those of its log too.
+
 ## Shared mapped reads
 
 Repeated Shared queries on qualified .NET 8+ local filesystems can retain a read-only
@@ -399,3 +413,38 @@ names of up to 244 characters keep their existing identity, and Windows naming i
 unchanged. Earlier prereleases without the `.Turn` mutex could open names of 245
 to 249 characters; running them together with this version on such a path is
 unsupported.
+
+## Filters on `Tags` and `Tags[*]` no longer change each other (#3192, #3199)
+
+`$.Tags ALL > 1` tests a value that is no array itself; `$.Tags[*] ALL > 1` tests only array
+items. Both had one text, `BsonExpression.Source`, and the first of the two to run decided the
+result of both for the rest of the process. Now each keeps its own meaning. `Source` is unchanged.
+
+- An existing index on a computed value of the first form, such as `COUNT(MAP($.Tags => @))` or
+  LINQ `x => x.Items.Sum(i => i.Price)`, is no longer used, because its keys may belong to either
+  form. Queries scan instead. Drop the index and create it again to use it. The same holds for an
+  index on an expression that subtracts a negative number, `$.a - -1`; drop that one before a
+  `Rebuild`, after which it cannot be ensured by name.
+- Indexes on fields, on array items and on mapped or filtered items are still used, unless the
+  part inside is itself of the first form, as in `FILTER($.Items => @.Tags ANY = 1)` or LINQ
+  `x => x.Items.Select(i => i.Parts.Sum(p => p.Price))`. `ORDER BY` on such a sequence, or on
+  `DISTINCT(MAP($.Items => @.Name))`, is refused until the index is dropped and created again. If the path of
+  such an index, or of a computed value of the second form such as `COUNT(MAP($.Tags[*] => @))`, can
+  be anything but an array, an earlier version may have stored keys of the other form. Run
+  `Rebuild` once, or drop the index and create it again.
+- If such an index is unique, writes and `Rebuild` can fail with a duplicate key until it is dropped.
+- Ensuring a unique index on both forms under one name, or without a name, now fails for the
+  second form when the first one was indexed first. Give the two indexes different names.
+- The implicit conversion of an expression to `string`, `ToSQL`, `EXPLAIN` and the `expression` column of
+  `$indexes` show the form that was written: `$.Tags ALL>1`, not `$.Tags[*] ALL>1`.
+- A new index on a mapped or filtered path, `MAP($.Address => @.City)` or LINQ
+  `x => x.Items.Select(i => i.Name)`, always covers documents in which the path is a single value, null
+  or binary. One that an earlier version created may cover only arrays, and does so after `Rebuild`;
+  `ANY` queries and `ORDER BY` still use it and leave out the other documents, so drop it and create it
+  again if the path can be anything else, for example a list that is null.
+- An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
+  version created from a text whose first and second form differ, such as `MAP($.Tags => @.Name)`, or
+  with `- -1`, and its `Rebuild` can fail on the latter. If it writes to the file, it may give an index
+  the keys of the other form; run `Rebuild` with this version afterwards (a unique index with colliding keys has to
+  be dropped first). If it rebuilds the file, it
+  turns such indexes into those of the second form; drop them and create them again.

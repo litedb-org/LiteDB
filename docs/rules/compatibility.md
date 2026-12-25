@@ -188,6 +188,10 @@ a substituted primary plus damaged identity is not authenticated. Refusing such
 input solely from plausible fields of its damaged header would also refuse valid
 same-database recovery. No arbitrary-substitution or device-reset guarantee is made.
 
+Documents nested beyond the write limit exist in 5.0.21 and v4 files and must open,
+migrate, read and rebuild; see
+[deep document tests](../../LiteDB.Tests/Regressions/LegacyDeepDocument_Tests.cs).
+
 ## Migration and failure questions
 
 Answer these in a format-changing PR. Atomicity, retry, and crash/power-loss behavior

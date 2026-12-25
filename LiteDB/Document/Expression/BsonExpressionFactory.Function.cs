@@ -37,6 +37,7 @@ namespace LiteDB
                 throw new LiteException(LiteException.UNEXPECTED_TOKEN, "VECTOR_SIM requires exactly two arguments.");
             }
             var method = BsonExpression.GetFunction(name, args.Count - 5);
+            var isExactAfterInput = right?.IsSourceExact != false && arguments.All(x => x.IsSourceExact);
             return new BsonExpression
             {
                 Type = type,
@@ -44,7 +45,10 @@ namespace LiteDB
                 Right = type == BsonExpressionType.VectorSim ? arguments[0] : null,
                 Parameters = parameters, IsImmutable = isImmutable, UseSource = useSource, IsVolatile = isVolatile,
                 IsScalar = isScalarResult, Fields = fields,
-                Expression = Expression.Call(method, args), Source = BsonExpressionFormatter.Function(name, left, right, arguments)
+                Expression = Expression.Call(method, args), Source = BsonExpressionFormatter.Function(name, left, right, arguments),
+                ExactSource = left.IsSourceExact && isExactAfterInput ? null :
+                    BsonExpressionFormatter.Function(name, left, right, arguments, exact: true),
+                ConvertsOnlyInput = left.ConvertsOnlyInput && isExactAfterInput
             };
         }
 
