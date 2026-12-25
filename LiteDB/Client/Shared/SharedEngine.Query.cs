@@ -376,6 +376,8 @@ namespace LiteDB
                 snapshot.Dispose();
                 return null;
             }
+            // A connection that only reads learns the TIMEOUT of the database here.
+            this.ObserveHandleTimeout(snapshot.HandleTimeout);
 #if DEBUG || TESTING
             this.SnapshotOpens++;
 #endif
