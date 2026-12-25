@@ -1,0 +1,35 @@
+# Names in a v4 upgrade
+
+LiteDB v4 accepts names, fields and index keys that the current version refuses or reads differently. `Upgrade=true`
+imports all documents of such a file. Each change below, except where noted, has a row in `_rebuild_errors`.
+
+## Collections
+
+A dash, or another character that is not allowed, becomes an underscore. A name that starts with a digit gets an underscore
+in front.
+
+| v4 | after the upgrade |
+| --- | --- |
+| `my-data` | `my_data` |
+| `my-data`, if `my_data` exists too | `my_data_2` |
+| `2019` | `_2019` |
+| `-files` | `_files_2`, because `_files`, `_chunks` and `_rebuild_errors` have a meaning of their own |
+
+Valid names never change. The same file always gives the same names. Change the names in your program, or call
+`RenameCollection` after the upgrade.
+
+## Indexes
+
+- **Name:** only the letters a to z and digits stay, at most 32, as in the names that `EnsureIndex` creates from an
+  expression. This has always been so and is not reported. New, and reported: if two names become equal, the index
+  whose name did not change keeps it and the other one gets a number (`Address.City` and `AddressCity` give
+  `AddressCity_2` and `AddressCity`). A name that starts with a digit gets an underscore in front, and a name of which
+  nothing stays becomes `index`.
+- **Field with a dash:** v4 reads `$.first-name` as one field. The index is created on `$.["first-name"]`, so it has the
+  same keys as in v4. This is not reported. In your queries, write `$.["first-name"]` too.
+- **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
+  fails), the index is left out. The documents are complete.
+- **Expression:** an index is left out if its expression is not valid any more (for example `&&` or `ALL(...)`), or if
+  the file could not store it without changing its meaning.
+
+Tests: [Issue2823_Names_Tests](../LiteDB.Tests/Issues/Issue2823_Names_Tests.cs).

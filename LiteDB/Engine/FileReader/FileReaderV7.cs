@@ -3,9 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
-
-using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -23,6 +20,10 @@ namespace LiteDB.Engine
         private IndexMapV7 _indexes;
         private DataReaderV7 _data;
 
+        // new name of each collection by its name in the header
+        private Dictionary<string, string> _names;
+
+        // by new name, like every collection name outside of LoadCollections
         private readonly Dictionary<string, PageV7> _collections = new Dictionary<string, PageV7>(StringComparer.OrdinalIgnoreCase);
 
         // data blocks that were returned as document or reported as lost
@@ -80,17 +81,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Read all collection based on header page
+        /// Read all collection based on header page, with the names they get in the new file
         /// </summary>
         public IEnumerable<string> GetCollections()
         {
-            foreach (var collection in _reader.Header.Collections.Keys)
+            foreach (var collection in _names.Values)
             {
                 yield return collection;
             }
 
             // the caller has read all documents, so what is left has no collection
-            if (_reader.Header.Collections.Keys.All(_finished.Contains)) this.ReportUnreachable();
+            if (_names.Values.All(_finished.Contains)) this.ReportUnreachable();
         }
 
         /// <summary>
@@ -100,26 +101,32 @@ namespace LiteDB.Engine
         {
             if (_collections.TryGetValue(collection, out var page) == false) yield break;
 
-            foreach (var index in page.Indexes.Where(x => x.Slot > 0))
+            var indexes = page.Indexes.Where(x => x.Slot > 0).ToList();
+            var names = NamesV7.GetIndexes(indexes.Select(x => x.Name).ToList());
+
+            for (var i = 0; i < indexes.Count; i++)
             {
-                var name = Regex.Replace(index.Name, @"[^a-z0-9]", "", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+                var index = indexes[i];
+                var name = names[i];
 
-                if (name.Length > INDEX_NAME_MAX_LENGTH)
-                {
-                    name = name.Substring(0, INDEX_NAME_MAX_LENGTH);
-                }
-
-                if (TryCheckIndex(name, index, out var error) == false)
+                if (TryTranslate(index.Expression, out var expression, out var error) == false)
                 {
                     this.Report(collection, page.PageID, PageType.Collection, $"Index `{index.Name}` of collection `{collection}` was not created: {error}");
                     continue;
+                }
+
+                if (name != NamesV7.CleanIndex(index.Name))
+                {
+                    var message = $"Index `{index.Name}` of collection `{collection}` was imported with the name `{name}`";
+
+                    this.Report(collection, page.PageID, PageType.Collection, message, LiteException.InvalidIndexName(index.Name, collection, "it is not valid or belongs to another index in this version"));
                 }
 
                 yield return new IndexInfo
                 {
                     Collection = collection,
                     Name = name,
-                    Expression = index.Expression,
+                    Expression = expression,
                     Unique = index.Unique
                 };
             }
@@ -232,8 +239,18 @@ namespace LiteDB.Engine
                 this.Report(null, 0, PageType.Header, $"The file is truncated: it has {_reader.FilePages} of {_reader.ExpectedPages} pages");
             }
 
+            _names = NamesV7.GetCollections(header.Collections.Keys);
+
             foreach (var collection in header.Collections)
             {
+                var name = _names[collection.Key];
+
+                if (name != collection.Key)
+                {
+                    this.Report(name, collection.Value, PageType.Collection, $"Collection `{collection.Key}` was imported with the name `{name}`",
+                        LiteException.InvalidCollectionName(collection.Key, "it is not valid in this version"));
+                }
+
                 var page = _reader.ReadPage(collection.Value, PageV7.TYPE_COLLECTION, out var error);
 
                 // two names cannot share a page: the wrong one would get the documents of the other
@@ -245,18 +262,18 @@ namespace LiteDB.Engine
 
                 if (page == null)
                 {
-                    this.Report(collection.Key, collection.Value, PageType.Collection, $"Collection `{collection.Key}` cannot be read: {error}");
+                    this.Report(name, collection.Value, PageType.Collection, $"Collection `{collection.Key}` cannot be read: {error}");
                     allReadable = false;
                     continue;
                 }
 
                 if (page.Damage != null)
                 {
-                    this.Report(collection.Key, page.PageID, PageType.Collection, $"The page of collection `{collection.Key}` is damaged behind index {page.Indexes.Count}: {page.Damage}");
+                    this.Report(name, page.PageID, PageType.Collection, $"The page of collection `{collection.Key}` is damaged behind index {page.Indexes.Count}: {page.Damage}");
                     allReadable = false;
                 }
 
-                _collections[collection.Key] = page;
+                _collections[name] = page;
             }
 
             _data = new DataReaderV7(_reader);
@@ -367,16 +384,19 @@ namespace LiteDB.Engine
             this.Report(collection, page.PageID, PageType.Data, $"Data page {page.PageID} is damaged behind document {page.Blocks.Count} of {page.ItemCount}: {page.Damage}");
         }
 
-        private static bool TryCheckIndex(string name, CollectionIndexV7 index, out string error)
+        private static bool TryTranslate(string source, out string expression, out string error)
         {
+            expression = null;
             error = null;
 
             try
             {
-                var expression = BsonExpression.Create(index.Expression);
+                expression = ExpressionV7.Translate(source);
 
-                if (name.IsWord() == false) error = "its name is not valid";
-                else if (expression.IsIndexable == false) error = $"`{index.Expression}` cannot be indexed";
+                var created = BsonExpression.Create(expression);
+
+                // the file stores the formatted source, which loses the meaning of a few expressions (`$.a - -1`)
+                if (created.IsIndexable == false || BsonExpression.Create(created.Source).Source != created.Source) error = $"`{source}` cannot be indexed";
             }
             catch (Exception ex)
             {

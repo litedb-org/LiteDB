@@ -102,7 +102,8 @@ namespace LiteDB.Engine
                     var vectorService = new VectorIndexService(snapshot, _header.Pragmas.Collation);
 
                     var duplicates = reportDuplicate == null ? null :
-                        new RebuildDuplicates(transaction, snapshot, indexer, data, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT, reportDuplicate);
+                        new RebuildDuplicates(transaction, snapshot, indexer, data, _header.Pragmas.Collation, _disk.MAX_ITEMS_COUNT,
+                            reader.GetIndexes(collection), reportDuplicate);
 
                     // get all documents from current collection
                     var docs = reader.GetDocuments(collection);
@@ -114,11 +115,13 @@ namespace LiteDB.Engine
 
                         if (duplicates != null && !duplicates.Accept(doc)) continue;
 
+                        duplicates?.CheckIndexes(doc);
+
                         this.InsertDocument(snapshot, doc, BsonAutoId.ObjectId, indexer, data, vectorService);
                     }
 
                     // first create all user indexes (exclude _id index)
-                    foreach (var index in reader.GetIndexes(collection))
+                    foreach (var index in duplicates?.Indexes ?? reader.GetIndexes(collection))
                     {
                         if (index.IndexType == 1)
                         {

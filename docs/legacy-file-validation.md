@@ -58,8 +58,9 @@ the manifest. Before generating a corpus, confirm the checkout with
 `Upgrade=true` copies a v3/v4 file (file version 7) into a new file and keeps the
 source as `<name>-backup`, byte for byte. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
-`_rebuild_errors` collection: it exists only if something was damaged, and it has a
-row for every document that was not copied.
+`_rebuild_errors` collection: it has a row for every document that was not copied. It
+also exists for an intact file if something was changed, see
+[duplicate keys](v4-upgrade-duplicates.md) and [names](v4-upgrade-names.md).
 
 - Extend chains are read up to the length that the document declares. A repeated,
   missing, foreign or incomplete page ends the document, not the upgrade.

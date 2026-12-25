@@ -1,9 +1,13 @@
 {
-  "revision": "3739d8c5fd9e497a8481702182e402a161ee8fae",
+  "revision": "51d4fb21fd1487849c981142b60b3a02d59f02c6",
   "files": {
     "DuplicateKeys_4_1_4.zip": {
       "path": "compatibility/fixtures/DuplicateKeys_4_1_4.zip",
       "sha256": "a67961b710c54e8e40a9e35032833c9d704a6f85004fd7f5a0de5949e57126bf"
+    },
+    "Names_4_1_4.zip": {
+      "path": "compatibility/fixtures/Names_4_1_4.zip",
+      "sha256": "5c01d14e8bdf36224c181ac7ba8a06d8d7cdfeddc13aa1efabeb358e55cc9f0b"
     },
     "DamagedDocument_5_0_21.zip": {
       "path": "compatibility/fixtures/DamagedDocument_5_0_21.zip",
@@ -46,11 +50,11 @@
       "sha256": "c9ee0261f77fbe996449d52889add9612ead6ed6c27ab13f35fefc6b7d0caa81"
     },
     "litedb-4.1.4-plain.zip": {
-      "path": "compatibility/released/litedb-4.1.4-plain.zip",
+      "path": "compatibility/fixtures/litedb-4.1.4-plain.zip",
       "sha256": "914444730605b999285d10c1c080571712a7729524274d678926db8437616321"
     },
     "litedb-4.1.4-encrypted.zip": {
-      "path": "compatibility/released/litedb-4.1.4-encrypted.zip",
+      "path": "compatibility/fixtures/litedb-4.1.4-encrypted.zip",
       "sha256": "44a4f1ed136060c8b642c14ff3bdb6f57b9f3f0ffd72f2c869b4318cbe95f106"
     }
   }

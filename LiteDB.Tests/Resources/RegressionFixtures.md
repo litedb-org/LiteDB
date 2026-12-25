@@ -273,6 +273,15 @@ LiteDB v4 files (file version 7) with keys that a v5 file cannot hold twice.
 The current engine is expected to upgrade each file, to keep one copy per key and to report the others in
 `_rebuild_errors`. Consumers: `Issue2823_Tests` and the ReproRunner proof `Issue_2823_UpgradeDuplicateKeys`.
 
+### Names_4_1_4.zip (#2823)
+
+`names.db`, written by the LiteDB 4.1.4 package with the same program. It has collection names with a dash or a leading
+digit, indexes on fields with a dash, index names that become equal, and an index with `MinValue` and `MaxValue` keys.
+Nothing was patched; two tests replace a few bytes in their own copy.
+
+The current engine is expected to import every document and to follow `docs/v4-upgrade-names.md`. Consumers:
+`Issue2823_Names_Tests` and `Issue2823_Tests`.
+
 ## Pinned bytes
 
 | Archive (SHA-256) | Entry | Bytes | SHA-256 |
@@ -293,6 +302,7 @@ The current engine is expected to upgrade each file, to keep one copy per key an
 | `DuplicateKeys_4_1_4.zip` `a67961b710c54e8e40a9e35032833c9d704a6f85004fd7f5a0de5949e57126bf` | `issue2405.db` | 32,768 | `65891347e8e8c87ff2ff4ab90f47c2b87884dd22d2c80cfe36affafe171752f4` |
 | | `collisions.db` | 3,186,688 | `5e6ac91a566055c199a7743b325031bfd3be901b5162e9f15d0dc3d480112b6c` |
 | | `collisions-encrypted.db` | 98,304 | `6f4c27f1320db8db260f31224439b9bb7d675ded1ecc7156064818c9fcd06851` |
+| `Names_4_1_4.zip` `5c01d14e8bdf36224c181ac7ba8a06d8d7cdfeddc13aa1efabeb358e55cc9f0b` | `names.db` | 180,224 | `f78018b9b852492a3acb2c841cb998d2d9ec43f744345b36d9cb8f1aeae4c5a8` |
 
 ## Provenance limits
 

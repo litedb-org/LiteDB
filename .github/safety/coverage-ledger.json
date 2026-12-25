@@ -430,7 +430,7 @@
       ],
       "disposition": "strengthened",
       "invariant": "Every fixture a test names resolves to its pinned, hash-verified file.",
-      "reason": "Adds DuplicateKeys_4_1_4.zip and moves the revision to a LiteDB-Artifacts commit that contains the old revision. The paths and hashes of all existing entries are unchanged."
+      "reason": "Adds DuplicateKeys_4_1_4.zip and Names_4_1_4.zip and moves the revision to a LiteDB-Artifacts commit that contains the old revision. The paths and hashes of all existing entries are unchanged."
     }
   ]
 }

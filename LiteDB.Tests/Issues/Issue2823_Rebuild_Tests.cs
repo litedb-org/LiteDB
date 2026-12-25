@@ -79,9 +79,71 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Report_is_added_to_a_collection_of_the_same_name()
+        public void Same_file_id_twice_gives_each_chunk_once_and_a_hint()
+        {
+            BsonDocument File(string id, int length) => new BsonDocument { ["_id"] = id, ["length"] = length };
+            BsonDocument Chunk(int n, byte data) => new BsonDocument { ["_id"] = new BsonDocument { ["f"] = "a", ["n"] = n }, ["data"] = new[] { data } };
+
+            var reader = new FakeReader();
+            reader.Collections["_files"] = new[] { File("a", 1), File("a", 2), File("a", 1), File("A", 2) };
+            reader.Collections["_chunks"] = new[] { Chunk(0, 1), Chunk(0, 2), Chunk(1, 2) };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("_files").FindAll().Single()["length"].AsInt32.Should().Be(1);
+                db.GetCollection("_chunks").FindAll().Select(x => x["data"].AsBinary[0]).Should().Equal(1, 2);
+
+                var errors = db.GetCollection("_rebuild_errors").FindAll().ToList();
+                errors.Select(x => x["message"].AsString.Contains("Check the content of the kept file")).Should().Equal(true, false, false, false);
+                errors.Select(x => x.ContainsKey("document")).Should().Equal(true, false, true, true);
+            });
+        }
+
+        [Fact]
+        public void Chunks_without_any_stored_file_are_ordinary_documents()
         {
             var reader = new FakeReader();
+            reader.Collections["_chunks"] = new[] { new BsonDocument { ["_id"] = new BsonDocument { ["f"] = "a", ["n"] = 0 } } };
+
+            Rebuild(reader, db =>
+            {
+                db.GetCollection("_chunks").Count().Should().Be(1);
+                db.CollectionExists("_files").Should().BeFalse();
+                db.CollectionExists("_rebuild_errors").Should().BeFalse();
+            });
+        }
+
+        [Fact]
+        public void Index_is_left_out_if_one_imported_document_has_no_valid_key()
+        {
+            BsonDocument Doc(BsonValue id, BsonValue v) => new BsonDocument { ["_id"] = id, ["v"] = v, ["w"] = 1 };
+
+            var reader = new FakeReader();
+            reader.Collections["long"] = new[] { Doc(1, "a"), Doc(2, new string('x', 1100)), Doc(3, BsonValue.MinValue) };
+            reader.Collections["copy"] = new[] { Doc("a", 1), Doc("A", BsonValue.MaxValue) };
+            foreach (var name in reader.Collections.Keys)
+            {
+                reader.Indexes[name] = new[] { new IndexInfo { Name = "v", Expression = "$.v", Unique = true }, new IndexInfo { Name = "w", Expression = "$.w" } };
+            }
+
+            Rebuild(reader, db =>
+            {
+                string[] Indexes(string name) => db.GetCollection("$indexes").Find(x => x["collection"] == name).Select(x => x["name"].AsString).ToArray();
+
+                db.GetCollection("long").Count().Should().Be(3);
+                Indexes("long").Should().BeEquivalentTo("_id", "w");
+                Indexes("copy").Should().BeEquivalentTo(new[] { "_id", "v", "w" }, "the copy that has the key was not imported");
+                db.GetCollection("_rebuild_errors").Find("collection = 'long'").Single()["message"].AsString.Should().Contain("Index 'v'").And.Contain("_id 2");
+            });
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Report_is_added_to_a_collection_of_the_same_name(bool first)
+        {
+            var reader = new FakeReader();
+            if (first) reader.Collections["_rebuild_errors"] = null;
             reader.Collections["rows"] = new[] { Row("a"), Row("A"), Row("b"), Row("B") };
             reader.Collections["_rebuild_errors"] = new[] { Row("text"), Row(1), Row(2), Row("TEXT") };
             reader.Collections["last"] = new[] { Row("a"), Row("A") };
@@ -136,6 +198,7 @@ namespace LiteDB.Tests.Issues
                 var document = excess <= 0 ? errors.Single()["document"].AsDocument :
                     BsonSerializer.Deserialize(errors.OrderBy(x => x["part"].AsInt32).SelectMany(x => x["document"].AsBinary).ToArray());
 
+                if (excess > 0) errors.Select(x => x["part"].AsInt32).Should().Equal(1, 2);
                 errors.Should().HaveCount(excess <= 0 ? 1 : 2).And.OnlyContain(x => excess <= 0 ? !x.ContainsKey("parts") : x["parts"] == 2);
                 document["p"].AsBinary.SequenceEqual(payload).Should().BeTrue();
             });
@@ -218,7 +281,7 @@ namespace LiteDB.Tests.Issues
 
         private static BsonDocument Row(BsonValue id) => new BsonDocument { ["_id"] = id };
 
-        private static void Rebuild(IFileReader reader, Action<LiteDatabase> assert)
+        internal static void Rebuild(IFileReader reader, Action<LiteDatabase> assert)
         {
             using var file = new TempFile();
 
@@ -233,7 +296,7 @@ namespace LiteDB.Tests.Issues
             assert(db);
         }
 
-        private sealed class FakeReader : IFileReader
+        internal sealed class FakeReader : IFileReader
         {
             public Dictionary<string, IEnumerable<BsonDocument>> Collections { get; } = new Dictionary<string, IEnumerable<BsonDocument>>();
             public Dictionary<string, IndexInfo[]> Indexes { get; } = new Dictionary<string, IndexInfo[]>();

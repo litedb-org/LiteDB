@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using FluentAssertions;
+using LiteDB.Engine;
+using Xunit;
+
+namespace LiteDB.Tests.Issues
+{
+    /// <summary>
+    /// Names, fields and index keys that v4 accepts and the current version does not: they must not stop an upgrade,
+    /// and an index must keep its meaning. names.db was written by LiteDB 4.1.4 (see tools/DuplicateKeysFixture).
+    /// </summary>
+    [Collection(nameof(Issue2823_Tests))]
+    public class Issue2823_Names_Tests
+    {
+        [Fact]
+        public void Collections_get_a_valid_name_that_no_other_one_has()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = file.Open();
+                var expected = new Dictionary<string, string>
+                {
+                    ["my_data"] = "my_data", ["my-data"] = "my_data_2", ["2019"] = "_2019", ["-files"] = "_files_2",
+                    ["-rebuild-errors"] = "_rebuild_errors_2", ["Gr\u00fcn-1"] = "Gr\u00fcn_1"
+                };
+
+                foreach (var name in expected) db.GetCollection(name.Value).FindAll().Single()["name"].AsString.Should().Be(name.Key);
+
+                db.GetCollectionNames().Should().BeEquivalentTo(expected.Values.Concat(new[] { "fields", "indexes", "limits", "_rebuild_errors" }));
+                Errors(db).Where(x => x["exception"]["code"] == LiteException.INVALID_COLLECTION_NAME).Select(x => x["collection"].AsString)
+                    .Should().BeEquivalentTo(expected.Where(x => x.Key != x.Value).Select(x => x.Value));
+            }
+
+            file.AssertUpgraded();
+        }
+
+        [Fact]
+        public void Indexes_on_fields_with_a_dash_find_the_documents()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+
+            for (var open = 0; open < 2; open++)
+            {
+                using var db = file.Open();
+                var fields = db.GetCollection("fields");
+
+                var indexes = Indexes(db, "fields");
+                indexes.Keys.Should().BeEquivalentTo("_id", "firstname", "_2nd", "index", "root", "path", "text", "minus");
+                indexes["minus"]["expression"].AsString.Should().Be("$.[\"n--1\"]", "v4 reads all of it as the name of a field");
+                indexes["firstname"]["expression"].AsString.Should().Be("$.[\"first-name\"]");
+                indexes["firstname"]["unique"].AsBoolean.Should().BeTrue();
+                indexes["root"]["expression"].AsString.Should().Be("$.[\"first-name\"]");
+
+                for (var i = 1; i <= 3; i++)
+                {
+                    Seek(fields, "$.[\"first-name\"]", "first" + i, "firstname", "root").Should().Equal(i);
+                    Seek(fields, "$.[\"2nd\"]", "second" + i, "_2nd").Should().Equal(i);
+                    Seek(fields, indexes["index"]["expression"], "umlaut" + i, "index").Should().Equal(i);
+                    Seek(fields, indexes["text"]["expression"], "first" + i + "\\n-$.x", "text").Should().Equal(i);
+                    foreach (var key in new[] { "x" + i, "y" + i })
+                        Seek(fields, indexes["path"]["expression"].AsString + " ANY", key, "path").Should().Equal(i);
+                }
+
+                fields.Invoking(x => x.Insert(new BsonDocument { ["first-name"] = "first2" })).Should().Throw<LiteException>();
+                Errors(db).Where(x => x["collection"] == "fields").Select(x => x["message"].AsString.Split('`')[1]).Should().BeEquivalentTo("2nd", "\u00e4");
+            }
+        }
+
+        [Fact]
+        public void Index_names_that_become_equal_get_a_number()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+            using var db = file.Open();
+            var longName = new string('L', 32);
+
+            var indexes = Indexes(db, "indexes");
+            indexes.Remove("_id");
+            indexes.ToDictionary(x => x.Key, x => x.Value["expression"].AsString).Should().BeEquivalentTo(new Dictionary<string, string>
+            {
+                ["AddressCity"] = "$.AddressCity", ["AddressCity_2"] = "$.Address.City",
+                ["firstname"] = "$.firstname", ["firstname_2"] = "$.first_name",
+                [longName] = "$." + longName + "a", [longName.Substring(2) + "_2"] = "$." + longName + "b"
+            });
+            Errors(db).Where(x => x["collection"] == "indexes").Should().HaveCount(3)
+                .And.OnlyContain(x => x["exception"]["code"] == LiteException.INVALID_INDEX_NAME);
+        }
+
+        [Fact]
+        public void Index_with_a_key_that_is_not_accepted_any_more_is_left_out_and_reported()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+            using var db = file.Open();
+
+            db.GetCollection("limits").FindAll().Select(x => x["value"]).Should().Equal(BsonValue.MinValue, BsonValue.MaxValue, 5);
+            Indexes(db, "limits").Keys.Should().BeEquivalentTo("_id", "other");
+            Errors(db).Single(x => x["collection"] == "limits")["message"].AsString.Should().Contain("Index 'value'").And.Contain("_id 1");
+        }
+
+        [Theory]
+        [InlineData("$.name", "$.name")]
+        [InlineData("$.a.b-c.d", "$.a.[\"b-c\"].d")]
+        [InlineData("$name", "$.name")]
+        [InlineData("$.a$b", "$.a$b")]
+        [InlineData("$.2019", "$.[\"2019\"]")]
+        [InlineData("$.a-1", "$.[\"a-1\"]")]
+        [InlineData("$.a - 1", "$.a - 1")]
+        [InlineData("$.a[0].b-c", "$.a[0].[\"b-c\"]")]
+        [InlineData("$.a[-1].b-c", "$.a[-1].[\"b-c\"]")]
+        [InlineData("$.a[*].b.c-d", "$.a[*].b.[\"c-d\"]")]
+        [InlineData("$.a[*].b-c.d", "$.a[*].@.[\"b-c\"].d")]
+        [InlineData("$.a[@.x-y = 'q]-$.z'].b-c", "$.a[@.[\"x-y\"] = 'q]-$.z'].@.[\"b-c\"]")]
+        [InlineData("$.a[@.b[0].c-d = 1].e", "$.a[@.b[0].[\"c-d\"] = 1].e")]
+        [InlineData("UPPER($.a-b) + 'x\\y$.a-b'", "UPPER($.[\"a-b\"]) + 'x\\\\y$.a-b'")]
+        [InlineData("$", "$")]
+        public void Expressions_keep_their_v4_meaning(string source, string expected)
+        {
+            var translated = ExpressionV7.Translate(source);
+
+            translated.Should().Be(expected);
+            var created = BsonExpression.Create(translated);
+            BsonExpression.Create(created.Source).Source.Should().Be(created.Source, "the file stores the formatted source");
+        }
+
+        [Fact]
+        public void Expressions_without_a_current_form_are_not_changed_silently()
+        {
+            Action translate = () => ExpressionV7.Translate("$.a.$");
+            translate.Should().Throw<LiteException>();
+
+            // the second minus must not become a comment
+            ExpressionV7.Translate("$.a--1").Should().Be("$.[\"a--1\"]");
+            ExpressionV7.Translate("$.a --1").Should().Be("$.a - -1");
+        }
+
+        [Fact]
+        public void Index_whose_stored_expression_would_change_is_left_out_and_reported()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+
+            // the formatted source "$.n--1" ends in a comment
+            var bytes = file.Source.ToArray();
+            Encoding.ASCII.GetBytes("$n --1").CopyTo(bytes, Issue2823_Tests.FindAll(bytes, "$.n--1").Single());
+            file.Write(bytes);
+
+            using var db = file.Open();
+            Indexes(db, "fields").Keys.Should().NotContain("minus").And.Contain("text");
+            Errors(db).Should().ContainSingle(x => x["message"].AsString.Contains("`minus` of collection `fields` was not created"));
+            db.GetCollection("fields").Count().Should().Be(3);
+        }
+
+        [Fact]
+        public void New_names_are_valid_and_unique()
+        {
+            var collections = NamesV7.GetCollections(new[] { "a-b", "a_b_2", "a.b", "A_B", "", "$x", "-", "9", "_9", "_chunks", "-Chunks" });
+            collections.Values.Should().OnlyHaveUniqueItems(x => x.ToLowerInvariant()).And.OnlyContain(x => x.IsWord() && !x.StartsWith("$"));
+            collections["a-b"].Should().Be("a_b_3");
+            collections["A_B"].Should().Be("A_B");
+            collections["_chunks"].Should().Be("_chunks");
+            collections["-Chunks"].Should().Be("_Chunks_2");
+
+            var names = Enumerable.Range(0, 300).Select(x => new string('-', x) + new string('n', 40)).Concat(new[] { "", "-", "1", "_1", "id" }).ToList();
+            var indexes = NamesV7.GetIndexes(names);
+            indexes.Should().OnlyHaveUniqueItems().And.OnlyContain(x => x.IsWord() && x.Length <= 32 && x != "_id");
+            indexes[299].Should().Be(new string('n', 28) + "_300");
+        }
+
+        private static List<BsonDocument> Errors(ILiteDatabase db) => db.GetCollection("_rebuild_errors").FindAll().ToList();
+
+        private static Dictionary<string, BsonDocument> Indexes(ILiteDatabase db, string collection) =>
+            db.GetCollection("$indexes").FindAll().Where(x => x["collection"] == collection).ToDictionary(x => x["name"].AsString);
+
+        private static int[] Seek(ILiteCollection<BsonDocument> collection, string expression, BsonValue value, params string[] index)
+        {
+            var query = collection.Query().Where(expression + " = @0", value);
+            query.GetPlan()["index"]["name"].AsString.Should().BeOneOf(index);
+            return query.ToEnumerable().Select(x => x["_id"].AsInt32).ToArray();
+        }
+    }
+}

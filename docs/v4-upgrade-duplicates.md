@@ -21,12 +21,13 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
   check the file. Chunks without any entry in `_files` are imported like other documents.
 - **Unique indexes on other fields:** documents with different `_id` values are different records, so none is dropped.
   The index is created without the unique option and the report names it. `EnsureIndex(..., unique: true)` then leaves
-  it as it is. To restore it, remove the repeated keys, drop the index and create it again. An index with several keys
-  per document is treated the same way, because v5 cannot make it unique.
+  it as it is. To restore it, remove the repeated keys, drop the index and create it again. A unique index with several
+  keys per document (`$.Tags[*]`) also becomes an ordinary one. It cannot be restored, because v5 has no such index:
+  call `EnsureIndex` without `unique: true` for it, otherwise the call fails.
 
 ## The report
 
-Each row of `_rebuild_errors` has the usual fields and `collection`. A row for a document also has:
+Each row of `_rebuild_errors` has the usual fields and, if it is known, `collection`. A row for a document also has:
 
 | Field | Content |
 | --- | --- |
@@ -44,4 +45,5 @@ added to it, and its unique indexes become ordinary ones.
 
 A rebuild of a v5 file is unchanged: a new collation that makes two keys equal fails and leaves the database as it was.
 
-Damaged v4 files are described in [legacy file validation](legacy-file-validation.md#upgrading-damaged-v3v4-files).
+Damaged v4 files are described in [legacy file validation](legacy-file-validation.md#upgrading-damaged-v3v4-files),
+names that v5 does not accept in [names in a v4 upgrade](v4-upgrade-names.md).

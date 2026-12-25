@@ -157,6 +157,7 @@ namespace LiteDB.Tests.Issues
         }
 
         [Theory]
+        [InlineData("build")]
         [InlineData("before-source-backup")]
         [InlineData("before-temp-install")]
         public void Failed_upgrade_keeps_the_source_and_can_be_repeated(string stage)
@@ -167,6 +168,7 @@ namespace LiteDB.Tests.Issues
             {
 #if DEBUG || TESTING
                 RebuildService.SimulateInstallFailure = x => { if (x == stage) throw new IOException("injected " + stage); };
+                if (stage == "build") RebuildService.SimulateBuildFailure = () => throw new IOException("injected " + stage);
 #endif
                 file.Invoking(x => x.Open()).Should().Throw<IOException>().WithMessage("injected*");
             }
@@ -174,6 +176,7 @@ namespace LiteDB.Tests.Issues
             {
 #if DEBUG || TESTING
                 RebuildService.SimulateInstallFailure = null;
+                RebuildService.SimulateBuildFailure = null;
 #endif
             }
 
@@ -188,46 +191,43 @@ namespace LiteDB.Tests.Issues
             file.AssertUpgraded();
         }
 
-        [Fact]
-        public void Failure_after_the_first_report_rows_keeps_the_source_only()
+        [Theory]
+        [InlineData("cut", new[] { 2, 3, 5 }, new[] { 1, 4 })]
+        [InlineData("loop", new[] { 2, 3, 5 }, new[] { 1, 4 })]
+        [InlineData("address", new[] { 2, 4, 5 }, new[] { 1, 3 })]
+        public void Copies_that_a_damaged_index_list_does_not_reach_come_last(string damage, int[] kept, int[] reported)
         {
             using var file = new V4File("collisions.db");
 
-            // the names of two indexes become equal when v5 removes the underscore
+            // an entry is: index of the entry, 17 bytes, key, address of the document, of the previous and of the next entry
             var bytes = file.Source.ToArray();
-            var page = FindAll(bytes, "users").Select(x => x / 4096 * 4096).Single(x => bytes[x + 4] == 2);
-            var name = FindAll(bytes, "Email").First(x => x > page);
-            System.Text.Encoding.ASCII.GetBytes("Cod_e").CopyTo(bytes, name);
-            file.Write(bytes);
+            int Key(string id) => FindAll(file.Source, id).First(x => bytes[x / 4096 * 4096 + 4] == 3);
+            int Index(string id) => Key(id) - 19;
+            int Next(string id) => Key(id) + id.Length + 12;
 
-            for (var attempt = 0; attempt < 2; attempt++)
+            // the list is azaz09, azAZ09, big, BIG, single
+            if (damage == "cut")
             {
-                file.Invoking(x => x.Open()).Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_ALREADY_EXIST);
-                file.Files.Should().Equal("data.db");
-                file.Read("data.db").Should().Equal(bytes);
+                for (var i = 0; i < 4; i++) bytes[Next("azaz09") + i] = 0xff;
+            }
+            else if (damage == "loop")
+            {
+                BitConverter.GetBytes(Key("azaz09") / 4096).CopyTo(bytes, Next("azAZ09"));
+                Array.Copy(bytes, Index("azaz09"), bytes, Next("azAZ09") + 4, 2);
+            }
+            else
+            {
+                Array.Copy(bytes, Index("azaz09"), bytes, Index("single"), 2);
             }
 
-            file.Write(file.Source);
-            using (var db = file.Open()) Errors(db).Should().HaveCount(12);
-            file.AssertUpgraded();
-        }
-
-        [Fact]
-        public void Copies_that_a_damaged_index_list_does_not_reach_come_last()
-        {
-            using var file = new V4File("collisions.db");
-
-            // cut the list behind the first entry: after the key follow the data block and the previous entry
-            var bytes = file.Source.ToArray();
-            var key = FindAll(bytes, "azaz09").Single(x => bytes[x / 4096 * 4096 + 4] == 3);
-            for (var i = 0; i < 4; i++) bytes[key + 6 + 12 + i] = 0xff;
             file.Write(bytes);
 
-            using var db = file.Open();
-            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(new[] { 2, 3, 5 });
+            using var db = System.Threading.Tasks.Task.Run(() => file.Open()) is var open && open.Wait(TimeSpan.FromSeconds(60)) ?
+                open.Result : throw new TimeoutException("the upgrade follows a loop");
+
+            db.GetCollection("rows").FindAll().Select(x => x["n"].AsInt32).Should().BeEquivalentTo(kept);
             Errors(db).Where(x => x["collection"] == "rows" && x.ContainsKey("document")).Select(x => x["document"]["n"].AsInt32)
-                .Should().BeEquivalentTo(new[] { 1, 4 });
-            Errors(db).Should().Contain(x => x["message"].AsString.Contains("has no next entry"), "the damage has its own row");
+                .Should().BeEquivalentTo(reported);
         }
 
         [Fact]
@@ -245,9 +245,72 @@ namespace LiteDB.Tests.Issues
             reopened.CollectionExists("_rebuild_errors").Should().BeFalse();
         }
 
+        [Fact]
+        public void Copies_that_differ_only_in_the_repeated_hour_are_not_identical()
+        {
+            var zone = Environment.GetEnvironmentVariable("TZ");
+            var early = new DateTime(2020, 11, 1, 5, 30, 0, DateTimeKind.Utc);
+
+            try
+            {
+                Environment.SetEnvironmentVariable("TZ", "America/New_York");
+                TimeZoneInfo.ClearCachedData();
+
+                // Windows ignores the variable: there the test is meaningful in a zone with this repeated hour only
+                var reader = new Issue2823_Rebuild_Tests.FakeReader();
+                reader.Collections["rows"] = new[] { early, early.AddHours(1), early }
+                    .Select(x => new BsonDocument { ["_id"] = "a", ["date"] = x }).ToList();
+
+                Issue2823_Rebuild_Tests.Rebuild(reader, db =>
+                {
+                    var errors = Errors(db);
+                    errors.Should().HaveCount(2);
+                    errors[0].ContainsKey("document").Should().BeTrue("one hour is a difference");
+                    errors[1].ContainsKey("document").Should().BeFalse();
+                });
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TZ", zone);
+                TimeZoneInfo.ClearCachedData();
+            }
+        }
+
+        [Fact]
+        public void Existing_report_with_other_ids_takes_the_rows_of_the_upgrade_and_of_later_rebuilds()
+        {
+            using var file = new V4File("names.db");
+
+            // the file has a collection "-rebuild-errors" with a text as _id
+            var bytes = file.Source.ToArray();
+            foreach (var position in FindAll(bytes, "-rebuild-errors").ToList()) System.Text.Encoding.ASCII.GetBytes("_rebuild_errors").CopyTo(bytes, position);
+            // and one damaged document
+            bytes[FindAll(bytes, "sub-key").First(x => bytes[x / 4096 * 4096 + 4] == 4) - 1] = 0x7e;
+            file.Write(bytes);
+
+            int count;
+
+            using (var db = file.Open())
+            {
+                Errors(db).Should().ContainSingle(x => x["_id"] == "_rebuild_errors id");
+                Errors(db).Where(x => x["_id"] != "_rebuild_errors id").Should().OnlyContain(x => x["_id"].IsObjectId && x.ContainsKey("buildId"));
+                Errors(db).Should().Contain(x => x.ContainsKey("message") && x["message"].AsString.Contains("cannot be read"));
+                count = Errors(db).Count;
+
+                for (var rebuild = 1; rebuild <= 2; rebuild++)
+                {
+                    var options = new RebuildOptions();
+                    options.Errors.Add(new FileReaderError { Message = "damage", Exception = new Exception("damage") });
+                    db.Rebuild(options);
+                    Errors(db).Should().HaveCount(count + rebuild);
+                    Errors(db).Count(x => x["message"] == "damage").Should().Be(rebuild);
+                }
+            }
+        }
+
         private static List<BsonDocument> Errors(ILiteDatabase db) => db.GetCollection("_rebuild_errors").FindAll().ToList();
 
-        private static IEnumerable<int> FindAll(byte[] bytes, string text)
+        internal static IEnumerable<int> FindAll(byte[] bytes, string text)
         {
             var pattern = System.Text.Encoding.ASCII.GetBytes(text);
             for (var i = 0; i <= bytes.Length - pattern.Length; i++)
@@ -276,7 +339,7 @@ namespace LiteDB.Tests.Issues
             .OrderBy(x => x["documentId"]["n"].AsInt32)
             .SelectMany(x => x["document"]["data"].AsBinary).ToArray();
 
-        private sealed class V4File : IDisposable
+        internal sealed class V4File : IDisposable
         {
             private readonly string _directory = Path.Combine(Path.GetTempPath(), "litedb-2823-" + Guid.NewGuid().ToString("n"));
             private readonly string _password;
@@ -286,7 +349,7 @@ namespace LiteDB.Tests.Issues
                 Directory.CreateDirectory(_directory);
                 _password = name.Contains("encrypted") ? Password : null;
 
-                using (var zip = new ZipArchive(File.OpenRead(ArtifactFixtures.Path("DuplicateKeys_4_1_4.zip")), ZipArchiveMode.Read))
+                using (var zip = new ZipArchive(File.OpenRead(ArtifactFixtures.Path(name == "names.db" ? "Names_4_1_4.zip" : "DuplicateKeys_4_1_4.zip")), ZipArchiveMode.Read))
                 using (var entry = zip.GetEntry(name).Open())
                 using (var target = File.Create(Path.Combine(_directory, "data.db")))
                 {

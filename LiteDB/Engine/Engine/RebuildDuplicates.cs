@@ -34,10 +34,13 @@ namespace LiteDB.Engine
         private readonly uint _maxItemsCount;
         private readonly Action<FileReaderError> _report;
 
+        // indexes that no imported document prevents so far, with their expressions
+        private readonly List<KeyValuePair<IndexInfo, BsonExpression>> _indexes = new List<KeyValuePair<IndexInfo, BsonExpression>>();
+
         private BsonValue _highestId = BsonValue.MinValue;
 
         public RebuildDuplicates(TransactionService transaction, Snapshot snapshot, IndexService indexer, DataService data,
-            Collation collation, uint maxItemsCount, Action<FileReaderError> report)
+            Collation collation, uint maxItemsCount, IEnumerable<IndexInfo> indexes, Action<FileReaderError> report)
         {
             _transaction = transaction;
             _snapshot = snapshot;
@@ -46,7 +49,14 @@ namespace LiteDB.Engine
             _collation = collation;
             _maxItemsCount = maxItemsCount;
             _report = report;
+
+            foreach (var index in indexes) _indexes.Add(new KeyValuePair<IndexInfo, BsonExpression>(index, BsonExpression.Create(index.Expression)));
         }
+
+        /// <summary>
+        /// The indexes that can be created for all documents that were accepted
+        /// </summary>
+        public IEnumerable<IndexInfo> Indexes => _indexes.Select(x => x.Key);
 
         /// <summary>
         /// All collections, with the stored files before their chunks: the kept file decides which chunks belong to it
@@ -75,6 +85,58 @@ namespace LiteDB.Engine
         /// </summary>
         public static BsonAutoId GetReportId(IFileReader reader) =>
             reader.GetCollections().Any(x => IsName(x, RebuildOptions.ERRORS_COLLECTION)) ? BsonAutoId.ObjectId : BsonAutoId.Int32;
+
+        /// <summary>
+        /// Type of the _id of report rows that are added to the report of an earlier upgrade or rebuild
+        /// </summary>
+        public static BsonAutoId GetReportId(LiteEngine engine)
+        {
+            var query = new Query { Limit = 1 };
+
+            query.OrderBy.Add(new QueryOrder(BsonExpression.Create("$._id"), Query.Descending));
+
+            using (var reader = engine.Query(RebuildOptions.ERRORS_COLLECTION, query))
+            {
+                return reader.Read() && !reader.Current["_id"].IsNumber ? BsonAutoId.ObjectId : BsonAutoId.Int32;
+            }
+        }
+
+        /// <summary>
+        /// Leave out, after reporting it, each index that cannot be created with this document. v4 accepts some keys that
+        /// the new file does not, such as MinValue. A failure while the index is created would stop the upgrade.
+        /// </summary>
+        public void CheckIndexes(BsonDocument doc)
+        {
+            for (var i = _indexes.Count - 1; i >= 0; i--)
+            {
+                var error = this.FindReasonAgainstIndex(_indexes[i].Value, doc);
+
+                if (error == null) continue;
+
+                var name = _indexes[i].Key.Name;
+
+                _indexes.RemoveAt(i);
+
+                this.ReportIndex($"Index '{name}' of collection '{_snapshot.CollectionName}' was not created, because the document with _id {doc["_id"]} has no valid key for it ({error.Message.TrimEnd('.')}). No document was dropped.", error);
+            }
+        }
+
+        private Exception FindReasonAgainstIndex(BsonExpression expression, BsonDocument doc)
+        {
+            try
+            {
+                foreach (var key in expression.GetIndexKeys(doc, _collation))
+                {
+                    IndexService.CheckKey(key, IndexNode.GetKeyLength(key, true));
+                }
+
+                return null;
+            }
+            catch (Exception ex) when (ex is OutOfMemoryException == false)
+            {
+                return ex;
+            }
+        }
 
         /// <summary>
         /// Returns false, after reporting it, for a document that must not be inserted
@@ -140,15 +202,18 @@ namespace LiteDB.Engine
                 return;
             }
 
-            _report(new FileReaderError
-            {
-                Origin = FileOrigin.Data,
-                PageType = PageType.Index,
-                Collection = _snapshot.CollectionName,
-                Message = $"Unique index '{name}' of collection '{_snapshot.CollectionName}' was imported as an index with duplicate keys, because {reason}. No document was dropped.",
-                Exception = new LiteException(LiteException.INDEX_DUPLICATE_KEY, $"Index '{name}' cannot be unique.")
-            });
+            this.ReportIndex($"Unique index '{name}' of collection '{_snapshot.CollectionName}' was imported as an index with duplicate keys, because {reason}. No document was dropped.",
+                new LiteException(LiteException.INDEX_DUPLICATE_KEY, $"Index '{name}' cannot be unique."));
         }
+
+        private void ReportIndex(string message, Exception exception) => _report(new FileReaderError
+        {
+            Origin = FileOrigin.Data,
+            PageType = PageType.Index,
+            Collection = _snapshot.CollectionName,
+            Message = message,
+            Exception = exception
+        });
 
         private string FindReasonAgainstUnique(CollectionIndex index)
         {
@@ -201,7 +266,8 @@ namespace LiteDB.Engine
 
         private bool IsStored(PageAddress dataBlock, BsonDocument doc)
         {
-            using (var reader = new BufferReader(_data.Read(dataBlock)))
+            // in local time, two dates in the repeated hour at the end of daylight saving would become equal
+            using (var reader = new BufferReader(_data.Read(dataBlock), true))
             {
                 var stored = _data.ReadDocument(reader, null, false, dataBlock).GetValue();
 

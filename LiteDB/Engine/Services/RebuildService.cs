@@ -39,6 +39,9 @@ namespace LiteDB.Engine
 
 #if DEBUG || TESTING
         internal static Action<string> SimulateInstallFailure;
+
+        /// <summary>All content is in the replacement, which is not checkpointed yet.</summary>
+        internal static Action SimulateBuildFailure;
 #endif
         private readonly EngineSettings _settings;
         private readonly int _fileVersion;
@@ -124,6 +127,8 @@ namespace LiteDB.Engine
                     else
                     {
                         engine.RebuildContent(reader);
+
+                        reportId = RebuildDuplicates.GetReportId(engine);
                     }
 
                     // insert error report
@@ -134,6 +139,10 @@ namespace LiteDB.Engine
                         engine.Insert(RebuildOptions.ERRORS_COLLECTION, report, reportId);
                     }
 
+#if DEBUG || TESTING
+                    Reachability.FaultPoint("SimulateBuildFailure");
+                    SimulateBuildFailure?.Invoke();
+#endif
                     // update pragmas
                     var pragmas = reader.GetPragmas();
 
