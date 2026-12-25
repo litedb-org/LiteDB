@@ -14,7 +14,7 @@ namespace LiteDB.Engine
     /// <summary>
     /// [ThreadSafe]
     /// </summary>
-    internal class RebuildService
+    internal partial class RebuildService
     {
         /// <summary>
         /// Exception.Data key on a failed installation: which database the rollback left at the live path.
@@ -114,46 +114,6 @@ namespace LiteDB.Engine
                 // A marker that stayed names this copy and keeps the engine closed: the stream is not checkpointed any more.
                 // After a failed undo step, such as its last sync, the marker can come back.
                 if (!error.Data.Contains(RollbackErrorsDataKey) && !RebuildRecovery.CanBeGuarded(_settings.Filename)) RebuildRecovery.Discard(callerLog);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// A rebuild moves the log file away, or a later open would replay it over the replacement. When the caller's
-        /// LogStream is on that file, it follows the moved file on Unix, and the next open misses what is committed to
-        /// it from then on. A wrapped stream does not tell its file, so any file at that name refuses the rebuild.
-        /// </summary>
-        internal static void RequireFreeLogName(EngineSettings settings)
-        {
-            var log = FileHelper.GetLogFile(settings.Filename);
-            if (settings.LogStream == null || !FileHelper.ExistsOrThrow(log)) return;
-            throw new InvalidOperationException($"Rebuild needs the name '{log}', but a file is there although this database " +
-                "has a LogStream, and no file was changed. If the stream is on that file, open the database without a LogStream " +
-                "to rebuild or upgrade it. Otherwise move the file away, and keep the stream: it can hold commits.");
-        }
-
-        /// <summary>
-        /// The open of the replacement overwrites the log. A log file is renamed before that; of a caller's stream
-        /// only this copy keeps the commits that the rebuild could not read.
-        /// </summary>
-        private string BackupCallerLog()
-        {
-            if (_settings.LogStream == null || _settings.SharedLogIsEmpty()) return null;
-            var filename = FileHelper.GetSuffixFile(FileHelper.GetLogFile(_settings.Filename), "-backup", true);
-            try
-            {
-                LiteDB.Client.Shared.DatabaseFileRights.Create(filename, _settings.Filename);
-                using (var backup = new FileStream(filename, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
-                {
-                    _settings.LogStream.Position = 0;
-                    _settings.LogStream.CopyTo(backup);
-                    backup.FlushToDisk();
-                }
-                return filename;
-            }
-            catch
-            {
-                RebuildRecovery.Discard(filename);
                 throw;
             }
         }
