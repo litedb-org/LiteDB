@@ -31,6 +31,7 @@ namespace LiteDB.Engine
 
         // collections with a readable page
         private readonly Dictionary<string, PageV7> _collections = new Dictionary<string, PageV7>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _pageNames;
 
         // names of all collections, also of those that lost their page
         private readonly List<string> _names = new List<string>();
@@ -329,6 +330,13 @@ namespace LiteDB.Engine
             // two entries with the same name: the page tells the right one
             var isAmbiguous = entries.Count(x => IsSameName(x.Key, entry.Key)) > 1;
 
+            // the collection of this name has its own page, so the link between them is damaged
+            if (isAmbiguous == false && this.GetPageNames().Contains(entry.Key))
+            {
+                error = $"page {page.PageID} belongs to collection `{ReportV7.Shorten(page.CollectionName ?? "")}`";
+                return null;
+            }
+
             // of two names, a damaged one is more likely to break the rules of this version
             var isUsable = IsValidName(entry.Key) && isAmbiguous == false && (entry.Key.IsWord() || IsValidName(page.CollectionName) == false || page.CollectionName.IsWord() == false);
             var name = isUsable ? entry.Key : page.CollectionName;
@@ -342,6 +350,25 @@ namespace LiteDB.Engine
             _report.Add(name, page.PageID, PageType.Collection, $"The header names a collection `{ReportV7.Shorten(entry.Key)}`, but its page {page.PageID} names it `{ReportV7.Shorten(page.CollectionName ?? "")}`. It was copied as `{name}`");
 
             return name;
+        }
+
+        /// <summary>
+        /// Get the names of all collection pages of the file. Needed only if the header is damaged.
+        /// </summary>
+        private HashSet<string> GetPageNames()
+        {
+            if (_pageNames != null) return _pageNames;
+
+            _pageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
+            {
+                var page = _reader.ReadPage(pageID, out _);
+
+                if (page.PageType == PageV7.TYPE_COLLECTION && page.IsMisnamed == false && page.Damage == null) _pageNames.Add(page.CollectionName);
+            }
+
+            return _pageNames;
         }
 
         // the current version has no extend pages

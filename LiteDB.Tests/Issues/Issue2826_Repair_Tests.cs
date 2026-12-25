@@ -359,6 +359,24 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Header_entry_that_leads_to_another_collection_is_not_used()
+        {
+            var builder = new V7Builder();
+            builder.Add("aa", new BsonDocument { ["_id"] = 1, ["from"] = "aa" });
+            builder.Add("bb", new BsonDocument { ["_id"] = 1, ["from"] = "bb" });
+            builder.Build();
+
+            // aa leads to the page of bb, and the name of bb has a wrong length
+            builder.Set(0, HeaderCount + 7, builder.CollectionPage(1));
+            builder.Set(0, HeaderCount + 11, 18u);
+
+            var result = Issue2826_Fixture.UpgradeAny(builder.ToArray());
+
+            foreach (var name in new[] { "aa", "bb" }) result[name].Should().ContainSingle().Which["from"].AsString.Should().Be(name);
+            result.Messages().Should().Contain(x => x.StartsWith("Collection `aa` was read, because its page 2 was found"));
+        }
+
+        [Fact]
         public void Too_many_found_collections_do_not_end_the_upgrade()
         {
             var builder = new V7Builder();
