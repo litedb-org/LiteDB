@@ -23,6 +23,7 @@ on:
       - '.github/scripts/proof_provenance.py'
       - '.github/scripts/safety_common.py'
       - '.github/workflows/regression-proof.yml'
+      - '.github/actions/pinned-fixtures/**'
   workflow_dispatch:
     inputs:
       repro:

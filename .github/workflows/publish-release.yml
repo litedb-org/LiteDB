@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag, or SHA to release from
+        description: Branch, tag, or SHA to release from. It has to contain .github/actions/pinned-fixtures (since PR 3228)
         default: master
         required: true
       publish_nuget:

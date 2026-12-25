@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -97,11 +98,21 @@ class LedgerTests(unittest.TestCase):
                                       base_files={LEDGER: ledger(entry())})
         self.assertIn(f"`{REPRO}`", output)
         for harness in ("LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/Evaluator.cs",
-                        ".github/workflows/regression-proof.yml", ".github/scripts/repro_scaffold.py"):
+                        ".github/workflows/regression-proof.yml", ".github/scripts/repro_scaffold.py",
+                        ".github/actions/pinned-fixtures/action.yml"):
             with self.subTest(harness):
                 code, output = self.run_check({harness: "# changed"}, argv=("select",),
                                               base_files={LEDGER: ledger(entry())})
                 self.assertIn(f"`{REPRO}`", output)  # a harness change re-proves every entry
+
+    def test_a_push_to_dev_that_changes_the_harness_starts_the_workflow(self):
+        workflow = (Path(__file__).resolve().parents[1] / "workflows/regression-proof.yml").read_text(encoding="utf-8")
+        paths = re.search(r"\n  push:\n.*?    paths:\n((?:      - .*\n)+)", workflow, re.S).group(1)
+        watched = [common.glob_regex(pattern) for pattern in re.findall(r"'(.+)'", paths)]
+        for path in proof.HARNESS:
+            with self.subTest(path):
+                changed = path + "file" if path.endswith("/") else path
+                self.assertTrue(any(pattern.match(changed) for pattern in watched))
 
     def test_the_harness_covers_the_whole_import_closure(self):
         self.assertEqual(script_closure("regression_proof"),
