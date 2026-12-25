@@ -62,6 +62,11 @@ without relying on singleton identity or overwriting predicate parameters.
 Built-in aggregate templates need separate bindings because GROUP BY writes its
 key into the parameter document.
 
+## Partial document reads
+
+A reader may load only the root fields an expression names. `$` in `Fields` means the whole
+document, not a field of that name: pass `FieldsToRead`, never `Fields`, to a document read.
+
 ## SQL aliases
 
 Keep explicit `AS` aliases distinct from inferred projection names and explicitly

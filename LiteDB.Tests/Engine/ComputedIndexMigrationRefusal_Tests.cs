@@ -155,6 +155,20 @@ namespace LiteDB.Tests.Engine
             warnings.CountAfterFlush().Should().Be(readOnly ? 0 : 1);
         }
 
+        [Fact]
+        public void A_shared_connection_reads_a_file_that_it_may_not_write()
+        {
+            using var file = Create();
+            File.SetAttributes(file.Filename, FileAttributes.ReadOnly);
+            try
+            {
+                // An administrator can write anyway; then the rebuild succeeds.
+                using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = ConnectionType.Shared });
+                for (var i = 0; i < 3; i++) Verify(db);
+            }
+            finally { File.SetAttributes(file.Filename, FileAttributes.Normal); }
+        }
+
         private static void SetLimit(string filename, long limit) => IndexMigrationFixtures.Rewrite(filename, null, header =>
             Array.Copy(BitConverter.GetBytes(limit), 0, header, EnginePragmas.P_LIMIT_SIZE, 8));
 

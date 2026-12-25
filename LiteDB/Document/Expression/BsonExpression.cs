@@ -103,6 +103,12 @@ namespace LiteDB
             this.Type == BsonExpressionType.In;
 
         /// <summary>
+        /// The root fields a document must be read with to evaluate this expression; null when it uses the
+        /// whole document (<c>$</c>) and therefore every field.
+        /// </summary>
+        internal HashSet<string> FieldsToRead => this.Fields.Contains("$") ? null : this.Fields;
+
+        /// <summary>
         /// This expression can be indexed? To index some expression must contains fields (at least 1) and
         /// must use only immutable methods and no parameters
         /// </summary>

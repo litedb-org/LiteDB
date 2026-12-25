@@ -74,7 +74,9 @@ namespace LiteDB.Engine
         internal void ConfigureLookup(DataService data, bool utcDate, HashSet<string> fields)
         {
             var required = new HashSet<string>(fields, StringComparer.OrdinalIgnoreCase);
-            if (required.Count > 0) required.UnionWith(_index.BsonExpr.Fields);
+            // An empty set reads the whole document.
+            if (_index.BsonExpr.FieldsToRead == null) required.Clear();
+            else if (required.Count > 0) required.UnionWith(_index.BsonExpr.Fields);
             _lookup = new DatafileLookup(data, utcDate, required);
         }
 

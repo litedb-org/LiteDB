@@ -66,7 +66,8 @@ current comparer, but an index expression can compute another key now. `FIRST`, 
 `MATCH`, for example, returned a CLR null when they had no value, and `DISTINCT`, `UNION`
 and `EXCEPT` told it apart from a BSON null. An index such as
 `COUNT(DISTINCT(MAP($.L[*] => FIRST(@.T[*]))))` can therefore hold outdated keys, and
-`DeleteMany` could reach a document through one
+`DeleteMany` could reach a document through one. An index over the whole document, such as
+`KEYS($)`, lacks the keys of every document that existed before the index was created
 ([#3191](https://github.com/litedb-org/LiteDB/issues/3191)).
 
 The first writable open regenerates every computed and multikey index, and every computed

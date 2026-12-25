@@ -114,7 +114,9 @@ a successful migration and allows retrying previously interrupted v11 migrations
 Files from 6.0 prereleases that already use v11 or later rebuild their computed, multikey
 and computed vector indexes once, on the first writable open. `FIRST`, `LAST` and `MATCH`
 now give null when they have no value, so an index over `DISTINCT`, `UNION` or `EXCEPT` of
-their results can hold outdated keys (#3191). Files without such an index only get a new
+their results can hold outdated keys (#3191). An index over the whole document, such as
+`KEYS($)`, held the keys of empty documents for everything inserted before the index was
+created; 5.x files get it repaired by the migration above. Files without such an index only get a new
 revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
 opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
 Earlier prereleases refuse the file afterwards with "Database index ordering/collation
