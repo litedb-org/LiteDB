@@ -35,6 +35,8 @@ namespace LiteDB.Tests.Internals
         // succeeds beside it proves nothing.
         [InlineData(true, "log-sync", false)]
         [InlineData(false, "log-sync", false)]
+        // The checkpoint's first sync of the log covered it; the one after its journal failed.
+        [InlineData(false, "second-log-sync", true)]
         // It was still running when the waiting commit's own sync ended.
         [InlineData(true, "overlapping-log-sync", false)]
         // It failed after the waiting commit's own sync had ended, with nothing running beside that one.
@@ -64,6 +66,7 @@ namespace LiteDB.Tests.Internals
             {
                 Thread waiter = null;
                 var failed = 0;
+                var passed = 0;
                 var holdAt = failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? null : "wal-before-durable-flush";
                 void Hold()
                 {
@@ -97,6 +100,7 @@ namespace LiteDB.Tests.Internals
                         release.Set();
                         ended.Wait(Bound).Should().BeTrue();
                     }
+                    if (failure == "second-log-sync" && ++passed == 1) return 0;
                     Interlocked.Increment(ref failed);
                     return 5;
                 };

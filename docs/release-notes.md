@@ -228,7 +228,7 @@ stable. Events 5 and 6 are raised for every connection type, Direct included.
 | 3 | `DisposeCloseOverdue` | Warning | file name, milliseconds waited | the last `Dispose` returned at its 10 s bound before the final close | all |
 | 4 | `WalHeldByReader` | Warning | file name, WAL bytes, checkpoint bytes, milliseconds held, process id | a reader that stays open keeps a one-file WAL from being emptied | .NET 8+ |
 | 5 | `DisposeHandleCallOverdue` | Warning | file name, milliseconds waited | `LiteDatabase.Dispose` returned at its 10 s bound while a transaction handle call was still executing on another thread; the handle's rollback and the engine release finish in the background when the call returns ([handle lifetime](transaction-handles/lifetime.md)) | all |
-| 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded and its commit is saved in the log file ([details](#a-failed-automatic-checkpoint-2821)) | all |
+| 6 | `AutomaticCheckpointFailed` | Warning | file name, exception type, message | the automatic checkpoint at the end of a call failed although the call succeeded; the log file stays until a checkpoint succeeds ([details](#a-failed-automatic-checkpoint-2821)) | all |
 
 The reasons of event 2 are listed in [Shared linger](shared-one-file-linger.md).
 
@@ -731,7 +731,9 @@ succeeds. The failure stays visible:
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
 covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
-exists only in memory (a stream database without a log stream). A transaction handle is then `Indeterminate`.
+exists only in memory (a stream database without a log stream) and no checkpoint had copied the commit. A transaction
+handle is then `Indeterminate`. The exception is the last bullet above: with `DurableCommits=false`, a call on a two-file
+Shared connection succeeds even when the checkpoint at its close cannot sync the log.
 
 Opening a file whose indexes must be rebuilt still throws when the checkpoint after the rebuild fails. The rebuilt
 indexes are saved: the next open does not rebuild them again.

@@ -251,8 +251,8 @@ namespace LiteDB.Engine
             // still never clear the mapped fence after a failed final checkpoint.
             if (closing) _state.CloseCheckpointFailure = exception;
             // Without a stop, the record keeps the close from retrying on the failed handle. The close's own
-            // checkpoint is the last one.
-            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException)) this.RecordWriteFailure("A checkpoint", exception);
+            // checkpoint is the last one. A log that goes with the engine has no other copy: whatever failed counts.
+            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException || LogIsVolatile)) this.RecordWriteFailure("A checkpoint", exception);
             (_signals as IWriteAdmissionSignals)?.FenceUncertain();
             return true;
         }

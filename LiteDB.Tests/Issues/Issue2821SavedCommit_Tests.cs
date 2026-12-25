@@ -28,10 +28,13 @@ namespace LiteDB.Tests.Issues
         {
             foreach (var password in new[] { null, "secret" })
             foreach (var durable in new[] { true, false })
-            foreach (var failure in new[] { "data-write", "data-write-denied", "data-sync", "log-journal", "reclaim" })
+            foreach (var failure in new[] { "data-write", "data-write-denied", "data-sync", "before-log", "reclaim" })
                 yield return new object[] { password, durable, failure };
             yield return new object[] { null, true, "log-sync" };
             yield return new object[] { "secret", true, "log-sync" };
+            // The sync after the checkpoint wrote its journal behind the commits. That one was the first of the log.
+            yield return new object[] { null, true, "journal-sync" };
+            yield return new object[] { "secret", true, "journal-sync" };
         }
 
         [Theory]
@@ -41,7 +44,9 @@ namespace LiteDB.Tests.Issues
             using var file = new SeededFile(password);
             file.Seed();
             using var events = new CheckpointEvents(file.Filename);
-            using (var engine = new LiteEngine(file.Settings(durable)))
+            var settings = file.Settings(durable);
+            if (failure == "journal-sync") settings.CheckpointSyncs = 4; // fewer sync the log once
+            using (var engine = new LiteEngine(settings))
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 var rows = db.GetCollection("rows");
@@ -285,11 +290,16 @@ namespace LiteDB.Tests.Issues
             internal EngineSettings Settings(bool durable) =>
                 new EngineSettings { Filename = this.Filename, Password = _password, DurableCommits = durable };
 
-            internal LiteDatabase Open(ConnectionType connection, bool durable = true, bool oneFile = true) => new LiteDatabase(new ConnectionString
+            internal LiteDatabase Open(ConnectionType connection, bool durable = true, bool oneFile = true)
             {
-                Filename = this.Filename, Password = _password, Connection = connection,
-                DurableCommits = durable, SharedOneFile = oneFile
-            });
+                var settings = new ConnectionString
+                {
+                    Filename = this.Filename, Password = _password, Connection = connection, DurableCommits = durable
+                };
+                // One file is the default where it exists; asking for it is refused below .NET 8.
+                if (!oneFile) settings.SharedOneFile = false;
+                return new LiteDatabase(settings);
+            }
 
             /// <summary>Each acknowledged row once and complete, after recovery and from the data file alone.</summary>
             internal void VerifyRows(params int[] inserted)
@@ -316,6 +326,7 @@ namespace LiteDB.Tests.Issues
         {
             private readonly SyncErrno _sync;
             private bool _checkpointing;
+            private int _passed;
 
             internal Fault(LiteEngine engine, SeededFile file, string failure)
             {
@@ -329,7 +340,7 @@ namespace LiteDB.Tests.Issues
                             throw failure == "data-write" ? new IOException(Failure) : new UnauthorizedAccessException(Failure);
                         };
                         break;
-                    case "log-journal":
+                    case "before-log":
                     case "reclaim":
                         engine.CheckpointStage = stage =>
                         {
@@ -344,7 +355,7 @@ namespace LiteDB.Tests.Issues
                         engine.CheckpointStage = stage => _checkpointing = true;
                         _sync = new SyncErrno(path =>
                         {
-                            if (!_checkpointing || path != target) return 0;
+                            if (!_checkpointing || path != target || (failure == "journal-sync" && ++_passed == 1)) return 0;
                             Hits++;
                             return EIO;
                         });
