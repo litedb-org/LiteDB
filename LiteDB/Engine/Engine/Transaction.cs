@@ -25,6 +25,7 @@ namespace LiteDB.Engine
             // A read-only engine accepts explicit transactions, as 5.0.21 did, so that code which
             // reads in one works on it. Every write is still rejected, when it is made.
             var transacion = this.EnterTransaction(out var isNew);
+            Exception failure = null;
 
             try
             {
@@ -38,9 +39,14 @@ namespace LiteDB.Engine
 
                 return isNew;
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                transacion.ExitCall();
+                transacion.ExitCall(failure);
             }
         }
 
@@ -56,6 +62,8 @@ namespace LiteDB.Engine
 
             if (transaction == null) return false;
 
+            Exception failure = null;
+
             try
             {
                 // do not accept explicit commit transaction when contains open cursors running
@@ -66,13 +74,12 @@ namespace LiteDB.Engine
                     // A failed safepoint discarded pages this transaction changed: never publish the rest.
                     if (transaction.WriteFailure != null)
                     {
-                        try { this.RollbackAndReleaseTransaction(transaction); }
-                        finally
-                        {
-                            var context = TransactionContext.For(this);
-                            if (context != null) context.Outcome = LiteTransactionState.Failed;
-                        }
-                        throw TransactionService.WriteFailed(transaction.WriteFailure);
+                        var error = TransactionService.WriteFailed(transaction.WriteFailure);
+                        this.RollbackAfterFailure(transaction, error);
+                        var context = TransactionContext.For(this);
+                        if (context != null) context.Outcome = LiteTransactionState.Failed;
+                        if (_state.ClosedUnderCall(error)) throw LiteException.CallCutOff(error);
+                        throw error;
                     }
 
                     this.CommitAndReleaseTransaction(transaction);
@@ -80,9 +87,14 @@ namespace LiteDB.Engine
                     return true;
                 }
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                transaction.ExitCall();
+                transaction.ExitCall(failure);
             }
 
             return false;
@@ -119,6 +131,17 @@ namespace LiteDB.Engine
         /// </summary>
         private T AutoTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, true);
 
+        /// <summary>
+        /// The end of a statement's input failed, and the statement throws an earlier error: a file that turned out damaged
+        /// stops the engine all the same. The earlier error comes first: when it is one that stops the engine, later calls
+        /// name it, and only its damage marks the file for recovery.
+        /// </summary>
+        private void StopOnDamage(Exception first, Exception cleanup)
+        {
+            _state.Handle(first);
+            _state.Handle(cleanup);
+        }
+
         private T AutoReadTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, false);
 
         private T ExecuteAutoTransaction<T>(Func<TransactionService, T> fn, bool write)
@@ -133,14 +156,20 @@ namespace LiteDB.Engine
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
             var transaction = this.EnterTransaction(out var isNew, write);
+            Exception failure = null;
 
             try
             {
                 return this.ExecuteInTransaction(transaction, isNew, fn);
             }
+            catch (Exception ex)
+            {
+                failure = ex;
+                throw;
+            }
             finally
             {
-                transaction.ExitCall();
+                transaction.ExitCall(failure);
             }
         }
 
@@ -195,22 +224,19 @@ namespace LiteDB.Engine
                     // The wait can fail; the statement's transaction must
                     // still be rolled back and unregistered, or the next write on this thread
                     // would reuse it and be acknowledged without a commit. A dependency
-                    // failure then replaces the original error; a rollback failure after it
-                    // (on an engine the failure stopped) is attached to it.
+                    // failure is thrown instead of the original error, which may rest on
+                    // work that is lost, and carries it. A failure of the rollback never
+                    // replaces either: it stops the engine and is attached (#2803).
                     Exception dependency = null;
                     try { _disk.CompleteCommitTicket(transaction.Pages.CommitTicket); }
-                    catch (Exception error) { dependency = error; }
-                    if (transaction.Lease.Kind == TransactionOwnerKind.Handle)
+                    catch (Exception error)
                     {
-                        try { this.RollbackAndReleaseTransaction(transaction); }
-                        catch (Exception cleanup) { (dependency ?? ex).Data["LiteDB.StatementRollback"] = cleanup; }
-                        finally { context.Outcome = LiteTransactionState.Failed; }
+                        // Every call on a stopped engine throws the same object: attach to one of this call.
+                        dependency = ReferenceEquals(error, _state.Failure) ? new IOException(error.Message, error) : error;
+                        dependency.Attach(SecondaryFailure.StatementError, ex);
                     }
-                    else
-                    {
-                        try { this.RollbackAndReleaseTransaction(transaction); }
-                        catch (Exception cleanup) when (dependency != null) { dependency.Data["LiteDB.StatementRollback"] = cleanup; }
-                    }
+                    this.RollbackAfterFailure(transaction, dependency ?? ex);
+                    if (transaction.Lease.Kind == TransactionOwnerKind.Handle) context.Outcome = LiteTransactionState.Failed;
 
                     if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
                     if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
@@ -316,6 +342,16 @@ namespace LiteDB.Engine
             {
                 _walIndex.TryAutoCheckpoint();
             }
+        }
+
+        /// <summary>
+        /// Roll back after <paramref name="failure"/>, which the caller throws: a failure of the rollback stops
+        /// the engine, whose next call throws it, and is attached.
+        /// </summary>
+        private void RollbackAfterFailure(TransactionService transaction, Exception failure)
+        {
+            try { this.RollbackAndReleaseTransaction(transaction); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.StatementRollback, cleanup); }
         }
 
         private void RollbackAndReleaseTransaction(TransactionService transaction)

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using LiteDB.Engine;
 using LiteDB.Utils;
 
 namespace LiteDB
@@ -59,8 +60,9 @@ namespace LiteDB
             if (simulate != null)
             {
                 stream.Flush(true);
-                var injected = simulate(stream.Name);
-                if (injected != 0) throw new FileSyncException(stream.Name, injected, _bsd);
+                var file = SharedFileHandles.PathOf(stream);
+                var injected = simulate(file);
+                if (injected != 0) throw new FileSyncException(file, injected, _bsd);
                 return;
             }
 #endif
@@ -82,8 +84,9 @@ namespace LiteDB
 
             // Push managed buffers to the OS, then sync the descriptor ourselves.
             stream.Flush(false);
-            var errno = Sync(stream.SafeFileHandle, stream.Name, fsync, fcntl);
-            if (errno != 0) throw new FileSyncException(stream.Name, errno, _bsd);
+            var path = SharedFileHandles.PathOf(stream);
+            var errno = Sync(stream.SafeFileHandle, path, fsync, fcntl);
+            if (errno != 0) throw new FileSyncException(path, errno, _bsd);
         }
 
         // Only exact FileStreams use this path. Their managed buffers have already

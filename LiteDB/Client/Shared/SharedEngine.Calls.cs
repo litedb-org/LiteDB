@@ -8,7 +8,7 @@ using LiteDB.Utils;
 
 namespace LiteDB
 {
-    public partial class SharedEngine
+    public partial class SharedEngine : ICallReports
     {
         /// <summary>How long Dispose waits for admitted calls of other threads to return.</summary>
         internal static readonly TimeSpan DisposeCallWait = TimeSpan.FromSeconds(10);
@@ -56,21 +56,102 @@ namespace LiteDB
         private T QueryDatabase<T>(Func<T> Query) => this.Call(() =>
         {
             var use = OpenDatabase(scoped: this.CanScope);
+            Exception failure = null;
             try
             {
                 var result = Query();
                 if (!_engine.HasActiveTransaction) this.ObserveHandleTimeout(_engine.HandleTimeout);
                 return result;
             }
-            finally
-            {
-                try { this.ReconcileTransaction(); }
-                finally { CloseDatabase(use); }
-            }
+            catch (Exception error) { failure = error; throw; }
+            finally { this.EndCall(use, failure); }
         });
 
-        /// <summary>Run a public call; the admission it made, if any, ends when it returns.</summary>
-        private T Call<T>(Func<T> call)
+        /// <summary>
+        /// End the use of an operation. When the operation threw <paramref name="failure"/>, that is what the
+        /// caller gets: an error of this cleanup is attached to it (#2803).
+        /// </summary>
+        private void EndCall(SharedMutexPin use, Exception failure)
+        {
+            var first = failure;
+            try { this.ReconcileTransaction(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.CloseDatabase(use); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null) first.Rethrow();
+        }
+
+        /// <summary>End a use because of <paramref name="failure"/>, which the caller throws.</summary>
+        private void CloseAfter(Exception failure, SharedMutexPin use, bool hold = false)
+        {
+            try { this.CloseDatabase(use, hold); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>Give back an ownership whose open ended with <paramref name="failure"/>, which the caller throws.</summary>
+        private void GiveBack(bool turn, Exception failure)
+        {
+            try { if (turn) this.ExitMappedWriter(false); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            try
+            {
+                this.EndWriterPressure();
+                _owner.Exit();
+            }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+        }
+
+        /// <summary>How a read ends its use of the database.</summary>
+        private enum ReadEnd
+        {
+            /// <summary>Not at all: that was done, or handed over with the result.</summary>
+            Kept,
+            /// <summary>It opened the database for the operation.</summary>
+            Close,
+            /// <summary>It only owns the mutex, or a pin.</summary>
+            Release,
+            /// <summary>The same, and an ended transaction of this thread is forgotten.</summary>
+            ReleaseAndForget
+        }
+
+        private void EndUse(SharedMutexPin use, ReadEnd end)
+        {
+            if (end == ReadEnd.Kept) return;
+            if (end == ReadEnd.Close) { this.CloseDatabase(use); return; }
+            if (end == ReadEnd.ReleaseAndForget) this.ForgetEndedTransactionThread();
+            this.ReleaseSnapshotUse(use);
+        }
+
+        /// <summary>
+        /// End a read that may have its own snapshot of the file: as <see cref="EndCall"/>, an error of this cleanup
+        /// is attached when the read failed, also when that is only reported behind the rows in <paramref name="partial"/>.
+        /// </summary>
+        private void EndSnapshotRead(IBsonDataReader reader, LiteEngine snapshot, IDisposable lease, SharedMutexPin use,
+            ReadEnd end, Exception failure, BufferedDataReader partial = null)
+        {
+            var first = failure;
+            try { reader?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { snapshot?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { lease?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.EndUse(use, end); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null && first != null && partial?.TakeEnd(first) != true) first.Rethrow();
+        }
+
+        private SharedCallFailure _callFailure = new SharedCallFailure();
+
+        internal SharedCallFailure CallFailure => _callFailure;
+
+        void ICallReports.Failed(Exception error) => _callFailure.Failed(error);
+
+        /// <summary>
+        /// Run a public call; the admission it made, if any, ends when it returns. <paramref name="recovers"/> is a call
+        /// of a catch block, which often throws again: it leaves the error of the last call as it is.
+        /// </summary>
+        private T Call<T>(Func<T> call, bool recovers = false)
         {
             // Outside the budget: a listener's own calls have their own.
             using var reports = CloseReports.Defer();
@@ -78,21 +159,32 @@ namespace LiteDB
             var readers = default(ConversionTurns);
             while (true)
             {
-                this.ThrowIfTeardownReentry();
-                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
-                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
-                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+                this.RefuseUnusable();
                 var depth = this.AdmittedDepth();
                 var frame = this.OwnershipFrame(this.CallRetains);
+                Exception failure = null;
                 try
                 {
-                    return call();
+                    var result = call();
+                    if (!recovers) _callFailure.Succeeded();
+                    return result;
                 }
                 // Only an open that would convert a 5.x file and met an open reader is repeated. It ran before
                 // the operation, changed nothing, and has given back the mutex and the fence by now.
                 catch (LiteException error) when (IsReaderRefusal(error))
                 {
-                    if (!readers.Next()) throw;
+                    if (!readers.Next())
+                    {
+                        failure = error;
+                        _callFailure.Failed(error);
+                        throw;
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                    _callFailure.Failed(error);
+                    throw;
                 }
                 finally
                 {
@@ -101,11 +193,25 @@ namespace LiteDB
                     if (depth == 0 && ReferenceEquals(Volatile.Read(ref _disposeAfterCall), Thread.CurrentThread))
                     {
                         Volatile.Write(ref _disposeAfterCall, null);
-                        this.CompleteDeferredDispose();
+                        try { this.CompleteDeferredDispose(); }
+                        catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     }
                 }
                 readers.Pause();
             }
+        }
+
+        /// <summary>Refuse a call before it reaches the connection.</summary>
+        private void RefuseUnusable()
+        {
+            try
+            {
+                this.ThrowIfTeardownReentry();
+                // Parked (Shared linger): no call reaches the connection, not even a read served from the participant's cache.
+                if (_parked) throw new ObjectDisposedException(nameof(SharedEngine));
+                if (Volatile.Read(ref _disposed) == 0) _admission?.EnsureValid();
+            }
+            catch (Exception error) { _callFailure.Failed(error); throw; }
         }
 
         private Func<bool> CallRetains => _callRetains ?? (_callRetains = this.RetainsOwnershipOnCurrentThread);
@@ -143,14 +249,16 @@ namespace LiteDB
                 : (Func<bool>)(() => _owner.Generation == generation);
             return new SharedDataReader(reader, () =>
             {
-                try { if (retains()) this.ReconcileTransaction(); }
-                finally
+                var ends = new CleanupSteps();
+                ends.Run(() => { if (retains()) this.ReconcileTransaction(); });
+                ends.Run(() =>
                 {
                     this.AtOwnershipStage("result-reconciled");
                     dispose();
-                }
+                });
+                ends.ThrowFirst();
             }, _mutexName, this, retains,
-                () => this.ReadRetained(reader, use, generation));
+                () => this.ReadRetained(reader, use, generation), _callFailure);
         }
 
         /// <summary>
@@ -203,11 +311,12 @@ namespace LiteDB
                     this.ExitMappedWriter(!core.StorageUncertain && (errors == null || errors.Count == 0));
                     return errors;
                 }
-                catch
+                catch (Exception error)
                 {
                     // Leave an odd mapped fence for the next protected opener. A
                     // partial close must never make its state look committed.
-                    this.ExitMappedWriter(false);
+                    try { this.ExitMappedWriter(false); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
                     throw;
                 }
             }

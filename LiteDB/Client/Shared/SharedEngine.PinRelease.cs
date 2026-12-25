@@ -127,31 +127,29 @@ namespace LiteDB
         /// </summary>
         private void ClosePin(SharedMutexPin pin, bool abandoned)
         {
+            var ends = new CleanupSteps();
             using (this.OwnershipFrame(HolderRetains))
-            try
             {
-                this.AtOwnershipStage("before-tenure-close");
-                using (UninterruptedLock.Enter(_useLock))
+                ends.Run(() =>
                 {
-                    // ReadTransform may run in a retained result after Query has
-                    // returned. Its admission must drain before forced/owner-exit
-                    // close, just like operations counted inside the pin itself.
-                    while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
-                    this.ClosePinEngine(pin, abandoned);
-                }
-            }
-            finally
-            {
+                    this.AtOwnershipStage("before-tenure-close");
+                    using (UninterruptedLock.Enter(_useLock))
+                    {
+                        // ReadTransform may run in a retained result after Query has
+                        // returned. Its admission must drain before forced/owner-exit
+                        // close, just like operations counted inside the pin itself.
+                        while (_retainedReads != 0) UninterruptedLock.WaitOn(_useLock);
+                        this.ClosePinEngine(pin, abandoned);
+                    }
+                });
                 if (Volatile.Read(ref _disposed) != 0 && _releaseNativeAfterPin)
                 {
-                    try { _readers.Dispose(); }
-                    finally
-                    {
-                        try { this.DisposeCoordination(); }
-                        finally { _admission?.Dispose(); }
-                    }
+                    ends.Run(_readers.Dispose);
+                    ends.Run(this.DisposeCoordination);
+                    ends.Run(() => _admission?.Dispose());
                 }
             }
+            ends.ThrowFirst();
         }
 
         private void ReportCloseOverdue(TimeSpan waited)

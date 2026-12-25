@@ -41,6 +41,9 @@ stop unsafe continuation, and make detected corruption visible.
   entered; never look for "a transaction of this thread". Return a lease only through
   `TransactionMonitor.ReturnLease`: ordinary leases are counted per thread across facades,
   so a second return takes another reader's lease (#3208).
+- Do not let a cleanup that fails after a failure replace it: attach it with `SecondaryFailure.Attach` and throw the
+  first error, or throw one that names both (#2803). Do not write `Exception.Data` directly for this: an exception
+  type of the caller can refuse it, and .NET Framework rejects a `LiteException` there.
 - When `Dispose` returns, no call may open the data file or the log, and the log is not held for writing.
   Otherwise the first commit of the engine that opens the file next fails with a sharing violation on Windows
   and stops it (#3208). So open these files only through their `StreamPool`: the close waits for an open in

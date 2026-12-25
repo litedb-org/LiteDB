@@ -647,6 +647,34 @@
       "decision": "docs/wal-padding-corpus-disposition.md"
     },
     {
+      "id": "2821-encrypted-reader-sync-checksum-crash-4058733",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:4058733:111"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "Opening an encrypted stream for reading no longer issues a device sync: it wrote nothing, and its sync could take the report of lost writes from the log's writer (#2821). That removes modeled before/after-sync events and changes the number of recorded PRNG words. Re-pin input and trace hashes at unchanged seeds and counts after all target oracles completed; the old hashes stay in previousHashes and match again when that sync is restored. No oracle or expected-failure classification changes, and no sync after a write is removed.",
+      "decision": "docs/encrypted-reader-sync-corpus-disposition.md",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2821FailedSync_Tests.cs#Readers_sync_nothing"
+      ]
+    },
+    {
+      "id": "2821-encrypted-reader-sync-checksum-crash-3163459",
+      "kind": "corpus-repinned",
+      "subjects": [
+        "checksum-crash:3163459:201"
+      ],
+      "disposition": "intentional-change",
+      "invariant": "Preserve complete acknowledged payloads, exact secondary-index results, unrelated data and byte-preserving read-only recovery; interrupted transactions expose only complete protocol-permitted outcomes, including a second interrupted checksum recovery.",
+      "reason": "Opening an encrypted stream for reading no longer issues a device sync: it wrote nothing, and its sync could take the report of lost writes from the log's writer (#2821). That removes modeled before/after-sync events and changes the number of recorded PRNG words. Re-pin input and trace hashes at unchanged seeds and counts after all target oracles completed; the old hashes stay in previousHashes and match again when that sync is restored. No oracle or expected-failure classification changes, and no sync after a write is removed.",
+      "decision": "docs/encrypted-reader-sync-corpus-disposition.md",
+      "coveredBy": [
+        "LiteDB.Tests/Issues/Issue2821FailedSync_Tests.cs#Readers_sync_nothing"
+      ]
+    },
+    {
       "id": "p1-padding-compatibility-script",
       "kind": "harness-changed",
       "subjects": [
