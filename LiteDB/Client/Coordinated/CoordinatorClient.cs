@@ -97,6 +97,8 @@ namespace LiteDB.Client.Coordinated
                         if (e.MoveNext())
                         {
                             previous = e.Current;
+                            if (previous?.GetBytesCount(true) > Constants.MAX_DOCUMENT_SIZE)
+                                throw LiteException.DocumentSizeExceeded(Constants.MAX_DOCUMENT_SIZE);
                             frame = Frame(new BsonDocument { ["doc"] = previous });
                         }
                     }

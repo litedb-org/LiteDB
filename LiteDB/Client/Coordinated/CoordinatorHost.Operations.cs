@@ -77,6 +77,11 @@ namespace LiteDB.Client.Coordinated
                 {
                     throw new CoordinatorLostException(ex);
                 }
+                catch (LiteException ex)
+                {
+                    // The message is damaged, not the data file: its error code must not stop the engine.
+                    throw new LiteException(0, ex, "The client sent an unreadable document: {0}", ex.Message);
+                }
                 if (message.ContainsKey("abort")) throw new LiteException(0, "The client aborted the operation: " + message["abort"].AsString);
                 if (message.ContainsKey("end")) yield break;
                 previous = message["doc"].AsDocument;

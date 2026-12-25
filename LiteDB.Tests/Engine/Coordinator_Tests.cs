@@ -94,10 +94,34 @@ namespace LiteDB.Tests.Engine
             docs.Count().Should().Be(2);
         }
 
+        // A document just below the limit passes the client's check, but its message is over the limit.
+        [Theory]
+        [InlineData(5)]
+        [InlineData(30_000_000)]
+        [InlineData(-8)]
+        public void Too_large_document_of_a_client_does_not_stop_the_host(int excess)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var hostDb = new LiteDatabase(host, disposeOnClose: false);
+            using var clientDb = new LiteDatabase(client, disposeOnClose: false);
+            var document = new BsonDocument { ["_id"] = 1, ["b"] = Array.Empty<byte>() };
+            document["b"] = new byte[Constants.MAX_DOCUMENT_SIZE - document.GetBytesCount(true) + excess];
+
+            Action insert = () => clientDb.GetCollection("docs").Insert(document);
+            insert.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(0);
+
+            hostDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            clientDb.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 3 });
+            hostDb.GetCollection("docs").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(2, 3);
+        }
+
+        // The client refuses the vector while it encodes the message, the host when it checks the document.
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void Oversized_vector_of_a_client_blocks_nobody(bool transaction)
+        public void Oversized_vector_of_client_or_host_blocks_nobody(bool transaction)
         {
             using var file = new TempFile();
             using var host = new CoordinatedEngine(file.Filename);

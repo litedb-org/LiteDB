@@ -677,9 +677,17 @@ namespace LiteDB
         #region GetBytesCount()
 
         /// <summary>
+        /// Largest size <see cref="GetBytesCount"/> returns, with room for the headers callers add. Values shared by
+        /// reference count each time, so a document can reach this size without using that much memory.
+        /// </summary>
+        internal const int MAX_BYTES_COUNT = int.MaxValue - 1024;
+
+        private protected static int LimitBytesCount(long length) => (int)Math.Min(length, MAX_BYTES_COUNT);
+
+        /// <summary>
         /// Returns how many bytes this BsonValue will consume when converted into binary BSON
         /// If recalc = false, use cached length value (from Array/Document only)
-        /// Throws OverflowException above 2 GB, which values shared by reference reach without using that memory
+        /// Returns <see cref="MAX_BYTES_COUNT"/> for anything larger
         /// </summary>
         internal virtual int GetBytesCount(bool recalc)
         {
@@ -719,8 +727,8 @@ namespace LiteDB
             // check if data type is variant
             var variant = value.Type == BsonType.String || value.Type == BsonType.Binary || value.Type == BsonType.Guid;
 
-            return checked(
-                1 + // element type
+            return LimitBytesCount(
+                1L + // element type
                 StringEncoding.UTF8.GetByteCount(key) + // CString
                 1 + // CString \0
                 value.GetBytesCount(true) +

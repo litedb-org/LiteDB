@@ -240,23 +240,71 @@ namespace LiteDB.Tests.Issues
 
         // Values shared by reference count many times: the size wrapped around the integer range.
         [Theory]
-        [InlineData(CompactStorageMode.Legacy, 8_193)]
-        [InlineData(CompactStorageMode.Legacy, 16_384)]
-        [InlineData(CompactStorageMode.Compact, 8_193)]
-        [InlineData(CompactStorageMode.Compact, 16_384)]
-        public void Document_of_more_than_2_GB_is_refused_as_too_large(CompactStorageMode compact, int count)
+        [InlineData(CompactStorageMode.Legacy, 8_193, false)]
+        [InlineData(CompactStorageMode.Legacy, 8_193, true)]
+        [InlineData(CompactStorageMode.Legacy, 16_384, false)]
+        [InlineData(CompactStorageMode.Legacy, 16_384, true)]
+        [InlineData(CompactStorageMode.Compact, 8_193, false)]
+        [InlineData(CompactStorageMode.Compact, 16_384, true)]
+        public void Document_of_more_than_2_GB_is_refused_as_too_large(CompactStorageMode compact, int count, bool fields)
         {
             using var file = new TempFile();
             using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, CompactStorage = compact });
             var rows = Fill(db);
             var before = Dump(db);
-            var vector = Vector(Place.Field, Limit);
+            var document = new BsonDocument { ["_id"] = 9, ["v"] = Huge(count, fields) };
 
-            Action insert = () => rows.Insert(new BsonDocument { ["_id"] = 9, ["v"] = new BsonArray(Enumerable.Repeat(vector, count)) });
+            Action insert = () => rows.Insert(document);
+            Action serialize = () => BsonSerializer.Serialize(document);
 
             insert.Should().Throw<LiteException>().WithMessage("Document size exceed*");
+            serialize.Should().Throw<LiteException>().WithMessage("Document size exceed*");
             Dump(db).Should().Equal(before);
             rows.Insert(new BsonDocument { ["_id"] = 10 });
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct, 8_193)]
+        [InlineData(ConnectionType.Direct, 16_384)]
+        [InlineData(ConnectionType.Shared, 8_193)]
+        [InlineData(ConnectionType.Shared, 16_384)]
+        public void Query_can_return_but_not_sort_or_index_a_value_of_more_than_2_GB(ConnectionType connection, int count)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Connection = connection });
+            var rows = Fill(db);
+            var parameter = new BsonDocument { ["value"] = Huge(count, false) };
+
+            using (var reader = db.Execute("SELECT { _id, v: @value } FROM rows", parameter))
+            {
+                reader.ToEnumerable().Select(x => x["v"].AsArray.Count).Should().Equal(count, count, count);
+            }
+
+            foreach (var sql in new[] { "SELECT $ FROM rows ORDER BY @value", "SELECT $ FROM rows ORDER BY @value LIMIT 2" })
+            {
+                Action sort = () => { using var reader = db.Execute(sql, parameter); while (reader.Read()) { } };
+                sort.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_INDEX_KEY);
+            }
+
+            rows.EnsureIndex("copies", "ARRAY(MAP($.items[*] => $.v))");
+            Action index = () => rows.Insert(new BsonDocument
+            {
+                ["_id"] = 9,
+                ["v"] = Vector(Place.Field, Limit),
+                ["items"] = new BsonArray(Enumerable.Range(0, count).Select(i => new BsonValue(i)))
+            });
+            index.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.INVALID_INDEX_KEY);
+            rows.Insert(new BsonDocument { ["_id"] = 10 });
+            rows.Count().Should().Be(4);
+        }
+
+        // Holds one vector many times by reference, so it needs little memory.
+        private static BsonValue Huge(int count, bool fields)
+        {
+            var vector = Vector(Place.Field, Limit);
+            if (!fields) return new BsonArray(Enumerable.Repeat(vector, count));
+
+            return new BsonDocument(Enumerable.Range(0, count).ToDictionary(i => "f" + i, i => vector));
         }
 
         // Compact storage starts once documents repeat their field names.

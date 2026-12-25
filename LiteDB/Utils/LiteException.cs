@@ -333,6 +333,11 @@ namespace LiteDB
             return new LiteException(DOCUMENT_MAX_DEPTH, "Document exceeds the maximum nesting depth of {0} documents and arrays, counting the document itself. Check for circular references.", depth);
         }
 
+        internal static LiteException DocumentSizeExceeded(int limit)
+        {
+            return new LiteException(0, "Document size exceed {0} limit", limit);
+        }
+
         internal static LiteException VectorTooLong(int length)
         {
             return new LiteException(INVALID_DATA_TYPE, "Vector has {0} values, but a stored vector can have at most {1}.", length, ushort.MaxValue);

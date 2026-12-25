@@ -25,10 +25,8 @@ namespace LiteDB.Engine
 
         internal static WritePlan PrepareWrite(BsonDocument document, Snapshot snapshot)
         {
-            int length;
-            try { length = document.GetBytesCount(true); }
-            catch (OverflowException) { length = int.MaxValue; }
-            if (length > MAX_DOCUMENT_SIZE) throw new LiteException(0, "Document size exceed {0} limit", MAX_DOCUMENT_SIZE);
+            var length = document.GetBytesCount(true);
+            if (length > MAX_DOCUMENT_SIZE) throw LiteException.DocumentSizeExceeded(MAX_DOCUMENT_SIZE);
             if (snapshot.ShouldPrepareCompact(document, length))
             {
                 using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape))

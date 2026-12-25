@@ -165,7 +165,7 @@ namespace LiteDB
             var lowStack = NestingGuard.Enter();
             try
             {
-                var length = 5;
+                var length = 5L;
                 var array = this.RawValue;
             
                 for (var i = 0; i < array.Count; i++)
@@ -177,10 +177,10 @@ namespace LiteDB
                         index /= 10;
                         digits++;
                     }
-                    length = checked(length + this.GetBytesCountElement(string.Empty, array[i]) + digits);
+                    length += this.GetBytesCountElement(string.Empty, array[i]) + digits;
                 }
 
-                return _length = length;
+                return _length = LimitBytesCount(length);
             }
             finally
             {

@@ -208,7 +208,7 @@ namespace LiteDB.Client.Coordinated
         {
             var chunks = new List<BsonArray>();
             var current = new BsonArray();
-            var bytes = 0;
+            var bytes = 0L;
             foreach (var row in rows)
             {
                 var size = row.GetBytesCount(true);

@@ -185,14 +185,14 @@ namespace LiteDB
             var lowStack = NestingGuard.Enter();
             try
             {
-                var length = 5;
+                var length = 5L;
 
                 foreach(var element in this.RawValue)
                 {
-                    length = checked(length + this.GetBytesCountElement(element.Key, element.Value));
+                    length += this.GetBytesCountElement(element.Key, element.Value);
                 }
 
-                return _length = length;
+                return _length = LimitBytesCount(length);
             }
             finally
             {
