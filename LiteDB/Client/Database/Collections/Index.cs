@@ -70,10 +70,13 @@ namespace LiteDB
             if (options == null) throw new ArgumentNullException(nameof(options));
 
             var name = GenerateIndexName(expression);
-            var existing = this.FindIndexes(expression, VECTOR_INDEX_TYPE, false).Select(x => x["name"].AsString).ToArray();
+            // an index on the written form comes before one on the other form
+            var stored = IndexExpressionIdentity.StoredText(expression);
+            var existing = this.FindIndexes(expression, VECTOR_INDEX_TYPE, false)
+                .OrderByDescending(x => x["expression"].AsString == stored).ThenByDescending(x => x["name"].AsString == name).ToArray();
 
             // the engine still validates the vector options against the persisted index
-            if (existing.Length > 0 && !existing.Contains(name)) name = existing[0];
+            if (existing.Length > 0) name = existing[0]["name"].AsString;
 
             return this.EnsureVectorIndex(name, expression, options);
         }

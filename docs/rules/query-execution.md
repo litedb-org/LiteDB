@@ -38,8 +38,9 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
   unique one and the index has a new, exact text: that index guarantees nothing about the
   other form. An index with the text of the `[*]` form is accepted even then, because it may
   come from an earlier version. To have both guarantees, name both indexes yourself.
-- A vector index on the other form gives a query only its metric, never its entries: the
-  query measures every document. A query without any index would measure cosine distance.
+- A vector index on the other form gives a query only its metric, not its entries: the
+  query measures every document. (The entries of an index that an earlier version stored
+  count as those of its text, right or wrong, until `Rebuild`.) A query without any index would measure cosine distance.
 - Set `Index.SingleKeyPerDocument` only after matching a scalar IR expression
   or a canonically escaped scalar root-field path to the stored definition.
   Raw member names may resemble multikey or computed expressions; use the

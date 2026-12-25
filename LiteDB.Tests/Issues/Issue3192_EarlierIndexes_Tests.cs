@@ -94,6 +94,8 @@ namespace LiteDB.Tests.Issues
                 var rows = db.GetCollection("rows");
                 rows.EnsureIndex(implicitText, isUnique).Should().BeTrue();
                 rows.EnsureIndex(implicitText, isUnique).Should().BeFalse();
+                rows.EnsureIndex("custom", "COUNT(MAP($.Other => @))", isUnique).Should().BeTrue();
+                rows.EnsureIndex("COUNT(MAP($.Other[*] => @))").Should().BeFalse();
 
                 // An application that ensures both forms goes on, as it did when they were one.
                 rows.EnsureIndex(explicitText).Should().BeFalse();

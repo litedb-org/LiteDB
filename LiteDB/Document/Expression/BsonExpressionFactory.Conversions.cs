@@ -93,8 +93,7 @@ namespace LiteDB
                 Expression = Expression.Call(_booleanValueMethod, expr),
                 Left = left,
                 Right = right,
-                Source = BsonExpressionFormatter.Binary(operation, left, right),
-                ExactSource = IsExact(left, right) ? null : BsonExpressionFormatter.ExactBinary(operation, left.ExactSource, right.ExactSource)
+                Source = BsonExpressionFormatter.Binary(operation, left, right)
             };
 
             return result;

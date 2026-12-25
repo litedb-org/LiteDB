@@ -372,12 +372,17 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
 
 - An existing index on a computed value of the first form, such as `COUNT(MAP($.Tags => @))` or
   LINQ `x => x.Items.Sum(i => i.Price)`, is no longer used, because its keys may belong to either
-  form. Queries scan instead. Drop the index and create it again to use it. Indexes on fields and
-  on array items are not affected.
+  form. Queries scan instead. Drop the index and create it again to use it. The same holds for an
+  index on an expression that subtracts a negative number, `$.a - -1`. Indexes on fields and on
+  their array items are not affected.
+- An index that an earlier version stored on a computed value of the second form, such as
+  `COUNT(MAP($.Tags[*] => @))` or a computed vector, may hold keys of the first form. Run `Rebuild`
+  once, or drop the index and create it again.
 - If such an index is unique, writes and `Rebuild` can fail with a duplicate key until it is dropped.
 - Ensuring a unique index on both forms under one name, or without a name, now fails for the
   second form when the first one was indexed first. Give the two indexes different names.
-- The conversion of an expression to a string, `ToSQL`, `EXPLAIN` and the `expression` column of
+- The implicit conversion of an expression to `string`, `ToSQL`, `EXPLAIN` and the `expression` column of
   `$indexes` show the form that was written: `$.Tags ALL>1`, not `$.Tags[*] ALL>1`.
 - An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
-  version created on a computed value of the first form.
+  version created on a computed value of the first form or with `- -1`, and its `Rebuild` can fail
+  on the latter.

@@ -27,8 +27,8 @@ namespace LiteDB
             if (right.IsScalar == false) throw new LiteException(0, $"Right expression `{right.Source}` must return a single value");
 
             var precedence = Precedence[operation];
-            left = GroupInExactText(left, left.OperatorPrecedence > precedence);
-            right = GroupInExactText(right, right.OperatorPrecedence >= precedence);
+            var groupLeft = left.OperatorPrecedence > precedence;
+            var groupRight = right.OperatorPrecedence >= precedence;
 
             BsonExpression result;
 
@@ -66,28 +66,24 @@ namespace LiteDB
                     Right = right,
                     Source = BsonExpressionFormatter.Binary(src, left, right)
                 };
-                if (!IsExact(left, right) || BsonExpressionFormatter.StartsComment(src, right.Source))
-                    SetExactText(result, src, left, right);
             }
 
+            if (groupLeft || groupRight || !IsExact(left, right) || BsonExpressionFormatter.StartsComment(src, right.Source))
+                SetExactText(result, src, left, right, groupLeft, groupRight);
             result.OperatorPrecedence = precedence;
             return result;
         }
 
         // LINQ writes `x.Tags.Contains(1) == x.Flag` without parentheses: `$.Tags ANY=1=$.Flag`. The parser reads that
-        // as `$.Tags ANY=(1=$.Flag)`, so the exact text needs them. The parser itself never builds such an operand.
-        private static BsonExpression GroupInExactText(BsonExpression operand, bool bindsWeaker)
+        // as `$.Tags ANY=(1=$.Flag)`, so the exact text needs them. The parser itself never builds such an operand. The
+        // operand keeps its own text, under which an index on it is found.
+        private static void SetExactText(BsonExpression result, string operation, BsonExpression left, BsonExpression right,
+            bool groupLeft, bool groupRight)
         {
-            if (!bindsWeaker) return operand;
-            var result = Copy(operand);
-            result.ExactSource = "(" + operand.ExactSource + ")";
-            return result;
-        }
-
-        private static void SetExactText(BsonExpression result, string operation, BsonExpression left, BsonExpression right)
-        {
-            var rightText = (result.Type == BsonExpressionType.Between ? right.RangeText : null) ?? right.ExactSource;
-            result.ExactSource = BsonExpressionFormatter.ExactBinary(operation, left.OperandText, rightText);
+            var leftText = groupLeft ? "(" + left.ExactSource + ")" : left.OperandText;
+            var rightText = groupRight ? "(" + right.ExactSource + ")" :
+                (result.Type == BsonExpressionType.Between ? right.RangeText : null) ?? right.ExactSource;
+            result.ExactSource = BsonExpressionFormatter.ExactBinary(operation, leftText, rightText);
 
             // An operator that binds stronger than BETWEEN takes the range as its operand: `x ANY BETWEEN 1 AND 2 = y`.
             if (left.RangeText != null)

@@ -82,6 +82,13 @@ namespace LiteDB.Tests.Expressions
             var sorted = rows.Query().OrderBy(both).ToArray();
             sorted[0].Id.Should().Be(3);
 
+            // An index on the condition itself serves the comparison.
+            rows.EnsureIndex("own", x => x.T.Contains(x.A)).Should().BeTrue();
+            var no = false;
+            var compared = rows.Query().Where(x => x.T.Contains(x.A) == no);
+            compared.GetPlan()["index"]["name"].AsString.Should().Be("own");
+            compared.ToEnumerable().Single().Id.Should().Be(1);
+
             // The text without parentheses is another filter, whichever of the two runs first.
             rows.Count("$.T ANY = $.A = $.B").Should().Be(0);
             rows.Count(x => x.T.Contains(x.A) == x.B).Should().Be(3);

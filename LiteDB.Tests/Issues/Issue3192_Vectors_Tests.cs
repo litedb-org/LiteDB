@@ -101,5 +101,38 @@ namespace LiteDB.Tests.Issues
                 rows.Query().WhereNear(BsonExpression.Create(text), new[] { 1f, 0f }, 0.1).Count().Should().Be(order[0] == 1 ? 1 : 0);
             }
         }
+
+        [Fact]
+        public void Ensuring_a_vector_index_finds_the_one_on_its_form_first()
+        {
+            const string implicitText = "ARRAY(MAP($.v => @ * 2))";
+            const string explicitText = "ARRAY(MAP($.v[*] => @ * 2))";
+            using var file = new TempFile();
+            var euclidean = new VectorIndexOptions(2, VectorDistanceMetric.Euclidean);
+            var cosine = new VectorIndexOptions(2);
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                var rows = db.GetCollection("rows");
+                rows.Insert(new BsonDocument { ["_id"] = 1, ["v"] = new BsonArray { 1, 2 } });
+                rows.EnsureIndex("a", implicitText, euclidean).Should().BeTrue();
+                rows.EnsureIndex(explicitText, euclidean).Should().BeFalse("it counts as the index on both forms");
+
+                // Another casing of the field is the same field, on either form.
+                var plan = rows.Query().TopKNear(BsonExpression.Create("ARRAY(MAP($.V[*] => @ * 2))"), new[] { 1f, 0f }, 1).GetPlan();
+                plan["index"]["mode"].AsString.Should().Be("VECTOR EXACT SCAN (INDEX ON OTHER FORM)");
+                plan["orderBy"].ToString().Should().Contain("$.V[*]");
+
+                rows.EnsureIndex("b", explicitText, cosine).Should().BeTrue();
+            }
+
+            foreach (var readOnly in new[] { false, true })
+            {
+                using var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, ReadOnly = readOnly });
+                var rows = db.GetCollection("rows");
+                rows.EnsureIndex(implicitText, euclidean).Should().BeFalse();
+                rows.EnsureIndex(explicitText, cosine).Should().BeFalse();
+                rows.EnsureIndex("a", explicitText, euclidean).Should().BeFalse();
+            }
+        }
     }
 }

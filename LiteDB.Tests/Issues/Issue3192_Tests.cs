@@ -281,6 +281,10 @@ namespace LiteDB.Tests.Issues
             rows.InsertBulk(Enumerable.Range(1, 9).Select(i => new BsonDocument { ["_id"] = i }));
             BsonExpression.Create($"@a{number} AND @b", new BsonDocument { ["a" + number] = true, ["b"] = true }).ExecuteScalar().AsBoolean.Should().BeTrue();
             rows.Count($"_id BETWEEN @a{number} AND @b", new BsonDocument { ["a" + number] = 3, ["b"] = 6 }).Should().Be(4);
+
+            // The optimizer evaluates the range apart from its operator.
+            rows.Count($"_id BETWEEN 1 AND COUNT(FILTER([{number}] => @ ANY = {number}))").Should().Be(1);
+            rows.Count($"_id BETWEEN 1 AND COUNT(FILTER([{number}] => @[*] ANY = {number}))").Should().Be(0);
         }
 
         [Fact]

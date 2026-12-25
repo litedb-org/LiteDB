@@ -56,6 +56,7 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3194_MovedRowsUpdatedAgain", "Issue_3197_MultikeyChangeStopsScan",
                           "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
                           "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
+                          "Issue_3192_SharedExpressionText",
                           "Issue_3198_NestedOrAndOverflow", "Issue_3198_RebuiltFilterText",
                           "Issue_3202_SystemCollectionStopsEngine",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
