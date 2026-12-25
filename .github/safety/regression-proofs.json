@@ -537,6 +537,18 @@
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#A_late_exited_owner_cleanup_does_not_lose_the_next_owners_release",
         "LiteDB.Tests/Engine/SharedMutexOwnerLostCommand_Tests.cs#Dispose_ends_and_frees_the_file_after_a_late_cleanup_of_a_transaction_owner"
       ]
+    },
+    {
+      "repro": "Issue_2826_LegacyBrokenLinks",
+      "knownBad": {
+        "kind": "package",
+        "version": "5.0.21"
+      },
+      "permanentGuard": [
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_extend_link_loses_only_its_document",
+        "LiteDB.Tests/Issues/Issue2826_Tests.cs#Broken_id_index_loses_no_document",
+        "LiteDB.Tests/Issues/Issue2826_RandomDamage_Tests.cs#Every_document_arrives_or_is_reported"
+      ]
     }
   ]
 }

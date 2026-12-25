@@ -52,3 +52,31 @@ the repository attributes. The verifier rejects CRLF source bytes with an action
 error instead of normalizing them, because the producer records raw source bytes in
 the manifest. Before generating a corpus, confirm the checkout with
 `git check-attr eol -- scripts/generate-release-corpus.py scripts/test-release-compatibility.py tools/ReleaseCompatibility/provenance/generate-release-corpus.py tools/ReleaseCompatibility/Corpus.cs`.
+
+## Upgrading damaged v3/v4 files
+
+`Upgrade=true` copies a v3/v4 file (file version 7) into a new file and keeps the
+source as `<name>-backup`, byte for byte. Broken page links, lost pages and
+unreadable documents do not stop the copy. After an upgrade, check the
+`_rebuild_errors` collection: it exists only if something was damaged, and it has a
+row for every document that was not copied.
+
+- Extend chains are read up to the length that the document declares. A repeated,
+  missing, foreign or incomplete page ends the document, not the upgrade.
+- Index pages do not name their index. A link is followed only if its target links
+  back, or if all collection pages are readable and no other index owns the target
+  page. Without that rule one damaged link could move documents into another
+  collection.
+- If the `_id` index yields another number of documents than the collection page
+  counts, the other indexes of the collection are read too.
+- At the end, all data pages are read once. Each document that no index led to is
+  reported with its address. It is not copied, because v7 data pages do not name
+  their collection. Restore it from the backup.
+- v4 writes in place and keeps the original pages behind the last page until the
+  write is complete. If the header still has the recovery flag, the reader uses
+  these originals, as v4 does on its next open.
+
+An unreadable header, a wrong password and I/O errors still fail the upgrade. The
+source is then unchanged and the temporary file is removed. See
+[Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and
+[Issue2826_RandomDamage_Tests](../LiteDB.Tests/Issues/Issue2826_RandomDamage_Tests.cs).
