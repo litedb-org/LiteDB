@@ -330,7 +330,7 @@ namespace LiteDB.Tests.Issues
                 var hits = 0;
                 engine.SimulateCrashPoint = point =>
                 {
-                    if (point != "log-before-buffer-flush") return;
+                    if (point != "log-after-buffer-flush") return;
                     hits++;
                     throw new IOException("No space left on device");
                 };

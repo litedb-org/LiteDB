@@ -87,9 +87,9 @@
       "gate": "advisory",
       "reason": "Deterministic WalWriteFailureWindow_Tests exercise actual I/O faults here; the generic oracle smoke does not force legacy WAL rebasing or every safepoint boundary."
     },
-    "log-before-buffer-flush": {
+    "log-after-buffer-flush": {
       "gate": "advisory",
-      "reason": "Issue2821CommitInDoubt_Tests throw here deterministically; the generic oracle smoke does not fill the disk at this write."
+      "reason": "Issue2821CommitInDoubt_Tests throw here deterministically; the generic oracle smoke does not fill the disk at the write before it."
     },
     "wal-before-batch-flush": {
       "gate": "advisory",
