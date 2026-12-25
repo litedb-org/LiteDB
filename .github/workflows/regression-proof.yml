@@ -48,8 +48,9 @@ jobs:
       count: ${{ steps.select.outputs.count }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Select added or changed proofs
@@ -78,15 +79,16 @@ jobs:
       matrix: ${{ fromJson(needs.select.outputs.matrix) }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -139,7 +141,7 @@ jobs:
 
       - name: Upload proof report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: regression-proof-${{ matrix.repro }}
           path: ${{ runner.temp }}/proof.json
@@ -157,13 +159,14 @@ jobs:
     steps:
       - name: Check out repository
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Download proof reports
         if: github.event_name == 'pull_request' && needs.select.outputs.count != '0' && needs.select.outputs.count != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           pattern: regression-proof-*
           path: proofs
@@ -184,7 +187,7 @@ jobs:
 
       - name: Upload evidence for the labeler
         if: steps.summary.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: pr-evidence
           path: pr-evidence.json

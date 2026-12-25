@@ -58,18 +58,18 @@ jobs:
         framework: [net8.0, net10.0]
         cell: ${{ fromJSON(needs.cells.outputs.cells) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           path: candidate
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         if: inputs.baseline_ref != ''
         with:
           path: baseline
           ref: ${{ inputs.baseline_ref }}
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             8.0.x
@@ -106,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           python candidate/tools/Ab5021Benchmarks/VectorMutations/summarize.py results >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:
           name: vector-mutations-${{ matrix.cell }}-${{ matrix.os }}-${{ matrix.framework }}

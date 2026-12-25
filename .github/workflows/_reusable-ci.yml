@@ -18,6 +18,9 @@ on:
             { "display": ".NET 10", "runtimeMajor": 10, "sdk": "10.0.x",          "framework": "net10.0", "includePrerelease": false, "msbuildProps": "" }
           ]
 
+permissions:
+  contents: read
+
 jobs:
   # docs/rules/safety-evidence.md: coverage may change, but never silently. Runs
   # beside the build so a missing disposition does not delay the test legs.
@@ -32,8 +35,9 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Check coverage regressions against the ledger
@@ -75,7 +79,9 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned released databases
         uses: ./.github/actions/pinned-fixtures
@@ -83,7 +89,7 @@ jobs:
           set: released
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -98,15 +104,16 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -161,7 +168,7 @@ jobs:
         run: tar -czf tests-build-linux.tar.gz LiteDB/bin/Release LiteDB/obj/Release LiteDB.Tests/bin/Release LiteDB.Tests/obj/Release LiteDB.Tests.SharedMutexHarness/bin/Release LiteDB.Tests.SharedMutexHarness/obj/Release
 
       - name: Upload linux test build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: tests-build-linux
           path: tests-build-linux.tar.gz
@@ -186,18 +193,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: ${{ matrix.item.sdk }}
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: tests-build-linux
 
@@ -217,7 +226,7 @@ jobs:
 
       - name: Upload test partition results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-results-${{ github.job }}-${{ strategy.job-index }}
           overwrite: true
@@ -234,10 +243,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -258,7 +269,7 @@ jobs:
         run: tar -czf tests-build-macos.tar.gz LiteDB/bin/Release LiteDB/obj/Release LiteDB.Tests/bin/Release LiteDB.Tests/obj/Release LiteDB.Tests.SharedMutexHarness/bin/Release LiteDB.Tests.SharedMutexHarness/obj/Release
 
       - name: Upload macOS test build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: tests-build-macos
           path: tests-build-macos.tar.gz
@@ -275,18 +286,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: ${{ matrix.item.sdk }}
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: tests-build-macos
 
@@ -306,7 +319,7 @@ jobs:
 
       - name: Upload test partition results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-results-${{ github.job }}-${{ strategy.job-index }}
           overwrite: true
@@ -322,13 +335,14 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
+          persist-credentials: false
           # The v9 compatibility probe builds a historical commit in a worktree.
           fetch-depth: 0
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -350,7 +364,7 @@ jobs:
           "$(dotnet --version)" > LiteDB.Tests/bin/Release/build-evidence.json
 
       - name: Upload windows test build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: tests-build-windows
           path: |
@@ -376,18 +390,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: ${{ matrix.item.sdk }}
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: tests-build-windows
           path: .
@@ -458,7 +474,7 @@ jobs:
 
       - name: Preserve exact symbols and x86 runtime after failure
         if: failure() && matrix.os == 'windows-latest' && matrix.arch == 'x86' && matrix.item.runtimeMajor == 8
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: shared-worker-binaries-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.item.display }}
           path: |
@@ -469,7 +485,7 @@ jobs:
 
       - name: Upload source-volume diagnostics after test-host exit
         if: always() && env.LITEDB_SHARED_DIAGNOSTICS != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: shared-worker-timeouts-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.item.display }}
           path: ${{ env.LITEDB_SHARED_DIAGNOSTICS }}/
@@ -478,7 +494,7 @@ jobs:
 
       - name: Upload test partition results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-results-${{ github.job }}-${{ strategy.job-index }}
           overwrite: true
@@ -505,13 +521,15 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -555,7 +573,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-results-${{ github.job }}-${{ strategy.job-index }}
           overwrite: true
@@ -576,18 +594,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Fetch the pinned test fixtures
         uses: ./.github/actions/pinned-fixtures
 
       - name: Set up .NET SDK ${{ matrix.item.display }}
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: ${{ matrix.item.sdk }}
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: tests-build-linux
 
@@ -624,7 +644,7 @@ jobs:
 
       - name: Upload test partition results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-results-${{ github.job }}-${{ strategy.job-index }}
           overwrite: true
@@ -643,10 +663,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v4.3.1
         with:
           dotnet-version: |
             10.0.x
@@ -674,7 +696,7 @@ jobs:
 
       - name: Upload oracle smoke evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: oracle-smoke
           path: artifacts/oracle-smoke
@@ -696,10 +718,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Download test results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           pattern: test-results-*
           path: evidence
@@ -716,7 +740,7 @@ jobs:
 
       - name: Upload evidence summary
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: safety-evidence
           overwrite: true
