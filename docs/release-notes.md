@@ -766,8 +766,9 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   your own that refuses data is thrown without it. When a query fails in a transaction handle, or your code fails there outside a
   write, the handle rolls back, and the key is `LiteDB.TransactionCleanupError`. A failed write of a handle, also one
   that your document sequence fails, uses `LiteDB.StatementRollback`.
+- When several cleanups fail, the first stays attached, and the second one is in its own `Data`.
 - An exception object that your code throws more than once, such as a static one, keeps what an earlier failure
-  attached to it.
+  attached to it. So does the error of a stopped engine, which every later call throws.
 - `Exception.ToString()` does not print `Data`. An application that logs only that text no longer sees the failed disk
   after such a statement: log the entries of `Data` too.
 - `db.Rollback()` in your `catch` block is a next call: on a Direct database it throws the rollback's error, which then
@@ -785,6 +786,9 @@ is thrown, also from `Commit`, a query, a failed write of a FileStorage upload a
   of a loop around that call. LiteDB cannot see
   whether your code handled the error in between: only when a later call or read succeeded (a `Rollback()` does not
   count) does the `Dispose` throw its own error again.
+- The same holds for a transaction handle that a refused call left active, such as a `Commit` with an open reader: when
+  the rollback of its `Dispose` fails too, that error is in `Exception.Data["LiteDB.TransactionCleanupError"]` of the
+  first one, unless a later call of the handle succeeded.
 - An upload whose source stream fails still throws a `LiteException` that names both errors when the rollback fails too,
   with both inside an `AggregateException`.
 - A stream from `FileStorage.OpenWrite` whose write failed takes no more: `Write` and `Flush` throw the first error

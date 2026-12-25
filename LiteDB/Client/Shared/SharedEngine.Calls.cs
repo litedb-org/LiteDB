@@ -73,12 +73,12 @@ namespace LiteDB
         /// </summary>
         private void EndCall(SharedMutexPin use, Exception failure)
         {
-            try
-            {
-                try { this.ReconcileTransaction(); }
-                finally { this.CloseDatabase(use); }
-            }
-            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            var first = failure;
+            try { this.ReconcileTransaction(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.CloseDatabase(use); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null) first.Rethrow();
         }
 
         /// <summary>End a use because of <paramref name="failure"/>, which the caller throws.</summary>
@@ -91,14 +91,12 @@ namespace LiteDB
         /// <summary>Give back an ownership whose open ended with <paramref name="failure"/>, which the caller throws.</summary>
         private void GiveBack(bool turn, Exception failure)
         {
+            try { if (turn) this.ExitMappedWriter(false); }
+            catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
             try
             {
-                try { if (turn) this.ExitMappedWriter(false); }
-                finally
-                {
-                    this.EndWriterPressure();
-                    _owner.Exit();
-                }
+                this.EndWriterPressure();
+                _owner.Exit();
             }
             catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
         }
@@ -131,21 +129,16 @@ namespace LiteDB
         private void EndSnapshotRead(IBsonDataReader reader, LiteEngine snapshot, IDisposable lease, SharedMutexPin use,
             ReadEnd end, Exception failure, BufferedDataReader partial = null)
         {
-            try
-            {
-                try { reader?.Dispose(); }
-                finally
-                {
-                    try { snapshot?.Dispose(); }
-                    finally
-                    {
-                        try { lease?.Dispose(); }
-                        finally { this.EndUse(use, end); }
-                    }
-                }
-            }
-            catch (Exception cleanup) when (failure == null && partial?.TakeEnd(cleanup) == true) { }
-            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            var first = failure;
+            try { reader?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { snapshot?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { lease?.Dispose(); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            try { this.EndUse(use, end); }
+            catch (Exception cleanup) { first = first.Then(SecondaryFailure.SharedRelease, cleanup); }
+            if (failure == null && first != null && partial?.TakeEnd(first) != true) first.Rethrow();
         }
 
         private readonly SharedCallFailure _callFailure = new SharedCallFailure();
@@ -250,12 +243,14 @@ namespace LiteDB
                 : (Func<bool>)(() => _owner.Generation == generation);
             return new SharedDataReader(reader, () =>
             {
-                try { if (retains()) this.ReconcileTransaction(); }
-                finally
+                var ends = new CleanupSteps();
+                ends.Run(() => { if (retains()) this.ReconcileTransaction(); });
+                ends.Run(() =>
                 {
                     this.AtOwnershipStage("result-reconciled");
                     dispose();
-                }
+                });
+                ends.ThrowFirst();
             }, _mutexName, this, retains,
                 () => this.ReadRetained(reader, use, generation), _callFailure);
         }

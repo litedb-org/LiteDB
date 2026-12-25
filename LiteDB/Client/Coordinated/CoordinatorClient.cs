@@ -119,7 +119,10 @@ namespace LiteDB.Client.Coordinated
                     byte[] next;
                     try
                     {
-                        previous = e.MoveNext() ? e.Current : null;
+                        previous = null;
+                        if (e.MoveNext()) previous = e.Current ?? throw new ArgumentNullException(nameof(e), "A document of the statement is null.");
+                        // The documents went on after a call of theirs was cut off, and the pipe of this statement with it.
+                        if (session.Broken) throw new LiteException(0, "A call made by the documents of this statement was cut off, which ended the statement.");
                         next = Frame(previous != null ? new BsonDocument { ["doc"] = previous } : new BsonDocument { ["end"] = true });
                     }
                     catch (Exception ex)
@@ -128,9 +131,18 @@ namespace LiteDB.Client.Coordinated
                         failure = ex;
                         // A call from the documents was cut off: the pipe is closed, and the statement ends with it.
                         if (session.Broken) break;
-                        Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
-                        Read(stream);
-                        answered = true;
+                        try
+                        {
+                            Write(stream, new BsonDocument { ["abort"] = ex.GetType().Name });
+                            Read(stream);
+                            answered = true;
+                        }
+                        // Not waited for: the coordinator rolls back when the pipe closes, too.
+                        catch (ThreadInterruptedException interrupt)
+                        {
+                            session.Dispose();
+                            ex.Attach(SecondaryFailure.StatementRollback, interrupt);
+                        }
                         break;
                     }
                     Write(stream, next);

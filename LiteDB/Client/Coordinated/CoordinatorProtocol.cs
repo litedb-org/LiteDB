@@ -142,9 +142,18 @@ namespace LiteDB.Client.Coordinated
             ? null
             : BsonExpression.Create(value["s"].AsString, value["p"].AsDocument);
 
+        private static bool IsVector(Query query) => query.HasVectorFilter || query.VectorFilter != null || query.VectorScore != null;
+
+        /// <summary>
+        /// What cannot be read over the pipe, or not as the caller means it: a vector query, and a file, whose relative name
+        /// belongs to the process that asks.
+        /// </summary>
+        internal static bool OnlyLocal(string collection, Query query) =>
+            IsVector(query) || collection.StartsWith("$file", StringComparison.OrdinalIgnoreCase);
+
         internal static BsonDocument QueryToBson(Query query)
         {
-            if (query.HasVectorFilter || query.VectorFilter != null || query.VectorScore != null)
+            if (IsVector(query))
                 throw new NotSupportedException("Vector queries inside a coordinated transaction are not supported by the experimental coordinator.");
             return new BsonDocument
             {

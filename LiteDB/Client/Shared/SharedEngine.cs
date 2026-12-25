@@ -131,12 +131,13 @@ namespace LiteDB
                 }
 #endif
             }
-            catch
+            catch (Exception error)
             {
-                _readers?.Dispose();
-                _admission?.Dispose();
-                _handles?.Dispose();
-                _mutex.Dispose();
+                foreach (var part in new IDisposable[] { _readers, _admission, _handles, _mutex })
+                {
+                    try { part?.Dispose(); }
+                    catch (Exception cleanup) { error.Attach(SecondaryFailure.SharedRelease, cleanup); }
+                }
                 throw;
             }
         }

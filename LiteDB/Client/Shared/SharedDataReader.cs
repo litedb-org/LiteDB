@@ -126,8 +126,10 @@ namespace LiteDB
         private void Close()
         {
             if (_cleanup != null) { _cleanup.Dispose(); return; }
-            try { _reader.Dispose(); }
-            finally { _dispose(); }
+            var ends = new CleanupSteps();
+            ends.Run(_reader.Dispose);
+            ends.Run(_dispose);
+            ends.ThrowFirst();
         }
     }
 }

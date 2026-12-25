@@ -1,3 +1,4 @@
+using LiteDB.Utils;
 using System;
 using System.Collections.Generic;
 using LiteDB.Engine;
@@ -59,7 +60,7 @@ namespace LiteDB
         { return Call(() => _inner.Pragma(name, value)); }
         public void Dispose() => TransactionContext.Unbound(() => { _inner.Dispose(); return true; });
 
-        private sealed class Reader : IBsonDataReader
+        private sealed class Reader : IBsonDataReader, IEndedReader
         {
             private readonly IBsonDataReader _inner;
             internal Reader(IBsonDataReader inner) { _inner = inner; }
@@ -69,6 +70,7 @@ namespace LiteDB
             public bool HasValues { get { using (TransactionContext.MaskBinding()) return _inner.HasValues; } }
             public bool Read() { using (TransactionContext.MaskBinding()) return _inner.Read(); }
             public void Dispose() { using (TransactionContext.MaskBinding()) _inner.Dispose(); }
+            public void StopOnDamage(Exception cleanup) => (_inner as IEndedReader)?.StopOnDamage(cleanup);
         }
     }
 }

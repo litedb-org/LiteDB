@@ -51,9 +51,11 @@ thread, so its commits are durable before the reply returns, as in direct mode.
   engine. This costs one round trip per document.
 - **Nested calls:** documents that call the engine while they are enumerated, as the file storage does to
   write a file atomically, send that request where the coordinator waits for a document. It runs inside the statement,
-  under its locks and in its transaction, as with a local engine.
+  under its locks and in its transaction, as with a local engine. Queries go the same way, so the coordinator reads
+  their whole result before the documents go on. A vector query and `$file` are read by the client itself: they do not see what the
+  statement has written.
 - **Failed input:** when the caller's documents fail, that error is what the caller gets, also when the coordinator is
-  lost before it has answered.
+  lost, or the thread interrupted, before it has answered. A null document fails the statement.
 - **Closed sessions:** a client that is lost while it sends documents fails that statement only; the coordinator goes
   on for the others. A closed session rolls back its transaction on the coordinator.
 

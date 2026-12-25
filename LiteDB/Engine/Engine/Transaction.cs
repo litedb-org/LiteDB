@@ -133,9 +133,14 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The end of a statement's input failed, and the statement throws an earlier error: a file that turned out damaged
-        /// stops the engine all the same.
+        /// stops the engine all the same. The earlier error comes first: when it is one that stops the engine, later calls
+        /// name it, and only its damage marks the file for recovery.
         /// </summary>
-        private void StopOnDamage(Exception cleanup) => _state.Handle(cleanup);
+        private void StopOnDamage(Exception first, Exception cleanup)
+        {
+            _state.Handle(first);
+            _state.Handle(cleanup);
+        }
 
         private T AutoReadTransaction<T>(Func<TransactionService, T> fn) => this.ExecuteAutoTransaction(fn, false);
 

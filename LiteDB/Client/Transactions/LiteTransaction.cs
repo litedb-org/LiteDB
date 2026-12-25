@@ -9,12 +9,12 @@ using LiteDB.Utils;
 namespace LiteDB
 {
     /// <summary>One explicit transaction and all of its bound objects.</summary>
-    internal sealed class LiteTransaction : ILiteTransaction
+    internal sealed partial class LiteTransaction : ILiteTransaction
     {
         private readonly object _gate = new object();
         private TransactionContext _transaction;
         private SharedEngine.SharedHandleLease _shared, _sharedOperation;
-        private readonly Client.Shared.SharedCallFailure _sharedFailure;
+        private readonly Client.Shared.SharedCallFailure _failures;
         private bool _sharedEntered;
         private volatile LiteTransactionState _outcome;
         private LiteDatabaseContext _client;
@@ -29,6 +29,7 @@ namespace LiteDB
         {
             _readers = new HandleReaders(_gate);
             _handles = handles;
+            _failures = new Client.Shared.SharedCallFailure();
             _transaction = engine.BeginHandleTransaction();
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -38,7 +39,7 @@ namespace LiteDB
             _readers = new HandleReaders(_gate);
             _handles = handles;
             _shared = shared;
-            _sharedFailure = shared.CallFailure;
+            _failures = shared.CallFailure;
             _transaction = _shared.Context;
             _client = new LiteDatabaseContext(new TransactionEngine(this), mapper);
         }
@@ -70,20 +71,11 @@ namespace LiteDB
         {
             if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
             // Before any side effect: the handle stays usable from a non-impersonating thread.
-            using (UninterruptedLock.Enter(_gate))
+            try
             {
-                if (step && ReferenceEquals(_executing, Thread.CurrentThread) && _calls.InClientCode) return false;
-                _handles?.ThrowIfClosed();
-                // A sequential call that lands during close sees the close, not an overlap;
-                // reentry from the executing call's own callbacks is still reported as such.
-                if ((_closing || _disposed) && !ReferenceEquals(_executing, Thread.CurrentThread))
-                    throw new ObjectDisposedException(nameof(ILiteTransaction));
-                if (_executing != null) throw new InvalidOperationException("Overlapping or reentrant transaction handle use is not supported. " +
-                    "Inside a call of the handle only its own query results may be read; run other calls first, and use ToList() to keep their results.");
-                if (State != LiteTransactionState.Active)
-                    throw new InvalidOperationException("The transaction has completed and its bound objects cannot be reused.");
-                _executing = Thread.CurrentThread;
+                if (!Admit(step)) return false;
             }
+            catch (Exception refusal) { _failures.Failed(refusal); throw; }
             try
             {
                 EnterStorageCall();
@@ -100,6 +92,25 @@ namespace LiteDB
                 }
                 finally { Exit(error); }
                 throw;
+            }
+        }
+
+        private bool Admit(bool step)
+        {
+            using (UninterruptedLock.Enter(_gate))
+            {
+                if (step && ReferenceEquals(_executing, Thread.CurrentThread) && _calls.InClientCode) return false;
+                _handles?.ThrowIfClosed();
+                // A sequential call that lands during close sees the close, not an overlap;
+                // reentry from the executing call's own callbacks is still reported as such.
+                if ((_closing || _disposed) && !ReferenceEquals(_executing, Thread.CurrentThread))
+                    throw new ObjectDisposedException(nameof(ILiteTransaction));
+                if (_executing != null) throw new InvalidOperationException("Overlapping or reentrant transaction handle use is not supported. " +
+                    "Inside a call of the handle only its own query results may be read; run other calls first, and use ToList() to keep their results.");
+                if (State != LiteTransactionState.Active)
+                    throw new InvalidOperationException("The transaction has completed and its bound objects cannot be reused.");
+                _executing = Thread.CurrentThread;
+                return true;
             }
         }
 
@@ -135,9 +146,13 @@ namespace LiteDB
         /// <summary>An error of leaving is attached to what the call throws (#2803). A completed one ends the way of an earlier error.</summary>
         private void Exit(Exception failure = null, bool completed = false)
         {
-            if (failure != null) _sharedFailure?.Failed(failure); else if (completed) _sharedFailure?.Succeeded();
+            if (failure != null) _failures.Failed(failure); else if (completed) _failures.Succeeded();
             try { if (_sharedEntered) { _sharedEntered = false; var operation = _sharedOperation; _sharedOperation = null; operation.Exit(); } }
-            catch (Exception cleanup) when (failure != null) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
+            catch (Exception cleanup)
+            {
+                if (failure == null) { _failures.Failed(cleanup); throw; }
+                failure.Attach(SecondaryFailure.SharedRelease, cleanup);
+            }
             finally
             {
                 var call = _storageCall;
@@ -416,60 +431,6 @@ namespace LiteDB
                 throw;
             }
             finally { ReleaseResources(failure); }
-        }
-
-        // Database close owns rollback once it reaches this handle (or waits for its call).
-        // Cleanup is idempotent across that handoff; a close that never got here leaves an
-        // idle handle that its own disposal still rolls back.
-        // Normal overlapping/reentrant user operations remain invalid.
-        private bool EnterCleanup()
-        {
-            if (_shared != null) Client.Shared.TransactionHolderContext.Validate();
-            using (UninterruptedLock.Enter(_gate))
-            {
-                if (_disposed || State != LiteTransactionState.Active) return false;
-                if (_executing != null)
-                {
-                    if (_closing) return false;
-                    throw new InvalidOperationException("Overlapping transaction disposal is not supported.");
-                }
-                _executing = Thread.CurrentThread;
-                return true;
-            }
-        }
-
-        public void Dispose()
-        {
-            using (UninterruptedLock.Enter(_gate))
-                if (State != LiteTransactionState.Active) { _disposed = true; return; }
-            if (!EnterCleanup()) return;
-            try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
-            catch (Exception error) { try { Abort(error); } finally { Exit(error); } throw; }
-            Exit();
-        }
-
-        /// <summary>
-        /// Close on behalf of the owning database: refuse new calls, wait for an executing call
-        /// of another thread to return, then roll back an active transaction.
-        /// </summary>
-        internal void CloseForDatabase()
-        {
-            using (UninterruptedLock.Enter(_gate))
-            {
-                _closing = true;
-                UninterruptedLock.WaitUntil(_gate, () => _executing == null);
-                if (_disposed) return;
-                _executing = Thread.CurrentThread;
-            }
-            try { if (EnterCleanupStorage()) { EnterShared(); DisposeCore(); } }
-            catch (Exception error) { try { Abort(error); } finally { Exit(error); } throw; }
-            Exit();
-        }
-
-        private void DisposeCore()
-        {
-            try { if (State == LiteTransactionState.Active) RollbackCore(onlyIfActive: true); }
-            finally { using (UninterruptedLock.Enter(_gate)) _disposed = true; }
         }
 
         [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(AotCompatibility.RuntimeModelMapping)]

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace LiteDB.Utils
 {
@@ -34,9 +35,9 @@ namespace LiteDB.Utils
         /// <summary>
         /// A foreach whose <paramref name="each"/> is what the caller hears of when it fails: the end of
         /// <paramref name="source"/>, which can be a query, is attached to it under <paramref name="key"/> then, and
-        /// <paramref name="attached"/> is told.
+        /// <paramref name="attached"/> is told of both.
         /// </summary>
-        internal static void Consume<T>(this IEnumerable<T> source, string key, Action<T> each, Action<Exception> attached = null)
+        internal static void Consume<T>(this IEnumerable<T> source, string key, Action<T> each, Action<Exception, Exception> attached = null)
         {
             var items = source.GetEnumerator();
             Exception failure = null;
@@ -55,7 +56,7 @@ namespace LiteDB.Utils
                 catch (Exception cleanup) when (failure != null)
                 {
                     failure.Attach(key, cleanup);
-                    attached?.Invoke(cleanup);
+                    attached?.Invoke(failure, cleanup);
                 }
             }
         }
@@ -64,30 +65,63 @@ namespace LiteDB.Utils
         /// Attach <paramref name="secondary"/> to <paramref name="primary"/>. Never throws: an exception type of
         /// the caller can refuse data, and .NET Framework takes only serializable values, which a LiteException
         /// is not; its text is attached there. An interrupt that ended the cleanup is given back to the thread.
+        /// What is attached already stays, and carries a second one: the first failed cleanup mostly explains the others.
         /// </summary>
         internal static void Attach(this Exception primary, string key, Exception secondary)
         {
             if (ReferenceEquals(primary, secondary)) return;
             UninterruptedLock.HandBack(secondary);
-            if (!TrySet(primary, key, () => secondary)) TrySet(primary, key, secondary.ToString);
+            var earlier = Get(primary, key);
+            if (earlier == null)
+            {
+                if (!TrySet(primary, key, () => secondary)) TrySet(primary, key, secondary.ToString);
+            }
+            // Not further: every call on a stopped engine throws the same object.
+            else if (earlier is Exception other && !ReferenceEquals(other, secondary) && Get(other, key) == null)
+            {
+                if (!TrySet(other, key, () => secondary)) TrySet(other, key, secondary.ToString);
+            }
+        }
+
+        /// <summary>
+        /// The first error of several cleanups that all run: <paramref name="first"/> with <paramref name="next"/> attached,
+        /// or <paramref name="next"/> when nothing had failed.
+        /// </summary>
+        internal static Exception Then(this Exception first, string key, Exception next)
+        {
+            if (first == null) return next;
+            first.Attach(key, next);
+            return first;
+        }
+
+        /// <summary>Throw what a cleanup found, with its own stack trace, unless nothing failed.</summary>
+        internal static void Rethrow(this Exception error)
+        {
+            if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
         }
 
         /// <summary>Whether <see cref="Attach"/> attached <paramref name="secondary"/> under this key.</summary>
         internal static bool Carries(this Exception primary, string key, Exception secondary)
         {
+            var value = Get(primary, key);
+            return Is(value, secondary) || value is Exception other && Is(Get(other, key), secondary);
+        }
+
+        // Its text starts with the type and the message; the stack trace changes when it is thrown again.
+        private static bool Is(object value, Exception error) => ReferenceEquals(value, error) ||
+            value is string text && text.StartsWith(error.GetType() + ": " + error.Message, StringComparison.Ordinal);
+
+        private static object Get(Exception primary, string key)
+        {
             try
             {
                 var data = primary.Data;
-                if (data == null) return false;
-                object value;
-                using (UninterruptedLock.Enter(data)) value = data[key];
-                // Its text starts with the type and the message; the stack trace changes when it is thrown again.
-                return ReferenceEquals(value, secondary) ||
-                    value is string text && text.StartsWith(secondary.GetType() + ": " + secondary.Message, StringComparison.Ordinal);
+                if (data == null) return null;
+                using (UninterruptedLock.Enter(data)) return data[key];
             }
             catch (Exception)
             {
-                return false;
+                return null;
             }
         }
 

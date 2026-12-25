@@ -11,7 +11,7 @@ namespace LiteDB
     /// <summary>
     /// Class to read void, one or a collection of BsonValues. Used in SQL execution commands and query returns. Use local data source (IEnumerable[BsonDocument])
     /// </summary>
-    public class BsonDataReader : IBsonDataReader
+    public class BsonDataReader : IBsonDataReader, IEndedReader
     {
         private readonly IEnumerator<BsonValue> _source = null;
         private readonly EngineState _state = null;
@@ -75,6 +75,8 @@ namespace LiteDB
                 throw;
             }
         }
+
+        void IEndedReader.StopOnDamage(Exception cleanup) => _state?.Handle(cleanup);
 
         internal MemoryCache SharedPageCache => _state?.Disk?.Cache;
 

@@ -125,7 +125,8 @@ namespace LiteDB
                     if (buffered != null)
                     {
                         partial = buffered;
-                        this.ProbeLeases(_engine.ReadVersion);
+                        try { this.ProbeLeases(_engine.ReadVersion); }
+                        catch (Exception error) when (buffered.TakeEnd(error)) { }
                         return buffered;
                     }
                 }
@@ -155,12 +156,11 @@ namespace LiteDB
                 var owner = this.AddLocalReader();
                 var result = new SharedDataReader(reader, () =>
                 {
-                    try { ownedSnapshot.Dispose(); }
-                    finally
-                    {
-                        try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
-                    }
+                    var ends = new CleanupSteps();
+                    ends.Run(ownedSnapshot.Dispose);
+                    ends.Run(ownedLease.Dispose);
+                    ends.Run(() => this.RemoveLocalReader(owner, ownedSnapshot));
+                    ends.ThrowFirst();
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.
@@ -278,9 +278,13 @@ namespace LiteDB
                     if (buffered != null)
                     {
                         partial = buffered;
-                        this.ProbeLeases(snapshot.ReadVersion);
-                        // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
-                        if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
+                        try
+                        {
+                            this.ProbeLeases(snapshot.ReadVersion);
+                            // Not a snapshot taken inside a writer tenure: its next commits would pass the parked one by.
+                            if (use == null) snapshot = this.ParkLingerSnapshot(snapshot);
+                        }
+                        catch (Exception error) when (buffered.TakeEnd(error)) { }
                         return buffered;
                     }
                 }
@@ -300,8 +304,10 @@ namespace LiteDB
                     release = false;
                     return this.RetainingReader(continued, () =>
                     {
-                        try { this.CloseMutexSnapshot(locked); }
-                        finally { _owner.Exit(generation); }
+                        var ends = new CleanupSteps();
+                        ends.Run(() => this.CloseMutexSnapshot(locked));
+                        ends.Run(() => _owner.Exit(generation));
+                        ends.ThrowFirst();
                     }, null, generation);
                 }
 
@@ -310,12 +316,11 @@ namespace LiteDB
                 var owner = this.AddLocalReader();
                 var result = new SharedDataReader(continued, () =>
                 {
-                    try { ownedSnapshot.Dispose(); }
-                    finally
-                    {
-                        try { ownedLease.Dispose(); }
-                        finally { this.RemoveLocalReader(owner, ownedSnapshot); }
-                    }
+                    var ends = new CleanupSteps();
+                    ends.Run(ownedSnapshot.Dispose);
+                    ends.Run(ownedLease.Dispose);
+                    ends.Run(() => this.RemoveLocalReader(owner, ownedSnapshot));
+                    ends.ThrowFirst();
                 }, ownsResources: true, leaseFiles: (_readers as SharedReaderRegistry)?.LeaseFiles, calls: _callFailure);
                 // The escaping result now owns disposal; a lease finalizer must
                 // not unregister it before the cursor releases its pages.

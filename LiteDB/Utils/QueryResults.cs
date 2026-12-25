@@ -13,12 +13,12 @@ namespace LiteDB.Utils
     {
         private readonly Func<IBsonDataReader> _open;
         private readonly Func<BsonValue, T> _map;
-        private readonly Action<Exception> _attached;
+        private readonly Action<Exception, Exception> _attached;
 
         /// <param name="open">Runs the query, for each enumeration.</param>
         /// <param name="map">Makes the result.</param>
-        /// <param name="attached">Told of an error of the end that is only attached to another one.</param>
-        internal QueryResults(Func<IBsonDataReader> open, Func<BsonValue, T> map, Action<Exception> attached = null)
+        /// <param name="attached">Told of the first error, and of one of the end that is only attached to it.</param>
+        internal QueryResults(Func<IBsonDataReader> open, Func<BsonValue, T> map, Action<Exception, Exception> attached = null)
         {
             _open = open;
             _map = map;
@@ -85,7 +85,8 @@ namespace LiteDB.Utils
                 catch (Exception cleanup) when (failure != null)
                 {
                     failure.Attach(SecondaryFailure.QueryRelease, cleanup);
-                    _results._attached?.Invoke(cleanup);
+                    if (_results._attached != null) _results._attached(failure, cleanup);
+                    else (reader as IEndedReader)?.StopOnDamage(cleanup);
                 }
             }
         }

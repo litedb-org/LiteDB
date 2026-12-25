@@ -71,11 +71,16 @@ namespace LiteDB
                     _databaseUsers = 0;
                 }
             });
+            var ended = false;
             ends.Run(() =>
             {
                 this.EndTransaction(releaseHold: false);
+                ended = true;
+            });
+            ends.Run(() =>
+            {
                 _owner.ReleaseAll();
-                if (!closed) this.CheckpointOnDispose();
+                if (!closed && ended) this.CheckpointOnDispose();
             });
             ends.Run(() => _handles?.Dispose());
             ends.Run(_readers.Dispose);
@@ -94,27 +99,6 @@ namespace LiteDB
                 this.DisposeOwnedResources();
             }
             catch (Exception cleanup) { failure.Attach(SecondaryFailure.SharedRelease, cleanup); }
-        }
-
-        /// <summary>Steps that all run. The first error is thrown at the end, and carries the last of the others (#2803).</summary>
-        private sealed class CleanupSteps
-        {
-            private Exception _first;
-
-            internal void Run(Action step)
-            {
-                try { step(); }
-                catch (Exception error)
-                {
-                    if (_first == null) _first = error;
-                    else _first.Attach(SecondaryFailure.SharedRelease, error);
-                }
-            }
-
-            internal void ThrowFirst()
-            {
-                if (_first != null) ExceptionDispatchInfo.Capture(_first).Throw();
-            }
         }
     }
 }

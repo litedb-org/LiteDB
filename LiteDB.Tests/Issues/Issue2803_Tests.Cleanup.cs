@@ -299,6 +299,14 @@ namespace LiteDB.Tests.Issues
             plain.Attach("key", cleanup);
             plain.Carries("key", cleanup).Should().BeTrue();
             plain.Carries("other", cleanup).Should().BeFalse();
+
+            var second = new IOException("second cleanup");
+            plain.Attach("key", second);
+            plain.Data["key"].Should().BeSameAs(cleanup, "the first failed cleanup stays");
+            cleanup.Data["key"].Should().BeSameAs(second);
+            plain.Carries("key", second).Should().BeTrue();
+            plain.Attach("key", new IOException("third cleanup"));
+            second.Data.Count.Should().Be(0, "it does not grow with every call on a stopped engine");
         }
 
         private static EngineSettings SmallTransactions(Database file)

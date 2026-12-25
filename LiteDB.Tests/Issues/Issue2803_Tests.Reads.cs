@@ -189,6 +189,8 @@ namespace LiteDB.Tests.Issues
             reader.Read().Should().BeTrue();
             reader.Read().Should().BeTrue();
             if (reached) Attached(Record.Exception(() => reader.Read()), release, ReleaseKey);
+            // The error that carries it is history, but it was reported.
+            if (reached) engine.Query("rows", new Query()).Dispose();
             // A caller that stops before the bad row hears of the failed end here.
             Record.Exception(() => reader.Dispose()).Should().BeSameAs(reached ? null : release);
             Record.Exception(() => reader.Dispose()).Should().BeNull();

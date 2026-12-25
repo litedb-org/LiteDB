@@ -388,11 +388,7 @@ namespace LiteDB.Client.Shared
         }
 
         // The first error is what the waiters get, and it carries the later one (#2803).
-        private static Exception Add(Exception first, Exception error)
-        {
-            first?.Attach(SecondaryFailure.SharedRelease, error);
-            return first ?? error;
-        }
+        private static Exception Add(Exception first, Exception error) => first.Then(SecondaryFailure.SharedRelease, error);
 
         /// <summary>Returns true for an owner that exited or a forced end.</summary>
         private bool WaitForEnd()

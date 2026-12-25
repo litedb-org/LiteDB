@@ -313,7 +313,7 @@ namespace LiteDB.Engine
         /// </summary>
         internal BsonDataReader ExecuteQueryInto(string into, BsonAutoId autoId)
         {
-            IEnumerable<BsonDocument> GetResultset()
+            IEnumerable<BsonDocument> GetResultset(bool export)
             {
                 var reader = this.ExecuteQuery(false);
                 try
@@ -326,9 +326,10 @@ namespace LiteDB.Engine
                 finally
                 {
                     try { reader.Dispose(); }
-                    catch (Exception cleanup)
+                    catch (Exception cleanup) when (export)
                     {
-                        // After a failed write of an export this is only attached: a damaged file stops the engine here.
+                        // After a failed write of the file this is only attached: a damaged file stops the engine here.
+                        // Insert does that itself, after the error that ended it.
                         _state.Handle(cleanup);
                         throw;
                     }
@@ -344,13 +345,13 @@ namespace LiteDB.Engine
 
                 var sys = _engine.GetSystemCollection(name);
 
-                result = sys.Output(GetResultset(), options);
+                result = sys.Output(GetResultset(export: true), options);
             }
             // otherwise insert as normal collection
             else
             {
                 using var dispatch = TransactionContext.Dispatch(_engine);
-                result = _engine.Insert(into, GetResultset(), autoId);
+                result = _engine.Insert(into, GetResultset(export: false), autoId);
             }
 
             return new BsonDataReader(result);

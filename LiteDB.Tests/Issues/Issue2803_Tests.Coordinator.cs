@@ -4,9 +4,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using FluentAssertions;
 using LiteDB.Engine;
 using LiteDB.Tests.Engine;
+using LiteDB.Vector;
 using Xunit;
 
 namespace LiteDB.Tests.Issues
@@ -166,9 +168,14 @@ namespace LiteDB.Tests.Issues
             if (remote) client.DirectReads.Should().BeGreaterThan(before, "later reads use a snapshot again");
         }
 
-        /// <summary>An interrupt cuts off a call from the documents: that ends this thread's statement, not the work of others.</summary>
-        [Fact]
-        public void Interrupted_call_from_the_documents_leaves_other_threads_alone()
+        /// <summary>
+        /// An interrupt cuts off a call from the documents: that ends this thread's statement, also when the documents go on,
+        /// and not the work of others.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Interrupted_call_from_the_documents_leaves_other_threads_alone(bool goesOn)
         {
             using var file = new TempFile();
             using var host = new CoordinatedEngine(file.Filename);
@@ -176,23 +183,137 @@ namespace LiteDB.Tests.Issues
             client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
             client.BeginTrans().Should().BeTrue();
             client.Insert("mine", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            ThreadInterruptedException interrupt = null;
+            void CutOff()
+            {
+                Thread.CurrentThread.Interrupt();
+                // A call whose answer is there already does not wait, and so is not interrupted.
+                for (var id = 1; id <= 100000; id++) client.Insert("others", new[] { new BsonDocument { ["_id"] = id } }, BsonAutoId.Int32);
+            }
             IEnumerable<BsonDocument> Input()
             {
                 yield return new BsonDocument { ["_id"] = 2 };
-                System.Threading.Thread.CurrentThread.Interrupt();
-                client.Insert("others", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+                try { CutOff(); }
+                catch (ThreadInterruptedException error)
+                {
+                    interrupt = error;
+                    if (!goesOn) throw;
+                }
+                yield return new BsonDocument { ["_id"] = 3 };
             }
-            Exception failure = null;
-            var thread = new System.Threading.Thread(() => failure = Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32)));
 
-            thread.Start();
-            thread.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            var failure = OnThread(() => client.Insert("rows", Input(), BsonAutoId.Int32));
 
             client.Commit().Should().BeTrue("the coordinator is healthy");
-            if (failure != null) failure.Should().BeOfType<System.Threading.ThreadInterruptedException>();
+            interrupt.Should().NotBeNull();
+            if (goesOn) failure.Should().BeOfType<LiteException>().Which.Message.Should().Contain("cut off");
+            else failure.Should().BeSameAs(interrupt);
             using var db = new LiteDatabase(host, disposeOnClose: false);
             db.GetCollection("mine").Count().Should().Be(1);
-            db.GetCollection("rows").Count().Should().Be(failure != null ? 1 : 2);
+            db.GetCollection("rows").Count().Should().Be(1);
+            db.GetCollection("others").Count().Should().Be(0);
+        }
+
+        /// <summary>The documents fail while an interrupt is pending: the error is theirs, and the interrupt comes next.</summary>
+        [Fact]
+        public void Interrupt_does_not_hide_why_the_documents_of_a_client_failed()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            var first = new FormatException("the documents failed");
+            IEnumerable<BsonDocument> Input()
+            {
+                // Rolling these back takes the coordinator a moment.
+                for (var id = 1; id <= 3000; id++) yield return new BsonDocument { ["_id"] = id };
+                Thread.CurrentThread.Interrupt();
+                throw first;
+            }
+            Exception next = null;
+
+            var failure = OnThread(() =>
+            {
+                try { client.Insert("rows", Input(), BsonAutoId.Int32); }
+                finally { next = Record.Exception(() => Thread.Sleep(1)); }
+            });
+
+            failure.Should().BeSameAs(first);
+            next.Should().BeOfType<ThreadInterruptedException>();
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32).Should().Be(1);
+            using var db = new LiteDatabase(host, disposeOnClose: false);
+            db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        /// <summary>A client goes away in the middle of its statement: the coordinator rolls that back and serves the others.</summary>
+        [Fact]
+        public void Client_that_closes_in_its_statement_does_not_stop_the_coordinator()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var other = new CoordinatedEngine(file.Filename);
+            var client = new CoordinatedEngine(file.Filename);
+            host.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.Int32);
+            IEnumerable<BsonDocument> Input()
+            {
+                yield return new BsonDocument { ["_id"] = 2 };
+                client.Dispose();
+                yield return new BsonDocument { ["_id"] = 3 };
+            }
+
+            Record.Exception(() => client.Insert("rows", Input(), BsonAutoId.Int32)).Should().NotBeNull();
+
+            other.Insert("rows", new[] { new BsonDocument { ["_id"] = 4 } }, BsonAutoId.Int32).Should().Be(1);
+            host.IsCoordinator.Should().BeTrue();
+            host.Insert("rows", new[] { new BsonDocument { ["_id"] = 5 } }, BsonAutoId.Int32).Should().Be(1);
+            using var db = new LiteDatabase(host, disposeOnClose: false);
+            db.GetCollection("rows").FindAll().Select(x => x["_id"].AsInt32).Should().Equal(1, 4, 5);
+        }
+
+        /// <summary>A null document fails the statement, as with a local engine. It is not the end of the documents.</summary>
+        [Theory]
+        [InlineData("insert")]
+        [InlineData("update")]
+        [InlineData("upsert")]
+        public void Null_document_of_a_client_fails_the_statement(string statement)
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            client.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 }, new BsonDocument { ["_id"] = 2 } }, BsonAutoId.Int32);
+            var offset = statement == "update" ? 0 : 2;
+            var documents = new[] { new BsonDocument { ["_id"] = 1 + offset, ["new"] = true }, null, new BsonDocument { ["_id"] = 2 + offset, ["new"] = true } };
+
+            Record.Exception(() => statement == "insert" ? client.Insert("rows", documents, BsonAutoId.Int32) :
+                statement == "update" ? client.Update("rows", documents) : client.Upsert("rows", documents, BsonAutoId.Int32)).Should().NotBeNull();
+
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            db.GetCollection("rows").FindAll().Select(x => x.ToString()).Should().Equal("{\"_id\":1}", "{\"_id\":2}");
+        }
+
+        /// <summary>What cannot be read over the pipe is read by the client itself, also as the input of a statement.</summary>
+        [Fact]
+        public void Vector_query_can_be_the_input_of_a_statement_of_a_client()
+        {
+            using var file = new TempFile();
+            using var host = new CoordinatedEngine(file.Filename);
+            using var client = new CoordinatedEngine(file.Filename);
+            using var db = new LiteDatabase(client, disposeOnClose: false);
+            var source = db.GetCollection("source");
+            source.Insert(Enumerable.Range(1, 5).Select(id => new BsonDocument { ["_id"] = id, ["v"] = new BsonVector(new[] { 1f, id }) }));
+
+            var copied = db.GetCollection("target").Insert(source.Query().WhereNear("$.v", new[] { 1f, 1f }, 10).ToEnumerable());
+
+            copied.Should().Be(5);
+            db.GetCollection("target").Count().Should().Be(5);
+        }
+
+        private static Exception OnThread(Action action)
+        {
+            Exception failure = null;
+            var thread = new Thread(() => failure = Record.Exception(action));
+            thread.Start();
+            thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue();
+            return failure;
         }
     }
 }
