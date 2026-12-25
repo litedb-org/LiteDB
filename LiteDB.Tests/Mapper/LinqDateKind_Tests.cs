@@ -26,7 +26,11 @@ namespace LiteDB.Tests.Mapper
             var events = db.GetCollection<Event>();
 
             // noon in UTC has the same calendar date in both zones
-            for (var day = 0; day < 5; day++) events.Insert(new Event { Id = day + 1, At = new DateTime(2024, 3, 10 + day, 12, 0, 0, DateTimeKind.Utc) });
+            for (var day = 0; day < 5; day++)
+            {
+                var at = new DateTime(2024, 3, 10 + day, 12, 0, 0, DateTimeKind.Utc);
+                events.Insert(new Event { Id = day + 1, At = at, Days = new List<Day> { new Day { At = at } } });
+            }
 
             var cutoff = _utc;
 
@@ -46,6 +50,19 @@ namespace LiteDB.Tests.Mapper
                 Find(events, x => x.At.Date.AddDays(1) == cutoff.Date).Should().Equal(2);
                 Find(events, x => new DateTime(x.At.Year, x.At.Month, x.At.Day) == cutoff.Date).Should().Equal(3);
                 Find(events, x => (DateTime?)x.At.Date == cutoff.Date).Should().Equal(3);
+                Find(events, x => new[] { cutoff.Date, cutoff.AddDays(1).Date }.Contains(x.At.Date)).Should().Equal(3, 4);
+                Find(events, x => x.Days.Max(day => day.At.Date) < cutoff.Date).Should().Equal(1, 2);
+                Find(events, x => cutoff.Date > x.Days.Min(day => day.At.Date)).Should().Equal(1, 2);
+                Find(events, x => x.Days.Select(day => day.At.Date).Max() < cutoff.Date).Should().Equal(1, 2);
+                Find(events, x => x.Days.Select(day => day.At.Date).ToArray().First() == cutoff.Date).Should().Equal(3);
+                Find(events, x => x.Days.Select(day => day.At.Date).Any(day => day == cutoff.Date)).Should().Equal(3);
+                Find(events, x => x.Days.Select(day => day.At.Date).Any(day => day.Equals(cutoff.Date))).Should().Equal(3);
+                Find(events, x => x.Days.Select(day => day.At.Date).Any(day => cutoff.Date == day)).Should().Equal(3);
+                Find(events, x => x.Days.Select(day => day.At.Date).All(day => day >= cutoff.Date)).Should().Equal(3, 4, 5);
+                Find(events, x => x.Days.Select(day => day.At.Date).Where(day => day > cutoff.Date).Count() == 1).Should().Equal(4, 5);
+                Find(events, x => x.Days.Select(day => day.At.Date).Contains(cutoff.Date)).Should().Equal(3);
+                Find(events, x => x.Days.Select(day => day.At.Date).ToArray().Contains(cutoff.Date)).Should().Equal(3);
+                Find(events, x => x.Days.Any(day => day.At.Date == cutoff.Date)).Should().Equal(3);
             }
 
             events.DeleteMany(x => x.At.Date < cutoff.Date).Should().Be(2);
@@ -82,6 +99,9 @@ namespace LiteDB.Tests.Mapper
                 Kind(x => x.At.Date == cutoff).Should().Be(DateTimeKind.Utc);
                 // as in 5.0.21, which bound the variable as it is
                 Kind(x => x.At.Date == date).Should().Be(DateTimeKind.Utc);
+                Kind(x => x.Days.Any(day => day.At == cutoff.Date)).Should().Be(DateTimeKind.Utc);
+                Kind(x => x.Days.Select(day => day.At).Contains(cutoff.Date)).Should().Be(DateTimeKind.Utc);
+                Kind(x => x.Days.Select(day => day.At).Any(day => day == cutoff.Date)).Should().Be(DateTimeKind.Utc);
             }
 
             // the cached translation removes the kind of each new value
@@ -95,6 +115,12 @@ namespace LiteDB.Tests.Mapper
         public class Event
         {
             public int Id { get; set; }
+            public DateTime At { get; set; }
+            public List<Day> Days { get; set; }
+        }
+
+        public class Day
+        {
             public DateTime At { get; set; }
         }
     }

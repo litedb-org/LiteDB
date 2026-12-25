@@ -110,7 +110,7 @@ namespace LiteDB.Engine
             }
         }
 
-        internal static void Complete(string filename, bool mapped = false)
+        internal static void Complete(string filename, bool mapped = false, int timeoutSeconds = MarkerDeleteTimeoutSeconds)
         {
 #if DEBUG || TESTING
             Reachability.FaultPoint("before-recovery-marker-delete");
@@ -120,7 +120,7 @@ namespace LiteDB.Engine
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
-            FileHelper.Exec(MarkerDeleteTimeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
+            FileHelper.Exec(timeoutSeconds, () => File.Delete(GetMarkerFilename(filename)));
             if (mapped)
             {
                 try { NativeFileSync.SyncDirectory(Path.GetDirectoryName(filename)); }

@@ -833,6 +833,17 @@ the next section; some of them break 5.0.21-compiled callers as well.
   computes the value: `x.Length > end - start` works. A converter registered with
   `BsonMapper.RegisterType` keeps the members and operators of its type available,
   because only the application knows what it stores.
+- **Casts of captured numbers follow C#.** `x.Day < (int)span.TotalDays` with 10.75 days
+  means `x.Day < 10`. 5.0.21 rounded to 11, so `DeleteMany` deleted a document too many,
+  and ignored casts such as `(byte)number`. A cast of a member, `(int)x.Price`, still
+  rounds, as in 5.0.21.
+- **A captured value that cannot be computed fails the query only when a document needs
+  it**, with `LiteException`: `to == null || x.At.Date <= to.Value.Date` works with a null
+  `to`. A plain call of your own code that throws, such as `x.Name == Normalize(name)`,
+  still fails while the query is translated.
+- **Dates.** `x.At.Date <= utcValue.Date` compares calendar dates, as in 5.0.21, also in
+  lists. A plain member is compared by the instant: outside UTC, `x.At >= utcValue.Date`
+  starts at midnight UTC, where 5.0.21 used midnight of the local time zone.
 - **Invalid text in a query throws** `LiteException` instead of becoming null:
   `x.At > DateTime.Parse(text)`, and the same for the other parsers (`int.Parse`,
   `Guid.Parse`, `new ObjectId(text)`, `Convert.ToDateTime` and so on). 5.0.21 compared
@@ -986,6 +997,6 @@ texts, which 5.0.21 read, are refused with `LiteException` 203 (`UNEXPECTED_TOKE
 - a text that is one string without its closing quote: `'abc`.
 
 The expression function `JSON()` returns null for such a text, as for any text it cannot
-read. Reading several values from one reader is unchanged: `new JsonReader(textReader)`
+read. Several values can still be read from one reader: `new JsonReader(textReader)`
 returns one after the other, and `JsonSerializer.Deserialize(TextReader)` returns the first
-without looking at what follows.
+without looking at what follows. The rules for backslashes, `\u` and quotes hold there too.

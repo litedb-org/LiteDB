@@ -115,13 +115,6 @@ namespace LiteDB.Client.Shared
             return inherited.Length == 0 ? inherited : null;
         }
 
-        /// <summary>Whether new files in the directory get a default ACL from it (Linux), or may get one.</summary>
-        internal static bool HandsDownAcl(string directory)
-        {
-            using var handle = Open(string.IsNullOrEmpty(directory) ? "." : directory);
-            return handle.IsInvalid || ReadAttribute(handle, DefaultAcl) != null;
-        }
-
         /// <summary>
         /// The POSIX access ACL of an open file (Linux). Null when it only has mode bits. Empty when there may
         /// be one that could not be read, or that changed meanwhile.

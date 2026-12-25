@@ -154,7 +154,7 @@ namespace LiteDB.Client.Direct
 #if DEBUG || TESTING
                             BeforeHostWait?.Invoke(settings.Filename);
 #endif
-                            Monitor.Wait(Gate);
+                            UninterruptedLock.WaitOn(Gate);
                         }
                         else if (!admission.Admits(settings.ReadOnly))
                         {
@@ -327,6 +327,12 @@ namespace LiteDB.Client.Direct
             }
         }
 
+        /// <summary>Inside maintenance, which keeps every other thread's final release out.</summary>
+        internal void RequireOpen()
+        {
+            if (_closed) throw LiteException.EngineDisposed();
+        }
+
         /// <summary>
         /// Inside maintenance, before a rebuild and before the core opens its files again: the file at the path
         /// is the one this process holds its locks on. It is not after a move, a delete or a replacement from
@@ -334,7 +340,7 @@ namespace LiteDB.Client.Direct
         /// </summary>
         internal void RequireAdmittedFile()
         {
-            if (_closed) throw LiteException.EngineDisposed();
+            this.RequireOpen();
             _admission.EnsureValid();
             if (!_admission.HoldsFileAtPath()) throw _admission.FileReplaced("Direct");
         }

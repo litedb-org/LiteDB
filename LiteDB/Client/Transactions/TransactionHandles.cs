@@ -211,7 +211,7 @@ namespace LiteDB
                     while (_active.Count == 0 && _pending != 0)
                     {
                         if (Overdue(out var left)) return false;
-                        Monitor.Wait(_gate, left);
+                        UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(left));
                     }
                     if (_active.Count == 0) return true;
                     active = _active.ToArray();

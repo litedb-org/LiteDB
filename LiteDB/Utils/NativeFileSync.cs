@@ -67,7 +67,8 @@ namespace LiteDB
             // A caller's FileStream subclass that overrides Flush(bool) defines its own sync.
             if (_windows || _nativeUnavailable || RuntimeSyncSimulated || OverridesFlush(stream))
             {
-                stream.Flush(true);
+                try { stream.Flush(true); }
+                catch (Exception ex) when (MarkFailedSync(ex)) { throw; }
                 return;
             }
 
@@ -84,6 +85,42 @@ namespace LiteDB
             stream.Flush(false);
             var errno = Sync(stream.SafeFileHandle, stream.Name, fsync, fcntl);
             if (errno != 0) throw new FileSyncException(stream.Name, errno, _bsd);
+        }
+
+        private const string FailedSyncDataKey = "LiteDB.FailedSync";
+
+        /// <summary>
+        /// For an exception filter, always false. A stream's own flush first writes its buffer and then syncs, and
+        /// says the same for both. A full disk refuses the write; anything else counts as a sync that failed.
+        /// </summary>
+        internal static bool MarkFailedSync(Exception error)
+        {
+            if (!IsDiskFull(error)) error.Data[FailedSyncDataKey] = true;
+            return false;
+        }
+
+        /// <summary>
+        /// A device did not save what it was asked to sync: what was written may exist only in the OS cache, and a
+        /// later sync that succeeds does not prove it saved. Not storage that cannot sync at all (#2242).
+        /// </summary>
+        internal static bool IsFailedSync(Exception error)
+        {
+            if (error == null) return false;
+            if (error is AggregateException several)
+            {
+                foreach (var inner in several.InnerExceptions) if (IsFailedSync(inner)) return true;
+                return false;
+            }
+            return (error is FileSyncException sync ? !sync.IsUnsupported : error.Data.Contains(FailedSyncDataKey)) || IsFailedSync(error.InnerException);
+        }
+
+        private static bool IsDiskFull(Exception error)
+        {
+            if (!(error is IOException)) return false;
+            var code = error.HResult & 0xFFFF;
+            // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED; on Unix ENOSPC and EDQUOT.
+            if (error.HResult < 0) return code == 0x27 || code == 0x70 || code == 0x50F;
+            return !_windows && (code == 28 || code == (_bsd ? 69 : 122));
         }
 
         // Only exact FileStreams use this path. Their managed buffers have already

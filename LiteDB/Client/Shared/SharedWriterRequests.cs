@@ -197,7 +197,13 @@ namespace LiteDB.Client.Shared
 
         private void Retire()
         {
-            _renewal?.Dispose();
+            // The caller has the mutex by now, and an exception would replace the pin it is about to return:
+            // nobody would give the mutex back.
+            UninterruptedLock.Finish(() =>
+            {
+                Stage("request-retiring");
+                _renewal?.Dispose();
+            });
             _renewal = null;
             _ticket = 0;
             _authority.Map.Store(_authority.Block + SharedMemoryLayout.TenureRequest, 0);

@@ -193,7 +193,9 @@ namespace LiteDB.Tests.Engine
             Task second;
             try
             {
-                classifying.Wait(Limit).Should().BeTrue();
+                // An open that is refused never gets there (Shared under Unix Native AOT): fail with its own error.
+                SpinWait.SpinUntil(() => classifying.IsSet || first.IsCompleted, Limit).Should().BeTrue();
+                if (first.IsCompleted) first.GetAwaiter().GetResult();
                 second = Run(() => Create(2));
             }
             finally { go.Set(); }

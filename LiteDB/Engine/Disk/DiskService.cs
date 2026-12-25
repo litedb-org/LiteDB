@@ -88,6 +88,7 @@ namespace LiteDB.Engine
                 {
                     if (settings.ExistingFileOnly)
                         throw new FileNotFoundException("The database file is missing or empty.", settings.Filename);
+                    settings.RequireLogName();
                     if (settings.ReadOnly)
                     {
                         // Open missing sources only to preserve the underlying path error.
@@ -120,6 +121,10 @@ namespace LiteDB.Engine
 
                 _dataTrailingLength = dataLength % PAGE_SIZE;
                 _dataLength = dataLength - _dataTrailingLength - PAGE_SIZE;
+
+                // Unix: a log that 5.x left behind can be readable for more accounts than the data file.
+                if (settings.LogStream == null && _dataFactory is FileStreamFactory && !settings.ReadOnly && !_readOnlyStorage)
+                    LiteDB.Client.Shared.DatabaseFileRights.Narrow(FileHelper.GetLogFile(settings.Filename), settings.Filename);
 
                 if (_logFactory.Exists())
                 {

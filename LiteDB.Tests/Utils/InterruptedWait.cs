@@ -36,7 +36,7 @@ namespace LiteDB.Tests
         }
 
         /// <summary>Interrupt this thread now; it notices at its next wait, the one for <paramref name="gate"/>
-        /// (a monitor or a ReaderWriterLockSlim; none: whatever the call waits for).</summary>
+        /// (a monitor or a ReadWriteLock; none: whatever the call waits for).</summary>
         internal static InterruptedWait Arm(object gate = null) => new InterruptedWait(gate);
 
         /// <summary>The interrupt reached a wait that goes on.</summary>
@@ -44,14 +44,15 @@ namespace LiteDB.Tests
 
         private void Hold(object gate, ManualResetEventSlim held)
         {
-            var slim = gate as ReaderWriterLockSlim;
-            if (slim != null) slim.EnterWriteLock(); else Monitor.Enter(gate);
+            var both = gate as ReadWriteLock;
+            var ignored = false;
+            if (both != null) both.Enter(true, ref ignored); else Monitor.Enter(gate);
             try
             {
                 held.Set();
                 _reached.Wait(Limit);
             }
-            finally { if (slim != null) slim.ExitWriteLock(); else Monitor.Exit(gate); }
+            finally { if (both != null) both.Exit(true); else Monitor.Exit(gate); }
         }
 
         /// <summary>The call is over: it met the interrupt at that lock, and its thread has it back.</summary>

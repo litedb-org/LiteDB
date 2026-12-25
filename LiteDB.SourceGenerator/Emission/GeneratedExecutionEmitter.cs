@@ -165,7 +165,7 @@ internal static class GeneratedExecutionEmitter
             var className = model.TypeName.Substring(model.TypeName.LastIndexOfAny(['.', ':']) + 1).TrimStart('@');
             var memberLiteral = SymbolDisplay.FormatLiteral(className + "." + property.Name, true);
             source.Append("                entity.").Append(property.Identifier).Append(" = global::LiteDB.GeneratedConversion.Read(").Append(value).Append(", ").Append(memberLiteral)
-                .Append(", static value => ").Append(GetDeserializeExpression(property)).AppendLine(");");
+                .Append(", value => ").Append(GetDeserializeExpression(property)).AppendLine(");");
         }
         source.AppendLine("            }");
         if (property.IsNullableScalar || IsReferenceScalar(property.ScalarKind) ||

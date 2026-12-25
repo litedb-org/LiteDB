@@ -44,7 +44,9 @@ reports `original-restored`, `replacement-published` or `incomplete`. Additional
 recovery errors are in its `Data["LiteDB.Rebuild.RollbackErrors"]` aggregate. A failure to remove the marker
 also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
-and sync clients briefly open a newly written file on Windows.
+and sync clients briefly open a newly written file on Windows. Every rename of the
+installation waits as long. The undo of a failed installation and the removal of its
+marker share a limit of about 30 seconds, because access stays blocked when it fails too.
 
 ## The connection after a failed rebuild
 
@@ -55,7 +57,7 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
   opened again with the password and collation it had.
 - The replacement is live: it is opened with the requested password and collation.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
-  empty or not the one this process holds its locks on, the device reported a failed sync of the log when the
+  empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
   engine closed, or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.

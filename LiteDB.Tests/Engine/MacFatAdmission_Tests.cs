@@ -399,6 +399,22 @@ namespace LiteDB.Tests.Engine
         }
 
         [MacFatStorageFact]
+        public void A_rebuild_leaves_a_foreign_file_at_the_path_alone()
+        {
+            using (var other = new LiteDatabase(At("foreign.db"))) other.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 100 });
+            var foreign = File.ReadAllBytes(At("foreign.db"));
+            using (var writer = new LiteDatabase(At("replaced.db")))
+            {
+                writer.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
+                File.Move(At("replaced.db"), At("moved.db"));
+                File.WriteAllBytes(At("replaced.db"), foreign);
+                Record.Exception(() => writer.Rebuild()).Should().NotBeNull();
+                File.ReadAllBytes(At("replaced.db")).Should().Equal(foreign);
+            }
+            File.ReadAllBytes(At("replaced.db")).Should().Equal(foreign);
+        }
+
+        [MacFatStorageFact]
         public async Task A_Shared_rebuild_keeps_the_folder_and_admits_peers_after()
         {
             var shared = new ConnectionString { Filename = At("shared.db"), Connection = ConnectionType.Shared, SharedOneFile = false };

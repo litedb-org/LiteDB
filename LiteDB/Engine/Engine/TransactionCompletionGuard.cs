@@ -16,6 +16,9 @@ namespace LiteDB.Engine
         {
             TransactionService transaction;
             var state = Volatile.Read(ref _state);
+#if TESTING
+            AfterStateRead?.Invoke();
+#endif
             try { transaction = _monitor.EnterTransaction(false, false, out _); }
             catch (Exception ex) when (state.ClosedCallError(ex) != null) { throw state.ClosedCallError(ex) ?? ex; }
 

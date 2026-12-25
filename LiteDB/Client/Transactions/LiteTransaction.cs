@@ -61,7 +61,7 @@ namespace LiteDB
         /// <summary>Wait up to <paramref name="milliseconds"/> for an executing call to return.</summary>
         internal void WaitForCallExit(int milliseconds)
         {
-            using (UninterruptedLock.Enter(_gate)) if (_executing != null) Monitor.Wait(_gate, milliseconds);
+            using (UninterruptedLock.Enter(_gate)) if (_executing != null) UninterruptedLock.WaitOn(_gate, TimeSpan.FromMilliseconds(milliseconds));
         }
 
         /// <summary>Database close: refuse calls not yet admitted; an idle handle then stays idle.</summary>

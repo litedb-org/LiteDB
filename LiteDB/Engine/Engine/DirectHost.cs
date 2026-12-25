@@ -18,7 +18,10 @@ namespace LiteDB.Engine
             _header = core._header;
             _sortDisk = core._sortDisk;
             _sequences = core._sequences;
-            _monitor = monitor;
+            // A full fence between this write and the look at the mark of a Dispose, which sets it and then reads the
+            // monitor: one of the two sees the other.
+            System.Threading.Interlocked.Exchange(ref _monitor, monitor);
+            if (System.Threading.Volatile.Read(ref _disposing) != 0) monitor.Refuse();
             if (_lifetime != null) _lifetime.Owner = _monitor;
             _systemCollections = new Lazy<System.Collections.Generic.Dictionary<string, SystemCollection>>(this.CreateSystemCollections);
 #if TESTING

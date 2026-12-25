@@ -21,7 +21,7 @@ namespace LiteDB.Engine
                     this.ThrowIfDisposedLocked();
                     while (_index.TryGetValue(key, out var loading) && loading.State == FrameState.Loading)
                     {
-                        Monitor.Wait(_sync);
+                        UninterruptedLock.WaitOn(_sync);
                         this.ThrowIfDisposedLocked();
                     }
                     if (_index.TryGetValue(key, out readable))

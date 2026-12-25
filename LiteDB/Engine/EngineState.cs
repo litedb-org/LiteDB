@@ -58,6 +58,9 @@ namespace LiteDB.Engine
         internal Exception ClosedCallError(Exception ex) =>
             this.ClosedUnderCall(ex) ? LiteException.CallCutOff(ex) : ex is ObjectDisposedException ? this.Failure : null;
 
+        /// <summary>A device sync of the data file or the log that failed when a rebuild closed this engine, or null.</summary>
+        internal Exception FailedCloseSync { get; set; }
+
         /// <summary>The failure that stopped this engine, or null.</summary>
         internal Exception Failure => Volatile.Read(ref _exception);
 

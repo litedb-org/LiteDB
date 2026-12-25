@@ -42,6 +42,15 @@ namespace LiteDB.Engine
         internal void EnterHandleCall(HandleCallLifetime call) => _handleOperations.Enter(call);
         internal void ExitHandleCall(HandleCallLifetime call) => _handleOperations.Exit(call);
 
+        /// <summary>
+        /// Admit nothing more: a Dispose began on the monitor this one replaces, and waits for the rebuild.
+        /// </summary>
+        internal void Refuse()
+        {
+            _handleOperations.Refuse();
+            Interlocked.Exchange(ref _ordinaryEnded, 1);
+        }
+
         internal void DrainHandleCalls()
         {
             _handleOperations.Refuse();
