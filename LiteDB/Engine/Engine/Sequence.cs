@@ -21,8 +21,8 @@ namespace LiteDB.Engine
                 // emtpy collection, return 1
                 if (lastId.IsMinValue) return 1;
 
-                // if lastId is not number, throw exception
-                if (!lastId.IsNumber)
+                // if lastId is not number (or too large to count on), throw exception
+                if (!IsSequence(lastId))
                 {
                     throw new LiteException(0, $"It's not possible use AutoId={autoId} because '{snapshot.CollectionName}' collection contains not only numbers in _id index ({lastId}).");
                 }
@@ -47,12 +47,15 @@ namespace LiteDB.Engine
         /// </summary>
         private void SetSequence(Snapshot snapshot, BsonValue newId)
         {
+            // such an _id is valid, but no sequence can continue from it
+            if (!IsSequence(newId)) return;
+
             _sequences.AddOrUpdate(snapshot.CollectionName, (s) =>
             {
                 var lastId = this.GetLastId(snapshot);
 
                 // create new collection based with max value between last _id index key or new passed _id
-                if (lastId.IsNumber)
+                if (IsSequence(lastId))
                 {
                     return Math.Max(lastId.AsInt64, newId.AsInt64);
                 }
@@ -68,6 +71,17 @@ namespace LiteDB.Engine
                 // return max value between current sequence value vs new inserted value
                 return Math.Max(value, newId.AsInt64);
             });
+        }
+
+        /// <summary>
+        /// Test if an _id is a number that fits into Int64
+        /// </summary>
+        private static bool IsSequence(BsonValue id)
+        {
+            if (id.IsDouble) return id.AsDouble >= long.MinValue && id.AsDouble < long.MaxValue;
+            if (id.IsDecimal) return id.AsDecimal >= long.MinValue && id.AsDecimal <= long.MaxValue;
+
+            return id.IsNumber;
         }
 
         /// <summary>

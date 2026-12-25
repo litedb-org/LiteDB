@@ -29,7 +29,11 @@ Valid names never change. The same file always gives the same names. Change the 
   same keys as in v4. This is not reported. In your queries, write `$.["first-name"]` too.
 - **Keys:** if an imported document has a key that an index cannot hold any more (`MinValue`, `MaxValue`, or a function
   fails), the index is left out. The documents are complete.
-- **Expression:** an index is left out if its expression is not valid any more (for example `&&` or `ALL(...)`), or if
-  the file could not store it without changing its meaning.
+- **Expression:** an index is left out if its expression is not valid any more (for example `ALL(...)`), or if the file
+  could not store it as it is. The same applies if the indexes of a collection need more space than its page has, which
+  takes many long expressions.
+- **Not reported:** v4 ignores the rest of an expression behind a comparison, so an index on `$.a = 1` or `$.a && $.b` is
+  created on `$.a`. A second index on `$._id` is left out, because the `_id` index does the same. Functions and operators
+  follow the rules of the current version, so an index can have other keys than in v4 (`$.date + 1`, `STRING($.long)`).
 
 Tests: [Issue2823_Names_Tests](../LiteDB.Tests/Issues/Issue2823_Names_Tests.cs).

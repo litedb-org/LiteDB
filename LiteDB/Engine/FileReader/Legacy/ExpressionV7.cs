@@ -1,12 +1,14 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace LiteDB.Engine
 {
     /// <summary>
-    /// Translates the parts of a v4 index expression that the current parser accepts with another meaning:
-    /// `$.first-name` is one field in v4 and a subtraction now. Everything else stays as it is.
+    /// Translates the syntax of a v4 index expression that the current parser reads in another way: `$.first-name` is one
+    /// field in v4 and a subtraction now. Functions and operators are not translated: they follow the current rules.
     /// </summary>
     internal static class ExpressionV7
     {
@@ -16,40 +18,58 @@ namespace LiteDB.Engine
         private static readonly Regex _tokens = new Regex(
             @"(?<text>'[^']*')|" +
             @"(?<root>[\$@])(\.?(?<field>" + FIELD + @"))?(\.(?<field>" + FIELD + @"))*|" +
-            @"(?<open>\[)|" +
+            @"(?<open>[\[\(\{])|" +
             @"(?<close>\])(\.(?<field>" + FIELD + @"))*|" +
-            @"(?<minus>-)(?=-)", RegexOptions.ExplicitCapture);
+            @"(?<close>[\)\}])|" +
+            @"(?<minus>-)(?=-)|" +
+            // what ends an expression in v4: a comparison, or a value behind a value
+            @"(?<end>[=!<>&\|,]|(?<=[\w\]\)\}'\$])\s+(?=[\w'\$@\[\{]))", RegexOptions.ExplicitCapture);
 
         /// <exception cref="LiteException">The expression has a field that the current syntax cannot name</exception>
         public static string Translate(string expression)
         {
+            var result = new StringBuilder();
             var brackets = new Stack<int>();
+            var position = 0;
 
-            return _tokens.Replace(expression, token =>
+            foreach (Match token in _tokens.Matches(expression))
             {
-                // a backslash is an escape character in the current version only
-                if (token.Groups["text"].Success) return token.Value.Replace(@"\", @"\\");
-
-                // two of them start a comment in the current version
-                if (token.Groups["minus"].Success) return "- ";
-
-                if (token.Groups["open"].Success)
+                // v4 ignores the rest of an index expression behind such a token, unless it is in brackets
+                if (brackets.Count == 0 && (token.Groups["end"].Success || token.Groups["close"].Success))
                 {
-                    brackets.Push(token.Index + 1);
-                    return token.Value;
+                    return result.Append(expression, position, token.Index - position).ToString();
                 }
 
-                var fields = token.Groups["field"].Captures.Cast<Capture>().Select(x => FormatField(x.Value)).ToList();
+                result.Append(expression, position, token.Index - position);
+                result.Append(Translate(expression, token, brackets));
 
-                if (token.Groups["root"].Success) return token.Groups["root"].Value + string.Concat(fields);
+                position = token.Index + token.Length;
+            }
 
-                // behind [*] or a filter starts a new expression, where a bracket would be an array
-                var start = brackets.Count > 0 ? brackets.Pop() : token.Index;
-                var isElement = Regex.IsMatch(expression.Substring(start, token.Index - start), @"^\s*-?\d+\s*$");
-                var current = !isElement && fields.Count > 0 && fields[0].StartsWith(".[") ? ".@" : "";
+            return result.Append(expression, position, expression.Length - position).ToString();
+        }
 
-                return "]" + current + string.Concat(fields);
-            });
+        private static string Translate(string expression, Match token, Stack<int> brackets)
+        {
+            // a backslash is an escape character in the current version only
+            if (token.Groups["text"].Success) return token.Value.Replace(@"\", @"\\");
+
+            // two of them start a comment in the current version
+            if (token.Groups["minus"].Success) return "- ";
+
+            if (token.Groups["open"].Success) brackets.Push(token.Index + 1);
+
+            if (token.Groups["open"].Success || token.Groups["end"].Success) return token.Value;
+
+            var fields = string.Concat(token.Groups["field"].Captures.Cast<Capture>().Select(x => FormatField(x.Value)));
+
+            if (token.Groups["root"].Success) return token.Groups["root"].Value + fields;
+
+            // behind [*] or a filter starts a new expression, where a bracket would be an array
+            var start = brackets.Pop();
+            var isElement = Regex.IsMatch(expression.Substring(start, token.Index - start), @"^\s*-?\d+\s*$");
+
+            return token.Groups["close"].Value + (!isElement && fields.StartsWith(".[", StringComparison.Ordinal) ? ".@" : "") + fields;
         }
 
         private static string FormatField(string name)

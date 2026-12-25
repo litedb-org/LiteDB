@@ -27,7 +27,7 @@ To keep keys that differ only in case, upgrade with a case-sensitive collation, 
 
 ## The report
 
-Each row of `_rebuild_errors` has the usual fields and, if it is known, `collection`. A row for a document also has:
+Each row of `_rebuild_errors` has the usual fields. A row for a document also has:
 
 | Field | Content |
 | --- | --- |
@@ -41,7 +41,8 @@ nested deeper than 100 levels, and for one close to the document size limit of 1
 of all its rows in the order of `part`.
 
 Rows have numbers as `_id`. If the v4 file already has a collection named `_rebuild_errors`, they get ObjectIds and are
-added to it, and its unique indexes become ordinary ones.
+added to it. Its indexes, except `_id`, are then left out and reported, because a report row could have a key that they
+refuse.
 
 A rebuild of a v5 file is unchanged: a new collation that makes two keys equal fails and leaves the database as it was.
 

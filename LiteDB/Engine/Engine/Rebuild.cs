@@ -121,7 +121,7 @@ namespace LiteDB.Engine
                     }
 
                     // first create all user indexes (exclude _id index)
-                    foreach (var index in duplicates?.Indexes ?? reader.GetIndexes(collection))
+                    foreach (var index in duplicates?.GetIndexes() ?? reader.GetIndexes(collection))
                     {
                         if (index.IndexType == 1)
                         {

@@ -137,6 +137,87 @@ namespace LiteDB.Tests.Issues
             });
         }
 
+        private static void Rebuild(BsonDocument[] docs, IndexInfo[] indexes, Action<LiteDatabase, List<string>> assert, string name = "rows")
+        {
+            var reader = new FakeReader();
+            reader.Collections[name] = docs;
+            reader.Indexes[name] = indexes;
+
+            Rebuild(reader, db => assert(db, db.GetCollection("$indexes").FindAll().Where(x => x["collection"] == name).Select(x => x["name"].AsString).ToList()));
+        }
+
+        private static IndexInfo Index(string name, string expression) => new IndexInfo { Name = name, Expression = expression };
+
+        [Fact]
+        public void One_document_can_prevent_several_indexes()
+        {
+            var doc = new BsonDocument { ["_id"] = 1, ["p"] = BsonValue.MinValue, ["q"] = BsonValue.MaxValue, ["l"] = new BsonArray { 1, BsonValue.MaxValue }, ["s"] = "text" };
+
+            // IIF throws an InvalidCastException for a text
+            Rebuild(new[] { doc }, new[] { Index("p", "$.p"), Index("q", "$.q"), Index("l", "$.l[*]"), Index("i", "IIF($.s,1,2)"), Index("s", "$.s") }, (db, indexes) =>
+            {
+                indexes.Should().BeEquivalentTo("_id", "s");
+                db.GetCollection("_rebuild_errors").Count().Should().Be(4);
+            });
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Key_of_the_maximum_length_is_accepted(int excess)
+        {
+            // the length counts a type and a length byte
+            var doc = new BsonDocument { ["_id"] = 1, ["s"] = new string('x', 1023 - 2 + excess) };
+
+            Rebuild(new[] { doc }, new[] { Index("s", "$.s") }, (db, indexes) => indexes.Count.Should().Be(2 - excess));
+        }
+
+        [Fact]
+        public void Indexes_that_do_not_fit_into_the_page_are_left_out()
+        {
+            var fields = Enumerable.Range(10, 15).Select(i => "f" + i + new string('x', 600)).ToArray();
+
+            Rebuild(new[] { new BsonDocument { ["_id"] = 1 } }, fields.Select((x, i) => Index("i" + i, "$." + x)).ToArray(), (db, indexes) =>
+            {
+                indexes.Count.Should().BeInRange(10, 14);
+                db.GetCollection("_rebuild_errors").Count().Should().Be(16 - indexes.Count);
+            });
+        }
+
+        [Fact]
+        public void Duplicate_outside_of_the_stored_files_has_no_hint_about_chunks()
+        {
+            Rebuild(new[] { new BsonDocument { ["_id"] = "a", ["v"] = 1 }, new BsonDocument { ["_id"] = "a", ["v"] = 2 } }, new IndexInfo[0], (db, _) =>
+                db.GetCollection("_rebuild_errors").FindAll().Single()["message"].AsString.Should().NotContain("chunks"));
+        }
+
+        [Fact]
+        public void Report_name_is_recognized_in_any_case()
+        {
+            Rebuild(new[] { Row("text"), Row("TEXT") }, new IndexInfo[0], (db, _) => db.GetCollection("_rebuild_errors").Count().Should().Be(2), "_Rebuild_Errors");
+        }
+
+        [Fact]
+        public void Chunks_with_an_unusual_id_are_ordinary_documents()
+        {
+            var reader = new FakeReader();
+            reader.Collections["_files"] = new[] { Row("a") };
+            reader.Collections["_chunks"] = new[] { Row("a"), Row(1), Row(new BsonDocument { ["f"] = 1 }) };
+
+            Rebuild(reader, db => db.GetCollection("_chunks").Count().Should().Be(3));
+        }
+
+        [Fact]
+        public void Report_row_with_a_key_that_an_old_index_refuses_does_not_stop_the_upgrade()
+        {
+            var reader = new FakeReader();
+            reader.Collections["_rebuild_errors"] = new[] { new BsonDocument { ["_id"] = "a", ["message"] = "old" } };
+            reader.Collections["rows"] = new[] { Row(new string('a', 900)), Row(new string('A', 900)) };
+            reader.Indexes["_rebuild_errors"] = new[] { Index("message", "$.message") };
+
+            Rebuild(reader, db => db.GetCollection("_rebuild_errors").Count().Should().Be(3));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -154,7 +235,8 @@ namespace LiteDB.Tests.Issues
                 var rows = db.GetCollection("_rebuild_errors").FindAll().ToList();
                 rows.Where(x => !x.ContainsKey("buildId")).Select(x => x["_id"].ToString()).Should().BeEquivalentTo("\"text\"", "1", "2");
                 rows.Where(x => x.ContainsKey("documentId")).Select(x => x["documentId"].AsString).Should().BeEquivalentTo("A", "B", "TEXT", "A");
-                rows.Should().HaveCount(3 + 4 + 1, "one row tells that the index is not unique any more");
+                rows.Should().HaveCount(3 + 4 + 1, "one row tells that the index was not created");
+                db.GetCollection("$indexes").FindAll().Count(x => x["collection"] == "_rebuild_errors").Should().Be(1);
             });
         }
 

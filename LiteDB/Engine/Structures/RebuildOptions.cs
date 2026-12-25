@@ -88,6 +88,7 @@ namespace LiteDB.Engine
                 ["positionID"] = (long)x.Position,
                 ["origin"] = x.Origin.ToString(),
                 ["pageType"] = x.PageType.ToString(),
+                ["collection"] = x.Collection,
                 ["message"] = x.Message,
                 ["exception"] = new BsonDocument
                 {
@@ -99,7 +100,6 @@ namespace LiteDB.Engine
                 },
             };
 
-            if (x.Collection != null) doc["collection"] = x.Collection;
             if (x.DocumentId != null) doc["documentId"] = x.DocumentId;
             if (x.KeptId != null) doc["keptId"] = x.KeptId;
             if (x.Document != null) doc["document"] = x.Document;

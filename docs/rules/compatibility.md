@@ -155,7 +155,7 @@ A v4 upgrade keeps or reports every document. For duplicate keys see
 [the rules](../v4-upgrade-duplicates.md): the v7 reader must return documents in the order of the v4 `_id` index, because
 the first copy is kept, and chunks must follow the file id that was kept. Names and index expressions that the current
 version refuses or reads differently follow [these rules](../v4-upgrade-names.md): the same file always gives the same
-names, two names never become one, and an index that cannot keep its meaning is left out and reported. A rebuild of a v5 file still fails on a duplicate.
+names, two names never become one, and an index that cannot be created or stored is left out and reported. A rebuild of a v5 file still fails on a duplicate.
 
 ## Compact Document Storage
 `CompactStorageMode.Auto` writes compact documents when beneficial and lazily

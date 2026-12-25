@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using FluentAssertions;
@@ -117,6 +118,16 @@ namespace LiteDB.Tests.Issues
         [InlineData("$.a[@.b[0].c-d = 1].e", "$.a[@.b[0].[\"c-d\"] = 1].e")]
         [InlineData("UPPER($.a-b) + 'x\\y$.a-b'", "UPPER($.[\"a-b\"]) + 'x\\\\y$.a-b'")]
         [InlineData("$", "$")]
+        [InlineData("$.a[ 0 ].b-c", "$.a[ 0 ].[\"b-c\"]")]
+        [InlineData("$.a = 1", "$.a ")]
+        [InlineData("$.a>=1", "$.a")]
+        [InlineData("$.a && $.b", "$.a ")]
+        [InlineData("$.a like 'x'", "$.a")]
+        [InlineData("$.a, $.b", "$.a")]
+        [InlineData("($.a + 1) = 2", "($.a + 1) ")]
+        [InlineData("UPPER ($.a) in $.b", "UPPER ($.a)")]
+        [InlineData("$.a)", "$.a")]
+        [InlineData("$.a[@.b like 'x' and @.c != 1].d", "$.a[@.b like 'x' and @.c != 1].d")]
         public void Expressions_keep_their_v4_meaning(string source, string expected)
         {
             var translated = ExpressionV7.Translate(source);
@@ -154,6 +165,31 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void Name_that_stays_the_same_is_not_reported_and_a_damaged_collection_is_reported_with_its_new_name()
+        {
+            using var file = new Issue2823_Tests.V4File("names.db");
+
+            var bytes = file.Source.ToArray();
+            // field and expression "2nd" => "_1x", which only needs its underscore
+            foreach (var position in Issue2823_Tests.FindAll(bytes, "2nd").ToList()) Encoding.ASCII.GetBytes("_1x").CopyTo(bytes, position);
+            // the page of "my-data": the length of its first index field
+            var page = Issue2823_Tests.FindAll(bytes, "my-data").Select(x => x / 4096 * 4096).Single(x => bytes[x + 4] == 2);
+            bytes[Issue2823_Tests.FindAll(bytes, "_id=").First(x => x > page) - 2] = 0x7f;
+            file.Write(bytes);
+
+            using var db = file.Open();
+            Indexes(db, "fields").Keys.Should().Contain("_1x");
+            Errors(db).Where(x => x["collection"] == "fields").Should().ContainSingle();
+
+            // the damage loses the documents of this collection only
+            db.GetCollection("my_data").Count().Should().Be(1);
+            db.GetCollection("my_data_2").Count().Should().Be(0);
+            db.GetCollection("indexes").Count().Should().Be(1);
+            Errors(db).Should().Contain(x => x["collection"] == "my_data_2" && x["message"].AsString.Contains("damaged behind index 0"));
+            Errors(db).Should().OnlyContain(x => x["collection"] != "my-data");
+        }
+
+        [Fact]
         public void New_names_are_valid_and_unique()
         {
             var collections = NamesV7.GetCollections(new[] { "a-b", "a_b_2", "a.b", "A_B", "", "$x", "-", "9", "_9", "_chunks", "-Chunks" });
@@ -167,6 +203,26 @@ namespace LiteDB.Tests.Issues
             var indexes = NamesV7.GetIndexes(names);
             indexes.Should().OnlyHaveUniqueItems().And.OnlyContain(x => x.IsWord() && x.Length <= 32 && x != "_id");
             indexes[299].Should().Be(new string('n', 28) + "_300");
+        }
+
+        [Fact]
+        public void Names_do_not_depend_on_the_case_or_on_the_culture()
+        {
+            NamesV7.GetCollections(new[] { "-chunks" })["-chunks"].Should().Be("_chunks_2");
+            NamesV7.GetIndexes(new[] { "Name", "name" }).Should().Equal("Name", "name");
+            NamesV7.GetIndexes(new[] { new string('1', 40) }).Should().Equal("_" + new string('1', 31));
+
+            var culture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+                NamesV7.GetIndexes(new[] { "Id" }).Should().Equal("Id");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
         }
 
         private static List<BsonDocument> Errors(ILiteDatabase db) => db.GetCollection("_rebuild_errors").FindAll().ToList();

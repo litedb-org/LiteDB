@@ -30,7 +30,7 @@ namespace LiteDB.Tests.Issues
         };
 
         [Theory]
-        [InlineData(null)]
+        [InlineData("en-US/IgnoreCase")]
         [InlineData("en-US/None")]
         public void Reported_file_keeps_each_id_once_and_reports_every_other_copy(string collation)
         {
@@ -369,12 +369,12 @@ namespace LiteDB.Tests.Issues
 
             public byte[] Read(string name) => File.ReadAllBytes(Path.Combine(_directory, name));
 
-            public LiteDatabase Open(ConnectionType connection = ConnectionType.Direct, string collation = null) => new LiteDatabase(new ConnectionString
+            public LiteDatabase Open(ConnectionType connection = ConnectionType.Direct, string collation = "en-US/IgnoreCase") => new LiteDatabase(new ConnectionString
             {
                 Filename = Path.Combine(_directory, "data.db"),
                 Connection = connection,
                 Password = _password,
-                Collation = collation == null ? null : new Collation(collation),
+                Collation = new Collation(collation),
                 Upgrade = true
             });
 

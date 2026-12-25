@@ -8,13 +8,45 @@ using static LiteDB.Constants;
 namespace LiteDB.Engine
 {
     /// <summary>
+    /// The stored bytes of a document of a v7 datafile
+    /// </summary>
+    internal sealed class DocumentBytesV7
+    {
+        /// <summary>
+        /// Null if the document is complete, but larger than this version of LiteDB can store
+        /// </summary>
+        public byte[] Data { get; set; }
+
+        /// <summary>
+        /// Length that the document itself names
+        /// </summary>
+        public int Length { get; set; }
+
+        /// <summary>
+        /// Damage that did not keep the document from being read
+        /// </summary>
+        public List<string> Warnings { get; } = new List<string>();
+
+        /// <summary>
+        /// Something about the extend pages is wrong, so only the right _id proves that this is the right document
+        /// </summary>
+        public bool IsDoubtful { get; set; }
+    }
+
+    /// <summary>
     /// Reads the bytes of single documents of a v7 datafile. Throws if a document is not complete.
     /// </summary>
     internal sealed class DataReaderV7
     {
         private readonly PageReaderV7 _reader;
 
+        // extend pages that follow a page they do not name: page => the page before it. Each has one place only.
+        private readonly Dictionary<uint, uint> _joined = new Dictionary<uint, uint>();
+
+        // extend pages that data blocks name, and those that more than one block names
+        private HashSet<uint> _starts;
         private HashSet<uint> _shared;
+        private bool _allBlocksRead;
 
         public DataReaderV7(PageReaderV7 reader)
         {
@@ -24,34 +56,42 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get the bytes of a document from its data block or from its chain of extend pages
         /// </summary>
-        public byte[] Read(DataBlockV7 block, Action<string> warn)
+        public DocumentBytesV7 Read(DataBlockV7 block)
         {
-            var data = block.ExtendPageID == uint.MaxValue ? block.Data : this.ReadExtendData(block, warn);
+            var result = new DocumentBytesV7();
 
-            if (data.Length < 5) throw PageV7.Damaged($"it has only {data.Length} bytes");
-
-            var length = BitConverter.ToInt32(data, 0);
-
-            if (length > data.Length) throw PageV7.Damaged($"it has {data.Length} of {length} bytes");
-
-            if (length < data.Length)
+            if (block.IsExtended)
             {
-                warn($"The document at {block.Position} was read, but it is followed by {data.Length - length} unexpected bytes");
+                this.ReadExtendData(block, result);
+            }
+            else
+            {
+                result.Data = block.Data;
+                result.Length = block.Data.Length < 4 ? 0 : BitConverter.ToInt32(block.Data, 0);
             }
 
-            return data;
+            if (result.Data == null) return result;
+
+            if (result.Data.Length < 5) throw PageV7.Damaged($"it has only {result.Data.Length} bytes");
+            if (result.Length > result.Data.Length) throw PageV7.Damaged($"it has {result.Data.Length} of {result.Length} bytes");
+
+            if (result.Length < result.Data.Length)
+            {
+                result.Warnings.Add($"it is followed by {result.Data.Length - result.Length} unexpected bytes");
+            }
+
+            return result;
         }
 
         /// <summary>
         /// Read the chain of extend pages of a document. The length at the start of the document limits the chain.
         /// </summary>
-        private byte[] ReadExtendData(DataBlockV7 block, Action<string> warn)
+        private void ReadExtendData(DataBlockV7 block, DocumentBytesV7 result)
         {
             var pageID = block.ExtendPageID;
-
             var visited = new HashSet<uint>();
             var previous = uint.MaxValue;
-            var length = 0;
+            var read = 0L;
 
             using (var buffer = new MemoryStream())
             {
@@ -62,33 +102,35 @@ namespace LiteDB.Engine
                     var page = _reader.ReadPage(pageID, PageV7.TYPE_EXTEND, out var error) ?? throw PageV7.Damaged(error);
 
                     if (page.Damage != null) throw PageV7.Damaged($"extend page {pageID} is damaged: {page.Damage}");
-
-                    if (page.PrevPageID != previous && this.IsLinked(page.PrevPageID, pageID))
-                    {
-                        throw PageV7.Damaged($"extend page {pageID} belongs to the chain of page {page.PrevPageID}");
-                    }
-
-                    buffer.Write(page.Data, 0, page.Data.Length);
+                    if (page.PrevPageID != previous) this.CheckBackLink(page, previous, result);
+                    if (page.IsMisnamed) result.IsDoubtful = true;
 
                     if (previous == uint.MaxValue)
                     {
-                        length = page.Data.Length < 4 ? 0 : BitConverter.ToInt32(page.Data, 0);
+                        result.Length = page.Data.Length < 4 ? 0 : BitConverter.ToInt32(page.Data, 0);
 
-                        if (length < 5 || length > MAX_DOCUMENT_SIZE) throw PageV7.Damaged($"extend page {pageID} does not start with a valid length");
+                        if (result.Length < 5) throw PageV7.Damaged($"extend page {pageID} does not start with a valid length");
                     }
 
-                    if (buffer.Length >= length)
+                    // a document over the limit is only checked: it cannot be stored, so it needs no memory
+                    if (result.Length <= MAX_DOCUMENT_SIZE) buffer.Write(page.Data, 0, page.Data.Length);
+
+                    read += page.Data.Length;
+
+                    if (read >= result.Length)
                     {
                         if (page.NextPageID != uint.MaxValue)
                         {
-                            warn($"The document at {block.Position} was read, but its last extend page {pageID} links to page {page.NextPageID}");
+                            result.Warnings.Add($"its last extend page {pageID} links to page {page.NextPageID}");
                         }
 
-                        return buffer.ToArray();
+                        if (result.Length <= MAX_DOCUMENT_SIZE) result.Data = buffer.ToArray();
+
+                        return;
                     }
 
-                    if (page.Data.Length != PageV7.EXTEND_DATA_SIZE) throw PageV7.Damaged($"extend page {pageID} is not full, but {length - buffer.Length} bytes are missing");
-                    if (page.NextPageID == uint.MaxValue) throw PageV7.Damaged($"the chain of extend pages ends at page {pageID}, but {length - buffer.Length} bytes are missing");
+                    if (page.Data.Length != PageV7.EXTEND_DATA_SIZE) throw PageV7.Damaged($"extend page {pageID} is not full, but {result.Length - read} bytes are missing");
+                    if (page.NextPageID == uint.MaxValue) throw PageV7.Damaged($"the chain of extend pages ends at page {pageID}, but {result.Length - read} bytes are missing");
 
                     previous = pageID;
                     pageID = page.NextPageID;
@@ -96,36 +138,102 @@ namespace LiteDB.Engine
             }
         }
 
-        private bool IsLinked(uint fromPageID, uint toPageID) =>
-            fromPageID != uint.MaxValue && _reader.ReadPage(fromPageID, PageV7.TYPE_EXTEND, out _)?.NextPageID == toPageID;
-
         /// <summary>
-        /// Another data block names the same extend pages, so at least one of them is wrong. Needed only for
-        /// doubtful documents: the first call reads all data pages.
+        /// An extend page names another page than the one that led to it. Either the link to this page is wrong, and
+        /// the page belongs to another document, or only its back link is damaged.
         /// </summary>
-        public bool IsShared(DataBlockV7 block)
+        private void CheckBackLink(PageV7 page, uint previous, DocumentBytesV7 result)
         {
-            if (block.ExtendPageID == uint.MaxValue) return false;
+            var named = page.PrevPageID;
 
-            if (_shared == null)
+            if (page.IsMisnamed) throw PageV7.Damaged($"extend page {page.PageID} has a damaged header");
+
+            if (named == uint.MaxValue)
             {
-                var known = new HashSet<uint>();
-                _shared = new HashSet<uint>();
+                this.LoadStarts();
 
-                for (uint pageID = 1; pageID < _reader.UsedPages; pageID++)
+                if (_starts.Contains(page.PageID) || _allBlocksRead == false)
                 {
-                    var page = _reader.ReadPage(pageID, PageV7.TYPE_DATA, out _);
+                    throw PageV7.Damaged($"extend page {page.PageID} is the start of another document");
+                }
+            }
+            else
+            {
+                var other = _reader.ReadPage(named, out _);
 
-                    if (page == null) continue;
+                if (other?.PageType == PageV7.TYPE_EXTEND && other.NextPageID == page.PageID)
+                {
+                    throw PageV7.Damaged($"extend page {page.PageID} belongs to the chain of page {named}");
+                }
 
-                    foreach (var other in page.Blocks.Where(x => x.ExtendPageID != uint.MaxValue))
-                    {
-                        if (known.Add(other.ExtendPageID) == false) _shared.Add(other.ExtendPageID);
-                    }
+                if (other != null && this.CanPrecede(other))
+                {
+                    throw PageV7.Damaged($"extend page {page.PageID} seems to belong to the chain of the damaged page {named}");
                 }
             }
 
-            return _shared.Contains(block.ExtendPageID);
+            if (_joined.TryGetValue(page.PageID, out var known) == false)
+            {
+                _joined[page.PageID] = previous;
+            }
+            else if (known != previous)
+            {
+                throw PageV7.Damaged($"several documents lead to extend page {page.PageID}");
+            }
+
+            result.IsDoubtful = true;
+            result.Warnings.Add($"its extend page {page.PageID} has a wrong back link to page {named}");
+        }
+
+        /// <summary>
+        /// The page lost its link to the next page, so it can be the one before any extend page
+        /// </summary>
+        private bool CanPrecede(PageV7 page)
+        {
+            if (page.IsMisnamed || page.Damage != null) return true;
+            if (page.PageType != PageV7.TYPE_EXTEND) return page.PageType < PageV7.TYPE_COLLECTION || page.PageType > PageV7.TYPE_EXTEND;
+
+            // the last page of a chain, or a page that both sides connect with another one
+            return page.NextPageID == uint.MaxValue ?
+                page.ItemCount == PageV7.EXTEND_DATA_SIZE :
+                _reader.ReadPage(page.NextPageID, PageV7.TYPE_EXTEND, out _)?.PrevPageID != page.PageID;
+        }
+
+        /// <summary>
+        /// Another data block names, or could name, the same extend pages, so the block can lead to a wrong document.
+        /// Needed only for doubtful documents: the first call reads all data pages.
+        /// </summary>
+        /// <param name="block">Block with extend pages</param>
+        /// <param name="certain">Say no only if no data page is damaged</param>
+        public bool IsShared(DataBlockV7 block, bool certain)
+        {
+            if (block.IsExtended == false) return false;
+
+            this.LoadStarts();
+
+            return _shared.Contains(block.ExtendPageID) || (certain && _allBlocksRead == false);
+        }
+
+        private void LoadStarts()
+        {
+            if (_starts != null) return;
+
+            _starts = new HashSet<uint>();
+            _shared = new HashSet<uint>();
+            _allBlocksRead = _reader.FilePages >= _reader.ExpectedPages;
+
+            // page 1 is reserved for the file locks of v4
+            for (uint pageID = 2; pageID < _reader.UsedPages; pageID++)
+            {
+                var page = _reader.ReadPage(pageID, out _);
+
+                if (page.Damage != null || page.IsMisnamed || page.PageType > PageV7.TYPE_EXTEND) _allBlocksRead = false;
+
+                foreach (var other in page.Blocks.Where(x => x.IsExtended))
+                {
+                    if (_starts.Add(other.ExtendPageID) == false) _shared.Add(other.ExtendPageID);
+                }
+            }
         }
     }
 }

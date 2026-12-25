@@ -20,7 +20,14 @@ namespace LiteDB.Engine
         // original content of pages that an interrupted v4 write may have left half written: pageID => stream page
         private readonly Dictionary<uint, long> _journal = new Dictionary<uint, long>();
 
+        private readonly HashSet<uint> _misnamed = new HashSet<uint>();
+
         private PageV7 _last;
+
+        /// <summary>
+        /// Called once for each page whose header does not name its position
+        /// </summary>
+        public Action<PageV7> OnMisnamed { get; set; }
 
         public PageV7 Header { get; private set; }
 
@@ -50,7 +57,15 @@ namespace LiteDB.Engine
                 _aes = new AesEncryption(password, this.Header.Salt);
             }
 
-            this.LoadJournal();
+            try
+            {
+                this.LoadJournal();
+            }
+            catch
+            {
+                _aes?.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -59,6 +74,11 @@ namespace LiteDB.Engine
         public long ExpectedPages => (long)this.Header.LastPageID + 1;
 
         public long FilePages => _filePages;
+
+        /// <summary>
+        /// A v4 write did not finish, and the original pages follow the last page
+        /// </summary>
+        public bool IsInterrupted { get; private set; }
 
         /// <summary>
         /// Number of pages that belong to the database and exist in the file
@@ -92,13 +112,7 @@ namespace LiteDB.Engine
                 buffer = _aes.Decrypt(buffer);
             }
 
-            var page = new PageV7(buffer);
-
-            if (page.PageID != pageID)
-            {
-                error = $"page {pageID} is damaged: its header names page {page.PageID}";
-                return null;
-            }
+            var page = new PageV7(pageID, buffer);
 
             return _last = page;
         }
@@ -110,7 +124,14 @@ namespace LiteDB.Engine
         {
             var page = this.ReadPage(pageID, out error);
 
-            if (page == null || page.PageType == pageType) return page;
+            if (page == null) return null;
+
+            if (page.PageType == pageType)
+            {
+                if (page.IsMisnamed && _misnamed.Add(pageID)) this.OnMisnamed?.Invoke(page);
+
+                return page;
+            }
 
             error = $"page {pageID} has type {page.PageType} instead of {pageType}";
             return null;
@@ -118,7 +139,7 @@ namespace LiteDB.Engine
 
         private static PageV7 ReadHeader(byte[] buffer)
         {
-            var header = new PageV7(buffer);
+            var header = new PageV7(0, buffer);
 
             if (header.PageType != PageV7.TYPE_HEADER || header.Salt == null) throw LiteException.InvalidDatabase();
 
@@ -127,11 +148,14 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// v4 copies the original pages behind the last page before it overwrites them, and restores them on the
-        /// next open if the header still has the recovery flag. Read those copies instead of the unfinished pages.
+        /// next open if the header has the recovery flag. Read those copies instead of the unfinished pages.
+        /// Without the flag v4 ignores the copies: the write was finished, or did not get to the header.
         /// </summary>
         private void LoadJournal()
         {
             if (this.ReadBuffer(0)[RECOVERY_FLAG_POSITION] == 0) return;
+
+            this.IsInterrupted = true;
 
             for (var position = this.ExpectedPages; position < _filePages; position++)
             {
@@ -161,8 +185,16 @@ namespace LiteDB.Engine
         {
             var buffer = new byte[PageV7.PAGE_SIZE];
 
-            _stream.Position = position * PageV7.PAGE_SIZE;
-            _stream.ReadRequired(buffer, 0, PageV7.PAGE_SIZE);
+            try
+            {
+                _stream.Position = position * PageV7.PAGE_SIZE;
+                _stream.ReadRequired(buffer, 0, PageV7.PAGE_SIZE);
+            }
+            catch (Exception ex) when (ex is IOException == false)
+            {
+                // a caller must be able to tell a failed read from a damaged page
+                throw new IOException(ex.Message, ex);
+            }
 
             return buffer;
         }

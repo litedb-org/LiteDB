@@ -58,26 +58,39 @@ the manifest. Before generating a corpus, confirm the checkout with
 `Upgrade=true` copies a v3/v4 file (file version 7) into a new file and keeps the
 source as `<name>-backup`, byte for byte. Broken page links, lost pages and
 unreadable documents do not stop the copy. After an upgrade, check the
-`_rebuild_errors` collection: it has a row for every document that was not copied. It
-also exists for an intact file if something was changed, see
-[duplicate keys](v4-upgrade-duplicates.md) and [names](v4-upgrade-names.md).
+`_rebuild_errors` collection. It exists only if there is something to report: a
+document that was not copied, an index that was not created, damage that lost
+nothing, or a change to an intact file, see [duplicate keys](v4-upgrade-duplicates.md)
+and [names](v4-upgrade-names.md). If fewer documents of a collection were copied
+than v4 counted, a row gives both numbers.
 
+- v7 pages do not name their collection, and v4 never checks a page. The reader
+  therefore uses what two places of the file confirm: a document must have the
+  `_id` of its index entry, and a link counts if its target links back. An
+  unconfirmed index link is followed only if all collection pages are readable and
+  no other index claims the target. Without these rules a damaged link could move
+  documents into another collection.
 - Extend chains are read up to the length that the document declares. A repeated,
   missing, foreign or incomplete page ends the document, not the upgrade.
-- Index pages do not name their index. A link is followed only if its target links
-  back, or if all collection pages are readable and no other index owns the target
-  page. Without that rule one damaged link could move documents into another
-  collection.
-- If the `_id` index yields another number of documents than the collection page
-  counts, the other indexes of the collection are read too.
+- If the `_id` index does not lead to all documents that the collection page
+  counts, the other indexes of the collection are read too. A collection without
+  other indexes loses the documents whose `_id` index entry is unreadable.
 - At the end, all data pages are read once. Each document that no index led to is
-  reported with its address. It is not copied, because v7 data pages do not name
-  their collection. Restore it from the backup.
+  reported with its address, and its `_id` if it can be read. It is not copied,
+  because its collection is unknown. Restore it from the backup.
 - v4 writes in place and keeps the original pages behind the last page until the
   write is complete. If the header still has the recovery flag, the reader uses
   these originals, as v4 does on its next open.
 
-An unreadable header, a wrong password and I/O errors still fail the upgrade. The
-source is then unchanged and the temporary file is removed. See
-[Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and
-[Issue2826_RandomDamage_Tests](../LiteDB.Tests/Issues/Issue2826_RandomDamage_Tests.cs).
+These cases still fail the upgrade. The source is then unchanged, the temporary
+file is removed, and the upgrade can be repeated:
+
+- an unreadable header, a wrong password, or an I/O error;
+- a `<name>-journal` file of LiteDB v3 next to the database. v3 did not finish a
+  write, and only v3 can undo it: open the database once with v3;
+- an intact document larger than the limit of v5 (about 16.7 MB; v4 accepts
+  slightly more);
+- a collection name that v5 refuses, and duplicate keys in a unique index.
+
+See [Issue2826_Tests](../LiteDB.Tests/Issues/Issue2826_Tests.cs) and the other
+`Issue2826` tests next to it.

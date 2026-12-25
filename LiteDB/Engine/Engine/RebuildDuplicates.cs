@@ -50,13 +50,39 @@ namespace LiteDB.Engine
             _maxItemsCount = maxItemsCount;
             _report = report;
 
-            foreach (var index in indexes) _indexes.Add(new KeyValuePair<IndexInfo, BsonExpression>(index, BsonExpression.Create(index.Expression)));
+            foreach (var index in indexes)
+            {
+                // report rows can have any content, so an index could refuse one of them and stop the upgrade
+                if (IsName(_snapshot.CollectionName, RebuildOptions.ERRORS_COLLECTION))
+                {
+                    this.ReportMissing(index.Name, "because this report is added to the collection", new LiteException(0, "The report cannot have indexes."));
+                }
+                else
+                {
+                    _indexes.Add(new KeyValuePair<IndexInfo, BsonExpression>(index, BsonExpression.Create(index.Expression)));
+                }
+            }
         }
 
         /// <summary>
-        /// The indexes that can be created for all documents that were accepted
+        /// The indexes that can be created for all documents that were accepted. The caller creates each one before it
+        /// asks for the next.
         /// </summary>
-        public IEnumerable<IndexInfo> Indexes => _indexes.Select(x => x.Key);
+        public IEnumerable<IndexInfo> GetIndexes()
+        {
+            foreach (var index in _indexes)
+            {
+                // an expression can be longer than in v4
+                if (_snapshot.CollectionPage.HasSpaceForIndex(index.Key.Name, index.Value.Source))
+                {
+                    yield return index.Key;
+                }
+                else
+                {
+                    this.ReportMissing(index.Key.Name, "because the collection has no more space for indexes", new LiteException(0, "No more space for indexes."));
+                }
+            }
+        }
 
         /// <summary>
         /// All collections, with the stored files before their chunks: the kept file decides which chunks belong to it
@@ -117,7 +143,7 @@ namespace LiteDB.Engine
 
                 _indexes.RemoveAt(i);
 
-                this.ReportIndex($"Index '{name}' of collection '{_snapshot.CollectionName}' was not created, because the document with _id {doc["_id"]} has no valid key for it ({error.Message.TrimEnd('.')}). No document was dropped.", error);
+                this.ReportMissing(name, $"because the document with _id {doc["_id"]} has no valid key for it ({error.Message.TrimEnd('.')})", error);
             }
         }
 
@@ -206,6 +232,9 @@ namespace LiteDB.Engine
                 new LiteException(LiteException.INDEX_DUPLICATE_KEY, $"Index '{name}' cannot be unique."));
         }
 
+        private void ReportMissing(string name, string reason, Exception exception) =>
+            this.ReportIndex($"Index '{name}' of collection '{_snapshot.CollectionName}' was not created, {reason}. No document was dropped.", exception);
+
         private void ReportIndex(string message, Exception exception) => _report(new FileReaderError
         {
             Origin = FileOrigin.Data,
@@ -217,7 +246,6 @@ namespace LiteDB.Engine
 
         private string FindReasonAgainstUnique(CollectionIndex index)
         {
-            if (IsName(_snapshot.CollectionName, RebuildOptions.ERRORS_COLLECTION)) return "this report is added to the collection";
             if (index.BsonExpr.IsScalar == false) return "it has several keys per document";
 
             BsonValue previous = null;
@@ -269,7 +297,7 @@ namespace LiteDB.Engine
             // in local time, two dates in the repeated hour at the end of daylight saving would become equal
             using (var reader = new BufferReader(_data.Read(dataBlock), true))
             {
-                var stored = _data.ReadDocument(reader, null, false, dataBlock).GetValue();
+                var stored = _data.ReadDocument(reader, null, true, dataBlock).GetValue();
 
                 return BsonSerializer.Serialize(stored).SequenceEqual(BsonSerializer.Serialize(doc));
             }
