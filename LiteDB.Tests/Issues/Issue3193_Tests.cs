@@ -205,9 +205,16 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
-        public void Bson_serializer_reports_an_invalid_argument_and_not_a_damaged_file()
+        public void Document_writers_report_an_invalid_argument_and_not_a_damaged_file()
         {
-            ShouldRefuse(() => BsonSerializer.Serialize(new BsonDocument { ["v"] = Vector(Place.Array, Limit + 1) }));
+            var document = new BsonDocument { ["v"] = Vector(Place.Array, Limit + 1) };
+
+            ShouldRefuse(() => BsonSerializer.Serialize(document));
+            ShouldRefuse(() =>
+            {
+                using var writer = new CompactDocumentWriter(new SchemaCatalog());
+                writer.Encode(document);
+            });
         }
 
         private static void ShouldRefuse(Action write)
