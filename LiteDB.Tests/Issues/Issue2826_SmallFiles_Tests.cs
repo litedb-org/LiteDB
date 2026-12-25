@@ -53,6 +53,9 @@ namespace LiteDB.Tests.Issues
                 // a key and an _id that are damaged in the same way are no longer damage that anyone can see
                 if (rows.Any(x => damages.Any(d => d.StartsWith($"key {x.Collection}/{x.Number} = ") && damages.Contains("_id in " + d.Substring(4))))) continue;
 
+                // the same if an entry leads to a document whose _id is changed to the key of this entry
+                if (rows.Any(x => rows.Any(y => damages.Contains($"_id in {x.Collection}/{x.Number} = {y.Number}") && damages.Contains($"entry {x.Collection}/{y.Number} leads to {x.Collection}/{x.Number}")))) continue;
+
                 // the same if links of the same kind are exchanged
                 if (IsExchange(damages, "entry ") || IsExchange(damages, "extend link ")) continue;
 
