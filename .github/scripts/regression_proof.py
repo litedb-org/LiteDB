@@ -44,7 +44,7 @@ HARNESS = ("LiteDB.ReproRunner/LiteDB.ReproRunner.Cli/", "LiteDB.ReproRunner/Lit
            "LiteDB.ReproRunner/Repros/SharedSelfTeardownProof/",
            ".github/scripts/regression_proof.py", ".github/scripts/repro_scaffold.py",
            ".github/scripts/proof_provenance.py", ".github/scripts/safety_common.py",
-           ".github/workflows/regression-proof.yml")
+           ".github/workflows/regression-proof.yml", ".github/actions/pinned-fixtures/")
 NUGET_INDEX = "https://api.nuget.org/v3-flatcontainer/litedb/index.json"
 KINDS = provenance.KINDS
 OUTCOMES = ["Reproduce", "NoRepro", "HardFail", "Intermittent"]
