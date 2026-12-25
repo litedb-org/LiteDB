@@ -28,7 +28,8 @@ Use this for optimizer rewrites, indexes, INCLUDE, replay, LIKE, sort, and vecto
 - Both forms of an `ANY` predicate search an index on `Tags[*]` or `MAP(Tags[*] => ...)`, so
   where the path is no array an indexed `Tags ANY = 5` misses a row that a scan finds. An index
   on `MAP(Tags => ...)` has the keys of both forms; for the `[*]` form the predicate stays a
-  filter. Every other expression may use only an index with its exact text.
+  filter. Every other expression may use only an index with its exact text. `ORDER BY` on a
+  sequence works only through an index that serves it.
 - Earlier versions always stored the ambiguous `Source`, and the keys may belong to either
   form. `EnsureIndex` still recognizes such an index, but an expression with a hidden
   conversion elsewhere, such as `COUNT(MAP(Tags => @))`, no longer uses it. Drop the index

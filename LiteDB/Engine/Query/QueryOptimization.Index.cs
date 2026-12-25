@@ -45,7 +45,7 @@ namespace LiteDB.Engine
                 var holdsMore = index == null && expr.IsANY && expr.Right.IsValue;
                 if (holdsMore)
                 {
-                    index = indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x, expr.Left));
+                    index = indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, expr.Left));
                     value = expr.Right;
                 }
                 if (index == null) continue;
@@ -66,6 +66,7 @@ namespace LiteDB.Engine
                 var index =
                     indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, _query.GroupBy)) ??
                     indexes.FirstOrDefault(x => MatchesStoredIndex(x.Expression, orderByExpr)) ??
+                    indexes.FirstOrDefault(x => IndexExpressionIdentity.HoldsMore(x.Expression, orderByExpr)) ??
                     indexes.FirstOrDefault(x => preferred != null && string.Equals(x.Expression, preferred, StringComparison.OrdinalIgnoreCase));
 
                 if (index != null)

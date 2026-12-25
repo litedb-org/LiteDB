@@ -375,7 +375,10 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
   form. Queries scan instead. Drop the index and create it again to use it. The same holds for an
   index on an expression that subtracts a negative number, `$.a - -1`; drop that one before a
   `Rebuild`, after which it cannot be ensured by name.
-- Indexes on fields, on array items and on mapped or filtered items are still used. If the path of
+- Indexes on fields, on array items and on mapped or filtered items are still used, unless the
+  condition inside is itself of the first form, as in `FILTER($.Items => @.Tags ANY = 1)`. `ORDER BY`
+  on such a sequence, or on `DISTINCT(MAP($.Items => @.Name))`, needs a new index: without one it is
+  refused. If the path of
   such an index, or of a computed value of the second form such as `COUNT(MAP($.Tags[*] => @))`, can
   be anything but an array, an earlier version may have stored keys of the other form. Run
   `Rebuild` once, or drop the index and create it again.

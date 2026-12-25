@@ -286,7 +286,8 @@ namespace LiteDB.Engine
 
             // if index expression are same as primary OrderBy segment, use index order configuration
             if (_indexesOrdered && !orderBy.PrimaryExpression.RequiresExactSort && !(_queryPlan.Index is VectorIndexQuery) &&
-                MatchesStoredIndex(_queryPlan.IndexExpression, orderBy.PrimaryExpression))
+                (MatchesStoredIndex(_queryPlan.IndexExpression, orderBy.PrimaryExpression) ||
+                    IndexExpressionIdentity.HoldsMore(_queryPlan.IndexExpression, orderBy.PrimaryExpression)))
             {
                 _queryPlan.Index.Order = orderBy.PrimaryOrder;
 

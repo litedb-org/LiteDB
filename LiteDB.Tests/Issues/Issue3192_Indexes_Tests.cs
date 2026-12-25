@@ -196,19 +196,37 @@ namespace LiteDB.Tests.Issues
         [InlineData("MAP($.a => @.b)", "MAP($.a[*] => @.b) ANY < $.k")]
         [InlineData("MAP($.a => COUNT(MAP(@.b[*] => @)))", "MAP($.a[*] => COUNT(MAP(@.b => @))) ANY = 1")]
         [InlineData("MAP($.a[*] => COUNT(MAP(@.b => @)))", "MAP($.a[*] => COUNT(MAP(@.b[*] => @))) ANY = 0")]
+        [InlineData("MAP($.a[*] => COUNT(MAP(@.b[*] => @)))", "MAP($.a => COUNT(MAP(@.b => @))) ANY = 1")]
         [InlineData("MAP($.a => @.c)", "MAP($.a[*] => @.b) ANY = 5")]
         [InlineData("MAP($.a => @.b)", "MAP($.a[*] => @.b) ANY = 5")]
-        public void An_index_on_the_other_form_never_loses_a_row(string indexed, string filter)
+        public void A_query_on_array_items_or_a_nested_condition_finds_the_rows_of_a_scan(string indexed, string filter)
         {
             using var db = new LiteDatabase(":memory:");
             var rows = db.GetCollection("rows");
             rows.EnsureIndex("one", indexed);
             rows.Insert(new BsonDocument { ["_id"] = 1, ["k"] = 9, ["a"] = new BsonArray { new BsonDocument { ["b"] = 5 } } });
             rows.Insert(new BsonDocument { ["_id"] = 2, ["k"] = 9, ["a"] = new BsonArray() });
+            rows.Insert(new BsonDocument { ["_id"] = 4, ["k"] = 9, ["a"] = new BsonArray { new BsonDocument { ["b"] = new BsonArray { 5 } } } });
             rows.Insert(new BsonDocument { ["_id"] = 3, ["k"] = 9, ["a"] = new BsonDocument { ["b"] = 5 } });
 
             var scan = rows.FindAll().Where(x => BsonExpression.Create(filter).ExecuteScalar(x).AsBoolean).Select(x => x["_id"].AsInt32).ToArray();
             rows.Find(filter).Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(scan);
+        }
+
+        [Fact]
+        public void An_index_on_items_orders_by_either_form()
+        {
+            using var db = new LiteDatabase(":memory:");
+            var rows = db.GetCollection<Order>("rows");
+            rows.InsertBulk(new[] { 7, 3, 5 }.Select(i => new Order { Id = i, Lines = new[] { new Line { Price = i }, new Line { Price = i + 10 } } }));
+            rows.EnsureIndex("prices", x => x.Lines.Select(l => l.Price)).Should().BeTrue();
+
+            foreach (var form in new[] { "MAP($.Lines => @.Price)", "MAP($.Lines[*] => @.Price)" })
+            {
+                rows.Query().OrderBy(form).ToEnumerable().Select(x => x.Id).Should().Equal(3, 5, 7);
+                rows.Query().OrderByDescending(form).ToEnumerable().Select(x => x.Id).Should().Equal(7, 5, 3);
+                rows.Query().Where(form + " ANY > 13").OrderBy(form).ToEnumerable().Select(x => x.Id).Should().Equal(5, 7);
+            }
         }
 
         public class Order

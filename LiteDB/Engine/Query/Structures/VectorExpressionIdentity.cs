@@ -10,7 +10,7 @@ namespace LiteDB.Engine
         /// still decides the metric: without it the query would silently measure cosine distance.
         /// </summary>
         internal static bool IsOtherForm(CollectionIndex index, BsonExpression field) =>
-            HasSameSource(index.BsonExpr.Source, field.Source);
+            !IndexExpressionIdentity.HasOneForm(index.Expression) && HasSameSource(index.BsonExpr.Source, field.Source);
 
         internal static bool HasSameSource(string left, string right)
         {

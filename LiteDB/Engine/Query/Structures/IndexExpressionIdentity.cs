@@ -23,15 +23,30 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// The index on `MAP(Tags => @.Name)` has every key of `MAP(Tags[*] => @.Name)`, and others where Tags is no
-        /// array. It serves the second form if the filter still runs on the documents.
+        /// array. It serves the second form if the filter still runs on the documents, and gives its order.
         /// </summary>
-        internal static bool HoldsMore(CollectionIndex index, BsonExpression expression)
+        internal static bool HoldsMore(string indexSource, BsonExpression expression)
         {
-            // The texts differ by the one `[*]`. Their lengths tell most other indexes apart without parsing them.
-            return !expression.IsScalar && expression.IsSourceExact &&
-                index.Expression.Length + "[*]".Length == expression.Source.Length &&
-                index.BsonExpr.ConvertsOnlyInput && index.BsonExpr.Source == expression.Source;
+            if (expression == null || expression.IsScalar || !expression.IsSourceExact || !AddsOneSelector(indexSource, expression.Source)) return false;
+            var indexed = BsonExpression.Create(indexSource);
+            return indexed.ConvertsOnlyInput && indexed.Source == expression.Source;
         }
+
+        // Tells other indexes apart without parsing them: the second text is the first one with one more `[*]`.
+        private static bool AddsOneSelector(string text, string longer)
+        {
+            const string selector = "[*]";
+            if (text.Length + selector.Length != longer.Length) return false;
+            var same = 0;
+            while (same < text.Length && text[same] == longer[same]) same++;
+            return string.CompareOrdinal(longer, same, selector, 0, selector.Length) == 0 &&
+                string.CompareOrdinal(text, same, longer, same + selector.Length, text.Length - same) == 0;
+        }
+
+        /// <summary>
+        /// A path without a selector, call or operator converts nothing, so its text has no other form.
+        /// </summary>
+        internal static bool HasOneForm(string source) => source.IndexOfAny(new[] { '(', '[', ' ' }) < 0;
 
         /// <summary>
         /// An existing index with this text counts as the index on this expression. Earlier versions always stored
@@ -41,7 +56,7 @@ namespace LiteDB.Engine
         internal static bool WasStoredFor(string indexSource, BsonExpression expression, bool unique)
         {
             if (indexSource == expression.ExactSource || indexSource == expression.Source) return true;
-            if (unique) return false;
+            if (unique || HasOneForm(indexSource)) return false;
             // An earlier version stored `$.a - -1` as `$.a--1`, which reads as `$.a` and a comment.
             var stored = BsonExpression.Create(indexSource);
             return stored.Source == expression.Source && stored.ExactSource == indexSource;
