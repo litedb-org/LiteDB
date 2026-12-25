@@ -24,7 +24,7 @@ namespace LiteDB.Engine
                 // if lastId is not number (or too large to count on), throw exception
                 if (!IsSequence(lastId))
                 {
-                    throw new LiteException(0, $"It's not possible use AutoId={autoId} because '{snapshot.CollectionName}' collection contains not only numbers in _id index ({lastId}).");
+                    throw new LiteException(0, $"It's not possible use AutoId={autoId} because '{snapshot.CollectionName}' collection contains not only numbers in _id index, or a number that Int64 cannot hold ({lastId}).");
                 }
 
                 // return nextId

@@ -67,6 +67,11 @@ namespace LiteDB.Engine
         /// </summary>
         public bool IsContested(AddressV7 block) => _contested.Contains(block);
 
+        /// <summary>
+        /// An _id index entry names this data block
+        /// </summary>
+        public bool IsReferenced(AddressV7 block) => _referenced.Contains(block);
+
         public DataOwnerV7 GetOwner(int collection, uint pageID)
         {
             if (_votes.TryGetValue(pageID, out var vote) == false || vote.Lead == 0) return DataOwnerV7.Unknown;

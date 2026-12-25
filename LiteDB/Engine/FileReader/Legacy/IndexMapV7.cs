@@ -90,6 +90,11 @@ namespace LiteDB.Engine
         public bool IsContested(AddressV7 block) => _owners.IsContested(block);
 
         /// <summary>
+        /// An _id index entry names this data block
+        /// </summary>
+        public bool IsReferenced(AddressV7 block) => _owners.IsReferenced(block);
+
+        /// <summary>
         /// Tell whether a data page belongs to the collection. v4 never puts documents of two collections into one page.
         /// </summary>
         /// <param name="collection">Collection name</param>
@@ -305,12 +310,21 @@ namespace LiteDB.Engine
                 return;
             }
 
-            if (_groups.TryGetValue(link.PageID, out var known) && known == group) return;
+            if (_groups.TryGetValue(link.PageID, out var known) && known == group)
+            {
+                // the page is part of the group, so a wrong link loses nothing: check only what costs nothing
+                if (level == 0 && link.PageID == node.Position.PageID && IsConfirmed(node, this.FindNode(link), level, next) == false)
+                {
+                    AddProblem(group, link.PageID, $"Index entry {node.Position} has a broken link to {link}: the target does not link back");
+                }
+
+                return;
+            }
 
             var page = _reader.ReadPage(link.PageID, PageV7.TYPE_INDEX, out var error);
             var target = page?.FindNode(link.Index);
 
-            if (target != null && target.Next.Length > level && (next ? target.Prev[level] : target.Next[level]).Equals(node.Position))
+            if (IsConfirmed(node, target, level, next))
             {
                 _groups[link.PageID] = group;
                 pending.Enqueue(link.PageID);
@@ -326,6 +340,9 @@ namespace LiteDB.Engine
                     $"Index entry {node.Position} has a broken link to {link}: " + (error ?? "the target does not link back"));
             }
         }
+
+        private static bool IsConfirmed(IndexNodeV7 node, IndexNodeV7 target, int level, bool next) =>
+            target != null && target.Next.Length > level && (next ? target.Prev[level] : target.Next[level]).Equals(node.Position);
 
         private static void AddProblem(Group group, uint pageID, string message) =>
             group.Problems.Add(new KeyValuePair<uint, string>(pageID, message));

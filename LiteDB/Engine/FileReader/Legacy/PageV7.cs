@@ -294,12 +294,28 @@ namespace LiteDB.Engine
         {
             try
             {
+                if (_buffer[_keyPosition] == (byte)BsonType.DateTime) return this.ReadDate();
+
                 return new ByteReader(_buffer) { Position = _keyPosition }.ReadBsonValue(_keyLength);
             }
             catch (Exception)
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The index has the ticks of a date, and the document its milliseconds. v3 does not cut off the rest, so round
+        /// it as v3 does when it writes the document.
+        /// </summary>
+        private BsonValue ReadDate()
+        {
+            var ticks = BitConverter.ToInt64(_buffer, _keyPosition + 1);
+            var milliseconds = Convert.ToInt64((new DateTime(ticks, DateTimeKind.Utc) - BsonValue.UnixEpoch).TotalMilliseconds);
+            var last = (DateTime.MaxValue.Ticks - BsonValue.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
+
+            // the maximum is a value of its own, also in the document
+            return milliseconds > last ? DateTime.MaxValue : BsonValue.UnixEpoch.AddMilliseconds(milliseconds);
         }
     }
 

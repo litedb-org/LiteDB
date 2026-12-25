@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace LiteDB.Engine
 {
@@ -30,7 +31,7 @@ namespace LiteDB.Engine
                 PageType = pageType,
                 Collection = collection,
                 Message = message,
-                Exception = exception ?? PageV7.Damaged(message)
+                Exception = exception
             });
         }
 
@@ -39,23 +40,28 @@ namespace LiteDB.Engine
         /// </summary>
         public void AddCount(string collection, long expected, long copied)
         {
-            _counts.Add(new KeyValuePair<string, string>(collection, $"v4 counted {expected} documents in collection `{collection}`, and {copied} were copied"));
+            _counts.Add(new KeyValuePair<string, string>(collection, $"v4 counted {expected} documents in collection `{collection}`, and {copied} were read"));
         }
 
         /// <summary>
-        /// Add the counts. A wrong count alone tells nothing: v4 itself does not check it.
+        /// Add the counts at the end of the report
         /// </summary>
         public void Complete()
         {
-            if (_errors.Count > 0)
-            {
-                foreach (var count in _counts) this.Add(count.Key, 0, PageType.Collection, count.Value);
-            }
+            foreach (var count in _counts) this.Add(count.Key, 0, PageType.Collection, count.Value);
 
             _counts.Clear();
         }
 
-        public static string Shorten(string text) => text.Length <= MAX_TEXT_LENGTH ? text : text.Substring(0, MAX_TEXT_LENGTH) + "...";
+        /// <summary>
+        /// Cut a long text, and replace halves of surrogate pairs: they cannot be stored
+        /// </summary>
+        public static string Shorten(string text, int length = MAX_TEXT_LENGTH)
+        {
+            var result = text.Length <= length ? text : text.Substring(0, char.IsHighSurrogate(text[length - 1]) ? length - 1 : length) + "...";
+
+            return Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(result));
+        }
 
         public static string Shorten(BsonValue value)
         {

@@ -16,6 +16,7 @@ namespace LiteDB.Tests
         {
             public BsonValue Key;
             public byte[] Document;
+            public long DateTicks; // key of a date as v3 writes it, with parts of a millisecond
 
             // filled by Build
             public uint Page;
@@ -169,7 +170,8 @@ namespace LiteDB.Tests
 
             for (var i = 0; i < keys.Count; i++)
             {
-                var key = GetKey(keys[i]);
+                var ticks = i > 0 && i <= entries.Count ? entries[i - 1].DateTicks : 0;
+                var key = ticks != 0 ? BitConverter.GetBytes(ticks) : GetKey(keys[i]);
                 if (offset + 16 + 2 + 1 + key.Length + 18 > V7Image.PageSize)
                 {
                     page = this.NewPage(3);
