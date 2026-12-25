@@ -71,10 +71,22 @@ namespace LiteDB.Tests.Engine
             // On this thread: where Thread.Interrupt is not supported the test fails instead of testing nothing.
             var clock = Stopwatch.StartNew();
             var random = new Random(3218);
-            while (clock.Elapsed < Duration)
+            try
             {
-                threads[random.Next(threads.Length)].Interrupt();
-                Thread.Sleep(1);
+                while (clock.Elapsed < Duration)
+                {
+                    threads[random.Next(threads.Length)].Interrupt();
+                    Thread.Sleep(1);
+                }
+            }
+            catch
+            {
+                // Otherwise the threads go on writing beside the next tests of this process.
+                _stop = true;
+                foreach (var thread in threads) thread.Join(Bound);
+                first.Dispose();
+                second.Dispose();
+                throw;
             }
             _stop = true;
             // Nobody is interrupted any more: a thread that still waits, waits for something left behind.
