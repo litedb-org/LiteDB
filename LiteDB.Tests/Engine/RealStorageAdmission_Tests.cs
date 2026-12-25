@@ -115,6 +115,15 @@ namespace LiteDB.Tests.Engine
             {
                 db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 1 });
                 Info(db)["nativeAdmissionOff"].AsString.Should().StartWith("unsafe-shared-storage: " + Expect + " storage (" + FileSystem + ")");
+                // The rebuild's temporary database is on the same storage.
+                db.Rebuild();
+                db.GetCollection("docs").Insert(new BsonDocument { ["_id"] = 2 });
+            }
+            using (var shared = new LiteDatabase(new ConnectionString { Filename = Filename, Connection = ConnectionType.Shared, Admission = AdmissionMode.UnsafeSharedStorage }))
+            {
+                shared.GetCollection("docs").Count().Should().Be(2);
+                shared.Rebuild();
+                shared.GetCollection("docs").Count().Should().Be(2);
             }
             await MvccProcess.Run("direct-host-storage-refused", Filename, null);
             await MvccProcess.Run("direct-host-unsafe-open", Filename, null);
