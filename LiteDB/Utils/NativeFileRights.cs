@@ -36,7 +36,7 @@ namespace LiteDB
         internal static NativeFileRights Api => _api.Value;
 
         internal ChangeModeCall ChangeMode { get; private set; }
-        internal ChangeOwnerCall ChangeOwner { get; private set; }
+        internal ChangeOwnerCall ChangeOwner { get; set; }
         internal Func<uint> EffectiveUser { get; private set; }
 
         /// <summary>Opens an existing file for reading, through a link as the engine does, without waiting for a FIFO.</summary>

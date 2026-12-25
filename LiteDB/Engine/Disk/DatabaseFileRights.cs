@@ -16,7 +16,7 @@ namespace LiteDB.Engine
     {
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
-        private const int ReadWrite = 0x1b6, OwnerReadWrite = 0x180, Group = 0x38, Others = 7; // 0666, 0600, 0070, 0007
+        private const int ReadWrite = 0x1b6, OwnerReadWrite = 0x180, Others = 7; // 0666, 0600, 0007
 
 #if DEBUG || TESTING
         /// <summary>Observer: the file exists and does not have its final rights yet (path).</summary>
@@ -54,8 +54,10 @@ namespace LiteDB.Engine
 #endif
                     if (!GiveTo(api, file, owner, group))
                     {
-                        // Its group is not the one of the data file: that group gets no more than everybody gets.
-                        bits = bits & ~Group | (bits & Others) << 3;
+                        // Its group is not the one of the data file: that group gets no more than everybody gets. The
+                        // group of the data file is part of everybody now, so everybody gets no more than that group.
+                        var everybody = bits & bits >> 3 & Others;
+                        bits = bits & OwnerReadWrite | everybody << 3 | everybody;
                         list = null;
                     }
                     // The directory can have a default access list, whose named entries the new file inherited. A

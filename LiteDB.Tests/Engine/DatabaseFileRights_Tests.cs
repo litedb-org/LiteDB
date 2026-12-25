@@ -99,7 +99,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void The_log_gets_the_group_of_the_database()
         {
-            if (OperatingSystem.IsWindows()) return;
+            if (NativeFileRights.Api == null) return;
             var own = Rights(Filename);
             var other = Groups().Where(x => x != own.Group).Take(1).ToArray();
             if (other.Length == 0) return; // this account is in one group only
@@ -110,11 +110,36 @@ namespace LiteDB.Tests.Engine
             File.GetUnixFileMode(Log).Should().Be(Octal("660"));
         }
 
+        /// <summary>
+        /// The new file can have another group than the database. The accounts of either group then count as everybody
+        /// for one of the two files, so they get only what the database gives both its group and everybody.
+        /// </summary>
+        [Theory]
+        [InlineData("604", "600")]
+        [InlineData("640", "600")]
+        [InlineData("664", "644")]
+        [InlineData("666", "666")]
+        public void A_log_of_another_group_gives_no_account_more_than_the_database(string mode, string expected)
+        {
+            if (NativeFileRights.Api == null) return;
+            var own = Rights(Filename).Group;
+            var other = Environment.IsPrivilegedProcess ? 2345 : Groups().Where(x => x != own).DefaultIfEmpty(own).First();
+            if (other == own || !ChangeOwner(Filename, uint.MaxValue, other)) return; // this account is in one group only
+            File.SetUnixFileMode(Filename, Octal(mode));
+            var api = NativeFileRights.Api;
+            var change = api.ChangeOwner;
+            api.ChangeOwner = (file, owner, group) => -1; // as for an account that is not in the group of the database
+            try { DatabaseFileRights.Create(Log, Filename); }
+            finally { api.ChangeOwner = change; }
+            Rights(Log).Group.Should().Be(own);
+            File.GetUnixFileMode(Log).Should().Be(Octal(expected));
+        }
+
         /// <summary>A tool that root runs on the database of a service must not leave a log that the service cannot use.</summary>
         [Fact]
         public void Root_leaves_the_log_to_the_owner_of_the_database()
         {
-            if (OperatingSystem.IsWindows() || !Environment.IsPrivilegedProcess) return;
+            if (NativeFileRights.Api == null || !Environment.IsPrivilegedProcess) return;
             if (!ChangeOwner(Filename, 1234, 2345)) return; // a container without the right to change owners
             File.SetUnixFileMode(Filename, Octal("600"));
             DatabaseFileRights.Create(Log, Filename);
@@ -170,7 +195,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void An_access_list_of_the_database_is_copied()
         {
-            if (!OperatingSystem.IsLinux()) return;
+            if (!OperatingSystem.IsLinux() || NativeFileRights.Api == null) return;
             // Version 2, then tag, permissions and id: owner rw, account 1002 rw, group r, mask rw, others nothing.
             var acl = new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, 6)).Concat(Entry(0x02, 6, 1002)).Concat(Entry(0x04, 4))
                 .Concat(Entry(0x10, 6)).Concat(Entry(0x20, 0)).ToArray();
@@ -186,7 +211,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void The_creator_can_write_a_file_with_a_copied_access_list()
         {
-            if (!OperatingSystem.IsLinux()) return;
+            if (!OperatingSystem.IsLinux() || NativeFileRights.Api == null) return;
             byte[] Acl(ushort owner) => new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, owner)).Concat(Entry(0x02, 6, 1002))
                 .Concat(Entry(0x04, 4)).Concat(Entry(0x10, 6)).Concat(Entry(0x20, 0)).ToArray();
             using (var data = NativeFileRights.Api.OpenExisting(Filename))
@@ -201,7 +226,7 @@ namespace LiteDB.Tests.Engine
         [Fact]
         public void Accounts_named_by_the_directory_get_no_rights()
         {
-            if (!OperatingSystem.IsLinux()) return;
+            if (!OperatingSystem.IsLinux() || NativeFileRights.Api == null) return;
             // Owner rwx, account 1002 rwx, group rwx, mask rwx, others nothing: a new file inherits these entries.
             var acl = new byte[] { 2, 0, 0, 0 }.Concat(Entry(0x01, 7)).Concat(Entry(0x02, 7, 1002)).Concat(Entry(0x04, 7))
                 .Concat(Entry(0x10, 7)).Concat(Entry(0x20, 0)).ToArray();
