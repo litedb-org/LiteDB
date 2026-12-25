@@ -33,6 +33,8 @@ namespace LiteDB
 
         public string Action { get; }
 
+        public int Depth => _path.Count;
+
         public void AddOuter(string member) => _path.Add(member);
 
         public string Describe(Exception cause)
