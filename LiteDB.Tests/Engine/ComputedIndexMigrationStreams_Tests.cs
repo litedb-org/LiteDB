@@ -14,15 +14,19 @@ namespace LiteDB.Tests.Engine
     public class ComputedIndexMigrationStreams_Tests
     {
         [Theory]
-        [InlineData(null)]
-        [InlineData(Password)]
-        public void Without_a_log_stream_only_memory_is_rebuilt(string password)
+        [InlineData(null, "none")]
+        [InlineData(null, "memory")]
+        [InlineData(null, "temp")]
+        [InlineData(Password, "none")]
+        [InlineData(Password, "memory")]
+        public void Without_a_log_that_is_kept_only_memory_is_rebuilt(string password, string kind)
         {
             // A checkpoint that fails could not be repeated, so nothing may be written.
             using var file = Growing(password);
             using var data = Failing(file);
             var before = data.ToArray();
-            using (var db = Open(data, null, password))
+            using (var lost = kind == "none" ? null : kind == "temp" ? new TempStream() : (Stream)new MemoryStream())
+            using (var db = Open(data, lost, password))
             {
                 Pending(db).Should().BeTrue();
                 Matches(db).Should().Be(1);
@@ -55,6 +59,39 @@ namespace LiteDB.Tests.Engine
             using (var stream = new FileStream(plain.Filename, FileMode.Open, FileAccess.ReadWrite))
             using (var db = new LiteDatabase(stream)) Pending(db).Should().BeFalse();
             Revision(plain.Filename).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
+        }
+
+        [Fact]
+        public void The_migration_of_older_files_accepts_any_stream()
+        {
+            using var file = Create(storage: CompactStorageMode.Legacy);
+            SetRevision(file.Filename, null, 0);
+            using (var stream = new FileStream(file.Filename, FileMode.Open, FileAccess.ReadWrite))
+            using (var db = new LiteDatabase(stream))
+            {
+                Verify(db);
+                Pending(db).Should().BeFalse();
+            }
+            Revision(file.Filename).Should().Be(EnginePragmas.INDEX_ORDER_VERSION);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(Password)]
+        public void A_refused_header_leaves_a_database_without_computed_indexes_open(string password)
+        {
+            using var file = Create(password, computed: false);
+            CheckpointEveryCommit(file, password);
+            using var data = Failing(file);
+            data.WriteError = Windows ? 0x70 : 28;
+            data.FailOnce = true;
+            using (var db = Open(data, null, password)) Verify(db);
+            data.Failures.Should().BeGreaterThan(0);
+            using (var db = Open(data, null, password))
+            {
+                Verify(db);
+                Pending(db).Should().BeFalse();
+            }
         }
 
         [Fact]

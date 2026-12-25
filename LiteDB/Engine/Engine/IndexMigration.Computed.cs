@@ -59,17 +59,19 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Without a log stream from the caller, the log of a data stream exists in memory only. A checkpoint
-        /// that stops for lack of space would then leave a part of the rebuild for good. Only a MemoryStream can
-        /// reserve its space beforehand; there is no harmless way to find out what another stream can take.
+        /// Unless the caller passes a log that outlives the process, a checkpoint that stops for lack of space
+        /// would leave a part of the rebuild in the data stream for good. Only a MemoryStream can reserve its
+        /// space beforehand; there is no harmless way to find out what another stream can take.
         /// </summary>
         private void RequireRepeatableCheckpoint(long maximumLength)
         {
             var stream = _settings.DataStream;
             if (stream == null) return;
-            if (_settings.LogStream == null && stream.GetType() != typeof(MemoryStream))
+            var log = _settings.LogStream;
+            var logInMemory = log == null || log is TempStream || log.GetType() == typeof(MemoryStream);
+            if (logInMemory && stream.GetType() != typeof(MemoryStream))
                 throw new LiteException(0, "The rebuild could not be repeated after an interruption. Open the database " +
-                    "once by its file name, or pass a log stream.");
+                    "once by its file name, or pass a log stream that is stored and kept like the data.");
             if (!(stream is MemoryStream memory)) return;
             // An encrypted file starts with one page for its salt.
             if (_settings.Password != null) maximumLength += Constants.PAGE_SIZE;
@@ -96,8 +98,6 @@ namespace LiteDB.Engine
         {
             if (!_committingComputedRebuild) return false;
             _committingComputedRebuild = false;
-            // The commit is in a log that only this engine had, and its checkpoint may have begun to overwrite.
-            if (_settings.DataStream != null && _settings.LogStream == null && !this.ComputedIndexesOutdated) return false;
             // The log writer wraps what is not an IOException.
             var cause = ex is IOException && ex.InnerException != null ? ex.InnerException : ex;
             if (WriteFailure.IsSync(ex) || WriteFailure.IsSync(cause)) return false;

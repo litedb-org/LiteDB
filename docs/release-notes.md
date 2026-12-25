@@ -121,6 +121,8 @@ migration still refuses a file, unchanged, when unique keys collide or a key is 
 these changes can cause that: drop the index with the version that wrote the file, or change the documents. Files without such an index only get a new
 revision in the header. Until the rebuild has happened, or when it cannot succeed, the file
 opens as usual and queries do not use these indexes; `$database.indexRebuildPending` tells.
+That includes a database opened from a stream other than a `MemoryStream` without a stored log
+stream. [Reasons and remedies](collation-runtime-compatibility.md#files-of-revision-1-60-prereleases).
 Earlier prereleases refuse the file afterwards with "Database index ordering/collation
 differs from this comparer or runtime"; open it with the newer version.
 

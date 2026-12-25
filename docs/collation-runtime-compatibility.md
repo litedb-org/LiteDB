@@ -86,9 +86,10 @@ member paths or scan documents, so results are correct but can be slower. This a
   or the disk leaves no room, the log may not be created, a page is damaged or cannot be
   read, or a vector index of the same collection has damaged metadata;
 - a Shared connection that only reads and may not write the file or its volume;
-- a database opened from a stream that is not a `MemoryStream`, without a log stream. Its log
-  is in memory only, so a rebuild that is interrupted could not be repeated. A `MemoryStream`
-  is rebuilt when it can grow; the space it reserves can be several times what it needs.
+- a database opened from a stream whose log is in memory only: no log stream was passed, or a
+  `MemoryStream`. An interrupted rebuild could not be repeated then. If the data stream itself
+  is a `MemoryStream` (not a derived class) that can grow, it is rebuilt. It reserves the
+  memory first, which can be several times what the rebuild needs.
 
 Nothing of the rebuild is committed and the file opens anyway. What was damaged before stays
 unusable: operations that need a damaged page fail, and a collection with damaged vector
@@ -102,8 +103,10 @@ the reason:
 - Colliding or invalid keys: change the documents or drop the index. `Rebuild()` fails for
   the same reason. That closes a Direct connection, but the file is unchanged.
 - No room: raise `LIMIT_SIZE`, use `index migration limit size`, or free disk space.
-- Opened from a stream: open the file once by its name, or pass a log stream. `Rebuild()` does
-  nothing for a stream; save the database to a file first.
+- Opened from a stream: open the file once by its name, or pass a log stream that is stored
+  like the data. Keep that log and pass both again until the database was closed and the log is
+  empty. Copy a `MemoryStream` over an array, which cannot grow, into a new `MemoryStream`.
+  `Rebuild()` does nothing for a stream; save the database to a file first.
 - Writing is not permitted: open the file once where the file, its folder and its volume can
   be written. A Direct connection to a file or volume without write access needs
   `readonly=true`, as before.
@@ -113,8 +116,8 @@ the reason:
   original file stays as the backup, and the `_rebuild_errors` collection lists what was skipped.
 
 A failed write (other than a full disk or a missing permission) or a failed sync still fails
-the open. So does a caller's log stream with its own buffer on a full disk, because it keeps
-trying to write what was refused. Until the rebuild has happened, a
+the open. So does a caller's data or log stream with a buffer of its own on a full disk, because
+it keeps trying to write what was refused. Until the rebuild has happened, a
 unique computed index checks new keys against its outdated ones: it can reject a key that is
 free or accept a duplicate, which then makes the rebuild collide.
 

@@ -41,6 +41,24 @@ namespace LiteDB.Tests.Engine
         internal static IOException Error(int code) =>
             new IOException("Injected storage failure", Windows ? unchecked((int)0x80070000) | code : code);
 
+        /// <summary>A caller's stream may sync in any flush.</summary>
+        internal sealed class SyncingFile : FileStream
+        {
+            internal bool Fails = true;
+            internal SyncingFile(string name) : base(name, FileMode.Create, FileAccess.ReadWrite) { }
+            public override void Flush() => this.Flush(true);
+            public override void Flush(bool flushToDisk)
+            {
+                if (Fails) throw Error(Windows ? 0x70 : 28);
+                base.Flush(flushToDisk);
+            }
+        }
+
+        internal sealed class SyncingStream : MemoryStream
+        {
+            public override void Flush() => throw Error(Windows ? 0x70 : 28);
+        }
+
         internal sealed class FailingStream : MemoryStream, IDurableStream
         {
             internal int WriteError, SyncError, Failures;

@@ -106,6 +106,17 @@ namespace LiteDB.Tests.Engine
             WriteFailure.IsSync(error).Should().BeFalse();
         }
 
+        [Fact]
+        public void Any_failed_flush_of_a_callers_stream_counts_as_a_failed_sync()
+        {
+            using var file = new TempFile();
+            using var stream = new SyncingFile(file.Filename);
+            var error = Record.Exception(() => stream.FlushToDisk());
+            stream.Fails = false;
+            WriteFailure.IsSync(error).Should().BeTrue();
+            WriteFailure.IsSync(Record.Exception(() => new SyncingStream().FlushToDisk())).Should().BeTrue();
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

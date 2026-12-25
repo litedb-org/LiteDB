@@ -97,8 +97,10 @@ namespace LiteDB.Engine
             }
             catch (Exception ex) when (this.CanOpenWithoutRebuild(ex))
             {
-                this.PostponeComputedRebuild(ex);
+                _computedRebuildPostponed = true;
                 this.Open();
+                // Only its checkpoint may have failed; then the log had the rebuild.
+                if (this.ComputedIndexesOutdated) this.PostponeComputedRebuild(ex);
             }
         }
 
