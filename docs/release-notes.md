@@ -376,9 +376,9 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
   index on an expression that subtracts a negative number, `$.a - -1`; drop that one before a
   `Rebuild`, after which it cannot be ensured by name.
 - Indexes on fields, on array items and on mapped or filtered items are still used, unless the
-  condition inside is itself of the first form, as in `FILTER($.Items => @.Tags ANY = 1)`. `ORDER BY`
-  on such a sequence, or on `DISTINCT(MAP($.Items => @.Name))`, needs a new index: without one it is
-  refused. If the path of
+  part inside is itself of the first form, as in `FILTER($.Items => @.Tags ANY = 1)` or LINQ
+  `x => x.Items.Select(i => i.Parts.Sum(p => p.Price))`. `ORDER BY` on such a sequence, or on
+  `DISTINCT(MAP($.Items => @.Name))`, is refused until the index is dropped and created again. If the path of
   such an index, or of a computed value of the second form such as `COUNT(MAP($.Tags[*] => @))`, can
   be anything but an array, an earlier version may have stored keys of the other form. Run
   `Rebuild` once, or drop the index and create it again.
@@ -390,9 +390,11 @@ result of both for the rest of the process. Now each keeps its own meaning. `Sou
 - A new index on a mapped or filtered path, `MAP($.Address => @.City)` or LINQ
   `x => x.Items.Select(i => i.Name)`, always covers documents in which the path is a single value, null
   or binary. One that an earlier version created may cover only arrays, and does so after `Rebuild`;
-  `ANY` queries still use it, so drop it and create it again if the path can be anything else.
+  `ANY` queries and `ORDER BY` still use it and leave out the other documents, so drop it and create it
+  again if the path can be anything else, for example a list that is null.
 - An earlier 6.0.0 prerelease reports `INDEX_ALREADY_EXIST` when it ensures an index that this
   version created from a text whose first and second form differ, such as `MAP($.Tags => @.Name)`, or
   with `- -1`, and its `Rebuild` can fail on the latter. If it writes to the file, it may give an index
-  the keys of the other form; run `Rebuild` with this version afterwards. If it rebuilds the file, it
+  the keys of the other form; run `Rebuild` with this version afterwards (a unique index with colliding keys has to
+  be dropped first). If it rebuilds the file, it
   turns such indexes into those of the second form; drop them and create them again.

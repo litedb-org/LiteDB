@@ -135,6 +135,16 @@ namespace LiteDB.Tests.Issues
             }
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("$.a")]
+        [InlineData("FOO((")]
+        public void An_index_text_that_says_nothing_is_no_index_on_the_expression(string stored)
+        {
+            foreach (var unique in new[] { false, true })
+                IndexExpressionIdentity.WasStoredFor(stored, BsonExpression.Create("COUNT(MAP($.a => @))"), unique).Should().BeFalse();
+        }
+
         [Fact]
         public void An_index_on_a_text_that_ends_in_a_comment_is_no_index_on_the_field()
         {

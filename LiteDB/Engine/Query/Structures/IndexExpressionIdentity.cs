@@ -59,10 +59,18 @@ namespace LiteDB.Engine
         internal static bool WasStoredFor(string indexSource, BsonExpression expression, bool unique)
         {
             if (indexSource == expression.ExactSource || indexSource == expression.Source) return true;
-            if (unique || HasOneForm(indexSource)) return false;
+            // A custom engine may report an index without its text, or one that only it can read.
+            if (unique || indexSource == null || HasOneForm(indexSource)) return false;
             // An earlier version stored `$.a - -1` as `$.a--1`, which reads as `$.a` and a comment.
-            var stored = BsonExpression.Create(indexSource);
-            return stored.Source == expression.Source && stored.ExactSource == indexSource;
+            try
+            {
+                var stored = BsonExpression.Create(indexSource);
+                return stored.Source == expression.Source && stored.ExactSource == indexSource;
+            }
+            catch (LiteException)
+            {
+                return false;
+            }
         }
 
         private static bool MatchesMemberPath(string indexSource, BsonExpression expression)

@@ -113,6 +113,12 @@ namespace LiteDB.Tests.Issues
                     rows.Count(filter).Should().Be(expected.Length);
                     db.Execute("SELECT $ FROM rows WHERE " + filter).ToEnumerable().Count().Should().Be(expected.Length);
                     rows.UpdateMany("{ seen: true }", filter).Should().Be(expected.Length);
+                    rows.LongCount(filter).Should().Be(expected.Length);
+                    rows.Exists(filter).Should().BeTrue();
+                    db.BeginTrans().Should().BeTrue();
+                    rows.DeleteMany(filter).Should().Be(expected.Length);
+                    rows.FindAll().Select(x => x["_id"].AsInt32).Should().NotContain(expected).And.HaveCount(Documents().Count() - expected.Length);
+                    db.Rollback().Should().BeTrue();
                 }
                 filters[0].Item2.Should().NotBeEquivalentTo(filters[1].Item2);
             }
