@@ -247,7 +247,7 @@
         "LiteDB/Client/Database/LiteGrouping.cs"
       ],
       "evidence": [
-        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Tests.cs#Computed_index_keeps_local_time","proves": "HOUR over a date returns the same rows by scan, by a new index, after a rebuild and after index migration, so computed keys still use local time."
+        {"test": "LiteDB.Tests/Engine/RepeatedLocalHour_Keys_Tests.cs#Computed_index_keeps_local_time","proves": "HOUR over a date returns the same rows by scan, by a new index, after a rebuild and after index migration, so computed keys still use local time."
         },
         {"test": "LiteDB.Tests/Query/VectorIndexOwnershipIsolation_Tests.cs#Census_read_failure_cannot_publish_a_partial_delete", "model": "exception", "proves": "An injected physical read failure on an unrelated collection page proves the ownership census ran; deletion aborts and reopen preserves the original documents, allocated links, healthy signal and unrelated payload."},
         {"test": "LiteDB.Tests/Query/VectorIndexOwnership_Tests.cs#Incoming_only_links_at_every_level_retain_tombstone_until_reconciliation", "proves": "All four incoming-only edge levels retain referenced tombstones until reconciliation; rollback, checkpoint/reopen and physical page reuse by another collection preserve allocated link ownership and current documents."},

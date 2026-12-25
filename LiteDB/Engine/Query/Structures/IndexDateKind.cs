@@ -37,7 +37,10 @@ namespace LiteDB.Engine
             "MULTIPLY", "DIVIDE", "MOD", "DOUBLE_NEGATE", "ABS", "ROUND", "POW"
         };
 
-        /// <summary>The keys of this expression are the same whether the dates of a document are read as UTC or as local time.</summary>
+        /// <summary>
+        /// The keys of this expression do not depend on the kind of a date, if local time can name the date. Where it
+        /// cannot, two instants can look equal as local dates, and only the keys from UTC dates are right.
+        /// </summary>
         internal static bool IsIrrelevant(BsonExpression expression) => IsNeutral(expression.Expression);
 
         private static bool IsNeutral(Expression node)
