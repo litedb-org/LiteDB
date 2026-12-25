@@ -10,7 +10,7 @@ namespace LiteDB.Tests.Expressions
     /// <summary>
     /// The engine reads the type of every expression result, so no function or operator may return a CLR
     /// null, neither as its result nor inside a returned sequence. "No value" is BsonValue.Null (#3191).
-    /// The sweep calls each one with every combination of sample values; it does not prove every branch.
+    /// The sweep calls each one not listed as excluded with combinations of sample values; it does not prove every branch.
     /// </summary>
     public class ExpressionClrNull_Tests
     {
@@ -38,13 +38,20 @@ namespace LiteDB.Tests.Expressions
         private static readonly Dictionary<string, BsonValue[]> _selectors = new Dictionary<string, BsonValue[]>
         {
             ["operation"] = new BsonValue[] { "<", "<=", ">", ">=", "=", "!=" },
+            ["liftToNull"] = new BsonValue[] { true, false },
             ["dateInterval"] = new BsonValue[] { BsonValue.Null, "year", "M", "day", "hour", "minute", "second", "other" }
         };
 
         // These need an expression, a name or a CLR array, so expression rows below cover them.
-        private static readonly string[] _excludedOperators =
+        // IIF is compiled to a conditional expression and has no body of its own.
+        private static readonly string[] _excluded =
         {
-            "PARAMETER_PATH", "MEMBER_PATH", "ARRAY_INDEX", "ARRAY_FILTER", "DOCUMENT_INIT", "ARRAY_INIT"
+            "BsonExpressionMethods.IIF",
+            "BsonExpressionOperators.PARAMETER_PATH", "BsonExpressionOperators.MEMBER_PATH",
+            "BsonExpressionOperators.ARRAY_INDEX", "BsonExpressionOperators.ARRAY_FILTER",
+            "BsonExpressionOperators.DOCUMENT_INIT", "BsonExpressionOperators.ARRAY_INIT",
+            "BsonExpressionFunctions.MAP", "BsonExpressionFunctions.FILTER",
+            "BsonExpressionFunctions.SORT", "BsonExpressionFunctions.VECTOR_SIM"
         };
 
         private static readonly IEnumerable<BsonValue>[] _sequences =
@@ -52,12 +59,10 @@ namespace LiteDB.Tests.Expressions
             new BsonValue[0], new BsonValue[] { BsonValue.Null }, new BsonValue[] { 1, BsonValue.Null, "a" }, _values
         };
 
-        // IIF is compiled to a conditional expression and has no body of its own.
         private static readonly Dictionary<string, MethodInfo> _methods =
-            typeof(BsonExpressionMethods).GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .Where(x => x.Name != "IIF")
-                .Concat(typeof(BsonExpressionOperators).GetMethods(BindingFlags.Public | BindingFlags.Static)
-                    .Where(x => !_excludedOperators.Contains(x.Name)))
+            new[] { typeof(BsonExpressionMethods), typeof(BsonExpressionOperators), typeof(BsonExpressionFunctions) }
+                .SelectMany(x => x.GetMethods(BindingFlags.Public | BindingFlags.Static))
+                .Where(x => !_excluded.Contains(x.DeclaringType.Name + "." + x.Name))
                 .ToDictionary(x => $"{x.DeclaringType.Name}.{x.Name}({string.Join(",", x.GetParameters().Select(p => p.Name))})");
 
         public static IEnumerable<object[]> Methods() => _methods.Keys.Select(x => new object[] { x });
@@ -82,11 +87,12 @@ namespace LiteDB.Tests.Expressions
                     }
                     returned++;
                 }
-                catch (TargetInvocationException)
+                catch (TargetInvocationException error) when (!(error.InnerException is NullReferenceException))
                 {
-                    // Refusing an argument with an exception is fine.
+                    // Refusing an argument with an exception is fine, but not by running into a CLR null.
                 }
-                catch (Exception error) when (!(error is InvalidOperationException && error.Message.EndsWith("a CLR null")))
+                catch (Exception error) when (!(error is TargetInvocationException || error is NullReferenceException ||
+                    error is InvalidOperationException && error.Message.EndsWith("a CLR null")))
                 {
                     // A lazy sequence refuses its arguments while it is read.
                 }
@@ -138,7 +144,7 @@ namespace LiteDB.Tests.Expressions
         [InlineData("VALUES({ a: $.Missing })")]
         [InlineData("ITEMS([$.Missing])")]
         [InlineData("IIF(true, $.Missing, 1)")]
-        public void Excluded_member_gives_bson_null(string source)
+        public void Expression_with_null_input_gives_bson_null(string source)
         {
             var document = new BsonDocument
             {
@@ -167,7 +173,7 @@ namespace LiteDB.Tests.Expressions
         [InlineData("{ '$numberDecimal': '12' }")]
         [InlineData("{ '$minValue': '1' }")]
         [InlineData("{ '$maxValue': '1' }")]
-        public void Excluded_member_gives_a_value(string source)
+        public void Expression_with_a_value_gives_it(string source)
         {
             var document = new BsonDocument { ["_id"] = 1, ["Ones"] = new BsonArray { 1 } };
             var value = BsonExpression.Create(source).Execute(document).Single();

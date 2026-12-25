@@ -11,9 +11,8 @@ and differential-test setup: [shared query IR](../shared-query-ir.md).
 - Expression functions and operators return `BsonValue.Null` for "no value", never a CLR
   null: index maintenance and pipelines read the type of every result. The
   [CLR null sweep](../../LiteDB.Tests/Expressions/ExpressionClrNull_Tests.cs) calls
-  every method and value operator with sample values. Members that need an expression
-  or a name (`MAP`, `FILTER`, `SORT`, paths, initializers) are listed there and need a row
-  of their own.
+  them with sample values. Members that need an expression or a name (`MAP`, `FILTER`,
+  `SORT`, paths, initializers) are listed there as excluded and need a row of their own.
 - Propagate `IsVolatile` through every factory and binding. `IsImmutable` alone
   does not distinguish parameters from volatile functions. Preserve `IsANY`
   when copying predicates; generated delegate text cannot recover it reliably.

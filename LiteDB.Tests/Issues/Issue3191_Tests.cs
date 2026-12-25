@@ -262,8 +262,7 @@ namespace LiteDB.Tests.Issues
                 var predicate = string.Format(format, expression);
                 var byIndex = indexed.Query().Where(predicate);
                 var byScan = scanned.Query().Where(predicate);
-                // The planner may prefer a scan for "!=", which matches most documents.
-                if (!format.Contains("!=")) PlannedIndex(byIndex).Should().Be("ix", predicate);
+                PlannedIndex(byIndex).Should().Be("ix", predicate);
                 PlannedIndex(byScan).Should().Be("_id", predicate);
                 Ids(byIndex).Should().Equal(Ids(byScan), predicate);
             }
