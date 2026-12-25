@@ -1826,6 +1826,19 @@
     },
     {
       "family": "process-crash",
+      "name": "log-before-buffer-flush",
+      "protocol": "WAL sync barrier",
+      "evidence": [
+        {
+          "test": "LiteDB.Tests/Issues/Issue2821CommitInDoubt_Tests.cs#Opted_out_commit_and_a_failed_write_before_the_sync_of_the_checkpoint",
+          "model": "exception",
+          "proves": "A write that fails before the device sync of the log is no failed sync: the engine stops, the unsynced commit before it is reported as saved, and two reopens find it."
+        }
+      ],
+      "gap": "Exception evidence only: this marker has no process-death or modeled-power-loss campaign claim."
+    },
+    {
+      "family": "process-crash",
       "name": "wal-before-batch-flush",
       "protocol": "WAL batch consistency",
       "evidence": [
