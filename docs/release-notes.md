@@ -755,10 +755,13 @@ the stream keeps its last complete checkpoint, and the commit that ran the copy 
 Commits that returned while a reader or another transaction was open, and with
 `EngineSettings.DataStream` or a `MemoryStream` all commits since the last checkpoint,
 may not be in it yet: they are lost, and `Dispose` does not report it. A crash or a
-device error during the copy is still not repairable. Supply a log stream to keep both.
-A full disk can still stop the copy where changed blocks need new space: on btrfs, ZFS
-and APFS clones, and with file system compression. A commit that makes the stream longer, or uses empty
-pages of `InitialSize`, now syncs it once more. A creation that a full
+device error during the copy is still not repairable. Supply a log stream to keep the
+database and those commits. A full disk can still stop the copy where changed blocks need
+new space: on btrfs, ZFS and APFS clones, and with file system compression; and where the
+storage reports it only at a sync (some network file systems), for a `BufferedStream` and
+for a file that was copied with holes. A commit that makes the stream longer, or uses
+empty pages of `InitialSize`, writes its new pages twice and syncs once more. The first
+change to a page after opening also writes its empty parts again. A creation that a full
 disk refused leaves the stream as empty as it was, if it can be shortened (`SetLength`)
 and holds no bytes back. A `FileStream` or `BufferedStream` can keep refused bytes in its
 buffer: discard it after a refused creation, and delete the file.

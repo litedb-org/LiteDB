@@ -74,9 +74,12 @@ namespace LiteDB.Engine
                 {
                     this.Salt = NewSalt();
 
-                    // first byte =1 means this datafile is encrypted
-                    _stream.WriteByte(1);
-                    _stream.Write(this.Salt, 0, ENCRYPTION_SALT_SIZE);
+                    // first byte =1 means this datafile is encrypted. One write: a creation that was killed
+                    // between the byte and the salt could not be resumed.
+                    var marker = new byte[1 + ENCRYPTION_SALT_SIZE];
+                    marker[0] = 1;
+                    Buffer.BlockCopy(this.Salt, 0, marker, 1, ENCRYPTION_SALT_SIZE);
+                    _stream.Write(marker, 0, marker.Length);
                 }
                 else
                 {

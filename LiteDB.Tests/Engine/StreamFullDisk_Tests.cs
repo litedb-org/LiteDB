@@ -424,6 +424,32 @@ namespace LiteDB.Tests.Engine
             }
         }
 
+        [Fact]
+        public void An_encrypted_creation_that_ends_after_any_write_can_be_resumed()
+        {
+            using var storage = new SnapshotStream();
+            Open(storage, Password).Dispose();
+            storage.AfterWrites.Count.Should().BeGreaterThan(3);
+            foreach (var bytes in storage.AfterWrites)
+            {
+                using var stream = new LimitedStream(bytes);
+                Reopened(stream, stream, Password).Should().BeEmpty("the creation ended after {0} bytes", bytes.Length);
+            }
+        }
+
+        private sealed class SnapshotStream : MemoryStream
+        {
+            internal readonly List<byte[]> AfterWrites = new List<byte[]>();
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                base.Write(buffer, offset, count);
+                AfterWrites.Add(this.ToArray());
+            }
+
+            public override void WriteByte(byte value) => this.Write(new[] { value }, 0, 1);
+        }
+
         /// <summary>With a password, a file of one page counts as one that has only its salt so far.</summary>
         [Fact]
         public void A_wrong_open_of_a_new_database_changes_nothing()

@@ -97,7 +97,8 @@ namespace LiteDB.Engine
         /// Make the storage below a caller's stream take the pages at <paramref name="positions"/> now, before
         /// anything it already holds is overwritten. Throws when it cannot. The length alone promises nothing
         /// (<see cref="EngineSettings.InitialSize"/> and copies leave holes in a file), so zeros are written behind
-        /// the end and again over what reads as zeros. New pages are synced: some file systems report a full disk only then.
+        /// the end and again over what reads as zeros. New pages are synced: some file systems report a full disk only then
+        /// (a BufferedStream does not pass the sync on).
         /// </summary>
         internal void Reserve(long[] positions)
         {
