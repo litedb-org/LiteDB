@@ -47,10 +47,13 @@ namespace LiteDB.Engine
                 marker.FlushToDisk();
                 Stage("marker-file-synced");
             }
-            RebuildRecovery.Sync(settings.Filename, mapped: true);
+            // A failed sync here finds every database file where it was: do not leave an intact database guarded.
+            try { RebuildRecovery.Sync(settings.Filename, mapped: true); }
+            catch { RebuildRecovery.Discard(pending); throw; }
             File.Move(pending, markerName);
             Stage("marker-published");
-            RebuildRecovery.Sync(settings.Filename, mapped: true);
+            try { RebuildRecovery.Sync(settings.Filename, mapped: true); }
+            catch { RebuildRecovery.Discard(markerName); throw; }
             Stage("marker-durable");
         }
 

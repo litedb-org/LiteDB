@@ -33,6 +33,9 @@ namespace LiteDB
 
                 if (json.IsDocument == false) throw LiteException.UnexpectedToken(next);
 
+                // Options in a second document were dropped without a word.
+                _tokenizer.ReadToken().Expect(TokenType.EOF, TokenType.SemiColon);
+
                 // An unknown name and a value of another type were ignored, and the statement reported success
                 // without the change.
                 foreach (var name in json.AsDocument.Keys)

@@ -61,9 +61,11 @@ namespace LiteDB.Engine
                 if (validationOnly) stream = new ValidationReadStream(stream);
                 if (_isLog) return EncryptedLogPreamble.Open(_password, stream, this.Name);
                 try { return new AesStream(_password, stream, allowRecovery: false); }
-                catch (LiteException) when (_scratch && canWrite)
+                catch (LiteException error) when (_scratch && canWrite)
                 {
-                    if (!this.TryStartOver()) throw;
+                    if (!this.TryStartOver(out var cause))
+                        throw new LiteException(error.ErrorCode, error,
+                            "The sort stream holds old content that this password does not open, and it cannot be emptied: {0}", cause.Message);
                     return new AesStream(_password, new ConcurrentStream(_stream, canWrite, true, _held), allowRecovery: false);
                 }
             }
@@ -71,16 +73,21 @@ namespace LiteDB.Engine
 
         /// <summary>
         /// Empty a caller's sort stream that this password does not open: it outlives a password change, and nobody
-        /// needs what it holds. False when the stream cannot be resized.
+        /// needs what it holds. Fails when the stream cannot be resized.
         /// </summary>
-        private bool TryStartOver()
+        private bool TryStartOver(out Exception cause)
         {
+            cause = null;
             try
             {
                 using (var old = new ConcurrentStream(_stream, true, true, _held)) old.SetLength(0);
                 return true;
             }
-            catch (Exception ex) when (ex is NotSupportedException || ex is IOException) { return false; }
+            catch (Exception ex) when (ex is NotSupportedException || ex is IOException)
+            {
+                cause = ex;
+                return false;
+            }
         }
 
         /// <summary>

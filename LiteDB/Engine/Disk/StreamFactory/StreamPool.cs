@@ -15,7 +15,6 @@ namespace LiteDB.Engine
     internal class StreamPool : IDisposable
     {
         private readonly Stack<Stream> _pool = new Stack<Stream>();
-        private readonly bool _appendOnly;
         private Lazy<Stream> _writer;
         private readonly IStreamFactory _factory;
         private Stream _createdWriter;
@@ -30,31 +29,29 @@ namespace LiteDB.Engine
         internal Action BeforeOpen;
 #endif
 
-        public StreamPool(IStreamFactory factory, bool appendOnly)
+        /// <summary>
+        /// <paramref name="reopenWriter"/>: after a failed open the next call tries again. Only for a sort file. The
+        /// writers of the database files keep a failed open, which stops the engine.
+        /// </summary>
+        public StreamPool(IStreamFactory factory, bool appendOnly, bool reopenWriter = false)
         {
             _factory = factory;
             this.OpensByPath = factory is FileStreamFactory || factory is ChecksummedWalFactory { IsFile: true };
 
-            _appendOnly = appendOnly;
-            _writer = this.NewWriter();
+            _writer = this.NewWriter(appendOnly, reopenWriter);
         }
 
-        private Lazy<Stream> NewWriter() => new Lazy<Stream>(() => this.CreateWriter(_appendOnly), true);
-
-        /// <summary>
-        /// The writer, opened again if its last open failed: Lazy would repeat that failure for ever. Only for a sort
-        /// file. The writers of the database files keep a failed open, which stops the engine.
-        /// </summary>
-        public Stream OpenWriter()
+        private Lazy<Stream> NewWriter(bool appendOnly, bool reopen) => new Lazy<Stream>(() =>
         {
-            var writer = Volatile.Read(ref _writer);
-            try { return writer.Value; }
-            catch
+            try { return this.CreateWriter(appendOnly); }
+            catch when (reopen)
             {
-                Interlocked.CompareExchange(ref _writer, this.NewWriter(), writer);
+                // Lazy repeats a failure for ever. Replaced here, by the open that failed, and not by a caller: one
+                // that is interrupted while it waits for this open must not discard the writer it returns.
+                Volatile.Write(ref _writer, this.NewWriter(appendOnly, true));
                 throw;
             }
-        }
+        }, true);
 
         /// <summary>
         /// This pool opens a file by its name. Otherwise it wraps a stream that exists already: nothing is
@@ -65,7 +62,7 @@ namespace LiteDB.Engine
         /// <summary>
         /// Get single Stream writer instance
         /// </summary>
-        public Lazy<Stream> Writer => _writer;
+        public Lazy<Stream> Writer => Volatile.Read(ref _writer);
 
         /// <summary>
         /// Rent a Stream reader instance

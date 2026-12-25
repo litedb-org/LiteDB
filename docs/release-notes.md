@@ -455,18 +455,21 @@ Rebuild requires shared readers to be closed. See
 ## Rebuild: refused changes and leftovers (v6 migration note)
 
 `Rebuild` of a database in a caller's stream does nothing and returns 0, as in 5.x. **Behavior change:** when its
-options ask for another password, collation or document storage, it now throws `NotSupportedException`. 5.x ignored
-the request and reported success, so an application could take readable data for encrypted. `:memory:` and `:temp:`
-behave the same way; there 5.x failed on every `Rebuild` and lost the database. SQL `REBUILD` throws
-`ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of the wrong type. 5.x
-ignored both and reported success.
+options ask for another password or collation, or give any `CompactStorage` value, it now throws
+`NotSupportedException`. 5.x ignored the request and reported success, so an application could take readable data for
+encrypted. `:memory:` and `:temp:` behave the same way; there 5.0.18 to 5.0.21 failed on every `Rebuild` and lost the
+database, and earlier versions ignored the options.
+
+SQL `REBUILD` throws `ArgumentException` for an unknown option, such as a misspelled `password`, and for a value of
+the wrong type, and 203 for text after the options. 5.x ignored all of them. In an encrypted file such a statement
+even removed the encryption, because 5.x took a missing password for none. A `null` value keeps what the database has.
 
 A sort file or a temporary log that a crash left behind no longer fails large sorts or the next rebuild when the
-password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password; a file of 8192 bytes that an older version
-left that way still does, and has to be deleted.
-Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
+password has changed. A refused creation (`InitialSize` with a password) leaves no file that asks for a password. One
+that an older version left that way (16384 bytes from 5.x, 8192 from a v6 prerelease) opens only with that password:
+delete it to use another. Damage in the first page of an encrypted log is still reported as 217, 216 or 103, but the message names the log.
 
-A rebuild with a password keeps the old files as readable backups:
+A rebuild that sets or changes a password keeps the old files as backups, readable without a password or with the old one:
 see [files that stay readable](rebuild-recovery.md#files-that-stay-readable).
 
 ## Compact storage (v12)

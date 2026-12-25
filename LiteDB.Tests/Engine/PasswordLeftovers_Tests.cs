@@ -4,7 +4,7 @@ using System.Linq;
 using FluentAssertions;
 using LiteDB.Client.Shared;
 using LiteDB.Engine;
-using LiteDB.Tests.Utils;
+using LiteDB.Tests.Safety;
 using Xunit;
 
 namespace LiteDB.Tests.Engine
@@ -73,8 +73,12 @@ namespace LiteDB.Tests.Engine
 
             using (var db = Open(_live, "new", connection))
             {
+                // A plain Shared read sorts in memory of its own. Only one in a transaction uses the sort file.
+                if (connection == ConnectionType.Shared) db.BeginTrans().Should().BeTrue();
                 VerifySort(db);
                 VerifySort(db);
+                new FileInfo(FileHelper.GetTempFile(_live)).Length.Should().BeGreaterThan(bytes.Length == 0 ? 0 : 8192, "the sort must have used its file");
+                if (connection == ConnectionType.Shared) db.Commit().Should().BeTrue();
             }
 
             using (var db = Open(_live, "new", connection)) VerifySort(db);
@@ -120,7 +124,12 @@ namespace LiteDB.Tests.Engine
             using (var db = Open(_live, "new"))
             {
                 var scanner = new FileStream(scratch, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using (new System.Threading.Timer(_ => scanner.Dispose(), null, 200, System.Threading.Timeout.Infinite)) VerifySort(db);
+                System.Threading.Timer release = null;
+                // Called right before the sort opens its file.
+                using (OracleSelfTestHooks.CountSortSpills(() => release ??= new System.Threading.Timer(
+                    _ => scanner.Dispose(), null, 200, System.Threading.Timeout.Infinite))) VerifySort(db);
+                release.Should().NotBeNull("the sort must have used its file");
+                release.Dispose();
             }
         }
 
@@ -133,7 +142,55 @@ namespace LiteDB.Tests.Engine
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             Fill(db);
             Action sort = () => VerifySort(db);
-            sort.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.NOT_ENCRYPTED);
+            var failure = sort.Should().Throw<LiteException>().Which;
+            failure.ErrorCode.Should().Be(LiteException.NOT_ENCRYPTED);
+            failure.Message.Should().Contain("sort stream");
+        }
+
+        [Fact]
+        public void A_sort_interrupted_while_another_opens_the_file_does_not_lose_the_writer()
+        {
+            using var pool = new StreamPool(new FileStreamFactory(FileHelper.GetTempFile(_live), "new", false, false, scratch: true), false, reopenWriter: true);
+            using var opening = new System.Threading.ManualResetEventSlim();
+            using var go = new System.Threading.ManualResetEventSlim();
+            pool.BeforeOpen = () => { opening.Set(); go.Wait(); };
+            Stream first = null;
+            Exception interrupted = null;
+            var opener = new System.Threading.Thread(() => first = pool.Writer.Value);
+            var waiter = new System.Threading.Thread(() => interrupted = Record.Exception(() => pool.Writer.Value));
+            opener.Start();
+            opening.Wait();
+            waiter.Start();
+            waiter.Interrupt();
+            waiter.Join();
+            go.Set();
+            opener.Join();
+
+            interrupted.Should().BeOfType<System.Threading.ThreadInterruptedException>();
+            first.Should().NotBeNull();
+            pool.Writer.Value.Should().BeSameAs(first);
+            pool.Dispose();
+            first.CanWrite.Should().BeFalse("the pool closes the writer it opened");
+        }
+
+        [Theory]
+        [InlineData(16)]
+        [InlineData(100)]
+        [InlineData(5000)]
+        [InlineData(8192)]
+        public void A_callers_data_stream_of_another_password_is_never_emptied(int length)
+        {
+            using var other = new MemoryStream();
+            using (var engine = new LiteEngine(new EngineSettings { DataStream = other, Password = "old" }))
+                engine.Insert("rows", new[] { new BsonDocument { ["_id"] = 1 } }, BsonAutoId.ObjectId);
+            foreach (var foreign in new[] { other.ToArray().Take(length).ToArray(), Enumerable.Repeat((byte)78, length).ToArray() })
+            {
+                using var stream = new MemoryStream();
+                stream.Write(foreign, 0, length);
+                Record.Exception(() => new LiteEngine(new EngineSettings { DataStream = stream, Password = "wrong" }).Dispose());
+                // The creation of an encrypted file that stopped within its salt is completed, never cleared.
+                stream.ToArray().Take(length).Should().Equal(foreign, "length {0}, first byte {1}", length, foreign[0]);
+            }
         }
 
         private sealed class FixedStream : MemoryStream

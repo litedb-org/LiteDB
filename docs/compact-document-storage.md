@@ -29,7 +29,8 @@ produces BSON in a v11 file, retaining checksums and current index ordering.
 It does **not** make the file readable by released v8/v9 engines. `Auto` rebuilds
 into v12. A null rebuild option retains the engine policy; explicit options retain
 the existing password/collation semantics. Reopen with `Legacy` if subsequent
-writes must also remain BSON.
+writes must also remain BSON. A database in a stream or in memory is not rebuilt: there every
+`CompactStorage` value throws ([rebuild recovery](rebuild-recovery.md#databases-without-a-file)).
 
 ## V1 layout
 

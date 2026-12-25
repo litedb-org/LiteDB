@@ -234,6 +234,8 @@ namespace LiteDB
     internal sealed class FileSyncException : IOException
     {
         private const int EINVAL = 22;
+        private const int ENFILE = 23;
+        private const int EMFILE = 24;
         private const int EROFS = 30;
         private const int ENOTSUP_BSD = 45;
         private const int EOPNOTSUPP_BSD = 102;
@@ -245,6 +247,7 @@ namespace LiteDB
                 : $"Device sync of '{path}' failed (errno {errno}).", errno)
         {
             Errno = errno;
+            IsOutOfDescriptors = errno == ENFILE || errno == EMFILE;
             IsUnsupported = errno == EINVAL || errno == EROFS ||
                 (bsd ? errno == ENOTSUP_BSD || errno == EOPNOTSUPP_BSD : errno == ENOTSUP_LINUX);
         }
@@ -259,6 +262,9 @@ namespace LiteDB
             new FileSyncException($"Cannot sync '{path}': no C library could be bound.");
 
         internal int Errno { get; }
+
+        /// <summary>The system or the process had no free descriptor to open the directory with.</summary>
+        internal bool IsOutOfDescriptors { get; }
 
         /// <summary>
         /// True when the answer means "this file cannot be synced" (#2242), not that a sync failed.

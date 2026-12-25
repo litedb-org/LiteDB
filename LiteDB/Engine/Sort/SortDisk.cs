@@ -38,7 +38,7 @@ namespace LiteDB.Engine
 
             _lastContainerPosition = -containerSize;
 
-            _pool = new StreamPool(_factory, false);
+            _pool = new StreamPool(_factory, false, reopenWriter: true);
         }
 
         /// <summary>
@@ -87,7 +87,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
             EngineState.ObserveSortSpill?.Invoke(position);
 #endif
-            var writer = _pool.OpenWriter();
+            var writer = _pool.Writer.Value;
 
             // there is only a single writer instance, must be lock to ensure only 1 single thread are writing
             lock(writer)

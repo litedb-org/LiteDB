@@ -12,7 +12,7 @@ using Xunit;
 namespace LiteDB.Tests.Engine
 {
     /// <summary>
-    /// Power loss around the installation of a rebuild in Direct and two-file Shared mode. The model keeps every
+    /// Power loss around the installation of a rebuild in Direct mode, which two-file Shared runs too. The model keeps every
     /// subset of the directory changes since the last directory sync (<see cref="RebuildDirectoryCrashDevice"/>).
     /// </summary>
     [Collection(NativeFileSyncCollection.Name)]
@@ -20,6 +20,7 @@ namespace LiteDB.Tests.Engine
     {
         private const int EIO = 5;
         private const int EINVAL = 22;
+        private const int EMFILE = 24;
 
         private readonly string _directory = Path.Combine(DatabaseDirectory(), "litedb-rebuild-power-" + Guid.NewGuid().ToString("N"));
         private readonly string _live;
@@ -35,8 +36,9 @@ namespace LiteDB.Tests.Engine
         public void Dispose()
         {
             RebuildService.SimulateInstallFailure = null;
+            MappedRebuildRecovery.MappedRebuildStage = null;
             NativeFileSync.SimulateDirectoryErrno = null;
-            Directory.Delete(_directory, true);
+            WindowsFileRelease.DeleteDirectory(_directory);
         }
 
         private static string DatabaseDirectory() => NativeFileSyncCollection.DirectoryPath(Path.Combine(Path.GetTempPath(), "x.db"));
@@ -202,6 +204,88 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_short_shortage_of_file_descriptors_is_waited_out(bool rollback)
+        {
+            this.Seed("old");
+            var refused = 0;
+            var installing = false;
+            RebuildService.SimulateInstallFailure = stage =>
+            {
+                installing |= stage == "before-recovery-marker";
+                if (rollback && stage == "after-temp-install") throw new IOException("drive the rollback");
+            };
+            NativeFileSync.SimulateDirectoryErrno = _ => installing && refused++ % 3 < 2 ? EMFILE : 0;
+            var failure = Record.Exception(() => new RebuildService(Settings("old")).Rebuild(new RebuildOptions { Password = "new" }));
+            RebuildService.SimulateInstallFailure = null;
+            NativeFileSync.SimulateDirectoryErrno = null;
+
+            (failure != null).Should().Be(rollback, failure?.ToString());
+            failure?.Data[RebuildService.RollbackErrorsDataKey].Should().BeNull();
+            refused.Should().BeGreaterThan(6);
+            File.Exists(_marker).Should().BeFalse();
+            Rows(_live, rollback ? "old" : "new").Should().Equal(1, 2);
+        }
+
+        public static TheoryData<ConnectionType, int> FailedSyncs()
+        {
+            var data = new TheoryData<ConnectionType, int>();
+            // A Direct connection has no log left to move when it rebuilds, a Shared one has.
+            for (var failing = 1; failing <= 5; failing++) data.Add(ConnectionType.Direct, failing);
+            for (var failing = 1; failing <= 6; failing++) data.Add(ConnectionType.Shared, failing);
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(FailedSyncs))]
+        public void An_open_connection_goes_on_after_a_failed_directory_sync(ConnectionType connection, int failing)
+        {
+            this.Seed("old");
+            var installing = false;
+            var syncs = 0;
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = connection, SharedOneFile = false }))
+            {
+                RebuildService.SimulateInstallFailure = stage => installing |= stage == "before-recovery-marker";
+                NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? EIO : 0;
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+                rebuild.Should().Throw<FileSyncException>();
+                RebuildService.SimulateInstallFailure = null;
+                NativeFileSync.SimulateDirectoryErrno = null;
+
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
+                db.GetCollection("rows").Count().Should().Be(3);
+            }
+            Rows(_live, failing == (connection == ConnectionType.Direct ? 5 : 6) ? "new" : "old").Should().Equal(1, 2, 3);
+        }
+
+        [OneFileTheory]
+        [InlineData(1)] // the pending record
+        [InlineData(2)] // the published guard
+        public void One_file_shared_goes_on_when_a_sync_fails_before_anything_moved(int failing)
+        {
+            this.Seed("old");
+            var installing = false;
+            var syncs = 0;
+            using (var db = new LiteDatabase(new ConnectionString { Filename = _live, Password = "old", Connection = ConnectionType.Shared, SharedOneFile = true }))
+            {
+                MappedRebuildRecovery.MappedRebuildStage = stage => installing |= stage == "before-recovery-marker";
+                NativeFileSync.SimulateDirectoryErrno = _ => installing && ++syncs == failing ? EIO : 0;
+                Action rebuild = () => db.Rebuild(new RebuildOptions { Password = "new" });
+                rebuild.Should().Throw<FileSyncException>();
+                MappedRebuildRecovery.MappedRebuildStage = null;
+                NativeFileSync.SimulateDirectoryErrno = null;
+
+                File.Exists(_marker).Should().BeFalse();
+                File.Exists(_marker + ".pending").Should().BeFalse();
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 3 });
+                db.GetCollection("rows").Count().Should().Be(3);
+            }
+            LiteDatabase.ReleaseIdle(_live);
+            Rows(_live, "old").Should().Equal(1, 2, 3);
+        }
+
+        [OneFileTheory]
         [InlineData(false)] // from the start: the checkpoint before the rebuild refuses
         [InlineData(true)]  // only during the installation
         public void One_file_shared_refuses_to_rebuild_without_a_directory_sync(bool late)

@@ -51,8 +51,11 @@ connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So 
 the complete old database, a guarded one, or the complete new one, and when `Rebuild` returns the new files stay.
 A failed sync fails the rebuild like a failed rename. When the syncs go on failing, the rollback still puts the
 original pair back and reports `original-restored`, but it keeps the marker: without a sync nothing proves that a
-power loss cannot undo the renames. The database then stays guarded until you
-[recover it](#recovering-a-guarded-database).
+power loss cannot undo the renames. In Direct and two-file Shared mode the database then stays guarded until you
+[recover it](#recovering-a-guarded-database). In one-file Shared mode, dispose the connection: the next writable
+one-file open restores the original pair, also when the failed rebuild had reported `replacement-published`.
+If only the last sync fails, after the marker is gone, `Rebuild` throws as well, but the replacement is live
+(`replacement-published`) and the requested password and collation apply.
 
 On storage that cannot sync a directory at all, Direct and two-file Shared still rebuild, without this guarantee.
 One-file Shared, the default Shared mode, refuses the rebuild there and changes nothing: use a Direct connection for
@@ -117,7 +120,8 @@ A rebuild that is refused before the engine closes changes nothing: an open tran
 a second connection, or a Direct connection whose file was moved, deleted or replaced. In Shared mode too the
 open transaction goes on. An engine that a storage
 failure stopped is not opened by a rebuild. A Dispose that runs beside a failing rebuild waits for it and stays
-final. A Shared connection opens the live file at its next call, as it does after every operation.
+final. A Shared connection opens the live file at its next call, as it does after every operation; while a
+recovery marker is there, that call fails with 139.
 
 ## Recovering a guarded database
 

@@ -25,7 +25,11 @@ namespace LiteDB.Tests.Issues
             }
 
             NativeLibc.LibraryName.Should().NotBeNull();
-            NativeFileSync.SyncDirectory(directory);
+            var calls = 0;
+            NativeFileSync.SimulateInterrupt = path => { calls++; return false; };
+            try { NativeFileSync.SyncDirectory(directory); }
+            finally { NativeFileSync.SimulateInterrupt = null; }
+            calls.Should().BeGreaterThanOrEqualTo(2, "the directory is opened and then synced");
 
             Action missing = () => NativeFileSync.SyncDirectory(Path.Combine(directory, "litedb-missing-" + Guid.NewGuid().ToString("N")));
             missing.Should().Throw<FileSyncException>().Which.IsUnsupported.Should().BeFalse("ENOENT is a failure, not storage that cannot sync");

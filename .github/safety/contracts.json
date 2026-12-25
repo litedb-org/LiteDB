@@ -558,7 +558,7 @@
       "gaps": [
         {"text": "A substituted primary whose header checksum/identity is also damaged is not authenticated: ordinary data/index pages carry no independent database identity. Plausible creation/salt bytes in a checksum-invalid header cannot establish substitution without refusing valid torn-header recovery; verified journal authority retains the dev fault-model limit."},
         {
-          "text": "Rebuild guard and rename persistence has a finite atomic-rename/successful-sync directory model in every connection mode; this does not qualify device resets or the entire storage stack. Windows syncs no directory: a power loss right after a rebuild can bring back the old files."
+          "text": "Rebuild guard and rename persistence has a finite atomic-rename/successful-sync directory model for the Direct and the one-file Shared installation; two-file Shared runs the Direct installation and only its sync order is checked. File contents count as durable once they are written, so a missing flush of the replacement is not modeled. This does not qualify device resets or the entire storage stack. Windows syncs no directory: a power loss right after a rebuild can bring back the old files."
         }
       ]
     },

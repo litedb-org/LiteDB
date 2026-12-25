@@ -97,7 +97,7 @@ The owner has not decided it.
 
 | ID | Decision | Why | Revisit when |
 |---|---|---|---|
-| D-45 | **`Rebuild` refuses a change it cannot make.** For a database in a stream, `:memory:` or `:temp:`, options that ask for another password, collation or document storage throw `NotSupportedException`. A `CompactStorage` value always counts, because the stored documents may use either form. A plain `Rebuild()` returns 0 there, as in 5.x for a caller's stream (5.x lost `:memory:` and `:temp:`). SQL `REBUILD` refuses unknown options and values of the wrong type. | A caller who sets a password and sees success takes readable data for encrypted. Code that never asked for a change is not affected, as D-34 asks; SQL that carries an option LiteDB never knew now fails without changing anything. | A stream database can be encrypted in place. |
+| D-45 | **`Rebuild` refuses a change it cannot make.** For a database in a stream, `:memory:` or `:temp:`, options that ask for another password, collation or document storage throw `NotSupportedException`. A `CompactStorage` value always counts, because the stored documents may use either form. A plain `Rebuild()` returns 0 there, as in 5.x for a caller's stream (5.0.18 to 5.0.21 lost `:memory:` and `:temp:`). SQL `REBUILD` refuses unknown options, values of the wrong type and text after the options. | A caller who sets a password and sees success takes readable data for encrypted. Code that never asked for a change is not affected, as D-34 asks; SQL that carries an option LiteDB never knew now fails without changing anything. | A stream database can be encrypted in place. |
 
 ## Earlier owner decisions
 

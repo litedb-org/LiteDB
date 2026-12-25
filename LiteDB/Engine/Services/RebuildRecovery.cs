@@ -14,6 +14,7 @@ namespace LiteDB.Engine
     internal static class RebuildRecovery
     {
         private const int MarkerDeleteTimeoutSeconds = 5;
+        private static readonly TimeSpan DescriptorTimeout = TimeSpan.FromSeconds(5);
 
         internal static string GetMarkerFilename(string filename) => FileHelper.GetSuffixFile(filename, "-rebuild", false);
 
@@ -114,9 +115,16 @@ namespace LiteDB.Engine
             catch
             {
                 // Nothing has moved: do not lock an intact database. A marker that stays keeps it blocked.
-                try { File.Delete(GetMarkerFilename(filename)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                Discard(GetMarkerFilename(filename));
                 throw;
             }
+        }
+
+        /// <summary>Remove a marker that guards nothing yet, on the way out with an earlier failure.</summary>
+        internal static void Discard(string marker)
+        {
+            try { File.Delete(marker); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
         }
 
         /// <summary>
@@ -127,8 +135,21 @@ namespace LiteDB.Engine
         /// </summary>
         internal static void Sync(string filename, bool mapped)
         {
-            try { NativeFileSync.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(filename))); }
-            catch (FileSyncException error) when (!mapped && error.IsUnsupported) { }
+            var directory = Path.GetDirectoryName(Path.GetFullPath(filename));
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    NativeFileSync.SyncDirectory(directory);
+                    return;
+                }
+                catch (FileSyncException error) when (!mapped && error.IsUnsupported) { return; }
+                // The process or the system has no free descriptor for the directory. Renames need none, so without
+                // this wait a rebuild that rolled back completely would stay guarded after a short shortage.
+                catch (FileSyncException error) when (error.IsOutOfDescriptors && elapsed.Elapsed < DescriptorTimeout) { }
+                UninterruptedLock.Finish(() => System.Threading.Thread.Sleep(25));
+            }
         }
 
         internal static void Complete(string filename, bool mapped = false)

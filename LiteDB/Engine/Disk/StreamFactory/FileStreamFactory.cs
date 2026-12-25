@@ -164,20 +164,21 @@ namespace LiteDB.Engine
             try { return new AesStream(_password, reader, allowRecovery: false); }
             catch (LiteException error) when (_scratch && write)
             {
-                if (!this.TryStartOver())
+                if (!this.TryStartOver(out var cause))
                     throw new LiteException(error.ErrorCode, error,
-                        "The sort file '{0}' is a leftover that this password does not open, and another program has it open. " +
-                        "Close that program and try again. {1}", _filename, error.Message);
+                        "The sort file '{0}' is a leftover that this password does not open, and it cannot be emptied: {1} " +
+                        "Close every program that has it open and try again.", _filename, cause.Message);
                 return this.GetStream(canWrite, sequencial, validationOnly);
             }
         }
 
         /// <summary>
         /// Empty a scratch file that this password does not open: a crash left it, and the database beside it has
-        /// another password now. Nobody needs its content. False when somebody has the file open.
+        /// another password now. Nobody needs its content. Fails when somebody has the file open.
         /// </summary>
-        private bool TryStartOver()
+        private bool TryStartOver(out Exception cause)
         {
+            cause = null;
             try
             {
                 // Waits out a virus scanner or sync client that looks at the file.
@@ -188,7 +189,11 @@ namespace LiteDB.Engine
                 });
                 return true;
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return false; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                cause = ex;
+                return false;
+            }
         }
 
         /// <summary>

@@ -178,6 +178,36 @@ namespace LiteDB.Tests.Engine
             reopened.GetCollection("rows").Count().Should().Be(1);
         }
 
+        [Theory]
+        [InlineData("REBUILD {}, {password: 'new'}")]
+        [InlineData("REBUILD {collation: 'en-US/IgnoreCase'} {password: 'new'}")]
+        [InlineData("REBUILD {password: 'new'} garbage")]
+        public void Sql_refuses_text_after_the_options(string sql)
+        {
+            using var file = new TempFile();
+            using var db = new LiteDatabase(file.Filename);
+            db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+            Action rebuild = () => db.Execute(sql).Dispose();
+            rebuild.Should().Throw<LiteException>().Which.ErrorCode.Should().Be(LiteException.UNEXPECTED_TOKEN);
+            File.Exists(FileHelper.GetSuffixFile(file.Filename, "-backup", false)).Should().BeFalse();
+            db.GetCollection("rows").Count().Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData("REBUILD {PASSWORD: 'new'}")]
+        [InlineData("rebuild {password: 'new', removePassword: false, collation: null};")]
+        public void Sql_sets_the_password_of_a_file(string sql)
+        {
+            using var file = new TempFile();
+            using (var db = new LiteDatabase(file.Filename))
+            {
+                db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
+                db.Execute(sql).Dispose();
+            }
+            using var reopened = new LiteDatabase(new ConnectionString { Filename = file.Filename, Password = "new" });
+            reopened.GetCollection("rows").Count().Should().Be(1);
+        }
+
         private static string Subject(string change) =>
             change.EndsWith("collation") ? "collation" : change == "storage" ? "storage" : "password";
 
