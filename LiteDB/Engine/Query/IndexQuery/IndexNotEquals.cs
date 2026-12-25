@@ -25,6 +25,7 @@ namespace LiteDB.Engine
             var counter = 0ul;
             while (!scan.Next.IsEmpty)
             {
+                if (scan.TakeChanged()) counter = 0;
                 if (counter++ >= 2 * indexer.MaxTraversalItemsCount)
                 {
                     ENSURE(false, "Detected loop in exclusion scan({0})", this.Name);

@@ -71,6 +71,8 @@ namespace LiteDB.Engine
         // Caller owns the writer monitor: exposing SafeFileHandle flushes buffers.
         internal Microsoft.Win32.SafeHandles.SafeFileHandle CaptureCommitHandle(out string path)
         {
+            this.SyncCreatedHeader();
+            this.GroupSyncStarts();
             var file = (FileStream)((ChecksummedWalStream)this.WalWriter).RawStream;
             path = file.Name;
             return file.SafeFileHandle;
@@ -81,6 +83,15 @@ namespace LiteDB.Engine
         /// another sync of the log ran or failed meanwhile, so that only that one's end tells.
         /// </summary>
         internal bool FlushCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
+        {
+            _groupSyncBegan = true;
+            this.SyncCommitGroup(handle, path);
+            var certain = this.LogSyncStandsAlone;
+            _groupSyncStoodAlone = certain && !_logFlushDegraded;
+            return certain;
+        }
+
+        private void SyncCommitGroup(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path)
         {
             try
             {
@@ -95,11 +106,10 @@ namespace LiteDB.Engine
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
-            if (!this.LogDirectorySyncPending) return this.LogSyncStandsAlone;
+            if (!this.LogDirectorySyncPending) return;
             _state.ThrowIfStopped();
             try { SyncLogDirectory(); }
             catch (System.Exception error) when (this.NoteGroupSyncFailure(error)) { throw; }
-            return this.LogSyncStandsAlone;
         }
 
         private bool NoteGroupSyncFailure(System.Exception error) => this.NoteLogSyncFailure(error) || _commitGroup.NoteFailedSync();

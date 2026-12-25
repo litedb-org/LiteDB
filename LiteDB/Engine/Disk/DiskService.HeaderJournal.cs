@@ -66,7 +66,7 @@ namespace LiteDB.Engine
                 var journal = HeaderJournal.Read(reader.RawStream);
                 if (journal == null) return;
                 // Reuse the opening readers: constructing an encrypted stream
-                // performs a durable flush, which validation must not introduce.
+                // derives its key again, and validation must not write or sync.
                 journal.ValidatePrimary(reader.RawStream, primary, header);
                 var published = journal.IsPublished(header);
                 // Unsealed conversion records followed by legacy commits: recover
@@ -127,7 +127,7 @@ namespace LiteDB.Engine
                     data.Write(header, 0, header.Length);
                     this.CrashPoint("promotion-recovery-after-header-write");
                 }
-                data.FlushToDisk();
+                SyncPublishedHeader(data);
                 this.CrashPoint("promotion-recovery-after-header-flush");
                 if (journal.Legacy && !published) return;
                 var writer = ((ChecksummedWalStream)this.WalWriter).RawStream;

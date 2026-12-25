@@ -16,6 +16,7 @@ namespace LiteDB.Engine
 
         internal static Stream Open(string password, Stream stream)
         {
+            void syncFailed() => DiskService.RewriteQuietly(stream, 0, long.MaxValue);
             try
             {
                 if (stream.Length >= PAGE_SIZE)
@@ -23,7 +24,7 @@ namespace LiteDB.Engine
                     // A plain page can start with the byte that marks an encrypted file, as page 1 or 257 does. The
                     // password decides first: damage to the unused bytes of the preamble does not matter.
                     var plain = HeaderJournal.HoldsPlainPage(stream);
-                    try { return new AesStream(password, stream, allowRecovery: false); }
+                    try { return new AesStream(password, stream, allowRecovery: false, syncFailed); }
                     catch (LiteException) when (plain) { throw LiteException.FileNotEncrypted(); }
                 }
 
@@ -92,10 +93,14 @@ namespace LiteDB.Engine
                 stream.Position = PAGE_SIZE - 1;
                 stream.WriteByte(0);
                 stream.FlushToDisk();
-                return new AesStream(password, stream, allowRecovery: false);
+                return new AesStream(password, stream, allowRecovery: false, syncFailed);
             }
-            catch
+            catch (Exception ex)
             {
+                // A failed sync here can leave the salt, and frames of an engine that ended without a sync, in the
+                // cache only (see DiskService.UnsyncedFiles.cs).
+                if (ex is IOException && !(ex is EndOfStreamException) && stream.CanWrite)
+                    DiskService.RewriteQuietly(stream, 0, long.MaxValue);
                 try { stream.Dispose(); } catch { }
                 throw;
             }

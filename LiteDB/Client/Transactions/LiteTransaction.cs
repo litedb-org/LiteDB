@@ -99,7 +99,7 @@ namespace LiteDB
             {
                 try
                 {
-                    // Once its storage call is admitted, nobody else rolls this transaction back.
+                    // Once its storage call is admitted, nobody else rolls this transaction back. A precaution: what refuses now has ended it.
                     if (_storageCall != null) Abort(error);
                     else if (_transaction != null) { _transaction.Outcome = LiteTransactionState.Failed; ReleaseResources(error); }
                 }

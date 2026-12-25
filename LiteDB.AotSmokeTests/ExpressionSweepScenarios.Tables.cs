@@ -148,6 +148,12 @@ namespace LiteDB.AotSmokeTests
             ("VECTOR_SIM~2", "VECTOR_SIM($.vec, [1.0, 0.0])")
         };
 
+        // Methods that only refuse. The text they are given is part of the refusal.
+        private static readonly (string Key, string Expression)[] Refusals =
+        {
+            ("NOT_CAPTURED~1", "NOT_CAPTURED('sweep reason')")
+        };
+
         // Key: FUNCTION_NAME~number of arguments after the source and the mapping expression.
         private static readonly (string Key, string Expression)[] Functions =
         {

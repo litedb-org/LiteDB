@@ -202,7 +202,8 @@ holding the mutex.
 Deployment requirements on Unix:
 
 - **Several accounts.** Every file that LiteDB creates beside a database (`-shm`,
-  `-lock`, the log, the sort file, and on macOS the lock files in
+  `-lock`, the log, the sort file, the `-shared-*` files and `-readers` of two-file
+  Shared, and on macOS the lock files in
   `.litedb-admission`) gets the read and write bits, the group and, on Linux, the
   access list of the data file, whatever the umask of the account that comes first.
   Root also hands it to the owner of the data file. So:
@@ -222,7 +223,10 @@ Deployment requirements on Unix:
     to the account that came first. This also holds for a rebuild, after which the
     data file belongs to the account that ran it, and for `.litedb-admission`. A later
     `chmod g-w` or `chmod 600` limits these names too, because the group bits are the
-    mask of the list.
+    mask of the list. A name stays when another account rebuilds the database later. So
+    an account that has rebuilt it once keeps its own right to the file after it leaves
+    the group, if it can still enter the directory. Look with `getfacl test.db*
+    test-log.db` and take the right away with `setfacl -x u:<account>`.
   - Without access lists (macOS, some network and FAT volumes, or a directory with a
     default access list for `.litedb-admission`) nobody can be named. The new file then
     gives its group and everybody no more than the data file gives both its group and
@@ -237,7 +241,8 @@ Deployment requirements on Unix:
     rights; for any other account the log stays as it is. The database still opens if
     that account may write the log. If it may not, a writable open is refused
     (`UnauthorizedAccessException`, Direct and Shared) until the owner of the log or root
-    opens the database first or runs `chmod`; `readonly=true` still reads. A
+    opens the database first or runs `chmod`; `readonly=true` still reads if the
+    account may read the log. A
     symbolic link, or a log with a second hard link, is left alone, and so is everything
     on a read-only open.
   - No other existing file is touched, and rights are never added to one. After you

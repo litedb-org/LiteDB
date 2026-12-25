@@ -149,7 +149,8 @@ namespace LiteDB.Tests.Issues
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             {
                 db.CheckpointSize.Should().Be(0);
-                var hits = 0;
+                int hits = 0, rewritten = 0;
+                Disk(engine).LogRewritten = (position, all) => rewritten++;
                 Exception other = null;
                 using var sync = new SyncErrno(path => path == file.Log && ++hits > 0 ? EIO : 0);
                 using (AfterCommit(() => other = Record.Exception(() => db.GetCollection("other").Upsert(Enumerable.Range(0, 20).Select(Row)))))
@@ -159,6 +160,7 @@ namespace LiteDB.Tests.Issues
                     Action update = () => db.GetCollection("rows").Update(row);
                     update.Should().Throw<IOException>();
                     hits.Should().Be(1);
+                    rewritten.Should().BeGreaterThan(0);
                     other.Should().BeAssignableTo<IOException>();
                 }
             }

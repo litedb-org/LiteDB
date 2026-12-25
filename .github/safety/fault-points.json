@@ -2956,6 +2956,7 @@
     "HandoffPublication": "Carries the existing thread-local PublicationStage injector from an operation to its retained holder teardown; no additional publication boundary.",
     "AtCrashPoint": "Per-engine delivery of the process-crash family's named points (CrashPoint also calls SimulateProcessCrash); each name is registered under hooks with its own evidence, so this delegate adds no boundary of its own.",
     "BeforeCreatePipe": "Interleaving hook before the coordinator creates its pipe; no persistent state changes at this point.",
+    "LogRewritten": "Called after a failed log sync wrote a frame, or everything from a frame on, once more; it only observes and injects no fault. UnsyncedLogRewrite_Tests and Issue2821FailedSync_Tests check with it which part that was.",
     "BeforeEmptyLogDelete": "Interleaving hook after an engine teardown closed its streams, just before it deletes an empty WAL by its path; it pauses only and injects no fault. FatalCloseWalDelete_Tests holds a fatal close there to prove Dispose waits for it.",
     "BeforePageRead": "Observes page reads (position, origin) to force read interleavings; faults use SimulateDiskReadFail.",
     "BeforeReadFirstPage": "Interleaving hook before the first page of a short encrypted WAL is read (a peer deleting it); no persistent state changes.",

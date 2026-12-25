@@ -59,7 +59,7 @@ namespace LiteDB.Engine
         // (see ProveLogSync).
         private volatile bool _logSyncProven;
 
-        // A device sync of the log failed: what no earlier sync covered may be lost, also when a later one succeeds.
+        // A device sync of the log, or of the data header that nothing else can restore, failed: what no earlier sync covered may be lost, also when a later one succeeds.
         private volatile Exception _logSyncFailure;
 
         // Syncs of the log or its name that are running, of the log's writer and of the commit group.
@@ -83,7 +83,7 @@ namespace LiteDB.Engine
             var failure = _logSyncFailure;
             if (failure == null) return;
             // The thread that got it records it only after it has the writer.
-            this.RecordWriteFailure("A device sync of the log", WriteFailure.InFile(failure, FileOrigin.Log));
+            this.RecordWriteFailure("A device sync", WriteFailure.InFile(failure, FileOrigin.Log));
             this.RequireNoWriteFailure();
         }
 
@@ -228,7 +228,9 @@ namespace LiteDB.Engine
         private void SyncLogBarrier(Stream log)
         {
             this.RequireNoLogSyncFailure();
+            this.SyncCreatedHeader();
             this.FlushLogBuffer(log);
+            var alone = false;
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
@@ -238,6 +240,7 @@ namespace LiteDB.Engine
                     _logSyncProven = true;
                     if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
                 }
+                alone = this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
@@ -245,10 +248,15 @@ namespace LiteDB.Engine
                 log.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            catch (Exception ex)
+            {
+                this.NoteLogSyncFailure(ex);
+                this.RewriteUnsyncedLog();
+                throw;
+            }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             // Also the commits whose own sync is still to come, whatever fails after this.
-            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
+            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced(alone);
         }
 
         /// <summary>
@@ -287,23 +295,31 @@ namespace LiteDB.Engine
         private bool ProveLogSync()
         {
             if (_logSyncProven) return true;
+            this.RequireNoLogSyncFailure();
             // An unverifiable sync proves nothing, and retrying it per allocation would only cost.
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.SyncCreatedHeader();
             this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
                 raw.FlushToDisk();
                 _logSyncProven = true;
+                this.LogSynced();
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
             {
                 raw.Flush();
                 this.MarkLogFlushDegraded(ex);
             }
-            catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
+            catch (Exception ex)
+            {
+                this.NoteLogSyncFailure(ex);
+                this.RewriteUnsyncedLog();
+                throw;
+            }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
             return _logSyncProven;
         }
@@ -326,7 +342,7 @@ namespace LiteDB.Engine
             if (!this.LogDirectorySyncPending) return;
             this.SyncLogDirectory();
             if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
-            Volatile.Read(ref _commitGroup)?.LogSynced();
+            Volatile.Read(ref _commitGroup)?.LogSynced(alone: !_groupSyncBegan);
         }
 
         /// <summary>

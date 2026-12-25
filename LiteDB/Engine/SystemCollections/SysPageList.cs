@@ -48,6 +48,9 @@ namespace LiteDB.Engine
             {
                 var snap = transaction.CreateSnapshot(LockMode.Read, collection.Value, false);
 
+                // dropped since the header was read
+                if (snap.CollectionPage == null) continue;
+
                 for (var slot = 0; slot < PAGE_FREE_LIST_SLOTS; slot++)
                 {
                     var result = this.GetList(snap.CollectionPage.FreeDataPageList[slot], null, transaction, snap, collections);

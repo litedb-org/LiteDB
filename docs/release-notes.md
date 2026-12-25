@@ -635,9 +635,13 @@ A transaction that has written to a collection reads its own changes there. Its 
 a query may now delete, update or replace any document of the collection, also one that the
 query has not reached. The query skips what is gone and returns every document that was not
 changed exactly once. In 5.0.21 this stopped the engine ("invalid segment position in index
-footer") or ended the loop early without an error. Whether a changed or new document ahead is
-returned depends on its place in the index. Dropping the index of an open query makes the
-next read of that query throw.
+footer") or ended the loop early without an error. Whether a changed document ahead is
+returned depends on its place in the index. A document that was inserted after the query
+began is not returned, so a collection can be copied into itself
+(`rows.Insert(rows.FindAll().Select(copy))`), which stopped the engine in 5.0.21. Dropping
+the index of an open query makes the next read of that query throw, unless the query has
+sorted its result before. A vector search (`TopKNear`) has chosen its documents when it
+begins, and returns them as they were then, also those deleted meanwhile.
 
 ## Transaction and WAL cleanup
 
@@ -678,7 +682,11 @@ format conversion; `$database.durableLogFlush` reports which one is in effect. A
 sync that fails with an I/O error still stops the engine before data is overwritten.
 On Linux and macOS this requires LiteDB's own device sync: released .NET runtimes
 lose every `fsync` error in `FileStream.Flush(true)` (dotnet/runtime#124725), which
-had hidden EIO and unsupported-sync answers alike. File handles are now synced with
+had hidden EIO and unsupported-sync answers alike. After a failed sync the operating
+system can keep showing data that the device never got, also to the next open, and a
+later sync succeeds without it. The engine that stops after such a failure therefore
+writes the data the sync should have saved once more, so that the next sync covers it: before, a
+commit after a reopen could be confirmed and still be lost with the power. File handles are now synced with
 `fsync` (`F_FULLFSYNC` on macOS, falling back to `fsync`), so such storage reports
 `durableLogFlush=false` and an EIO stops the checkpoint. Encrypted databases on
 such storage now fail when their WAL is created, as they already did on Windows:
@@ -728,7 +736,8 @@ The stop is terminal. A failure that reaches the commit or rollback path is reco
 operation, error, time, whether the log file was kept) before the stop; a torn WAL append,
 checkpoint or promotion failure stops the engine without a record in this change (recording
 for those paths arrives with the durability protocol change). After the stop the engine
-performs no further write or sync on its handles, no close-time checkpoint runs, and every later call, reads included,
+performs no further write or sync on its handles, except that after a failed sync it writes once more what
+that sync should have saved ([durable commits](#durable-commits-2818)); no close-time checkpoint runs, and every later call, reads included,
 throws `IOException("Engine closed after an I/O failure ...")` carrying the original failure
 as its inner exception. Dispose and reopen the database: recovery shows exactly the commits
 acknowledged before the failure.
@@ -750,7 +759,8 @@ succeeds. The failure stays visible:
 
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
-covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
+covered the commit (`DurableCommits=false`, or storage that cannot sync), the header of a database that never had a
+checkpoint cannot be synced, the checkpoint found a damaged file, or the log
 exists only in memory (a stream database without a log stream) and no checkpoint had copied the commit. A transaction
 handle is then `Indeterminate`. The exception is the last bullet above: with `DurableCommits=false`, a call on a two-file
 Shared connection succeeds even when the checkpoint at its close cannot sync the log; the event reports it.

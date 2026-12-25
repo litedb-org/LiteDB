@@ -141,7 +141,9 @@ namespace LiteDB.Engine
             // if index are VirtualIndex - it's also lookup document
             if (!(this.Index is IDocumentLookup lookup))
             {
-                if (this.IsIndexKeyOnly)
+                // A result that is sorted or grouped first loads its documents by address later. In a transaction's own
+                // changes an update meanwhile replaces the index node, but never the address of the document.
+                if (this.IsIndexKeyOnly && !(snapshot.Mode == LockMode.Write && (this.OrderBy != null || this.GroupBy != null)))
                 {
                     lookup = new IndexLookup(indexer, this.Fields.Single(), new DatafileLookup(data, true, this.Fields), pragmas.UtcDate);
                 }

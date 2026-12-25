@@ -67,6 +67,9 @@ namespace LiteDB.Tests.Internals
                 Thread waiter = null;
                 var failed = 0;
                 var passed = 0;
+                long before = 0, after = 0, rewritten = long.MaxValue;
+                var disk = Issue2821SavedCommit_Tests.Disk(engine);
+                disk.LogRewritten = (position, all) => { if (all) rewritten = Math.Min(rewritten, position); };
                 var holdAt = failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? null : "wal-before-durable-flush";
                 void Hold()
                 {
@@ -114,8 +117,10 @@ namespace LiteDB.Tests.Internals
                 {
                     if (stage == "before-commit-lock")
                     {
+                        before = disk.GetFileLength(FileOrigin.Log);
                         commit.Set();
                         held.Wait(Bound).Should().BeTrue("the second commit is in the log and waits for its sync");
+                        after = disk.GetFileLength(FileOrigin.Log);
                     }
                     if (stage == "before-index-lock" && failure == "before-sync")
                     {
@@ -132,6 +137,9 @@ namespace LiteDB.Tests.Internals
                     release.Set();
                     first = await Ends(checkpointing);
                     second = await Ends(waiting);
+                    if (!failure.EndsWith("log-sync")) rewritten.Should().Be(long.MaxValue, "no sync failed");
+                    else if (saved) rewritten.Should().Be(after, "what a sync confirmed is never overwritten");
+                    else rewritten.Should().BeLessThanOrEqualTo(before, "the next sync must cover it");
                 }
                 finally
                 {
@@ -160,9 +168,11 @@ namespace LiteDB.Tests.Internals
         /// checkpoint's sync of the same file then succeeds without them: it must not count for that commit.
         /// </summary>
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task Commit_whose_own_sync_failed_is_not_saved_by_the_sync_of_a_checkpoint(bool checkpointFails)
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        // Its own sync began only after the checkpoint's: what that one covered is saved.
+        [InlineData(false, false)]
+        public async Task Commit_whose_own_sync_failed_is_saved_only_by_an_earlier_sync(bool checkpointFails, bool beside)
         {
             using var file = new TempFile();
             var log = NativeFileSyncCollection.LogPath(file.Filename);
@@ -183,6 +193,9 @@ namespace LiteDB.Tests.Internals
             {
                 Thread waiter = null;
                 int failed = 0, covered = 0;
+                long before = 0, rewritten = long.MaxValue;
+                var disk = Issue2821SavedCommit_Tests.Disk(engine);
+                disk.LogRewritten = (position, all) => { if (all) rewritten = Math.Min(rewritten, position); };
                 var waiting = GroupCommitBarrierGate.Run(() =>
                 {
                     waiter = Thread.CurrentThread;
@@ -202,14 +215,23 @@ namespace LiteDB.Tests.Internals
                         return 0;
                     }
                     failed++;
+                    if (beside) Hold();
+                    return 5;
+                };
+                void Hold()
+                {
                     held.Set();
                     release.Wait(Bound).Should().BeTrue();
-                    return 5;
+                }
+                if (!beside) engine.SimulateCrashPoint = point =>
+                {
+                    if (Thread.CurrentThread == waiter && point == "wal-before-durable-flush") Hold();
                 };
                 if (checkpointFails) engine.SimulateDataWriteFail = page => throw new IOException(Failure);
                 engine.CheckpointStage = stage =>
                 {
                     if (stage != "before-commit-lock" || commit.IsSet) return;
+                    before = disk.GetFileLength(FileOrigin.Log);
                     commit.Set();
                     held.Wait(Bound).Should().BeTrue("the second commit is in the log and syncs it");
                 };
@@ -223,6 +245,8 @@ namespace LiteDB.Tests.Internals
                     first = await Ends(checkpointing);
                     second = await Ends(waiting);
                     failed.Should().Be(1);
+                    if (checkpointFails) rewritten.Should().BeLessThanOrEqualTo(before,
+                        "the failure was for the second commit too, so it is written again for the next sync");
                 }
                 finally
                 {
@@ -233,10 +257,12 @@ namespace LiteDB.Tests.Internals
             }
 
             first.Should().BeNull("the first commit was synced before its checkpoint began");
-            second.Should().BeAssignableTo<IOException>("the second commit's own sync failed");
+            if (beside) second.Should().BeAssignableTo<IOException>("the second commit's own sync failed");
+            else second.Should().BeNull("the checkpoint's sync covered it before its own began");
             using var reopened = new LiteDatabase(file.Filename);
             Ids(reopened, "first").Should().Equal(0, 1);
-            Ids(reopened, "second").First().Should().Be(0);
+            if (beside) Ids(reopened, "second").First().Should().Be(0);
+            else Ids(reopened, "second").Should().Equal(0, 1);
         }
 
         /// <summary>
@@ -255,7 +281,7 @@ namespace LiteDB.Tests.Internals
             using var db = new LiteDatabase(engine, disposeOnClose: false);
             db.CheckpointSize = 0;
             db.GetCollection("rows").Insert(Row(0));
-            var disk = (DiskService)typeof(LiteEngine).GetField("_disk", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(engine);
+            var disk = Issue2821SavedCommit_Tests.Disk(engine);
             bool Noted() => typeof(DiskService).GetField("_logSyncFailure", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(disk) != null;
             using var held = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();

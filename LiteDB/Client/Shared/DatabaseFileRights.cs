@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace LiteDB.Client.Shared
@@ -23,6 +24,8 @@ namespace LiteDB.Client.Shared
 #if DEBUG || TESTING
         /// <summary>Observer: the file exists and does not have its rights yet (path).</summary>
         [ThreadStatic] internal static Action<string> Created;
+        /// <summary>Answers for <see cref="IsReaderOnly"/>: a test has one account, and that owns its files.</summary>
+        [ThreadStatic] internal static bool ReaderOnly;
 #endif
 
         /// <summary>What to do when this account may not use a file beside the database.</summary>
@@ -44,7 +47,8 @@ namespace LiteDB.Client.Shared
         /// </summary>
         internal static void Create(string path, string database)
         {
-            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported || File.Exists(path)) return;
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            if (File.Exists(path)) { AwaitRights(path); return; }
             using var data = Open(database, AdmissionDirectory.ReadOnlyFlags, 0);
             if (data.IsInvalid) return;
             var source = Rights.Of(data);
@@ -54,12 +58,34 @@ namespace LiteDB.Client.Shared
             // For its owner alone until it has its final group and access list: until then its group is that of the
             // creator, and with an access list the group bits are a mask and not the rights of the group.
             using var file = Open(path, AdmissionDirectory.CreateNewFlags, OwnerReadWrite);
-            if (file.IsInvalid) return;
+            if (file.IsInvalid) { AwaitRights(path); return; } // another account can have created it just now
 #if DEBUG || TESTING
             Created?.Invoke(path);
 #endif
             Apply(file, data, source, bits);
         }
+
+        /// <summary>
+        /// Two accounts can open a database for the first time at the same moment. The file that one of them has just
+        /// created is closed to the other until it has its rights, so an empty file of this moment gets a short time.
+        /// </summary>
+        internal static void AwaitRights(string path)
+        {
+            if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return;
+            var file = new FileInfo(path);
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                file.Refresh();
+                if (!file.Exists || file.Length != 0 || !IsNew(file)) return;
+                using (var handle = Open(path, AdmissionDirectory.ReadOnlyFlags, 0))
+                {
+                    if (!handle.IsInvalid || Marshal.GetLastWin32Error() != AccessDenied) return;
+                }
+                Thread.Sleep(5);
+            }
+        }
+
+        internal static bool IsNew(FileSystemInfo entry) => Math.Abs((DateTime.UtcNow - entry.LastWriteTimeUtc).TotalSeconds) < 2;
 
         /// <summary>Creates the file, empty and for this account alone, when it is missing. Best effort, as above.</summary>
         internal static void CreatePrivate(string path)
@@ -86,6 +112,9 @@ namespace LiteDB.Client.Shared
         internal static bool IsReaderOnly(string database)
         {
             if (DatabaseFileIdentity.Windows || !DatabaseFileIdentity.PlatformSupported) return false;
+#if DEBUG || TESTING
+            if (ReaderOnly) return true;
+#endif
             using (var writable = Open(database, AdmissionDirectory.ReadOnlyFlags | 2, 0))
             {
                 if (!writable.IsInvalid || Marshal.GetLastWin32Error() != AccessDenied) return false;
