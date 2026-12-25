@@ -439,7 +439,7 @@ namespace LiteDB.Client.Shared
             var interval = ++_idleIntervals;
             var deadline = SharedIdleTicker.Now + Settings.SharedLingerMilliseconds;
             try { if (!SharedIdleTicker.Register(this, interval)) return false; }
-            catch (Exception) { return false; }
+            catch (Exception ex) { UninterruptedLock.HandBack(ex); return false; }
             _references = 1;
             Interlocked.Exchange(ref ReadCache.LingerDeadline, Environment.TickCount64 + Settings.SharedLinger);
             _stamp = stamp;
