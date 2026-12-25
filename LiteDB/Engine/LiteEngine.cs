@@ -264,6 +264,8 @@ namespace LiteDB.Engine
                 _monitor = new TransactionMonitor(_header, _locker, _disk, _walIndex, _settings.TransactionPageLimit, _settings.TransactionOwner);
 
                 this.MigrateIndexOrdering();
+                // The migration is saved, but a failed checkpoint after it stopped the engine: the open says so.
+                _state.ThrowIfStopped();
                 _disk.TrimTrailingPages();
 
                 LOG("initialization completed", "ENGINE");

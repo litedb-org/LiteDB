@@ -56,7 +56,7 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// Publish a commit whose ticket was completed. When a failure stops the engine meanwhile, the commit is
+        /// Publish a commit after its sync. When a failure stops the engine meanwhile, the commit is
         /// saved all the same: only its publication is missing, which the stop leaves to the next opener's recovery.
         /// </summary>
         internal void PublishCompletedCommit(int version)
@@ -87,12 +87,16 @@ namespace LiteDB.Engine
             {
                 MarkLogFlushDegraded(error);
             }
+            catch (System.Exception) when (this.NoteGroupSyncFailure()) { throw; }
             // A concurrent uncertain append may have stopped the engine during the
             // descriptor sync. Do not start a new directory barrier on that instance.
             // A Dispose does not count: it waits for this commit, which is then saved.
             if (!this.LogDirectorySyncPending) return;
             _state.ThrowIfStopped();
-            SyncLogDirectory();
+            try { SyncLogDirectory(); }
+            catch (System.Exception) when (this.NoteGroupSyncFailure()) { throw; }
         }
+
+        private bool NoteGroupSyncFailure() => this.NoteLogSyncFailure() || _commitGroup.NoteFailedSync();
     }
 }

@@ -17,6 +17,7 @@ namespace LiteDB.Client.Shared
     {
         private const uint Unchanged = uint.MaxValue; // (uid_t)-1
         private const int Regular = 0x8000, Kind = 0xf000;
+        private const int OwnerReadWrite = 0x180, Group = 0x38, Others = 7; // 0600, 0070, 0007
 
 #if DEBUG || TESTING
         /// <summary>Observer: the file exists and does not have its rights yet (path).</summary>
@@ -48,8 +49,11 @@ namespace LiteDB.Client.Shared
             var source = Rights.Of(data);
             if ((source.Mode & Kind) != Regular) return;
             // Exclusive, so this never follows a link at the name and never changes a file made by somebody else.
-            var bits = source.Mode & 0x1b6 | 0x180; // read and write bits, and always those of the owner
-            using var file = Open(path, AdmissionDirectory.CreateNewFlags, bits);
+            var bits = source.Mode & 0x1b6 | OwnerReadWrite; // read and write bits, and always those of the owner
+            // With an access list, its own or one that the directory hands down, the group bits are a mask and not
+            // the rights of the group. Until the final rights are there the file belongs to its owner alone.
+            var lists = AdmissionDirectory.ReadAccessAcl(data) != null || AdmissionDirectory.HandsDownAcl(Path.GetDirectoryName(path));
+            using var file = Open(path, AdmissionDirectory.CreateNewFlags, lists ? OwnerReadWrite : bits);
             if (file.IsInvalid) return;
 #if DEBUG || TESTING
             Created?.Invoke(path);
@@ -65,7 +69,7 @@ namespace LiteDB.Client.Shared
             using var file = Open(path, AdmissionDirectory.ReadOnlyFlags, 0);
             if (data.IsInvalid || file.IsInvalid) return;
             var source = Rights.Of(data);
-            Apply(file, data, source, source.Mode & 0x1ff | 0x180);
+            Apply(file, data, source, source.Mode & 0x1ff | OwnerReadWrite);
         }
 
         // Best effort throughout: what the system refuses to this account stays as the system made it.
@@ -75,12 +79,40 @@ namespace LiteDB.Client.Shared
             if (!GiveTo(file, source))
             {
                 // The group of the new file is not the one of the data file: it gets what everybody gets.
-                bits = bits & ~0x38 | (bits & 7) << 3;
+                bits = bits & ~Group | (bits & Others) << 3;
                 acl = null;
             }
+            // The group bits of the data file are the mask of its list: until the list is copied, and when it
+            // cannot be read or written, nobody but the owner gets anything.
+            else if (acl != null) bits = bits & ~(Group | Others);
+            // The directory can have a default access list, whose named entries the new file inherited. A wider
+            // group mode would be their mask and make them count, so they go first, or nobody gets more.
+            if (acl == null && AdmissionDirectory.ReadAccessAcl(file) != null && !AdmissionDirectory.WriteAcl(file, WithoutNames(bits)))
+                bits = bits & ~(Group | Others);
             DatabaseUnixNative.Api.ChangeMode(file, bits);
-            if (acl != null) AdmissionDirectory.WriteAcl(file, acl);
+            if (acl != null) AdmissionDirectory.WriteAcl(file, WithOwnerReadWrite(acl));
         }
+
+        // A list is a version (4 bytes), then 8 bytes per entry: tag, permissions, id. The creator of a file opens
+        // it for reading and writing right after this, also when the owner of the data file may only read that.
+        private static byte[] WithOwnerReadWrite(byte[] acl)
+        {
+            var copy = (byte[])acl.Clone();
+            for (var entry = 4; entry + 8 <= copy.Length; entry += 8)
+            {
+                if (BitConverter.ToUInt16(copy, entry) == 0x01) copy[entry + 2] |= 6; // ACL_USER_OBJ
+            }
+            return copy;
+        }
+
+        // The system stores a list with only these three entries as plain mode bits.
+        private static byte[] WithoutNames(int bits) => new byte[]
+        {
+            2, 0, 0, 0,
+            0x01, 0, (byte)(bits >> 6 & 7), 0, 0xff, 0xff, 0xff, 0xff, // ACL_USER_OBJ
+            0x04, 0, (byte)(bits >> 3 & 7), 0, 0xff, 0xff, 0xff, 0xff, // ACL_GROUP_OBJ
+            0x20, 0, (byte)(bits & 7), 0, 0xff, 0xff, 0xff, 0xff,      // ACL_OTHER
+        };
 
         /// <summary>
         /// Root: a file or directory just created gets the owner and group of the other one. Any other account

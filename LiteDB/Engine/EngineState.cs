@@ -72,7 +72,7 @@ namespace LiteDB.Engine
         /// the commit, or when the log goes with the stopped engine.
         /// </summary>
         internal bool CommitInDoubt(Exception failure, bool changed) => ShowsDamage(failure) ||
-            (changed && this.Disk != null && (this.Disk.UnsyncedCommitsInDoubt || (this.Disk.LogIsVolatile && this.Stopped)));
+            (changed && this.Disk != null && (this.Disk.UnsyncedCommitsInDoubt || (this.Disk.LogIsVolatile && (this.Stopped || this.WriteFailure != null))));
 
         /// <summary>
         /// The failure, or the one that a stopped engine throws for it, is no failed operation but wrong content

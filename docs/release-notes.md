@@ -724,11 +724,16 @@ succeeds. The failure stays visible:
 - A Direct database is stopped, and its next call throws the `IOException` above. A Shared connection starts the
   next call from the log and tries the checkpoint again; a commit that finds no room in the log throws.
 - The log keeps every commit until a checkpoint succeeds. An explicit `Checkpoint()` still throws.
+- A two-file Shared connection (`Shared One File=false`, and always below .NET 8) also checkpoints when a call closes its
+  engine, from 50 log pages on. As before, a failure of that checkpoint is not reported: the log stays for the next call.
 
 The same holds for a commit on another thread that was waiting for its device sync when the checkpoint failed: it
 succeeds if a sync covered it. A call still throws when its commit may be lost: a sync of the log failed before any sync
 covered the commit (`DurableCommits=false`, or storage that cannot sync), the checkpoint found a damaged file, or the log
 exists only in memory (a stream database without a log stream). A transaction handle is then `Indeterminate`.
+
+Opening a file whose indexes must be rebuilt still throws when the checkpoint after the rebuild fails. The rebuilt
+indexes are saved: the next open does not rebuild them again.
 
 A transaction whose safepoint failed to write its pages can only roll back: later reads and
 writes in it throw "can only be rolled back", and `Commit` rolls it back and throws. A

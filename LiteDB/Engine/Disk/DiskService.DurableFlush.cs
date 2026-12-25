@@ -68,8 +68,16 @@ namespace LiteDB.Engine
         /// <summary>The WAL's name is not known to be durable yet, and its storage may still sync it.</summary>
         private bool LogDirectorySyncPending => !_logDirectorySynced && !_logFlushDegraded && !_logDirectoryUnsyncable;
 
-        /// <summary>A device sync of the log failed. A sync by the log's writer sets it before that writer is released.</summary>
-        internal bool LogSyncFailed => _logSyncFailed;
+        /// <summary>
+        /// Refuse to build on the log after a device sync of it failed, also before that failure is recorded and
+        /// stops the engine. A sync by the log's writer is noted before that writer is released.
+        /// </summary>
+        internal void RequireNoLogSyncFailure()
+        {
+            if (!_logSyncFailed) return;
+            this.RequireNoWriteFailure();
+            throw new IOException("An earlier device sync of the log failed: its content may be lost.");
+        }
 
         /// <summary>Commits that reached the OS cache only may be lost, because the sync that should save them failed.</summary>
         internal bool UnsyncedCommitsInDoubt => _logSyncFailed && _unsyncedCommits;
@@ -160,12 +168,14 @@ namespace LiteDB.Engine
             using (UninterruptedLock.Enter(stream))
             {
                 this.RequireNoWriteFailure();
+                this.RequireNoLogSyncFailure();
                 // Sync both the header recovery copy and preceding WAL before
                 // overwriting data. A failed sync stops checkpoint before any data
                 // overwrite; storage that cannot sync at all proceeds degraded (#2242).
                 this.PrepareCheckpointHeader(verifiedBody, barriers);
-                // That synced the whole log, except in mode 1: commits whose own sync is still to come are saved.
-                if (barriers != 1 && !this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.SyncedByCheckpoint();
+                // That synced the whole log and its name, except in mode 1: commits whose own sync is still to come
+                // are saved.
+                if (barriers != 1) Volatile.Read(ref _commitGroup)?.SyncedByCheckpoint();
             }
         }
 
@@ -186,7 +196,7 @@ namespace LiteDB.Engine
             this.SyncLogBarrier(stream);
             // The WAL may have been created (or recreated after a checkpoint deleted it) by
             // this or a crashed engine: make its name durable before a commit depends on it.
-            if (!_logDirectorySynced) this.SyncLogDirectory();
+            if (!_logDirectorySynced) this.SyncLogName();
         }
 
         /// <summary>
@@ -206,7 +216,7 @@ namespace LiteDB.Engine
                 if (!this.LogSyncUnverified)
                 {
                     _logSyncProven = true;
-                    _unsyncedCommits = false;
+                    if (!this.LogDirectorySyncPending) _unsyncedCommits = false;
                 }
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
@@ -264,6 +274,17 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// After <see cref="SyncLogBarrier"/>, still in the same hold of the log writer lock: make the log's name
+        /// durable too, which completes the sync of every commit in it.
+        /// </summary>
+        private void SyncLogName()
+        {
+            if (!this.LogDirectorySyncPending) return;
+            this.SyncLogDirectory();
+            if (!this.LogSyncUnverified) _unsyncedCommits = false;
+        }
+
+        /// <summary>
         /// Sync the WAL directory entry unless the log storage already refused to sync:
         /// then no power-loss guarantee is claimed and the directory sync adds nothing.
         /// A directory that answers "cannot sync" (#2242) is reported through
@@ -286,6 +307,8 @@ namespace LiteDB.Engine
                 if (_sharedDurability != null) _sharedDurability.Degraded = true;
                 LOG($"log directory rejected a durable sync ({ex.GetType().Name} 0x{ex.HResult:X8}); a new WAL's name is not claimed durable", "DISK");
             }
+            // Without its name, the log is lost with everything in it.
+            catch (Exception) when (this.NoteLogSyncFailure()) { throw; }
         }
 
         /// <summary>
