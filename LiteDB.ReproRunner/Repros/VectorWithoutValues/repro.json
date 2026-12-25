@@ -2,7 +2,7 @@
   "id": "VectorWithoutValues",
   "title": "new BsonVector(null) fails with a NullReferenceException on insert",
   "issues": [
-    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+    "https://github.com/litedb-org/LiteDB/pull/3251"
   ],
   "failingSince": "6.0.0-prerelease.355",
   "timeoutSeconds": 120,

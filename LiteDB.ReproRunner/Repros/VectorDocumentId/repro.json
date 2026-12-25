@@ -2,7 +2,7 @@
   "id": "VectorDocumentId",
   "title": "A vector as _id makes the collection unreadable",
   "issues": [
-    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+    "https://github.com/litedb-org/LiteDB/pull/3251"
   ],
   "failingSince": "6.0.0-prerelease.355",
   "timeoutSeconds": 120,

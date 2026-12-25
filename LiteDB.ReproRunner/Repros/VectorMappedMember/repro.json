@@ -2,7 +2,7 @@
   "id": "VectorMappedMember",
   "title": "A BsonVector member can be written but not read back",
   "issues": [
-    "https://github.com/litedb-org/LiteDB/pull/PRNUM"
+    "https://github.com/litedb-org/LiteDB/pull/3251"
   ],
   "failingSince": "6.0.0-prerelease.355",
   "timeoutSeconds": 120,
