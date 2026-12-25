@@ -29,6 +29,20 @@ namespace LiteDB.Tests.QueryTest
             SharesFunction(rebuilt.Right, original.Right).Should().BeTrue();
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void An_operand_that_gets_parentheses_takes_over_the_function_too(bool left)
+        {
+            var original = BsonExpression.Create("(a = 1 OR a = 9303) AND (c = 1 OR c = 9303)");
+            var or = BsonExpression.Create("a = 2 OR c = 9304");
+            var rebuilt = BsonExpressionFactory.RebuildLogical(original, left ? or : original.Left, left ? original.Right : or);
+
+            var operand = left ? rebuilt.Left : rebuilt.Right;
+            operand.Source.Should().Be("(" + or.Source + ")");
+            SharesFunction(operand, or).Should().BeTrue();
+        }
+
         [Fact]
         public void A_normalized_contains_takes_over_the_function_of_its_path()
         {
