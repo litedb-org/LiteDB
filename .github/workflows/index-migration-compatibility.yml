@@ -1,19 +1,30 @@
 name: Index migration compatibility
 
+# Runs after every merge to dev (publish-prerelease.yml), every night (full-ci.yml) and on pull
+# requests with the label "ci-platforms" or "full-ci" (ci.yml). The pull requests below change the test itself.
 on:
+  workflow_call:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'tools/IndexCompatibility/**'
+      - 'tools/IndexMigrationRecovery/**'
+      - 'scripts/test-index-migration-recovery.py'
+      - '.github/workflows/index-migration-compatibility.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # A new push to a pull request replaces the run of its previous commit. Every other run has a group of its own.
-  group: index-migration-${{ github.event.pull_request.number || github.run_id }}
+  # A new push to a pull request replaces the run of its previous commit. Every other run has a group of
+  # its own. In a called workflow github.workflow is the caller, so the two never cancel each other.
+  group: index-migration-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   produce:
+    if: github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'ci-platforms')
     name: Produce legacy indexes (${{ matrix.runtime }})
     runs-on: ${{ matrix.os }}
     strategy:

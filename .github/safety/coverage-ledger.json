@@ -2599,6 +2599,17 @@
         "LiteDB.Tests/Issues/Issue3197_Tests.cs#Changing_scans_read_each_entry_once",
         "LiteDB.Tests/Engine/ScanChangesAhead_Tests.cs#A_query_goes_on_when_the_documents_ahead_of_it_change"
       ]
+    },
+    {
+      "id": "ci-linux-default-tier",
+      "kind": "ci-test-config-changed",
+      "subjects": [
+        ".github/safety/ci-evidence.json"
+      ],
+      "disposition": "intentional-change",
+      "decision": "https://github.com/litedb-org/LiteDB/pull/3249",
+      "invariant": "Every commit on dev that is published as a prerelease passed the complete suite on Linux, Windows, .NET Framework and macOS, and the full matrix and the repros run on dev every night. No test, partition, filter, limit or guard changes.",
+      "reason": "A maintainer decided that pull requests test Linux only, to shorten the CI queue. Windows, .NET Framework and macOS now run after the merge, so a defect that only they show reaches dev and is found there: of 419 CI runs with results for both systems, 58 failed on Windows only. The run after a merge uses the platforms tier: the old pr tier plus macOS, without the complete Native AOT suite; the rest of the full tier (x86, ARM64, .NET 9, net462, the second Windows image, Windows on ICU, the complete Native AOT suite) and the repros moved from every merge to every night. The Native AOT smoke on Linux stays on every pull request. A failure on dev is reported in an issue that lists the commits since the last passing run, and a label runs either tier before a merge. In the linux tier a test that ran on no leg is a warning, because Windows-only tests cannot run there; the other tiers still fail."
     }
   ]
 }
