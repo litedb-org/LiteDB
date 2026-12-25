@@ -63,6 +63,12 @@ namespace LiteDB.Engine
         public bool Unique { get; }
 
         /// <summary>
+        /// The writer stores only 0 or 1 for <see cref="Unique"/>. Another value also shows that a damaged byte ended the
+        /// name or the expression early, because the rest of the text follows then.
+        /// </summary>
+        internal bool HasValidUnique { get; } = true;
+
+        /// <summary>
         /// Head page address for this index
         /// </summary>
         public PageAddress Head { get; set; }
@@ -117,7 +123,9 @@ namespace LiteDB.Engine
             this.IndexType = reader.ReadByte();
             this.Name = reader.ReadCString();
             this.Expression = reader.ReadCString();
-            this.Unique = reader.ReadBoolean();
+            var unique = reader.ReadByte();
+            this.Unique = unique != 0;
+            this.HasValidUnique = unique <= 1;
             this.Head = reader.ReadPageAddress(); // 5
             this.Tail = reader.ReadPageAddress(); // 5
             this.Reserved = reader.ReadByte(); // 1

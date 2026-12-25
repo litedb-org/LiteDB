@@ -167,6 +167,57 @@ namespace LiteDB.Tests.Issues
             rebuilt.GetCollection("a").Find("$.name = 'name-23'").Single()["_id"].Should().Be(ID(23));
         }
 
+        [Theory]
+        [InlineData("_id")]
+        [InlineData("n")]
+        public void The_list_of_a_vector_index_keeps_no_pages_of_another_index(string owner)
+        {
+            BsonDocument Row(int id) => new BsonDocument { ["_id"] = id, ["n"] = "name " + id, ["v"] = new BsonVector(new[] { id, 1f }) };
+
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("n", "$.n");
+                rows.EnsureIndex("v", "$.v", new VectorIndexOptions(2, VectorDistanceMetric.Euclidean));
+                rows.Insert(Enumerable.Range(1, 900).Select(Row));
+            }, Collation.Default);
+            var pages = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).ToArray();
+            var page = pages.Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
+            if (owner == "n")
+            {
+                page[DamagedLegacyFile.Find(page, "\0n\0$") - 1] = 0;
+                foreach (var nodes in pages.Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Index))
+                {
+                    for (var i = 0; i <= nodes[BasePage.P_HIGHEST_INDEX]; i++)
+                    {
+                        var node = nodes.ReadUInt16(BasePage.CalcPositionAddr((byte)i));
+                        if (nodes[node] == 1) nodes[node] = 0;
+                    }
+                }
+            }
+            page[DamagedLegacyFile.Find(page, "\u0001v\0$")] = 1;
+            page[DamagedLegacyFile.Find(page, "\u0001v\0$") - 1] = 0;
+            page[DamagedLegacyFile.Find(page, "\u0001v\0\u0002\u0002") + 3] = 0;
+            // The unique flag, head, tail and the old level byte precede the list
+            int List(string expression) => DamagedLegacyFile.Find(page, expression + "\0") + expression.Length + 1 + 1 + 5 + 5 + 1;
+            page.Write(page.ReadUInt32(List("$." + owner)), List("$.v"));
+            page.Write(uint.MaxValue, List("$." + owner));
+            using var file = new TempFile();
+            File.WriteAllBytes(file.Filename, bytes);
+
+            using (var db = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct))
+            {
+                var rows = db.GetCollection("a");
+                db.Execute("SELECT $ FROM $page_list").ToArray().Where(x => x["index"] == "v").Should().BeEmpty();
+                rows.Count(Query.StartsWith("n", "name")).Should().Be(900);
+                rows.Query().TopKNear("$.v", new[] { 7f, 1f }, 1).ToArray().Single()["_id"].AsInt32.Should().Be(7);
+                db.DropCollection("a");
+                db.Execute("SELECT $ FROM $dump").ToArray().Select(x => x["pageType"].AsString).Distinct().Should().BeEquivalentTo("Header", "Empty");
+            }
+
+            File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+        }
+
         [Fact]
         public void A_vector_index_gets_its_own_slot_too()
         {

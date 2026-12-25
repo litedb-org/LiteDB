@@ -18,7 +18,8 @@ namespace LiteDB.Engine
                 return Array.Empty<PageAddress>();
             }
             node = this.GetNode(address);
-            var seeds = node.GetNeighbors(0).ToArray();
+            // A damaged link can repeat another one or lead back to the node itself
+            var seeds = node.GetNeighbors(0).Where(x => x != address).Distinct().ToArray();
             var bridges = this.PlanLevelZeroRepair(seeds, address);
             if (bridges == null)
             {

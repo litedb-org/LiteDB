@@ -112,6 +112,35 @@ namespace LiteDB.Tests.Issues
             rebuilt.GetCollection("_rebuild_errors").FindAll().Should().ContainSingle(x => x["message"].AsString.StartsWith("Index 'x' of collection 'a' is not rebuilt"));
         }
 
+        [Theory]
+        [InlineData("LOWER($.name)", 3, 0)]
+        [InlineData("LOWER($.name)", 14, 128)]
+        [InlineData("$.tags[*]", 10, 128)]
+        public void An_index_that_a_damaged_byte_made_unique_is_not_rebuilt(string expression, int offset, int value)
+        {
+            var bytes = Issue2953_Reports_Tests.Legacy(db =>
+            {
+                var rows = db.GetCollection("a");
+                rows.EnsureIndex("n", "$.n");
+                rows.EnsureIndex("x", expression);
+                rows.Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument { ["_id"] = x, ["n"] = x, ["name"] = "Name " + x, ["tags"] = new BsonArray { 1, x } }));
+            }, Collation.Default);
+            var page = Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE))
+                .Single(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Collection);
+            page[DamagedLegacyFile.Find(page, expression + "\0") + offset] = (byte)value;
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Issue2953_Tests.AssertDamage(Record.Exception(() => Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct).Dispose()));
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct, autoRebuild: true);
+            rebuilt.GetCollection("a").Count().Should().Be(40);
+            rebuilt.Execute("SELECT $ FROM $indexes WHERE collection = 'a'").ToArray().Select(x => x["name"].AsString).Should().BeEquivalentTo("_id", "n");
+            rebuilt.GetCollection("_rebuild_errors").FindAll().Select(x => x["message"].AsString)
+                .Should().ContainSingle(x => x.Contains("Index 'x' of collection 'a', which is not rebuilt, is damaged"));
+        }
+
         [Fact]
         public void An_id_that_swallows_the_next_field_costs_one_document()
         {

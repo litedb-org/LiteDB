@@ -165,6 +165,7 @@ namespace LiteDB.Engine
 
                 failure = LiteException.InvalidIndexKey("it has no valid key");
             }
+            // No indexable expression is known to throw a LiteException, but one index must never stop the rebuild
             catch (Exception ex) when (ex is LiteException || StorageDamage.IsEvaluationFailure(ex))
             {
                 failure = ex;

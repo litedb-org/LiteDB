@@ -50,6 +50,8 @@ namespace LiteDB.Engine
                     var indexNodes = 0L;
                     foreach (var index in snapshot.CollectionPage.GetCollectionIndexes())
                     {
+                        ENSURE(index.HasValidUnique, "index '{0}' has an invalid unique flag", index.Name);
+
                         if (index.IndexType != 0)
                         {
                             this.ValidateVectorMigration(snapshot, indexer, index, capacity);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LiteDB;
 using LiteDB.Vector;
+using static LiteDB.Constants;
 
 namespace LiteDB.Engine
 {
@@ -455,6 +456,13 @@ namespace LiteDB.Engine
                 vector = node.HasInlineVector
                     ? node.ReadVector()
                     : this.ReadExternalVector(node, metadata);
+
+                // Only vectors with the dimensions of the index get a node. A search would skip others without a word.
+                if (vector.Length != metadata.Dimensions)
+                {
+                    ENSURE(false, "vector index node {0} has {1} instead of {2} dimensions", address, vector.Length, metadata.Dimensions);
+                }
+
                 cache[address] = vector;
             }
 
@@ -491,7 +499,7 @@ namespace LiteDB.Engine
 
                 if ((available & 3) != 0)
                 {
-                    throw new LiteException(0, "Vector data block is corrupted.");
+                    throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is corrupted.");
                 }
 
                 Buffer.BlockCopy(slice.Array, slice.Offset, vector, bytesCopied, available);
@@ -500,7 +508,7 @@ namespace LiteDB.Engine
 
             if (bytesCopied != totalBytes)
             {
-                throw new LiteException(0, "Vector data block is incomplete.");
+                throw LiteException.InvalidDatafileState($"Vector data block at {node.ExternalVector} is incomplete.");
             }
 
             return vector;

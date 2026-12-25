@@ -64,6 +64,10 @@ namespace LiteDB.Engine
             foreach (var index in indexes.Where(IsReusedSecondaryIndex)) this.RebuildOrdinaryIndex(snapshot, indexer, index);
 
             snapshot.RetainEmptyIndexPages = false;
+
+            // Building an ordinary index again releases the pages it left empty. No vector index uses the ones in its list.
+            if (!hasSharedSlot) return;
+            foreach (var vector in snapshot.CollectionPage.GetVectorIndexes().ToArray()) snapshot.ReleaseEmptyIndexPages(vector.Index);
         }
 
         private static bool IsReusedSecondaryIndex(CollectionIndex index) =>

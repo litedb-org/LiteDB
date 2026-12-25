@@ -30,6 +30,7 @@ namespace LiteDB.Engine
         private static void ValidateIndex(CollectionIndex index)
         {
             ENSURE(index.Name.Length <= INDEX_NAME_MAX_LENGTH && index.Name.IsWord() && !index.Name.StartsWith("$"), "Invalid index name");
+            ENSURE(index.HasValidUnique, "Invalid unique flag");
             ENSURE(index.BsonExpr.IsIndexable && (index.BsonExpr.IsScalar || !index.Unique), "Invalid index expression {0}", index.Expression);
         }
     }
