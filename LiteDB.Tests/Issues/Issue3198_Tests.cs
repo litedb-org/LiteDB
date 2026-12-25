@@ -141,24 +141,41 @@ namespace LiteDB.Tests.Issues
         // Without its constant, "(y OR z OR false)" is "y OR z". Below AND it needs the parentheses: "x AND y OR z"
         // is another filter, and whichever ran first decided what both returned.
         [Theory]
-        [InlineData(true, "(LENGTH(b) = 2 OR c = 1 OR false)", 9301)]
-        [InlineData(false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9302)]
-        [InlineData(true, "((LENGTH(b) = 2 OR c = 1) = true)", 9303)]
-        [InlineData(false, "(false OR LENGTH(b) = 2 OR c = 1 OR 1 = 0)", 9304)]
-        public void A_rebuilt_filter_does_not_take_the_text_of_another(bool rebuiltFirst, string group, int unique)
+        [InlineData(true, false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9301)]
+        [InlineData(false, false, "(LENGTH(b) = 2 OR c = 1 OR false)", 9302)]
+        [InlineData(true, false, "((LENGTH(b) = 2 OR c = 1 OR false) = true)", 9303)]
+        [InlineData(false, true, "(LENGTH(b) = 2 OR c = 1 OR false)", 9304)]
+        [InlineData(true, true, "((LENGTH(b) = 2 OR c = 1 OR false) = true)", 9305)]
+        // A control: this operand keeps its parentheses without help.
+        [InlineData(false, false, "(false OR LENGTH(b) = 2 OR c = 1 OR 1 = 0)", 9306)]
+        public void A_rebuilt_filter_does_not_take_the_text_of_another(bool rebuiltFirst, bool groupLeft, string group, int unique)
         {
             using var db = CreateRows();
             var rows = db.GetCollection("rows");
             var head = $"(LENGTH(b) < {unique} AND a < 2)";
-            var rebuilt = $"({head} AND {group}) OR LENGTH(b) = {unique}";
-            var flat = $"({head} AND LENGTH(b) = 2 OR c = 1)";
+            var rebuilt = (groupLeft ? $"({group} AND {head})" : $"({head} AND {group})") + $" OR LENGTH(b) = {unique}";
+            var flat = groupLeft ? $"(LENGTH(b) = 2 OR c = 1 AND {head})" : $"({head} AND LENGTH(b) = 2 OR c = 1)";
             var onlyRebuilt = Rows().Count(x => x.A < 2 && (x.B.Length == 2 || x.C == 1));
-            var onlyFlat = Rows().Count(x => (x.A < 2 && x.B.Length == 2) || x.C == 1);
+            var onlyFlat = groupLeft
+                ? Rows().Count(x => x.B.Length == 2 || (x.C == 1 && x.A < 2))
+                : Rows().Count(x => (x.A < 2 && x.B.Length == 2) || x.C == 1);
             onlyRebuilt.Should().BeLessThan(onlyFlat);
 
             if (rebuiltFirst) rows.Count(rebuilt).Should().Be(onlyRebuilt);
             rows.Count(flat).Should().Be(onlyFlat);
             rows.DeleteMany(rebuilt).Should().Be(onlyRebuilt);
+        }
+
+        [Fact]
+        public void A_rebuilt_filter_compares_with_the_collation_of_the_database()
+        {
+            using var db = new LiteDatabase("filename=:memory:;collation=en-US/IgnoreCase");
+            var rows = db.GetCollection("rows");
+            rows.Insert(new BsonDocument { ["_id"] = 1, ["b"] = "XY", ["c"] = 1 });
+            rows.Insert(new BsonDocument { ["_id"] = 2, ["b"] = "Z", ["c"] = 1 });
+
+            // LENGTH keeps the filter from the evaluator of simple comparisons, which does not run the function.
+            rows.Count("((b = 'xy' OR LENGTH(b) = 9401) AND (c = 1 OR false)) OR c = 9401").Should().Be(1);
         }
 
         internal static BsonDocument Values(int a, int n, int c, bool any) =>

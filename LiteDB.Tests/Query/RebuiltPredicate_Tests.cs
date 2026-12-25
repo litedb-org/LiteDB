@@ -111,7 +111,7 @@ namespace LiteDB.Tests.QueryTest
             public FilterGenerator(int seed)
             {
                 _random = new Random(seed);
-                // Numbers no row has. They give each filter a text that was never compiled before.
+                // Numbers no row has. They give most filters a text that was never compiled before.
                 _unique = seed * 1000000;
             }
 
