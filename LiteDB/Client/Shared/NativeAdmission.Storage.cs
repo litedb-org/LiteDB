@@ -22,7 +22,7 @@ namespace LiteDB.Client.Shared
             internal string Path;
             // Why an unlocked entry holds no native admission ($database.nativeAdmissionOff).
             internal string OffReason;
-            internal bool Shared, OneFile;
+            internal bool Shared, OneFile, ProtectedReads;
             // The strength of a Direct admission: true holds the locks of a read-only opener, which coexists with
             // other read-only processes (D-24), false the exclusive ones of a writer. The entry keeps it when a
             // rebuild moves the locks to another file. Always false for Shared and unlocked entries.

@@ -31,8 +31,8 @@ namespace LiteDB.Internals
         public void Abandoned_write_query_keeps_the_tenure_until_its_deferred_cleanup_hands_off(bool peerIsAnotherFacade)
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
-            using var other = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
+            using var other = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var peer = peerIsAnotherFacade ? other : engine;
             var table = engine.MappedReaderTable;
             var finalized = 0;
@@ -98,7 +98,7 @@ namespace LiteDB.Internals
         public void Exited_owner_of_an_abandoned_write_query_does_not_strand_the_tenure_or_its_successor()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var reaper = (Timer)Field(typeof(SharedReaderCleanup), "Reaper").GetValue(null);
             reaper.Change(Timeout.Infinite, Timeout.Infinite);
@@ -156,7 +156,7 @@ namespace LiteDB.Internals
         public void Collected_mapped_stream_releases_pages_and_generation_before_reopen(bool closeFacade, bool ownerExits)
         {
             using var files = new SharedOneFilePublicationFixture();
-            var engine = new SharedEngine(files.Settings);
+            var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var finalized = 0;
             PageBuffer.FinalizedInUse = _ => Interlocked.Increment(ref finalized);
@@ -206,7 +206,7 @@ namespace LiteDB.Internals
         public void Collecting_one_mapped_result_preserves_another_live_snapshot()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var weak = AbandonRead(engine);
             using (var live = engine.Query("docs", new Query()))

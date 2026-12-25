@@ -19,7 +19,7 @@ namespace LiteDB.Internals
         public void Wake_at_every_sample_recheck_and_syscall_edge_is_observed_before_final_detach(string cut)
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var map = engine.MappedReaderTable.Authority.Map;
             using var reached = new ManualResetEventSlim();
             using var resume = new ManualResetEventSlim();
@@ -46,7 +46,7 @@ namespace LiteDB.Internals
         public void Final_facade_disposal_wakes_a_holder_proven_inside_the_shared_futex_syscall()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var map = table.Authority.Map;
             // Independently check the kernel's architecture-specific syscall number,
@@ -75,7 +75,7 @@ namespace LiteDB.Internals
         public void Wait_bounds_follow_pressure_and_EINTR_and_spurious_wakes_recheck_without_losing_the_holder()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var table = engine.MappedReaderTable;
             var map = table.Authority.Map;
             using var alone = new ManualResetEventSlim();
@@ -113,7 +113,7 @@ namespace LiteDB.Internals
         public void Unexpected_wait_error_drains_a_live_operation_before_releasing_storage()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var map = engine.MappedReaderTable.Authority.Map;
             var errors = 0;
             engine.Update("docs", new[] { Row(1, 0) });
@@ -142,7 +142,7 @@ namespace LiteDB.Internals
         public void Low_32_bit_wake_sequence_wrap_still_refuses_the_pre_wrap_wait_word()
         {
             using var files = new SharedOneFilePublicationFixture();
-            using var engine = new SharedEngine(files.Settings);
+            using var engine = new SharedEngine(files.Settings) { PinIdleLimit = LongIdle };
             var map = engine.MappedReaderTable.Authority.Map;
             map.Store(SharedMemoryLayout.WriterWake, uint.MaxValue);
             var before = map.Load(SharedMemoryLayout.WriterWake);

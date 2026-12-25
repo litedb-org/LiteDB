@@ -118,9 +118,9 @@ namespace LiteDB.Internals
                 if (stage != "envelope-b" && stage != "before-storage") return;
                 var bytes = MappedPlatformTestNative.ReadAllBytes(SharedMemoryAuthority.PathFor(Filename));
                 var first = SharedMemoryEnvelope.Decode(bytes.Take(SharedMemoryLayout.EnvelopeBytes).ToArray(),
-                    Filename, admission.Identity, quiescent: true);
+                    Filename, admission.Identity);
                 var second = SharedMemoryEnvelope.Decode(bytes.Skip(SharedMemoryLayout.Page)
-                    .Take(SharedMemoryLayout.EnvelopeBytes).ToArray(), Filename, admission.Identity, quiescent: true);
+                    .Take(SharedMemoryLayout.EnvelopeBytes).ToArray(), Filename, admission.Identity);
                 second.Authority.Should().Be(first.Authority);
                 identities.Add(first.Authority);
                 SharedPlatformWake_Tests.AssertDarwinNameExists(first.Authority, stage == "before-storage");
@@ -194,26 +194,33 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Replay_or_copied_path_cannot_authorize_another_database()
+        public void Copied_coordination_file_is_reset_and_never_authorizes_another_database()
         {
             var settings = Settings();
             using var admission = NativeAdmission.Open(settings, true);
-            byte[] saved;
-            using (var authority = Open(settings, admission)) saved = MappedPlatformTestNative.ReadAllBytes(Filename + "-shm");
+            using var original = Open(settings, admission);
+            var saved = MappedPlatformTestNative.ReadAllBytes(Filename + "-shm");
             var other = Path.Combine(_directory, "other.db");
             File.Copy(Filename, other);
             File.WriteAllBytes(other + "-shm", saved);
             var copied = new EngineSettings { Filename = other, SharedMode = true };
             using var otherAdmission = NativeAdmission.Open(copied, true);
-            var validated = false;
-            Action attach = () => { using var authority = SharedMemoryAuthority.Open(copied, otherAdmission.Identity, () => validated = true); };
-            attach.Should().Throw<IOException>().WithMessage("*identity/namespace*");
-            validated.Should().BeFalse();
-            MappedPlatformTestNative.ReadAllBytes(other + "-shm").Should().Equal(saved);
-            // Same-path replay is always discarded under exclusive DMS, then independently validated.
             var calls = 0;
-            using var reset = Open(settings, admission, () => { calls++; Validate(settings, admission); });
-            calls.Should().Be(1);
+            var retired = new List<Guid>();
+            SharedWakeSignal.Retired = authority => { lock (retired) retired.Add(authority); };
+            try
+            {
+                using var authority = SharedMemoryAuthority.Open(copied, otherAdmission.Identity,
+                    () => { calls++; Validate(copied, otherAdmission); });
+                authority.Header.Authority.Should().NotBe(original.Header.Authority, "a shared authority is a shared wake name");
+                authority.Map.Load(SharedMemoryLayout.Control).Should().Be(1);
+            }
+            finally { SharedWakeSignal.Retired = null; }
+            calls.Should().Be(1, "the copied map proves nothing about the copied data file");
+            lock (retired) retired.Should().NotContain(original.Header.Authority, "the original is open and uses its wake name");
+            SharedPlatformWake_Tests.AssertDarwinNameExists(original.Header.Authority, true);
+            using var attached = Open(settings, admission);
+            attached.Header.Authority.Should().Be(original.Header.Authority);
         }
 
         [OneFileFact]
@@ -311,18 +318,22 @@ namespace LiteDB.Internals
         }
 
         [OneFileFact]
-        public void Empty_and_zero_partial_initialization_reset_but_declared_wrong_length_refuses()
+        public void Empty_zero_partial_and_wrong_length_leftovers_reset()
         {
             var settings = Settings();
             using var admission = NativeAdmission.Open(settings, true);
             File.WriteAllBytes(Filename + "-shm", new byte[7]);
             using (var recovered = Open(settings, admission)) recovered.Header.Size.Should().Be(1064960);
-            using (var raw = new FileStream(Filename + "-shm", FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
-                raw.SetLength(8192);
-            var executed = false;
-            Action truncated = () => { using var authority = Open(settings, admission, () => executed = true); };
-            truncated.Should().Throw<IOException>().WithMessage("*length*");
-            executed.Should().BeFalse();
+            foreach (var length in new long[] { 100, 4100, 8192, 16384, SharedMemoryEnvelope.MaximumSize + 4096L })
+            {
+                using (var raw = new FileStream(Filename + "-shm", FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                    raw.SetLength(length);
+                var calls = 0;
+                using var reset = Open(settings, admission, () => { calls++; Validate(settings, admission); });
+                calls.Should().Be(1);
+                reset.Header.Size.Should().Be(1064960);
+                new FileInfo(Filename + "-shm").Length.Should().Be(1064960);
+            }
         }
 
         [OneFileFact]
@@ -335,7 +346,7 @@ namespace LiteDB.Internals
             changed.SharedMutexNameStrategy = SharedMutexNameStrategy.Sha1Hash;
             var executed = false;
             Action attach = () => { using var other = Open(changed, admission, () => executed = true); };
-            attach.Should().Throw<IOException>().WithMessage("*namespace*");
+            attach.Should().Throw<IOException>().WithMessage("*namespace mismatch*same path*strategy*");
             executed.Should().BeFalse();
         }
 

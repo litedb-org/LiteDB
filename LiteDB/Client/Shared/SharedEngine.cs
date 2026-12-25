@@ -91,7 +91,9 @@ namespace LiteDB
                 // Legacy family: wait for a local idle mapped close before admission, holding nothing.
                 if (!_settings.SharedOneFile) SharedParticipantRegistry.ReleaseIdleBeforeExclusive(_settings);
 #endif
-                if (NativeAdmission.IsFile(_settings))
+                // Another connection of this process reads that way already: join it, and do not try to attach.
+                var protectedReads = this.MayReadProtected && NativeAdmission.HasProtectedReaders(_settings.Filename);
+                if (!protectedReads && NativeAdmission.IsFile(_settings))
                 {
                     try { _settings.SharedAdmission = _admission = this.OpenAdmission(); }
                     catch (Exception error) when (this.CanFallBackToLegacyReadOnlyAdmission(error))
@@ -102,16 +104,19 @@ namespace LiteDB
                         _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, readOnlyFallback: true);
                     }
                 }
-                try { _readers = _readers ?? CreateReaderRegistry(_settings); }
-                catch (Exception error) when (this.CanFallBackToLegacyReadOnly(error))
+                try { if (!protectedReads) _readers = _readers ?? CreateReaderRegistry(_settings); }
+                catch (Exception error) when (this.MayReadProtected && _admission != null && DatabaseLockFile.IsPermissionFailure(error))
                 {
-                    // Legacy admission still refuses a live ABI-2 participant (family claim).
                     _admission.Dispose();
                     _settings.SharedAdmission = _admission = null;
+                    protectedReads = true;
+                }
+                if (protectedReads)
+                {
                     _settings.SharedOneFile = false;
                     _readOnlyLegacyFallback = true;
-                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings);
-                    _readers = CreateReaderRegistry(_settings);
+                    _settings.SharedAdmission = _admission = NativeAdmission.OpenShared(_settings, protectedReads: true);
+                    _readers = new SharedProtectedReaders();
                 }
                 _settings.SharedReaderVersions = _readers.LiveVersions;
                 BindParticipantSettings(_settings, _readers);
@@ -257,6 +262,8 @@ namespace LiteDB
                 // A stopped core cannot linger or publish from a later idle close.
                 var stopped = _engine?.StorageUncertain == true;
                 if (stopped) use.RequestRelease(force: true);
+                // This write is done, and an idle tenure is no reason for the readers of the cache to make room.
+                if (!hold && this.UsesMappedTenure) this.EndWriterPressure();
                 // The pin keeps the engine; its holder closes it.
                 use.Exit(hold);
                 if (stopped && waitForStopped && use.CanWaitFrom(Thread.CurrentThread)) use.WaitReleased();

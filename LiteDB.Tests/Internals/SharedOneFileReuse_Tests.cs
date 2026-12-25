@@ -83,42 +83,6 @@ namespace LiteDB.Internals
         }
 
         [OneFileTheory]
-        [InlineData("namespace", "*identity/namespace*")]
-        [InlineData("unknown-layout", "*ABI/layout*")]
-        [InlineData("physical-size", "*length*")]
-        public void Untrusted_namespace_unknown_layout_and_wrong_physical_size_refuse_without_reset(string mismatch, string message)
-        {
-            var settings = Settings();
-            using var native = NativeAdmission.Open(settings, true);
-            using (var map = Open(settings, native)) { }
-            var pristine = MappedPlatformTestNative.ReadAllBytes(Filename + "-shm");
-            var changed = (byte[])pristine.Clone();
-            if (mismatch == "physical-size") Array.Resize(ref changed, 8192);
-            else
-            {
-                var header = changed.Take(256).ToArray();
-                header[mismatch == "namespace" ? 112 : 8] ^= 4;
-                Rehash(header);
-                WriteEnvelopes(changed, header);
-            }
-            File.WriteAllBytes(Filename + "-shm", changed);
-            var data = MappedPlatformTestNative.ReadAllBytes(Filename);
-            var resets = SharedMemoryAuthority.BootstrapResetCount;
-            for (var repeat = 0; repeat < 2; repeat++)
-            {
-                var validated = false;
-                Action fail = () => { using var map = SharedMemoryAuthority.Open(settings, native.Identity, () => validated = true); };
-                fail.Should().Throw<IOException>().WithMessage(message);
-                validated.Should().BeFalse();
-                MappedPlatformTestNative.ReadAllBytes(Filename + "-shm").Should().Equal(changed);
-                MappedPlatformTestNative.ReadAllBytes(Filename).Should().Equal(data);
-                SharedMemoryAuthority.BootstrapResetCount.Should().Be(resets);
-            }
-            File.WriteAllBytes(Filename + "-shm", pristine);
-            using var recovered = Open(settings, native);
-        }
-
-        [OneFileTheory]
         [InlineData("before-storage")]
         [InlineData("validating")]
         [InlineData("startup-before-tail-trim")]

@@ -83,7 +83,7 @@ namespace LiteDB.Client.Shared
         /// open gets an unlocked entry (process host only) and a Shared open null (legacy protocol), with
         /// <see cref="EngineSettings.NativeAdmissionOff"/> set (D-23).</summary>
         internal static NativeAdmission Open(EngineSettings settings, bool shared, bool normalized = false, bool create = true,
-            bool readOnlyFallback = false, bool allowUnqualified = false)
+            bool readOnlyFallback = false, bool allowUnqualified = false, bool protectedReads = false)
         {
             // Darwin keeps admission in a sibling lock file. A read-only Direct open, and the legacy
             // read-only fallback of a default Shared open (readOnlyFallback), may use the data inode
@@ -134,7 +134,7 @@ namespace LiteDB.Client.Shared
                     {
                         // A folder-keyed host is matched by its file's current name (RequireOwnPath), not by the spelling
                         // its first opener typed (D-33: a creator's path keeps the typed name).
-                        if (entry.Shared != shared || (shared && entry.OneFile != settings.SharedOneFile) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
+                        if (entry.Shared != shared || (shared && (entry.OneFile != settings.SharedOneFile || entry.ProtectedReads != protectedReads)) || (entry.Folder == null && !string.Equals(entry.Path, settings.Filename,
                             DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                             throw new LocalConflictException("Incompatible local Direct/Shared access or database alias.")
                                 { PreviousPath = entry.OneFile && entry.Path != settings.Filename ? entry.Path : null };
@@ -173,11 +173,12 @@ namespace LiteDB.Client.Shared
                             {
                                 throw new AdmissionConflictException(error.Message);
                             }
-                            ClaimFamily(file, settings.SharedOneFile);
+                            // Under the database mutex both protocols are the same: such a reader belongs to neither.
+                            if (!protectedReads) ClaimFamily(file, settings.SharedOneFile);
                         }
                         RequireEnforced(file, settings.Filename, !shared && !file.ReadOnly, dataInodeFallback);
                     }
-                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, References = 1, Candidate = candidate };
+                    entry = new Entry { File = file, Key = KeyOf(file), Path = settings.Filename, Shared = shared, ReadOnly = !shared && file.ReadOnly, OneFile = settings.SharedOneFile, ProtectedReads = protectedReads, References = 1, Candidate = candidate };
                     Entries.Add(entry.Key, entry);
                     if (file.FolderKeyed) Enter(entry);
                     file = null;
@@ -210,6 +211,18 @@ namespace LiteDB.Client.Shared
                     throw ex is UnqualifiedStorageException ? refusal : MarkRefusedByAnotherProcess(refusal);
                 }
                 finally { file?.Dispose(); }
+            }
+        }
+
+        /// <summary>Whether connections of this process read the file without taking part in its coordination.</summary>
+        internal static bool HasProtectedReaders(string canonicalPath)
+        {
+            lock (Gate)
+            {
+                foreach (var entry in Entries.Values)
+                    if (entry.ProtectedReads && string.Equals(entry.Path, canonicalPath,
+                        DatabaseFileIdentity.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+                return false;
             }
         }
 

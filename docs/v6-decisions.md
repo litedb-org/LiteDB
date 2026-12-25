@@ -75,6 +75,14 @@ The owner has not decided it.
 |---|---|---|---|
 | D-39 | **`Thread.Interrupt` ends at most the call of the interrupted thread**, in every connection mode. Waits for another writer, a mutex or another process can still be interrupted, and leave nothing behind ([#3218](https://github.com/litedb-org/LiteDB/issues/3218)). A release, a commit or rollback that has begun, and `Dispose` finish instead, and the thread gets its interrupt back: the next wait of the application throws. So `Dispose` no longer returns early with a `ThreadInterruptedException`. | An interrupted thread left leases, pins, unfinished page reads or the Shared mutex behind. Threads that nobody interrupted then waited without a limit, one interrupted commit stopped the engine for all, and in two-file Shared an acknowledged write was lost. | An application needs to interrupt a `Dispose` that waits for a slow disk. |
 
+## Decided by the orchestrating agent on 2026-12-25 (review of the Shared open)
+
+The owner has not decided it.
+
+| ID | Decision | Why | Revisit when |
+|---|---|---|---|
+| D-41 | **An account that may only read the database reads under the database mutex.** A `readonly=true` Shared connection that may not write `-shm` takes no part in the one-file protocol: each of its reads owns the database mutex, and on Unix the `-lock` file, until the result is complete, as every Shared read did in 5.0.21. `-shm` is never opened to such accounts. The cost: an open result of this reader blocks writers. Next to a writer that never pauses, the reader can wait until `TIMEOUT`, because an account with a mutex store of its own (current .NET on Unix) has no place in the queue. | Such a reader cannot publish its snapshot, and before this it and the owner refused each other. This is the behaviour 5.0.21 users know, it adds no shared state, and nothing is left behind when the reader ends or is killed. An account that may write `-shm` could disturb the writers. | Applications need long results of read-only accounts next to busy writers. A shared byte range per snapshot would allow it, at the price of a scan of these ranges at every checkpoint. |
+
 ## Earlier owner decisions
 
 | ID | Date | Decision |
@@ -106,6 +114,7 @@ The owner has not decided it.
 | O-05 | From the review of #3147 (transaction handles): (a) `ILiteTransaction.Rollback()` does nothing on a handle that is already rolled back (`Failed`, `RolledBack`), so that `catch { tx.Rollback(); throw; }` keeps its error, as with 5.0.21's `db.Rollback()`. It still throws for `Committed` and `Indeterminate`. (b) A query of a handle can be read inside a call of the same handle on the same thread, which makes it a valid input of its own write, as in a legacy transaction. Every other nested use, any use from another thread, and use from a callback in the middle of an engine operation (caller streams, `ReadTransform`) stays refused. |
 
 ## History
+- 2026-12-25: D-41 (readers without write access to `-shm`) decided by the orchestrating agent. It replaces the refusal of such a reader next to a one-file participant.
 - 2026-12-24: D-39 (`Thread.Interrupt`) decided by the orchestrating agent.
 - 2026-12-24: O-05 (repeated `Rollback()`, own query as input) decided by the orchestrating agent after the review of #3147. It is not an owner decision.
 - 2026-12-24: the end of D-38(c), what a commit reports when the last database closes under it, decided by the orchestrating agent after the first review of #3210. Before, such a commit threw an `IOException` about a failed flush although its sync had succeeded.

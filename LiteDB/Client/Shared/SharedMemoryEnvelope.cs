@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -60,100 +61,70 @@ namespace LiteDB.Client.Shared
         }
 
         /// <summary>
-        /// An envelope of this database written by a build with other coordination capabilities: the
-        /// magic, ABI major, layout and namespace are this build's, only the capability word differs.
-        /// A first opener (bootstrap held, exclusive DMS: no participant of any build is attached)
-        /// resets such a map; any other opener refuses it (<see cref="Decode"/>). This relies on the
-        /// bootstrap mutex name and the DMS byte staying the same across builds of ABI major 2.
+        /// What a first opener finds: the envelope it can go on with, or null to reset the file.
+        /// The first opener is provably alone (exclusive DMS, which every participant of ABI major 2
+        /// shares on this file for its whole life, under any path), so the file is only leftover
+        /// state. A move, a copy, another mount path or mutex name strategy, another build, a power
+        /// loss and a process that ended at any store can leave any content of these two pages.
+        /// Resetting it loses no committed data: every word of the map is about live processes or
+        /// is computed from the data file and the log, and the caller validates and recovers those
+        /// two after a reset as after a reuse. A missing coordination file means the same.
+        /// Only a file that no LiteDB of this ABI major wrote is refused and kept.
+        /// <paramref name="retired"/> gets the authorities whose wake name belongs to this path.
         /// </summary>
-        internal static bool IsOtherBuild(byte[] bytes, string path, SharedMutexNameStrategy strategy, out Guid authority)
+        /// <param name="head">The first two pages of the file, zero past its end.</param>
+        internal static SharedMemoryEnvelope Leftover(byte[] head, long length, string path, string identity,
+            SharedMutexNameStrategy strategy, string file, ICollection<Guid> retired)
         {
-            authority = Guid.Empty;
-            if (bytes.Length != SharedMemoryLayout.EnvelopeBytes || !Magic.SequenceEqual(bytes.Take(8)) ||
-                BitConverter.ToInt64(bytes, 48) == SharedMemoryLayout.Capabilities) return false;
-            var normalized = (byte[])bytes.Clone();
-            Put(normalized, 48, SharedMemoryLayout.Capabilities);
-            try { authority = Decode(normalized, path, identity: null, quiescent: true, strategy, allowIdentityMismatch: true).Authority; }
-            catch (IOException) { return false; }
-            return true;
-        }
-
-        /// <summary>
-        /// Two envelope copies left by a publication killed inside one copy. Publication zeroes
-        /// the map and writes A, then B, one after the other (bootstrap and rekey), so a cut leaves
-        /// either a partial first copy beside a zero second one, or a complete, checksum-valid
-        /// copy beside a partial copy of it. A partial copy is a contiguous written prefix (up to
-        /// its last nonzero byte) followed only by zeros, and that prefix holds exactly what the
-        /// copy was being written with: the complete copy's bytes, or, beside a zero copy, this
-        /// build's magic, ABI, layout, capabilities, reserved zeros, namespace hash and checksum.
-        /// Only a first opener (bootstrap held, exclusive DMS) may reset it. Anything else (two
-        /// different valid copies, sparse or unknown bytes, another build's or namespace's fields)
-        /// is no interrupted publication and still refuses (B1-15-01).
-        /// <paramref name="authority"/> is the complete copy's, if there is one.
-        /// </summary>
-        internal static bool IsInterruptedPublication(byte[] a, byte[] b, string path, SharedMutexNameStrategy strategy, out Guid authority)
-        {
-            authority = Guid.Empty;
-            if (a.Length != SharedMemoryLayout.EnvelopeBytes || b.Length != a.Length || IsZero(a) && IsZero(b)) return false;
-            if (IsZero(b)) return IsPartialOfThisBuild(a, path, strategy);
-            if (IsZero(a)) return IsPartialOfThisBuild(b, path, strategy);
-            return IsPartialCopyOf(a, b, path, strategy, out authority) || IsPartialCopyOf(b, a, path, strategy, out authority);
-        }
-
-        // Length of the written prefix: through the last nonzero byte. Zero for a zero copy.
-        private static int WrittenPrefix(byte[] bytes)
-        {
-            var last = bytes.Length - 1;
-            while (last >= 0 && bytes[last] == 0) last--;
-            return last + 1;
-        }
-
-        private static bool IsPartialCopyOf(byte[] complete, byte[] partial, string path, SharedMutexNameStrategy strategy, out Guid authority)
-        {
-            authority = Guid.Empty;
-            var written = WrittenPrefix(partial);
-            if (written == 0 || complete.SequenceEqual(partial)) return false;
-            for (var i = 0; i < written; i++)
-                if (partial[i] != complete[i]) return false;
-            try { authority = Decode(complete, path, identity: null, quiescent: false, strategy, allowIdentityMismatch: true).Authority; }
-            catch (IOException) { return false; }
-            return true;
-        }
-
-        // The written prefix must equal what this build writes at every byte it can predict:
-        // magic, ABI, layout, capabilities, reserved zeros, the namespace hash and, once all 224
-        // hashed bytes are written, the checksum. Sizes, capacities, authority and identity vary
-        // per publication. The prefix starts at byte 0, so the magic is always checked.
-        private static bool IsPartialOfThisBuild(byte[] partial, string path, SharedMutexNameStrategy strategy)
-        {
-            var written = WrittenPrefix(partial);
-            if (written == 0 || written > SharedMemoryLayout.EnvelopeBytes) return false;
-            var expected = new byte[SharedMemoryLayout.EnvelopeBytes];
-            Buffer.BlockCopy(Magic, 0, expected, 0, Magic.Length);
-            Put(expected, 8, SharedMemoryLayout.Major);
-            Put(expected, 12, SharedMemoryLayout.EnvelopeBytes);
-            Put(expected, 36, SharedMemoryLayout.Blocks);
-            Put(expected, 40, SharedMemoryLayout.Control);
-            Put(expected, 44, 8);
-            Put(expected, 48, SharedMemoryLayout.Capabilities);
-            Buffer.BlockCopy(NamespaceHash(path, strategy), 0, expected, 112, 32);
-            var hashed = written >= HashOffset;
-            if (hashed) Buffer.BlockCopy(Hash(partial.Take(HashOffset).ToArray()), 0, expected, HashOffset, 32);
-            for (var i = 0; i < written; i++)
+            RequireOwn(head, file);
+            var a = Copy(head, 0);
+            var b = Copy(head, SharedMemoryLayout.Page);
+            foreach (var copy in new[] { a, b })
             {
-                if (i >= 16 && i < 36 || i >= 64 && i < 112) continue;
-                if (partial[i] != expected[i]) return false;
+                // Another namespace: the file was moved or copied here. A copy carries the authority
+                // of its original, which can be in use, so its wake name is not ours to remove.
+                if (!NamespaceHash(path, strategy).SequenceEqual(copy.Skip(112).Take(32))) continue;
+                var authority = new Guid(copy.Skip(64).Take(16).ToArray());
+                if (authority != Guid.Empty && !retired.Contains(authority)) retired.Add(authority);
             }
-            return true;
+            if (!a.SequenceEqual(b)) return null;
+            try
+            {
+                var envelope = Decode(a, path, identity, strategy);
+                return envelope.Size == length ? envelope : null;
+            }
+            catch (IOException) { return null; }
         }
 
-        internal static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, bool quiescent = false, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
-            => Decode(bytes, path, identity, quiescent, strategy, allowIdentityMismatch: false);
+        internal static byte[] Copy(byte[] head, int offset) =>
+            head.Skip(offset).Take(SharedMemoryLayout.EnvelopeBytes).ToArray();
 
-        internal static SharedMemoryEnvelope DecodeForReuse(byte[] bytes, string path, bool quiescent = false, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
-            => Decode(bytes, path, identity: null, quiescent, strategy, allowIdentityMismatch: true);
+        // Each page holds one copy: the magic, whole or partly written, and nothing past the envelope.
+        // A newer ABI major may lock other bytes, so exclusive DMS says nothing about its processes.
+        private static void RequireOwn(byte[] head, string file)
+        {
+            const string remedy = " LiteDB leaves the file as it is. If no process uses it, move or delete this one file and open " +
+                "the database again. Never delete the '-log' file of the database: it can hold committed data.";
+            foreach (var page in new[] { 0, SharedMemoryLayout.Page })
+            {
+                var magic = head.Skip(page).Take(Magic.Length).ToArray();
+                if (magic.Where((value, i) => value != 0 && value != Magic[i]).Any() ||
+                    head.Skip(page + SharedMemoryLayout.EnvelopeBytes).Take(SharedMemoryLayout.Page - SharedMemoryLayout.EnvelopeBytes).Any(value => value != 0))
+                    throw new IOException("'" + file + "' is not a Shared coordination file of LiteDB, and Shared mode needs this name for its own." + remedy);
+                var major = BitConverter.ToInt32(head, page + 8);
+                if (magic.SequenceEqual(Magic) && major > SharedMemoryLayout.Major)
+                    throw new IOException("'" + file + "' was written by a newer LiteDB version (Shared coordination ABI " + major +
+                        "; this build uses " + SharedMemoryLayout.Major + ")." + remedy);
+            }
+        }
 
-        private static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, bool quiescent,
+        internal static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
+            => Decode(bytes, path, identity, strategy, allowIdentityMismatch: false);
+
+        internal static SharedMemoryEnvelope DecodeForReuse(byte[] bytes, string path, SharedMutexNameStrategy strategy = SharedMutexNameStrategy.Default)
+            => Decode(bytes, path, identity: null, strategy, allowIdentityMismatch: true);
+
+        private static SharedMemoryEnvelope Decode(byte[] bytes, string path, string identity,
             SharedMutexNameStrategy strategy, bool allowIdentityMismatch)
         {
             if (bytes.Length != SharedMemoryLayout.EnvelopeBytes || !Magic.SequenceEqual(bytes.Take(8)))
@@ -174,24 +145,21 @@ namespace LiteDB.Client.Shared
             if (!allowIdentityMismatch && !Hash(identity).SequenceEqual(bytes.Skip(80).Take(32)))
                 throw new IOException("Shared coordination database identity/namespace mismatch.");
             if (!NamespaceHash(path, strategy).SequenceEqual(bytes.Skip(112).Take(32)))
-                throw new IOException("Shared coordination database identity/namespace mismatch.");
+                throw new IOException("Shared coordination database identity/namespace mismatch: a process has database " + path +
+                    " open in Shared mode under another path or with another mutex name strategy. Use the same path and the same " +
+                    "strategy in every process, or close that process.");
             var result = new SharedMemoryEnvelope(bytes);
             if (result.Processes < 1 || result.Processes > 65536 || result.Generations < 1 || result.Generations > 65536 ||
                 result.Stride < SharedMemoryLayout.ReaderOffset + result.Generations * 8 || result.Stride % 4096 != 0 ||
                 result.Size < SharedMemoryLayout.Blocks + (long)result.Processes * result.Stride ||
                 result.Size > MaximumSize || result.Size % 4096 != 0 || result.Authority == Guid.Empty)
                 throw new IOException("Invalid Shared coordination capacity/length.");
-            if (!Hash(bytes.Take(HashOffset).ToArray()).SequenceEqual(bytes.Skip(HashOffset)) && !quiescent)
+            if (!Hash(bytes.Take(HashOffset).ToArray()).SequenceEqual(bytes.Skip(HashOffset)))
                 throw new IOException("Damaged Shared coordination envelope checksum.");
             return result;
         }
 
         internal bool MatchesIdentity(string identity) => Hash(identity).SequenceEqual(Bytes.Skip(80).Take(32));
-
-        internal bool MatchesNamespace(string path, SharedMutexNameStrategy strategy) =>
-            NamespaceHash(path, strategy).SequenceEqual(Bytes.Skip(112).Take(32));
-
-        internal bool HasValidChecksum() => Hash(Bytes.Take(HashOffset).ToArray()).SequenceEqual(Bytes.Skip(HashOffset));
 
         private static byte[] NamespaceHash(string path, SharedMutexNameStrategy strategy) =>
             Hash(path + "\0" + SharedMutexNameFactory.Create(path, strategy));

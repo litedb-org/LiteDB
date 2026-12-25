@@ -134,19 +134,17 @@ namespace LiteDB.Client.Shared
                     var name = SharedMutexNameFactory.Create(captured.Filename, captured.SharedMutexNameStrategy);
                     // Main and, on Unix, its lock file: a peer whose named mutex lives in another store still excludes us.
                     using var main = new SharedMainMutex(captured);
-                    // A participant that claimed its slot (bootstrap released) waits at the turnstile,
-                    // as every operation does: the holder sees it there for as long as it waits,
-                    // whether or not its request record is still renewed, and a dead one releases it.
-                    // The first opener holds bootstrap and sole DMS: nobody else is attached.
-                    using var turn = current.Slot >= 0 ? SharedMutexFactory.Create(name + ".Turn") : null;
+                    // Every opener waits at the turnstile, as every operation does: the holder sees it
+                    // there for as long as it waits, whether or not its request record is still
+                    // renewed, and a dead one releases it. The first opener has no peer on this
+                    // database, but a path that differs only in case names the same mutex on Unix.
+                    using var turn = SharedMutexFactory.Create(name + ".Turn");
                     var held = false;
                     var abandoned = false;
                     try
                     {
-                        // An attach has already spent part of the limit waiting for its request's turn.
-                        var limit = current.ValidationRemaining;
-                        held = turn == null ? main.TryEnter(limit, out abandoned) : main.TryEnterQueued(turn, limit, out abandoned);
-                        if (!held) throw new IOException(SharedMemoryAuthority.ValidationTimedOut);
+                        current.EnterMain(main, turn, out abandoned);
+                        held = true;
                         var coreSettings = captured.Clone();
                         coreSettings.SharedAdmission = admission;
                         table = new SharedMemoryReaderTable(current, admission, captured)
