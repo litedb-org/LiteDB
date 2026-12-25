@@ -8,7 +8,7 @@ namespace LiteDB
         private readonly IBsonDataReader _reader;
         private readonly Func<Exception, bool> _onError;
 
-        /// <param name="onError">Runs as an exception filter and returns false.</param>
+        // onError runs as an exception filter and returns false
         internal DamageReportingReader(IBsonDataReader reader, Func<Exception, bool> onError)
         {
             _reader = reader;

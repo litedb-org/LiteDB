@@ -70,7 +70,18 @@ namespace LiteDB.Engine
         internal BsonDataReader ExecuteQuery(bool executionPlan)
         {
             // get current transaction (if contains a explicit transaction) or a query-only transaction
-            var transaction = _monitor.GetTransaction(true, true, out var isNew);
+            TransactionService transaction;
+            bool isNew;
+
+            try
+            {
+                transaction = _monitor.GetTransaction(true, true, out isNew);
+            }
+            catch (Exception ex)
+            {
+                _state.ThrowIfInterrupted(ex);
+                throw;
+            }
 
             transaction.AddCursor(_cursor);
 
@@ -171,10 +182,10 @@ namespace LiteDB.Engine
             {
                 _monitor.ReleaseTransaction(transaction);
             }
-            catch (AggregateException)
+            catch (AggregateException ex)
             {
-                // A failure in another thread closes the engine, and both release these pages: report that failure
-                _state.ThrowIfStopped();
+                // Closing the engine releases these pages too
+                _state.ThrowIfInterrupted(ex);
                 throw;
             }
         }

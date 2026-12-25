@@ -169,6 +169,15 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
+        /// A failure in one thread closes the engine under the operations of the others. They fail on what is gone then:
+        /// throw the failure that stopped the engine instead.
+        /// </summary>
+        internal void ThrowIfInterrupted(Exception ex)
+        {
+            if (ex is ObjectDisposedException || ex is AggregateException || (ex is LiteException lite && lite.ErrorCode == 0)) this.ThrowIfStopped();
+        }
+
+        /// <summary>
         /// An operation failed: false when the failure stopped the engine, true when the caller rolls its
         /// transaction back and the engine goes on. An I/O failure or a damaged file stops it for good;
         /// a write or sync failure is recorded first (<see cref="StopAfter"/>).

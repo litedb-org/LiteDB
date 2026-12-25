@@ -26,6 +26,10 @@ namespace LiteDB.Engine
             public readonly List<PageAddress> Doubtful = new List<PageAddress>();
             public readonly Dictionary<PageAddress, BsonValue> UnconfirmedIDs = new Dictionary<PageAddress, BsonValue>();
 
+            // Of these, the ones that the primary key has in another form, and the pages where it has other documents
+            public readonly HashSet<PageAddress> Rewritten = new HashSet<PageAddress>();
+            public readonly HashSet<uint> DoubtfulPages = new HashSet<uint>();
+
             // Continuation blocks and the document that uses them
             public readonly Dictionary<PageAddress, BsonValue> BlockUsers = new Dictionary<PageAddress, BsonValue>();
             public readonly List<PageAddress> Continuations = new List<PageAddress>();
@@ -72,6 +76,8 @@ namespace LiteDB.Engine
                 }
             }
 
+            if (scan.UnconfirmedIDs.Count > 0) this.CompareUnconfirmedIDs(scan, indexPages);
+
             // The primary key has another _id for these, or none: the document that has this one by right came first
             foreach (var address in scan.Doubtful)
             {
@@ -115,7 +121,7 @@ namespace LiteDB.Engine
 
                 ENSURE(!(id == BsonValue.Null || id == BsonValue.MinValue || id == BsonValue.MaxValue), "Invalid _id value: {0}", id);
 
-                var isConfirmed = scan.Keys.TryGetValue(address, out var key) && key == id.GetHashCode();
+                var isConfirmed = scan.Keys.TryGetValue(address, out var key) && key == id.GetHashCode() || scan.Rewritten.Contains(address);
 
                 if (!last && !isConfirmed && scan.Keys.Count > 0)
                 {

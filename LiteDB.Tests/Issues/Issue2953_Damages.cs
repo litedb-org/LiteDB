@@ -103,6 +103,11 @@ namespace LiteDB.Tests.Issues
 
             ["document link: another document"] = f => Node(f, node => node.Write(f.RowAddress(Victim + 1), 2)),
 
+            ["index end: slot"] = f =>
+            {
+                f.Segment(f.Collection(Rows).GetCollectionIndex("_id").Tail)[0] = 4;
+                return Nothing;
+            },
             ["node link: another document"] = f => Node(f, node => node.Write(f.Node(Rows, "name", DamagedLegacyFile.Row(Victim + 1)["name"]).Position, 7)),
 
 

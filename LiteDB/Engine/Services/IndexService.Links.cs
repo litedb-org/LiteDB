@@ -47,7 +47,7 @@ namespace LiteDB.Engine
 
         private static void EnsureEnd(CollectionIndex index, IndexNode node, int order)
         {
-            if (node.Position != (order == Query.Ascending ? index.Tail : index.Head))
+            if (node.Slot != index.Slot || node.Position != (order == Query.Ascending ? index.Tail : index.Head))
             {
                 ENSURE(false, "index node {0} is not the end of index '{1}', but has its key", node.Position, index.Name);
             }

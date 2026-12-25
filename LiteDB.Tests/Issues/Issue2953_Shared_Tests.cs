@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -192,7 +193,8 @@ namespace LiteDB.Tests.Issues
             }
 
             Issue2953_Tests.AssertDamage(Record.Exception(() => first.GetCollection("rows").FindAll().Count()));
-            first.GetCollection("others").Count().Should().Be(1); // marks and rebuilds the file
+            first.GetCollection("others").Count().Should().Be(1);
+            File.Exists(backup.Name).Should().BeTrue("the next read marks and rebuilds the file");
             second.GetCollection("others").Upsert(new BsonDocument { ["_id"] = 1, ["v"] = 1 });
             first.GetCollection("big").Insert(Enumerable.Range(1, 40).Select(x => new BsonDocument { ["_id"] = x, ["p"] = new string('x', 6000) }));
             for (var i = 0; i < 4; i++) second.GetCollection("others").FindAll().Count().Should().Be(1);
@@ -227,6 +229,56 @@ namespace LiteDB.Tests.Issues
             }
 
             File.ReadAllBytes(file.Filename)[HeaderPage.P_INVALID_DATAFILE_STATE].Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData(ConnectionType.Direct)]
+        [InlineData(ConnectionType.Shared)]
+        public void Every_thread_gets_the_same_error_when_one_of_them_finds_damage(ConnectionType connection)
+        {
+            using var file = new TempFile();
+            Save(file.Filename);
+            var bytes = File.ReadAllBytes(file.Filename);
+            var errors = new ConcurrentBag<Exception>();
+#if DEBUG || TESTING
+            // Closing the engine under a reader can leave a page in use, which only these builds check
+            var inUse = PageBuffer.FinalizedInUse;
+            PageBuffer.FinalizedInUse = _ => { };
+            try
+            {
+#endif
+                for (var round = 0; round < 10; round++)
+                {
+                    File.WriteAllBytes(file.Filename, bytes);
+                    using var db = Issue2953_Tests.Open(file.Filename, null, connection);
+                    var threads = Enumerable.Range(0, 6).Select(_ => new Thread(() =>
+                    {
+                        for (var i = 0; i < 4; i++)
+                        {
+                            try
+                            {
+                                db.GetCollection("rows").FindAll().Count();
+                            }
+                            catch (Exception ex)
+                            {
+                                errors.Add(ex);
+                            }
+                        }
+                    })).ToArray();
+                    foreach (var thread in threads) thread.Start();
+                    foreach (var thread in threads) thread.Join();
+                }
+#if DEBUG || TESTING
+            }
+            finally
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                PageBuffer.FinalizedInUse = inUse;
+            }
+#endif
+            errors.Should().HaveCount(10 * 6 * 4);
+            errors.Where(x => !(x is LiteException lite && lite.ErrorCode == LiteException.INVALID_DATAFILE_STATE)).Select(x => x.ToString()).Should().BeEmpty();
         }
 
         private static void AssertMarked(string filename) =>

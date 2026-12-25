@@ -29,8 +29,11 @@ namespace LiteDB.Tests.Issues
         public void Damage_in_an_encrypted_file_is_reported_and_rebuilt(string damage) =>
             this.Verify(damage, Password, ConnectionType.Direct);
 
+        // One of each kind: a Shared connection reads and rebuilds with the same engine
+        public static IEnumerable<object[]> KindsOfDamage() => Issue2953_Damages.All.Keys.GroupBy(x => x.Split(':')[0]).Select(x => new object[] { x.First() });
+
         [Theory]
-        [MemberData(nameof(Damages))]
+        [MemberData(nameof(KindsOfDamage))]
         public void Damage_in_a_shared_file_is_reported_and_rebuilt(string damage) =>
             this.Verify(damage, null, ConnectionType.Shared);
 

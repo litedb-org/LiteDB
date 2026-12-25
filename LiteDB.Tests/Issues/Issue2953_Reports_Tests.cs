@@ -263,6 +263,51 @@ namespace LiteDB.Tests.Issues
         }
 
         [Fact]
+        public void A_collation_that_makes_two_ids_equal_is_refused_also_after_a_change_of_case()
+        {
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            using (var db = new LiteDatabase(new ConnectionString { Filename = file.Filename, Collation = new Collation("en-US/IgnoreCase") }))
+            {
+                db.GetCollection("a").Insert(new[] { new BsonDocument { ["_id"] = "ABC" }, new BsonDocument { ["_id"] = "\u00e4bc" } });
+                db.GetCollection("a").Update(new BsonDocument { ["_id"] = "abc" }).Should().BeTrue();
+
+                Record.Exception(() => db.Rebuild(new RebuildOptions { Collation = new Collation("en-US/IgnoreCase, IgnoreNonSpace") }))
+                    .Should().BeOfType<LiteException>().Which.ErrorCode.Should().Be(LiteException.INDEX_DUPLICATE_KEY);
+            }
+
+            using var again = new LiteDatabase(file.Filename);
+            again.GetCollection("a").Count().Should().Be(2);
+        }
+
+        [Theory]
+        [InlineData("ABC")]
+        [InlineData("abc")]
+        public void A_kept_document_is_not_called_lost_when_its_key_leads_elsewhere(string id)
+        {
+            var collation = new Collation("en-US/IgnoreCase");
+            var bytes = Legacy(db =>
+            {
+                db.GetCollection("a").Insert(new BsonDocument { ["_id"] = "ABC" });
+                db.GetCollection("a").Update(new BsonDocument { ["_id"] = id, ["v"] = 1 }).Should().BeTrue();
+            }, collation);
+            foreach (var page in Enumerable.Range(0, bytes.Length / PAGE_SIZE).Select(x => new BufferSlice(bytes, x * PAGE_SIZE, PAGE_SIZE)).Where(x => x[BasePage.P_PAGE_TYPE] == (byte)PageType.Index))
+            {
+                var node = new IndexPage(new PageBuffer(page.ToArray(), 0, 0)).GetUsedIndexs().Select(x => page.ReadUInt16(BasePage.CalcPositionAddr(x)))
+                    .Single(x => page.ReadUInt32(x + 2) != uint.MaxValue);
+                page.Write(77u, node + 2);
+            }
+            using var file = new TempFile();
+            using var backup = new Issue2953_Tests.BackupFile(file.Filename);
+            File.WriteAllBytes(file.Filename, bytes);
+
+            Rebuild(file.Filename, collation).Should().ContainSingle().Which.Should().Contain("is kept from another place");
+
+            using var rebuilt = Issue2953_Tests.Open(file.Filename, null, ConnectionType.Direct);
+            rebuilt.GetCollection("a").FindAll().Single()["_id"].AsString.Should().Be(id);
+        }
+
+        [Fact]
         public void Documents_in_a_torn_slot_table_are_named()
         {
             var source = new DamagedLegacyFile();

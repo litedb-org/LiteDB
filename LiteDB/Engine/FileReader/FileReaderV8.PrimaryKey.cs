@@ -130,7 +130,9 @@ namespace LiteDB.Engine
         {
             if (!_collectionsIndexPages.TryGetValue(scan.ColID, out var indexPages)) yield break;
 
-            var doubtfulPages = this.GetDoubtfulPages(scan, indexPages);
+            // Pages that lost slots, or whose documents have other ids than the primary key lists there
+            var doubtfulPages = new HashSet<uint>(scan.Lost.Keys.Select(x => x.PageID).Concat(_pagesWithLostSlots).Concat(scan.DoubtfulPages));
+            var unconfirmed = new SortedSet<BsonValue>(scan.UnconfirmedIDs.Values, this.SourceCollation);
 
             foreach (var item in indexPages.SelectMany(x => this.ReadPrimaryKeys(x).Select(y => new { IndexPageID = x, Entry = y })))
             {
@@ -141,7 +143,7 @@ namespace LiteDB.Engine
                 {
                     // The scan knew only the address of what it could not read
                     if (!isKnown && scan.Lost.TryGetValue(entry.Value, out var error)) error.Message = $"Document {entry.Key} at {entry.Value} is lost: {error.Exception.Message}";
-                    else if (!isKnown && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !this.WereEqual(id, entry.Key))
+                    else if (!isKnown && !scan.Rewritten.Contains(entry.Value) && scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id))
                     {
                         this.HandleError($"Document {id} at {entry.Value} is kept, but the primary key has another _id for it: {entry.Key}", new PageInfo { PageID = entry.Value.PageID, ColID = scan.ColID });
                     }
@@ -151,7 +153,7 @@ namespace LiteDB.Engine
 
                 scan.Visited.Add(entry.Value);
 
-                var doc = this.ReadMissedDocument(scan.Collection, scan.ColID, entry.Key, entry.Value, out var isDeleted);
+                var doc = this.ReadMissedDocument(scan, entry.Key, entry.Value, isKnown || unconfirmed.Contains(entry.Key), out var isDeleted);
 
                 // Old releases left keys of deleted documents (#2417). A page of another time has empty slots too.
                 if (isDeleted && !isKnown && doubtfulPages.Contains(entry.Value.PageID))
@@ -179,19 +181,17 @@ namespace LiteDB.Engine
             }
         }
 
-        /// <summary>The data pages that lost slots, or whose documents have other ids than the primary key lists there.</summary>
-        private HashSet<uint> GetDoubtfulPages(DocumentScan scan, List<uint> indexPages)
+        private void CompareUnconfirmedIDs(DocumentScan scan, List<uint> indexPages)
         {
-            var pages = new HashSet<uint>(scan.Lost.Keys.Select(x => x.PageID).Concat(_pagesWithLostSlots));
-
-            if (scan.UnconfirmedIDs.Count == 0) return pages;
+            if (indexPages == null) return;
 
             foreach (var entry in indexPages.SelectMany(x => this.ReadPrimaryKeys(x)))
             {
-                if (scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id) && !this.WereEqual(id, entry.Key)) pages.Add(entry.Value.PageID);
-            }
+                if (!scan.UnconfirmedIDs.TryGetValue(entry.Value, out var id)) continue;
 
-            return pages;
+                if (this.WereEqual(id, entry.Key)) scan.Rewritten.Add(entry.Value);
+                else scan.DoubtfulPages.Add(entry.Value.PageID);
+            }
         }
 
         /// <summary>
@@ -260,8 +260,9 @@ namespace LiteDB.Engine
             return keys;
         }
 
-        private BsonDocument ReadMissedDocument(string collection, uint colID, BsonValue id, PageAddress address, out bool isDeleted)
+        private BsonDocument ReadMissedDocument(DocumentScan scan, BsonValue id, PageAddress address, bool isKept, out bool isDeleted)
         {
+            var colID = scan.ColID;
             isDeleted = false;
 
             // The key tells what the page must hold, whatever page ID it stores
@@ -289,7 +290,7 @@ namespace LiteDB.Engine
 
             try
             {
-                var doc = this.ReadDocument(collection, colID, result.GetValue().Buffer, address, ref pageInfo, out _);
+                var doc = this.ReadDocument(scan.Collection, colID, result.GetValue().Buffer, address, ref pageInfo, out _);
 
                 // An address can be damaged too, or its block can be in use by another document.
                 ENSURE(this.WereEqual(doc["_id"], id), "The primary key leads to document {0}", doc["_id"]);
@@ -299,7 +300,8 @@ namespace LiteDB.Engine
             catch (Exception ex) when (StorageDamage.IsDamage(ex))
             {
                 this.HandleError(new LiteException(LiteException.INVALID_DATAFILE_STATE, ex,
-                    "Document {0} at {1} is lost: {2}", id, address, ex.Message), pageInfo);
+                    isKept ? "The primary key leads to document {0} at {1}, but a document with this _id is kept from another place: {2}" : "Document {0} at {1} is lost: {2}",
+                    id, address, ex.Message), pageInfo);
 
                 return null;
             }

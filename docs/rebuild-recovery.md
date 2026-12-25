@@ -58,9 +58,11 @@ indexes. That is reported as damage, and `AutoRebuild` restores the documents.
 
 A `Shared` connection reads on a read-only snapshot, which cannot mark the file. It
 repeats the failed read when it next opens the file for writing or is disposed, and
-sets the mark then; it does not repeat a query on `$query` or `$file`, which can
-write. A reader that is still open after its connection was disposed
-reports damage, but does not mark the file.
+sets the mark then. Dispose waits at most two seconds for other connections, and
+otherwise leaves the mark to the next connection that reads the damage. A connection
+does not repeat a query on `$query` or `$file`, which can write. A reader that is
+still open after its connection was disposed reports damage, but does not mark the
+file.
 
 I/O errors and wrong arguments keep their own type and never set the mark. Damage
 in another database, from which the caller reads the documents or ids for
