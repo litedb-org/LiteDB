@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using LiteDB.Client.Shared;
+using LiteDB.Engine;
+
+namespace LiteDB.Client.Direct
+{
+    // The registry pays only at open/dispose/maintenance. Engine facades share
+    // storage fields, with a transaction-monitor owner view fixed at construction.
+    internal sealed class DirectProcessHost
+    {
+        // A published host owns the storage core until its final release removes the
+        // entry. A strong registry root is required while an abandoned facade's
+        // finalizer is pending; a weak target could disappear while its streams remain
+        // open and let Attach construct a second core for the same physical file.
+        // Nothing reachable from a host may root a facade: its ReadTransform is held
+        // weakly (DirectReadTransform), so abandoned facades still reach their finalizer.
+        // Native admission retains this entry across inode replacement. Keying by
+        // its changing physical identity would hide the live host during rebuild.
+        private static readonly Dictionary<NativeAdmission.Entry, DirectProcessHost> Hosts =
+            new Dictionary<NativeAdmission.Entry, DirectProcessHost>();
+        private static readonly HashSet<NativeAdmission.Entry> Opening = new HashSet<NativeAdmission.Entry>();
+        private static readonly object Gate = new object();
+        private readonly object _lifecycle = new object();
+        private Thread _closingThread;
+        private NativeAdmission _admission;
+        internal readonly EngineSettings Settings;
+        internal readonly LiteEngine Engine;
+        private int _references;
+        // Admitted non-final releases whose owner cleanup has not finished yet. They still
+        // count in _references, so no other release can become final before they complete.
+        private int _releasing;
+        private bool _closed, _maintaining;
+        private readonly NativeAdmission.Entry _registryKey;
+
+        private DirectProcessHost(EngineSettings settings, NativeAdmission admission)
+        {
+            Settings = settings;
+            Settings.ReadTransform = DirectReadTransform.Wrap(settings.ReadTransform);
+            _admission = admission;
+            _registryKey = admission.RegistryKey;
+            Settings.BypassDirectHost = true;
+            Settings.NativeAdmitted = true;
+            Engine = new LiteEngine(Settings);
+        }
+
+        /// <summary>
+        /// Attaches to this process's host for the file, or creates it. Null when the file's storage
+        /// is not qualified for native admission: the caller opens without a host (D-23).
+        /// </summary>
+        internal static DirectProcessHost Attach(EngineSettings settings)
+        {
+            NativeAdmission.Normalize(settings);
+            // Existing files are fenced by native admission. Only creation needs
+            // the path mutex, acquired BEFORE local gates (replacement uses that order).
+            using var path = File.Exists(settings.Filename) ? null : NativeAdmission.EnterPath(settings.Filename);
+            while (true)
+            {
+                DirectProcessHost waiting = null;
+                lock (Gate)
+                {
+                    var admission = NativeAdmission.Open(settings, shared: false, normalized: true, create: path != null, allowUnqualified: true);
+                    if (admission == null) return null;
+                    try
+                    {
+                        if (Hosts.TryGetValue(admission.RegistryKey, out var host))
+                        {
+                            if (host._closed)
+                            {
+                                if (host._closingThread == Thread.CurrentThread)
+                                    throw new InvalidOperationException("The Direct host is closing. Retry after Dispose returns.");
+                                // Preserve the existing synchronous-close attachment
+                                // contract, waiting on this host outside the static gate.
+                                waiting = host;
+                            }
+                            else
+                            {
+                                if (host._maintaining)
+                                {
+                                    Utils.Reachability.Sometimes("refusal:direct-attach-during-maintenance");
+                                    throw new InvalidOperationException("The Direct host is performing maintenance. Retry when it finishes.");
+                                }
+                                host.Engine.ValidateHost();
+                                DirectHostSettings.RequireCompatible(host.Settings, settings, host.Engine.Pragma(Pragmas.COLLATION).AsString);
+                                host._references++;
+                                return host;
+                            }
+                        }
+                        else
+                        {
+                            var key = admission.RegistryKey;
+                            if (!Opening.Add(key)) throw new InvalidOperationException("Recursive opening of a Direct host is unsupported.");
+                            try { host = new DirectProcessHost(settings, admission); }
+                            finally { Opening.Remove(key); }
+                            admission = null;
+                            host._references = 1;
+                            Hosts[host._registryKey] = host;
+                            return host;
+                        }
+                    }
+                    finally { admission?.Dispose(); }
+                }
+                lock (waiting._lifecycle) { }
+            }
+        }
+
+        internal void Release(TransactionMonitor owner)
+        {
+            var admitted = false;
+            this.Release(owner, ref admitted);
+        }
+
+        /// <summary>
+        /// Releases one facade. <paramref name="admitted"/> becomes true once this call owns
+        /// the release: before that point a failure (an interrupted monitor entry) changes
+        /// nothing and the caller may retry; after it, the reference is released exactly once.
+        /// </summary>
+        internal void Release(TransactionMonitor owner, ref bool admitted)
+        {
+            // A sole facade closes immediately. Otherwise reserve the release under the gate,
+            // run the owner's rollback WITHOUT the lifecycle monitor (a log callback may hold
+            // the header and dispose a sibling), and elect the final closer atomically once
+            // the last reserved cleanup completes. Final teardown therefore never runs inside
+            // an outer facade's rollback callback, which still holds its reservation.
+            lock (_lifecycle)
+            {
+                bool final;
+                lock (Gate)
+                {
+                    if (_closed)
+                    {
+                        admitted = true;
+                        return;
+                    }
+                    final = _references == 1 && _releasing == 0;
+                    if (final)
+                    {
+                        _closed = true;
+                        _closingThread = Thread.CurrentThread;
+                    }
+                    else
+                    {
+                        _releasing++;
+                    }
+                    admitted = true;
+                }
+                if (final)
+                {
+                    this.CloseFinal(owner);
+                    return;
+                }
+            }
+            try
+            {
+                owner?.DisposeOwner();
+            }
+            catch (Exception error)
+            {
+                Engine.StopHost(error);
+                throw;
+            }
+            finally
+            {
+                this.CompleteRelease();
+            }
+        }
+
+        // Runs after an admitted non-final cleanup. The count must be released even when
+        // the thread is interrupted while it waits for a monitor; the interrupt is restored
+        // afterwards so the caller still observes it.
+        private void CompleteRelease()
+        {
+            var interrupted = false;
+            var lifecycleTaken = false;
+            try
+            {
+#if DEBUG || TESTING
+                BeforeReleaseCompletion?.Invoke(Settings.Filename);
+#endif
+                EnterUninterruptibly(_lifecycle, ref lifecycleTaken, ref interrupted);
+                bool final;
+                var gateTaken = false;
+                try
+                {
+                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
+                    --_releasing;
+                    --_references;
+                    final = _references == 0 && !_closed;
+                    if (final)
+                    {
+                        _closed = true;
+                        _closingThread = Thread.CurrentThread;
+                    }
+                }
+                finally
+                {
+                    if (gateTaken) Monitor.Exit(Gate);
+                }
+                if (final) this.CloseFinal(null, counted: false);
+            }
+            finally
+            {
+                if (lifecycleTaken) Monitor.Exit(_lifecycle);
+                if (interrupted) Thread.CurrentThread.Interrupt();
+            }
+        }
+
+        // Called with the lifecycle monitor held after this thread set _closed.
+        private void CloseFinal(TransactionMonitor owner, bool counted = true)
+        {
+            var interrupted = false;
+            try
+            {
+                try
+                {
+                    owner?.CloseOwner();
+                }
+                catch (Exception error)
+                {
+                    Engine.StopHost(error);
+                    throw;
+                }
+                finally
+                {
+#if DEBUG || TESTING
+                    BeforeFinalClose?.Invoke(Settings.Filename);
+#endif
+                    Engine.Dispose();
+                }
+            }
+            finally
+            {
+                var gateTaken = false;
+                try
+                {
+                    EnterUninterruptibly(Gate, ref gateTaken, ref interrupted);
+                    if (counted) --_references;
+                    try { _admission.Dispose(); }
+                    finally
+                    {
+                        _admission = null;
+                        Hosts.Remove(_registryKey);
+                    }
+                }
+                finally
+                {
+                    if (gateTaken) Monitor.Exit(Gate);
+                    if (interrupted) Thread.CurrentThread.Interrupt();
+                }
+            }
+        }
+
+        private static void EnterUninterruptibly(object gate, ref bool taken, ref bool interrupted)
+        {
+            while (true)
+            {
+                try
+                {
+                    Monitor.Enter(gate, ref taken);
+                    return;
+                }
+                catch (ThreadInterruptedException)
+                {
+                    interrupted = true;
+#if DEBUG || TESTING
+                    MonitorEntryInterrupted?.Invoke();
+#endif
+                }
+            }
+        }
+
+        internal T Maintain<T>(Func<T> action)
+        {
+            using var path = NativeAdmission.EnterPath(Settings.Filename);
+            lock (_lifecycle)
+            {
+                lock (Gate)
+                {
+                    if (_closed) throw new ObjectDisposedException(nameof(LiteDatabase));
+                    if (_references != 1) throw new InvalidOperationException("Close other Direct facades before checkpointing or replacing database files.");
+                    if (_maintaining) throw new InvalidOperationException("Recursive Direct maintenance is unsupported.");
+                    _maintaining = true;
+                }
+                try
+                {
+                    var result = action();
+#if DEBUG || TESTING
+                    BeforeMaintenanceRelease?.Invoke(Settings.Filename);
+#endif
+                    return result;
+                }
+                finally
+                {
+                    lock (Gate)
+                    {
+                        _maintaining = false;
+                    }
+                }
+            }
+        }
+
+#if DEBUG || TESTING
+        internal static Action<string> BeforeFinalClose;
+        internal static Action<string> BeforeMaintenanceRelease;
+        internal static Action<string> BeforeReleaseCompletion;
+        internal static Action MonitorEntryInterrupted;
+#endif
+    }
+}

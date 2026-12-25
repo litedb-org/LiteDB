@@ -91,17 +91,22 @@ internal static class Program
         if (!replaying) FuzzArtifacts.ClearCorpusComplete(options.ArtifactDirectory);
         // Read every corpus before any worker starts: passed epochs rewrite the interesting and
         // coverage files as they finish, which these reads would otherwise race.
+        var interesting = replaying ? Array.Empty<FuzzCorpusCase>() : FuzzCorpus.LoadInteresting(options.ArtifactDirectory);
         var corpusCases = replaying ? new List<FuzzCorpusCase>() : FuzzCorpus.Load()
-            .Concat(FuzzCorpus.LoadInteresting(options.ArtifactDirectory))
+            .Concat(interesting)
             .Concat(FuzzCorpus.LoadCoverage(options.ArtifactDirectory))
             .Where(item => selected.Any(target => target.Name == item.Target))
             .ToList();
+        // Only retained interesting cases are re-pinned after a declared generation-contract change.
+        var stale = corpusCases.Select(item => interesting.Contains(item) ? FuzzCorpusRepin.StaleContract(item) : null).ToList();
         var campaignDeadline = campaignStarted + options.Duration;
         // A replay that gets its slot after the campaign deadline does not start; one already running
         // replays its exact count.
-        List<Task<IReadOnlyList<RunResult>>> StartCorpusRuns() => corpusCases.Select(corpusCase =>
-            FuzzProcessRunner.RunEpochsAsync(selected.Single(item => item.Name == corpusCase.Target),
-                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes), 0,
+        List<Task<IReadOnlyList<RunResult>>> corpusRuns = null;
+        List<Task<IReadOnlyList<RunResult>>> StartCorpusRuns() => corpusRuns = corpusCases.Select(
+            (corpusCase, index) => FuzzProcessRunner.RunEpochsAsync(selected.Single(item => item.Name == corpusCase.Target),
+                FuzzOptions.FromCorpus(corpusCase, options.ArtifactDirectory, options.MaxArtifactBytes,
+                    pinTrace: stale[index] == null), 0,
                 campaignDeadline: campaignDeadline)).ToList();
         var corpusResults = Array.Empty<RunResult>();
         TimeSpan? allocatedDuration = null;
@@ -124,6 +129,9 @@ internal static class Program
         // A count-bound campaign queues its shards first, as before, and replays the corpus after them.
         if (!options.Duration.HasValue) runs.AddRange(StartCorpusRuns());
         var results = (await Task.WhenAll(runs)).SelectMany(result => result).Concat(corpusResults).ToArray();
+        // A replay stopped at the campaign deadline did not pass, so it is not re-pinned.
+        FuzzCorpusRepin.Apply(options.ArtifactDirectory,
+            corpusCases.Select((item, index) => (item, stale[index], corpusRuns[index].Result)));
         // Passed duration epochs were already merged and pruned as they finished.
         var pending = results.Where(result => !result.Compacted).ToArray();
         FuzzArtifacts.MergeInterestingCorpus(pending, options.ArtifactDirectory);

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.IO;
 using System.Threading;
 using LiteDB.Utils;
@@ -121,9 +122,21 @@ namespace LiteDB.Engine
             {
                 if (_state.Handle(ex) && transaction.State == TransactionState.Active)
                 {
-                    this.RollbackAndReleaseTransaction(transaction);
+                    // Constraint errors can also reveal a pending predecessor.
+                    // Establish that dependency before returning the original error.
+                    // The wait can be interrupted or fail; the statement's transaction must
+                    // still be rolled back and unregistered, or the next write on this thread
+                    // would reuse it and be acknowledged without a commit. A dependency
+                    // failure then replaces the original error; a rollback failure after it
+                    // (on an engine the failure stopped) is attached to it.
+                    Exception dependency = null;
+                    try { _disk.CompleteCommitTicket(transaction.Pages.CommitTicket); }
+                    catch (Exception error) { dependency = error; }
+                    try { this.RollbackAndReleaseTransaction(transaction); }
+                    catch (Exception cleanup) when (dependency != null) { dependency.Data["LiteDB.StatementRollback"] = cleanup; }
 
                     if (transaction.ExplicitTransaction) _monitor.MarkExplicitAbort();
+                    if (dependency != null) ExceptionDispatchInfo.Capture(dependency).Throw();
                 }
 
                 throw;
@@ -162,9 +175,12 @@ namespace LiteDB.Engine
 
             var checkpointPages = this.CheckpointPages;
 
-            // try checkpoint when finish transaction and log file are bigger than checkpoint pragma value (in pages)
+            // Like v5, checkpoint only after the logical WAL exceeds the pragma.
+            // GetFileLength excludes checksum trailers, alignment padding and journals.
+            // Widen before multiplying: large valid pragmas must not wrap negative.
             if (checkpointPages > 0 &&
-                _disk.GetFileLength(FileOrigin.Log) >= (checkpointPages * PAGE_SIZE))
+                (_settings.CheckpointEachCommit ||
+                 _disk.GetFileLength(FileOrigin.Log) > ((long)checkpointPages * PAGE_SIZE)))
             {
                 _walIndex.TryAutoCheckpoint();
             }

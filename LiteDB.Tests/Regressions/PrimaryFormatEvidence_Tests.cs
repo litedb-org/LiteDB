@@ -144,7 +144,7 @@ namespace LiteDB.Tests.Regressions
                 var settings = new EngineSettings { Filename = file.Filename, Password = password };
                 using (var disk = new DiskService(settings, new EngineState(null, settings), new[] { 2 }))
                 {
-                    var header = new HeaderPage(disk.TakeOpeningHeader());
+                    var header = disk.TakeOpeningHeader();
                     disk.EnableChecksums(ref header);
                 }
                 var modern = File.ReadAllBytes(file.Filename);

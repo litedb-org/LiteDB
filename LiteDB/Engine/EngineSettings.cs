@@ -59,6 +59,14 @@ namespace LiteDB.Engine
 
         // Experimental coordinator: set only on the coordinator's own engine.
         internal ICoordinationSignals CoordinationSignals { get; set; }
+        internal bool BypassDirectHost { get; set; }
+        internal bool SharedMode { get; set; }
+        internal LiteDB.Client.Shared.NativeAdmission SharedAdmission { get; set; }
+        // Native admission state of a physical-file engine, shown as $database.nativeAdmission.
+        // NativeAdmitted: a Direct host or a Shared participant holds native admission.
+        // NativeAdmissionOff: why the file is open without it (D-23); null otherwise.
+        internal bool NativeAdmitted { get; set; }
+        internal string NativeAdmissionOff { get; set; }
         internal EngineSettings Clone() => (EngineSettings)this.MemberwiseClone();
 
         /// <summary>
@@ -251,7 +259,7 @@ namespace LiteDB.Engine
                 var logName = FileHelper.GetLogFile(this.Filename);
 
                 var factory = new FileStreamFactory(logName, this.Password, this.ReadOnly, false, isLog: true,
-                    handles: this.SharedFileHandles);
+                    handles: this.SharedFileHandles, durableCommits: this.DurableCommits);
 #if DEBUG || TESTING
                 factory.BeforeValidationOpen = this.BeforeLogValidationOpen;
 #endif

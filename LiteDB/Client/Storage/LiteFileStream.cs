@@ -42,6 +42,12 @@ namespace LiteDB
             else if(mode == FileAccess.Write)
             {
                 _buffer = new MemoryStream(MAX_CHUNK_SIZE);
+                // Decide staging on the chunk writer's version, the one the delete below
+                // acts on. A read snapshot can lag behind it (a grouped commit still waiting
+                // for its device barrier) and miss chunks that the delete then removes.
+                // Update acquires the write lock without creating a collection, after the
+                // file lock OpenWrite already holds.
+                if (preserveExisting) _chunks.Update(Enumerable.Empty<BsonDocument>());
                 _staged = preserveExisting && _chunks.Exists(CHUNK_RANGE, _fileId, 0, int.MaxValue);
 
                 // Replacement also repairs missing or orphaned chunks. Metadata may

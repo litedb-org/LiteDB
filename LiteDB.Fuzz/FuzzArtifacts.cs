@@ -228,6 +228,7 @@ internal static partial class FuzzArtifacts
                 {
                     Count = count,
                     Reason = $"Retained semantic-coverage signature {novelty.Signature} from a previous campaign.",
+                    GenerationContract = FuzzCorpusRepin.Current, PreviousTraceHashes = null,
                     DurationBound = replay.DurationBound,
                     OriginalDurationSeconds = replay.OriginalDurationSeconds,
                     InputFile = hasInput ? relativeInput.Replace('\\', '/') : null,
