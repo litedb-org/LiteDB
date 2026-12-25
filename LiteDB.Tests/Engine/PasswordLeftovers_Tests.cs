@@ -473,11 +473,12 @@ namespace LiteDB.Tests.Engine
         }
 
         [Fact]
-        public void A_foreign_log_of_one_page_counts_as_empty()
+        public void A_foreign_log_of_one_page_goes_away_with_the_first_close()
         {
             using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 1 });
-            // Such a page holds no commit, only the salt and the check of a password.
+            // Such a page holds no commit, only the salt and the check of a password: it must not block the database for ever.
             File.WriteAllBytes(FileHelper.GetLogFile(_live), Enumerable.Repeat((byte)7, 8192).ToArray());
+            using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(1);
             using (var db = Open(_live, "old")) db.GetCollection("rows").Insert(new BsonDocument { ["_id"] = 2 });
             using (var db = Open(_live, "old")) db.GetCollection("rows").Count().Should().Be(2);
         }

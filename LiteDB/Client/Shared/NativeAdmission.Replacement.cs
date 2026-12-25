@@ -142,7 +142,8 @@ namespace LiteDB.Client.Shared
                             using var live = new DatabaseFileLock(_entry.Path, true, false, admission: true);
                             // A file ID that a rename can change (Linux vfat) cannot prove the installed name; a
                             // published replacement is at the live path, and its identity there keys the entry.
-                            if (live.Identity == _replacement.Identity || (this.Installed && live.Volume?.UnstableIdentity == true))
+                            // The restored original can have the file ID there that the replacement had before.
+                            if (this.Installed && (live.Identity == _replacement.Identity || live.Volume?.UnstableIdentity == true))
                             {
 #if DEBUG || TESTING
                                 ReplacementStage?.Invoke(_entry.Path, "before-rekey");

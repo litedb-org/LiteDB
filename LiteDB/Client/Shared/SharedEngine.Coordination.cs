@@ -26,7 +26,7 @@ namespace LiteDB
             try
             {
 #if NET8_0_OR_GREATER
-                if (writableMapped) this.EnterMappedWriter(recoveredAbandonedOwner);
+                if (writableMapped) this.EnterMappedWriter();
                 this.EnsureCoordination(allowCreate: !final, writing: true);
                 if (writing) this.StartWriterPressure();
                 recovering = _coordination?.BeginOpenRecovery() ?? false;
@@ -106,12 +106,17 @@ namespace LiteDB
                 _coordination = null;
                 _settings.CoordinationSignals = null;
             }
-            if (_owner.TryEnter(out _, scoped: this.CanScope))
+            try
             {
-                try { SharedCoordinationFallback.TryRetire(_settings.Filename); }
-                finally { _owner.Exit(); }
-                _owner.WaitForRelease();
+                if (_owner.TryEnter(out _, scoped: this.CanScope))
+                {
+                    try { SharedCoordinationFallback.TryRetire(_settings.Filename); }
+                    finally { _owner.Exit(); }
+                    _owner.WaitForRelease();
+                }
             }
+            // Best effort: whoever closes the database next retires the files. Dispose goes on and hands the interrupt back.
+            catch (System.Threading.ThreadInterruptedException) { System.Threading.Thread.CurrentThread.Interrupt(); }
 #endif
         }
     }

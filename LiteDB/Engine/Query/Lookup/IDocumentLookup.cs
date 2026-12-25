@@ -9,5 +9,10 @@ namespace LiteDB.Engine
     {
         BsonDocument Load(IndexNode node);
         BsonDocument Load(PageAddress rawId);
+
+        /// <summary>
+        /// Collect the addresses that the reader of a result removes between two rows. Null when that cannot happen.
+        /// </summary>
+        RemovedAddresses TrackRemovals();
     }
 }

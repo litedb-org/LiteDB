@@ -151,9 +151,11 @@ namespace LiteDB.Client.Shared
         /// <summary>Whether the slot has a live owner: tests only its liveness byte, never the claim byte.</summary>
         internal bool IsLive(int slot) => _probe.Conflicts(Liveness(slot));
 
-        internal void EnterWrite() => EnterWrite(false);
+        internal void EnterWrite() => this.EnterWrite(false);
 
-        internal void EnterWrite(bool abandonedOwner)
+        /// <param name="wait">Wait for the lock of an owner that was killed. Always for a writer: whoever met its
+        /// abandoned mutex can have been a reader, which does not come here.</param>
+        internal void EnterWrite(bool wait)
         {
             if (_writing) throw new InvalidOperationException("WRITE is already owned.");
             if (!_writer.TryLock(SharedMemoryLayout.Write, true))
@@ -165,7 +167,7 @@ namespace LiteDB.Client.Shared
                 // A killed process can abandon its named mutex before the kernel
                 // finishes closing its OFD descriptions. Keep main ownership and
                 // require the actual WRITE lock; never infer its release from death.
-                if (!abandonedOwner || !System.Threading.SpinWait.SpinUntil(
+                if (!wait || !System.Threading.SpinWait.SpinUntil(
                     () => _writer.TryLock(SharedMemoryLayout.Write, true), TimeSpan.FromSeconds(5)))
                     throw new IOException("Shared main mutex / WRITE ownership mismatch.");
             }

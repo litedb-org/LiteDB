@@ -94,10 +94,13 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(null)]
         [InlineData("secret")]
-        public void Recovery_keeps_a_valid_header_when_the_journal_is_only_OS_cached(string password)
+        public void Recovery_syncs_an_OS_cached_journal_before_it_writes_a_valid_header_again(string password)
         {
             PromotionPowerLossScenario.Run(password, false, "promotion-after-journal-page-write", occurrence: 2,
                 cachedJournal: true);
+            // The header is torn while it is written again: the journal on the device must repair it.
+            PromotionPowerLossScenario.Run(password, false, "promotion-after-journal-page-write", occurrence: 2,
+                cachedJournal: true, recoveryPhase: "promotion-recovery-before-header-write", tearRecovery: true, damage: true);
         }
 
         [Theory]

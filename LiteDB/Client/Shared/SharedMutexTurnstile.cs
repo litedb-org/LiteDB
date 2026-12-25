@@ -73,12 +73,13 @@ namespace LiteDB.Client.Shared
         /// <summary>
         /// The common wait: an optional overall <paramref name="timeout"/> (a transaction's wait budget),
         /// a begin <paramref name="cancellation"/> token and a connection-disposal <paramref name="cancelled"/>
-        /// check. The lock file is taken after the mutex within what is left of the same budget.
+        /// check. A refusal names <paramref name="limit"/>, the whole budget, when this wait has only its rest.
+        /// The lock file is taken after the mutex within what is left of the same budget.
         /// </summary>
-        internal void WaitCancellable(Mutex mutex, TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled)
+        internal void WaitCancellable(Mutex mutex, TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled, TimeSpan? limit = null)
         {
             var clock = Stopwatch.StartNew();
-            var queued = this.Enter(timeout, cancellation, cancelled);
+            var queued = this.Enter(timeout, cancellation, cancelled, limit ?? timeout);
             try
             {
 #if DEBUG || TESTING
@@ -88,10 +89,10 @@ namespace LiteDB.Client.Shared
                 try
                 {
                     if (!this.WaitNative(mutex, Left(timeout, clock), cancellation, cancelled))
-                        throw LiteException.LockTimeout("Shared native writer", timeout.Value);
+                        throw LiteException.LockTimeout("Shared native writer", limit ?? timeout.Value);
                 }
                 catch (AbandonedMutexException) { abandoned = true; }
-                this.EnterFile(mutex, timeout, clock, cancellation, cancelled);
+                this.EnterFile(mutex, timeout, clock, cancellation, cancelled, limit ?? timeout);
 #if DEBUG || TESTING
                 MainAcquisitions++;
 #endif
@@ -184,7 +185,7 @@ namespace LiteDB.Client.Shared
         /// in slices that look at the cancellations (if any). On a timeout, failure or cancellation the
         /// mutex is given back before the error propagates.
         /// </summary>
-        private void EnterFile(Mutex mutex, TimeSpan? timeout, Stopwatch clock, CancellationToken cancellation, Func<bool> cancelled)
+        private void EnterFile(Mutex mutex, TimeSpan? timeout, Stopwatch clock, CancellationToken cancellation, Func<bool> cancelled, TimeSpan? limit)
         {
             if (_file == null) return;
             var sliced = cancelled != null || cancellation.CanBeCanceled;
@@ -197,7 +198,7 @@ namespace LiteDB.Client.Shared
                     var slice = !sliced ? left ?? Timeout.InfiniteTimeSpan : left.HasValue && left.Value < CancelPoll ? left.Value : CancelPoll;
                     if (_file.Enter(slice)) return;
                     if (left.HasValue && clock.Elapsed >= timeout.Value)
-                        throw LiteException.LockTimeout("Shared native writer", timeout.Value);
+                        throw LiteException.LockTimeout("Shared native writer", limit.Value);
                     if (cancelled != null) SharedNamedMutexWait.ThrowIfCancelled(cancelled);
                 }
             }
@@ -269,11 +270,11 @@ namespace LiteDB.Client.Shared
             }
         }
 
-        private bool Enter(TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled)
+        private bool Enter(TimeSpan? timeout, CancellationToken cancellation, Func<bool> cancelled, TimeSpan? limit)
         {
             try
             {
-                if (!this.WaitNative(_turn, timeout, cancellation, cancelled)) throw LiteException.LockTimeout("Shared turnstile", timeout.Value);
+                if (!this.WaitNative(_turn, timeout, cancellation, cancelled)) throw LiteException.LockTimeout("Shared turnstile", limit.Value);
                 return true;
             }
             catch (AbandonedMutexException)

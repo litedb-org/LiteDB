@@ -122,10 +122,16 @@ namespace LiteDB
         /// <summary>
         /// Try execute some action while has lock exception. If timeout occurs, throw last exception
         /// </summary>
-        public static void Exec(int timeout, Action action)
+        /// <summary>
+        /// Try an action for <paramref name="timeout"/> seconds while the file is locked. With
+        /// <paramref name="deniedTimeout"/> also that long while access is denied: Windows says that for a name whose
+        /// deletion waits for the last handle, but also when the caller has no permission.
+        /// </summary>
+        public static void Exec(int timeout, Action action, int deniedTimeout = 0)
         {
             var timer = DateTime.UtcNow.AddSeconds(timeout);
-            IOException exception;
+            var denied = DateTime.UtcNow.AddSeconds(deniedTimeout);
+            Exception exception;
 
             do
             {
@@ -138,6 +144,11 @@ namespace LiteDB
                 {
                     exception = ex;
                     ex.WaitIfLocked(25);
+                }
+                catch (UnauthorizedAccessException ex) when (DateTime.UtcNow < denied)
+                {
+                    exception = ex;
+                    LiteDB.Utils.UninterruptedLock.Finish(() => System.Threading.Thread.Sleep(25));
                 }
             }
             while (DateTime.UtcNow < timer);

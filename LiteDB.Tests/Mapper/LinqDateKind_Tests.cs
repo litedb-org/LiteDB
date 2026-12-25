@@ -51,6 +51,13 @@ namespace LiteDB.Tests.Mapper
                 Find(events, x => new DateTime(x.At.Year, x.At.Month, x.At.Day) == cutoff.Date).Should().Equal(3);
                 Find(events, x => (DateTime?)x.At.Date == cutoff.Date).Should().Equal(3);
                 Find(events, x => new[] { cutoff.Date, cutoff.AddDays(1).Date }.Contains(x.At.Date)).Should().Equal(3, 4);
+                Find(events, x => new[] { cutoff.Date }.Any(day => day == x.At.Date)).Should().Equal(3);
+                Find(events, x => new[] { cutoff.Date }.Any(day => x.At.Date == day)).Should().Equal(3);
+                Find(events, x => new[] { cutoff.Date }.Any(day => day.Equals(x.At.Date))).Should().Equal(3);
+                Find(events, x => new[] { cutoff.Date, cutoff.AddDays(1).Date }.All(day => day > x.At.Date)).Should().Equal(1, 2);
+                Find(events, x => new[] { cutoff.Date, cutoff.AddDays(1).Date }.Where(day => day > x.At.Date).Count() == 1).Should().Equal(3);
+                Find(events, x => x.Id > 0 && new[] { cutoff.Date }.Any(day => day == cutoff.Date)).Should().Equal(1, 2, 3, 4, 5);
+                Find(events, x => new[] { cutoff.Date.AddHours(12) }.Any(day => day == x.At)).Should().Equal(3);
                 Find(events, x => x.Days.Max(day => day.At.Date) < cutoff.Date).Should().Equal(1, 2);
                 Find(events, x => cutoff.Date > x.Days.Min(day => day.At.Date)).Should().Equal(1, 2);
                 Find(events, x => x.Days.Select(day => day.At.Date).Max() < cutoff.Date).Should().Equal(1, 2);
@@ -65,6 +72,7 @@ namespace LiteDB.Tests.Mapper
                 Find(events, x => x.Days.Any(day => day.At.Date == cutoff.Date)).Should().Equal(3);
             }
 
+            events.DeleteMany(x => !new[] { cutoff.Date, cutoff.AddDays(1).Date, cutoff.AddDays(2).Date }.Any(day => day == x.At.Date) && x.Id > 2).Should().Be(0);
             events.DeleteMany(x => x.At.Date < cutoff.Date).Should().Be(2);
             events.FindAll().Select(x => x.Id).Should().Equal(3, 4, 5);
         }

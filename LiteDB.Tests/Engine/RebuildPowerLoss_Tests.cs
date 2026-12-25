@@ -38,6 +38,7 @@ namespace LiteDB.Tests.Engine
         public void Dispose()
         {
             RebuildService.SimulateInstallFailure = null;
+            RebuildService.SimulateMoveFailure = null;
             MappedRebuildRecovery.MappedRebuildStage = null;
             NativeFileSync.SimulateDirectoryErrno = null;
             NativeFileSync.SimulateErrno = null;
@@ -324,7 +325,7 @@ namespace LiteDB.Tests.Engine
         }
 
         [Theory]
-        [InlineData("before-recovery-marker-flush")] // the marker is incomplete
+        [InlineData("before-recovery-marker-flush")] // the marker is incomplete and cannot be deleted
         [InlineData("before-recovery-marker-delete")]
         [InlineData("sync")]
         public void The_copy_of_a_callers_log_stays_with_a_marker_that_stays(string failing)
@@ -344,9 +345,11 @@ namespace LiteDB.Tests.Engine
                 moved |= stage == "after-source-backup";
                 if (stage == failing) throw new IOException(stage);
             };
+            RebuildService.SimulateMoveFailure = (_, target) => { if (failing == "before-recovery-marker-flush" && target == null) throw new IOException("stays"); };
             NativeFileSync.SimulateDirectoryErrno = _ => failing == "sync" && moved ? EIO : 0;
             var failure = Record.Exception(() => db.Rebuild());
             RebuildService.SimulateInstallFailure = null;
+            RebuildService.SimulateMoveFailure = null;
             NativeFileSync.SimulateDirectoryErrno = null;
 
             failure.Should().NotBeNull();

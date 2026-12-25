@@ -101,37 +101,58 @@ namespace LiteDB.Engine
             RebuildService.SimulateInstallFailure?.Invoke("before-recovery-marker");
 #endif
             // Never overwrite another installation's marker. If creation or flushing
-            // fails, no database file has moved, and any partial marker stays blocking.
-            using (var stream = new FileStream(GetMarkerFilename(filename), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            // fails, no database file has moved: the marker guards nothing, and this call takes it
+            // away again. One that stays, or that a crash left partially written, stays blocking.
+            var marker = GetMarkerFilename(filename);
+            var created = false;
+            try
             {
-                var bytes = Encoding.UTF8.GetBytes("LiteDB rebuild recovery\n" +
-                    "Data: " + Path.GetFullPath(filename) + "\n" +
-                    "WAL: " + Path.GetFullPath(FileHelper.GetLogFile(filename)) + "\n" +
-                    "Backup data: " + Path.GetFullPath(backup) + "\n" +
-                    "Backup WAL: " + Path.GetFullPath(backupLog) + "\n" +
-                    "Replacement: " + Path.GetFullPath(candidate) + "\n");
-                stream.Write(bytes, 0, bytes.Length);
+                using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    // Whoever may use the database must be able to read what blocks it.
+                    LiteDB.Client.Shared.DatabaseFileRights.Copy(marker, filename);
+                    var bytes = Encoding.UTF8.GetBytes("LiteDB rebuild recovery\n" +
+                        "Data: " + Path.GetFullPath(filename) + "\n" +
+                        "WAL: " + Path.GetFullPath(FileHelper.GetLogFile(filename)) + "\n" +
+                        "Backup data: " + Path.GetFullPath(backup) + "\n" +
+                        "Backup WAL: " + Path.GetFullPath(backupLog) + "\n" +
+                        "Replacement: " + Path.GetFullPath(candidate) + "\n");
+                    stream.Write(bytes, 0, bytes.Length);
 #if DEBUG || TESTING
-                Reachability.FaultPoint("before-recovery-marker-flush");
-                RebuildService.SimulateInstallFailure?.Invoke("before-recovery-marker-flush");
+                    Reachability.FaultPoint("before-recovery-marker-flush");
+                    RebuildService.SimulateInstallFailure?.Invoke("before-recovery-marker-flush");
 #endif
-                stream.FlushToDisk();
+                    stream.FlushToDisk();
+                }
+                // The marker must survive a power loss that keeps any of the renames it guards.
+                return Sync(filename, required: false);
             }
-
-            // The marker must survive a power loss that keeps any of the renames it guards.
-            try { return Sync(filename, required: false); }
             catch
             {
                 // Nothing has moved: do not lock an intact database. A marker that stays keeps it blocked.
-                Retract(GetMarkerFilename(filename));
+                if (created) Retract(marker);
                 throw;
             }
         }
 
-        /// <summary>Remove a marker that guards nothing yet, on the way out with an earlier failure.</summary>
+        private static void Delete(string marker, int timeoutSeconds)
+        {
+            var limit = System.Diagnostics.Stopwatch.StartNew();
+            FileHelper.Exec(timeoutSeconds, () =>
+            {
+                RebuildService.Simulate(marker, null);
+                File.Delete(marker);
+            }, RebuildService.DeniedTimeoutSeconds);
+            // Without POSIX delete, Windows keeps the name until the last handle of another program closes.
+            while (File.Exists(marker) && limit.Elapsed.TotalSeconds < timeoutSeconds)
+                UninterruptedLock.Finish(() => System.Threading.Thread.Sleep(25));
+        }
+
+        /// <summary>Remove a marker or a copy that nobody needs, on the way out with an earlier failure.</summary>
         internal static void Discard(string marker)
         {
-            try { File.Delete(marker); }
+            try { Delete(marker, MarkerDeleteTimeoutSeconds); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
         }
 
@@ -190,14 +211,7 @@ namespace LiteDB.Engine
             // Closing the new marker invites virus scanners and sync clients to open it, and on
             // Windows their handle fails the delete. Wait that out like the source rename does;
             // a marker that stays locked still fails here and keeps the database guarded.
-            FileHelper.Exec(timeoutSeconds, () =>
-            {
-                var marker = GetMarkerFilename(filename);
-#if DEBUG || TESTING
-                RebuildService.SimulateMoveFailure?.Invoke(marker, null);
-#endif
-                File.Delete(marker);
-            });
+            Delete(GetMarkerFilename(filename), timeoutSeconds);
             try { Sync(filename, required); }
             catch (Exception error)
             {

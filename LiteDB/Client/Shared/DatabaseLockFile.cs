@@ -79,7 +79,8 @@ namespace LiteDB.Client.Shared
         internal static bool IsPermissionFailure(Exception error) =>
             error is UnauthorizedAccessException ||
             (error is IOException && ((error.Data["AdmissionPermissionFailure"] is bool denied && denied) ||
-                (error.HResult & 0xffff) == 30));
+                (error.HResult & 0xffff) == 30 || // read-only file system: .NET, then a lock file of our own (or EPERM)
+                (error.Data[SharedLockFile.ErrnoKey] is int errno && (errno == 30 || errno == 1))));
 
         internal static bool IsImmutable(SafeFileHandle handle)
         {

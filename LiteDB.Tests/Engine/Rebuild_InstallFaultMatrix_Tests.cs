@@ -173,7 +173,7 @@ namespace LiteDB.Tests.Engine
         private static IEnumerable<string> CheckBlocked(RebuildFaultRun run)
         {
             var failedMoves = run.Thrown.Skip(1).Count(RollbackMoves.Contains);
-            var markerFault = run.Thrown.Any(fault => fault.StartsWith("before-recovery-marker"));
+            var markerFault = run.Thrown.Contains("before-recovery-marker-delete");
 
             if (failedMoves < 2 && !markerFault)
                 yield return "a single failed rollback move must still leave a complete, accessible database";
@@ -212,8 +212,8 @@ namespace LiteDB.Tests.Engine
             var problems = new List<string>();
             var state = run.LiveState;
 
-            // A marker that could not be created fails before any file has moved.
-            if (state == null && run.Thrown[0] == "before-recovery-marker") state = RebuildService.LiveStateOriginal;
+            // A marker that could not be created or saved fails before any file has moved.
+            if (state == null && (run.Thrown[0] == "before-recovery-marker" || run.Thrown[0] == "before-recovery-marker-flush")) state = RebuildService.LiveStateOriginal;
 
             switch (state)
             {

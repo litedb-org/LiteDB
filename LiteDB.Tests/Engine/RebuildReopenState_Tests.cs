@@ -47,11 +47,10 @@ namespace LiteDB.Tests.Engine
         [InlineData(Direct, true)]
         [InlineData(Shared, false)]
         [InlineData(Shared, true)]
-        [InlineData(SharedOneFile, false)]
-        [InlineData(SharedOneFile, true)]
+        [OneFileData(SharedOneFile, false)]
+        [OneFileData(SharedOneFile, true)]
         public void A_refused_rebuild_keeps_the_open_transaction(string mode, bool conflictingOptions)
         {
-            if (mode == SharedOneFile && !OneFileAvailable) return;
             using (var db = Open(mode))
             {
                 using (var handle = db.BeginTransaction())
@@ -305,8 +304,10 @@ namespace LiteDB.Tests.Engine
                 rebuild.Should().Throw<Exception>();
                 Action use = () => engine.GetCollectionNames();
                 use.Should().Throw<LiteException>().WithMessage("*injected publication*");
-                using (Handle(Filename)) { }
+                // On Windows the connection's own lock handle refuses this one until it is disposed.
+                if (!WindowsFileRelease.IsWindows) using (Handle(Filename)) { }
             }
+            using (Handle(Filename)) { }
             if (fails) Directory.Delete(Obstacle);
             AssertCold(null, 1);
         }
@@ -368,10 +369,9 @@ namespace LiteDB.Tests.Engine
         [Theory]
         [InlineData(Direct)]
         [InlineData(Shared)]
-        [InlineData(SharedOneFile)]
+        [OneFileData(SharedOneFile)]
         public void A_result_that_cannot_be_opened_is_reported_as_the_live_file(string mode)
         {
-            if (mode == SharedOneFile && !OneFileAvailable) return;
             var header = new byte[64];
             using (var db = Open(mode, "old"))
             {

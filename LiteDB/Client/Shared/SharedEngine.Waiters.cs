@@ -9,6 +9,8 @@ namespace LiteDB
         // Threads of this instance blocked on the mutex. A pin ends for them and no new
         // pin starts: a one-shot release request is lost when the owner re-pins first.
         private int _mutexWaiters;
+        // How many of them have ended their wait, ever.
+        private long _mutexWaitersGone;
         private readonly object _waitersLock = new object();
 #if NET8_0_OR_GREATER
         private long _writerRequest;
@@ -131,16 +133,22 @@ namespace LiteDB
         {
             using (UninterruptedLock.Enter(_waitersLock))
             {
-                if (--_mutexWaiters == 0) Monitor.PulseAll(_waitersLock);
+                _mutexWaiters--;
+                _mutexWaitersGone++;
+                Monitor.PulseAll(_waitersLock);
             }
         }
 
-        /// <summary>Block until no thread of this instance waits for the mutex.</summary>
+        /// <summary>
+        /// Block until as many threads of this instance as wait for the mutex now have ended their wait. Not until
+        /// none waits: with several threads that read all the time somebody always does.
+        /// </summary>
         private void WaitForMutexWaiters()
         {
             using (UninterruptedLock.Enter(_waitersLock))
             {
-                while (_mutexWaiters > 0)
+                var gone = _mutexWaitersGone + _mutexWaiters;
+                while (_mutexWaitersGone < gone)
                 {
                     var remaining = Engine.TransactionWaitBudget.Remaining(System.TimeSpan.FromDays(20));
                     if (remaining <= System.TimeSpan.Zero) throw LiteException.LockTimeout("Shared pin waiters", Engine.TransactionWaitBudget.Timeout(System.TimeSpan.FromSeconds(60)));

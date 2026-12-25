@@ -11,12 +11,15 @@ database (`data-rebuild.db` for `data.db`). Its text records the live, backup an
 replacement paths, including any numbered suffixes. It contains no passwords.
 Only a confirmed complete original pair or replacement allows marker removal.
 
+A marker that cannot be written or flushed guards nothing yet: the rebuild fails, no file has
+moved, and the marker is deleted again.
+
 If recovery itself fails, the marker remains. Direct and shared file-backed opens
 throw `LiteException.REBUILD_INCOMPLETE` (139), including read-only opens and opens
 requesting upgrade or automatic rebuild. Checking happens before opening or
 creating database files: a missing canonical file cannot become an empty database,
 and original data missing its required WAL cannot silently serve stale rows.
-An empty or partially written marker also blocks access. Marker access errors
+An empty or partially written marker, which a crash can leave, also blocks access. Marker access errors
 propagate rather than being treated as evidence that recovery completed.
 
 A rebuild that is running normally has a marker too, for as long as it installs the
@@ -46,7 +49,13 @@ also leaves access blocked, even if a complete database is already live. Removal
 waits up to five seconds for a sharing violation to clear, because virus scanners
 and sync clients briefly open a newly written file on Windows. Every rename of the
 installation waits as long. The undo of a failed installation and the removal of its
-marker share a limit of about 30 seconds, because access stays blocked when it fails too.
+marker share a limit of about 30 seconds, because access stays blocked when it fails too. They
+also wait up to two seconds while access is denied, which Windows reports for a name whose
+deletion waits for another program's handle.
+
+While a Direct rebuild runs, which can take that much longer now, other calls on the same connection are refused
+with error 137 ("already disposed"), and a `Dispose` waits for it. That error does not mean that the connection
+is closed for good: retry after the rebuild returned.
 
 On Unix every rename, the marker and its removal are followed by a sync of the directory, in every
 connection mode ([#3011](https://github.com/litedb-org/LiteDB/issues/3011)). So a power loss at any moment leaves
@@ -118,7 +127,7 @@ own exception, and the same `LiteDatabase` or `LiteEngine` goes on:
 - The replacement is live: it is opened with the requested password and collation.
 - Anything else: the engine stays closed. The recovery marker is still there, the file at the path is missing,
   empty or not the one this process holds its locks on, the device failed to sync the data file or the log when the
-  engine closed, or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
+  engine closed (unless the replacement is live, which has syncs of its own), or the open fails for another reason. `Data["LiteDB.Rebuild.ReopenError"]` of the exception (an
   `AggregateException`) has the reason, and every later call throws an error that names both failures. Dispose
   the connections of this process; with a marker, follow the next section.
 
