@@ -76,6 +76,7 @@ namespace LiteDB.Engine
             {
                 _dataFactory = settings.CreateDataFactory();
                 _logFactory = new ChecksummedWalFactory(settings.CreateLogFactory(), _checksums, this.NoteLogSyncFailure);
+                _logDirectorySynced = !((ChecksummedWalFactory)_logFactory).IsFile;
 
                 _dataPool = new StreamPool(_dataFactory, false);
                 _logPool = new StreamPool(_logFactory, true);

@@ -65,8 +65,11 @@ namespace LiteDB.Engine
         // Syncs of the log or its name that are running, of the log's writer and of the commit group.
         private int _logSyncsRunning;
 
-        // The log holds commits that no proven sync covers: the caller opted out, or the storage cannot sync.
-        private volatile bool _unsyncedCommits;
+        // Commits that ended without a proven sync are numbered: the caller opted out, the storage cannot sync, or
+        // the log goes with the engine. A later sync of the log, or a whole checkpoint, saves all up to a number.
+        private long _unsavedCommits;
+        private long _savedCommits;
+        private long _degradedAt;
 
         /// <summary>The WAL's name is not known to be durable yet, and its storage may still sync it.</summary>
         private bool LogDirectorySyncPending => !_logDirectorySynced && !_logFlushDegraded && !_logDirectoryUnsyncable;
@@ -84,11 +87,21 @@ namespace LiteDB.Engine
             this.RequireNoWriteFailure();
         }
 
-        /// <summary>Commits that reached the OS cache only may be lost, because the sync that should save them failed.</summary>
-        internal bool UnsyncedCommitsInDoubt => _logSyncFailure != null && _unsyncedCommits;
+        internal bool LogSyncFailed => _logSyncFailure != null;
+
+        /// <summary>
+        /// Nothing saved this commit yet (<see cref="TransactionPages.UnsavedCommit"/>). A grouped commit without a
+        /// number counts from the moment its storage turned out unable to sync.
+        /// </summary>
+        internal bool MayBeLost(long commit) =>
+            (commit != 0 ? commit : Volatile.Read(ref _degradedAt)) > Volatile.Read(ref _savedCommits);
+
+        /// <summary>Everything in the log is on the device, or in the data file. Caller holds the log writer lock.</summary>
+        internal void CommitsSaved() => Volatile.Write(ref _savedCommits, Volatile.Read(ref _unsavedCommits));
 
         // Set once this engine made the WAL's directory entry durable. Until then a durable
         // commit is not acknowledged: syncing a new WAL does not persist its name on Unix.
+        // A caller's stream has no name to sync.
         private volatile bool _logDirectorySynced;
 
         // The WAL's directory answered "cannot sync" (#2242): its name is not claimed durable.
@@ -152,11 +165,12 @@ namespace LiteDB.Engine
         /// Flush a confirmed WAL batch: to the device, or to the OS cache only when the caller opted out.
         /// Caller holds the log writer lock.
         /// </summary>
-        private void FlushConfirmedLog(Stream stream)
+        private void FlushConfirmedLog(Stream stream, TransactionPages transaction)
         {
             if (_durableCommits) this.FlushLogToDisk(stream);
             else stream.Flush();
-            if (!_durableCommits || _logFlushDegraded || this.LogSyncUnverified) _unsyncedCommits = true;
+            if (transaction != null && (!_durableCommits || _logFlushDegraded || this.LogSyncUnverified || this.LogIsVolatile))
+                transaction.UnsavedCommit = Interlocked.Increment(ref _unsavedCommits);
         }
 
         /// <summary>
@@ -179,9 +193,6 @@ namespace LiteDB.Engine
                 this.PrepareCheckpointHeader(verifiedBody, barriers);
                 // A commit group syncs beside this and may have got the failure: a stop waits for this writer.
                 this.RequireNoLogSyncFailure();
-                // That synced the whole log and its name, except in mode 1: commits whose own sync is still to come
-                // are saved.
-                if (barriers != 1) Volatile.Read(ref _commitGroup)?.SyncedByCheckpoint();
             }
         }
 
@@ -217,6 +228,7 @@ namespace LiteDB.Engine
         private void SyncLogBarrier(Stream log)
         {
             this.RequireNoLogSyncFailure();
+            this.FlushLogBuffer(log);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
@@ -224,7 +236,7 @@ namespace LiteDB.Engine
                 if (!this.LogSyncUnverified)
                 {
                     _logSyncProven = true;
-                    if (!this.LogDirectorySyncPending) _unsyncedCommits = false;
+                    if (!this.LogDirectorySyncPending && !this.LogIsVolatile) this.CommitsSaved();
                 }
             }
             catch (Exception ex) when (IsDurableFlushUnsupported(ex))
@@ -235,6 +247,20 @@ namespace LiteDB.Engine
             }
             catch (Exception ex) when (this.NoteLogSyncFailure(ex)) { throw; }
             finally { Interlocked.Decrement(ref _logSyncsRunning); }
+            // Also the commits whose own sync is still to come, whatever fails after this.
+            if (!this.LogDirectorySyncPending) Volatile.Read(ref _commitGroup)?.LogSynced();
+        }
+
+        /// <summary>
+        /// Before a device sync: write what the log file's stream still buffers, for example padding. When that
+        /// fails, on a full disk, no sync was tried, so nothing before it is lost. A caller's stream has one
+        /// operation for both.
+        /// </summary>
+        private void FlushLogBuffer(Stream log)
+        {
+            if (!((ChecksummedWalFactory)_logFactory).IsFile) return;
+            log.Flush();
+            this.CrashPoint("log-after-buffer-flush");
         }
 
         /// <summary>
@@ -265,6 +291,7 @@ namespace LiteDB.Engine
             if (_logFlushDegraded || this.LogSyncUnverified) return false;
             var stream = this.WalWriter;
             var raw = stream is ChecksummedWalStream wal ? wal.RawStream : stream;
+            this.FlushLogBuffer(raw);
             Interlocked.Increment(ref _logSyncsRunning);
             try
             {
@@ -286,7 +313,7 @@ namespace LiteDB.Engine
             if (_sharedDurability != null) _sharedDurability.Degraded = true;
             if (_logFlushDegraded) return;
             _logFlushDegraded = true;
-            _unsyncedCommits = true;
+            Volatile.Write(ref _degradedAt, Interlocked.Increment(ref _unsavedCommits));
             LOG($"log storage rejected durable flush ({ex.GetType().Name} 0x{ex.HResult:X8}); commits now flush to the OS cache only", "DISK");
         }
 
@@ -298,7 +325,8 @@ namespace LiteDB.Engine
         {
             if (!this.LogDirectorySyncPending) return;
             this.SyncLogDirectory();
-            if (!this.LogSyncUnverified) _unsyncedCommits = false;
+            if (!this.LogSyncUnverified && !this.LogIsVolatile) this.CommitsSaved();
+            Volatile.Read(ref _commitGroup)?.LogSynced();
         }
 
         /// <summary>

@@ -35,6 +35,8 @@ namespace LiteDB.Tests.Internals
         // succeeds beside it proves nothing.
         [InlineData(true, "log-sync", false)]
         [InlineData(false, "log-sync", false)]
+        // The checkpoint's first sync of the log covered it; the one after its journal failed.
+        [InlineData(false, "second-log-sync", true)]
         // It was still running when the waiting commit's own sync ended.
         [InlineData(true, "overlapping-log-sync", false)]
         // It failed after the waiting commit's own sync had ended, with nothing running beside that one.
@@ -64,6 +66,7 @@ namespace LiteDB.Tests.Internals
             {
                 Thread waiter = null;
                 var failed = 0;
+                var passed = 0;
                 var holdAt = failure == "later-log-sync" ? "wal-after-durable-flush" : syncing ? null : "wal-before-durable-flush";
                 void Hold()
                 {
@@ -97,6 +100,7 @@ namespace LiteDB.Tests.Internals
                         release.Set();
                         ended.Wait(Bound).Should().BeTrue();
                     }
+                    if (failure == "second-log-sync" && ++passed == 1) return 0;
                     Interlocked.Increment(ref failed);
                     return 5;
                 };
@@ -297,12 +301,16 @@ namespace LiteDB.Tests.Internals
 
         /// <summary>
         /// The same for the sync of the directory that holds the log's name, on an engine that never synced it:
-        /// whichever thread gets the failure, the other one's success does not count.
+        /// whichever thread gets the failure, the other one's success does not count. Control: none fails, and the
+        /// checkpoint's sync of log and name covers the commit before its own. "later": the commit's own sync ends
+        /// first, while the one that fails is still running.
         /// </summary>
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task Failed_directory_sync_is_not_undone_by_one_that_succeeds(bool ownFails)
+        [InlineData("own")]
+        [InlineData("checkpoint")]
+        [InlineData("later")]
+        [InlineData(null)]
+        public async Task Failed_directory_sync_is_not_undone_by_one_that_succeeds(string failing)
         {
             if (Environment.OSVersion.Platform == PlatformID.Win32NT) return; // no directory syncs there
             using var file = new TempFile();
@@ -319,17 +327,41 @@ namespace LiteDB.Tests.Internals
             using (var db = new LiteDatabase(engine, disposeOnClose: false))
             using (var held = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
+            using (var ended = new ManualResetEventSlim())
             {
                 Thread waiter = null;
                 var covered = 0;
+                var ownFails = failing == "own";
                 if (ownFails) engine.SimulateDataWriteFail = page => throw new IOException(Failure);
+                // Right after the log's name: no other sync of the log comes between.
+                if (failing == null) NativeFileSync.SimulateErrno = path =>
+                    path == file.Filename && Volatile.Read(ref covered) > 0 ? 5 : 0;
                 NativeFileSync.SimulateDirectoryErrno = path =>
                 {
-                    if (Thread.CurrentThread != waiter) { Interlocked.Increment(ref covered); return ownFails ? 0 : 5; }
-                    held.Set();
-                    release.Wait(Bound).Should().BeTrue();
+                    if (Thread.CurrentThread != waiter)
+                    {
+                        Interlocked.Increment(ref covered);
+                        if (failing == "later")
+                        {
+                            release.Set();
+                            ended.Wait(Bound).Should().BeTrue();
+                        }
+                        return failing == "checkpoint" || failing == "later" ? 5 : 0;
+                    }
+                    Hold();
                     return ownFails ? 5 : 0;
                 };
+                engine.SimulateCrashPoint = point =>
+                {
+                    if (Thread.CurrentThread != waiter) return;
+                    if (failing == null && point == "wal-before-durable-flush") Hold();
+                    if (point == "wal-after-durable-flush") ended.Set();
+                };
+                void Hold()
+                {
+                    held.Set();
+                    release.Wait(Bound).Should().BeTrue();
+                }
                 try
                 {
                     var waiting = GroupCommitBarrierGate.Run(() =>
@@ -343,11 +375,14 @@ namespace LiteDB.Tests.Internals
                     covered.Should().BeGreaterThan(0, "the checkpoint synced the log and its name");
                     release.Set();
                     (await Ends(checkpointing)).Should().BeAssignableTo<IOException>();
-                    (await Ends(waiting)).Should().BeAssignableTo<IOException>("a sync of the log's name failed");
+                    var commit = await Ends(waiting);
+                    if (failing == null) commit.Should().BeNull();
+                    else commit.Should().BeAssignableTo<IOException>("a sync of the log's name failed");
                 }
                 finally
                 {
                     release.Set();
+                    NativeFileSync.SimulateErrno = null;
                     NativeFileSync.SimulateDirectoryErrno = null;
                 }
             }

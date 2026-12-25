@@ -146,7 +146,7 @@ namespace LiteDB
                 return Binary(quantifier + " =", mapped, Constant(true));
             }
 
-            private static bool ContainsParameter(Expression expression, ParameterExpression parameter)
+            internal static bool ContainsParameter(Expression expression, ParameterExpression parameter)
             {
                 var visitor = new SpecificParameterVisitor(parameter);
                 visitor.Visit(expression);

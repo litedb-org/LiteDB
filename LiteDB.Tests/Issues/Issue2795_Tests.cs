@@ -235,6 +235,8 @@ namespace LiteDB.Tests.Issues
         {
             private readonly IDocumentLookup _inner;
 
+            public RemovedAddresses TrackRemovals() => _inner.TrackRemovals();
+
             public CountingLookup(IDocumentLookup inner)
             {
                 _inner = inner;

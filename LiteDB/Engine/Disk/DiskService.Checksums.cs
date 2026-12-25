@@ -104,7 +104,7 @@ namespace LiteDB.Engine
             var buffer = new PageBuffer(new byte[PAGE_SIZE], 0, 0);
             stream.Position = 0;
             stream.ReadRequired(buffer.Array, 0, PAGE_SIZE);
-            var log = ((ChecksummedWalStream)_writer.Value).RawStream;
+            var log = ((ChecksummedWalStream)this.WalWriter).RawStream;
             // Successful syncs are required before crossing the format boundary,
             // unless the log storage cannot sync at all (#2242): then the
             // ordered writes keep conversion process-crash safe only.
@@ -213,7 +213,7 @@ namespace LiteDB.Engine
                 this.RequireWritableStorage();
                 using var structural = new StructuralScope(_signals);
                 SetLength(end, FileOrigin.Log);
-                SyncLogBarrier(_writer.Value);
+                SyncLogBarrier(this.WalWriter);
             }
             else _logLength = end - PAGE_SIZE;
             _logTrailingLength = 0;
@@ -230,7 +230,7 @@ namespace LiteDB.Engine
         internal void ForgetWalTransaction(uint transactionID)
         {
             if (!_writer.IsValueCreated) return;
-            using (UninterruptedLock.Enter(_writer.Value)) _checksums.Forget(transactionID);
+            using (UninterruptedLock.Enter(this.WalWriter)) _checksums.Forget(transactionID);
         }
 
         /// <summary>
@@ -251,8 +251,8 @@ namespace LiteDB.Engine
             // still never clear the mapped fence after a failed final checkpoint.
             if (closing) _state.CloseCheckpointFailure = exception;
             // Without a stop, the record keeps the close from retrying on the failed handle. The close's own
-            // checkpoint is the last one.
-            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException)) this.RecordWriteFailure("A checkpoint", exception);
+            // checkpoint is the last one. A log that goes with the engine has no other copy: whatever failed counts.
+            else if (!owned && (exception is IOException || exception is UnauthorizedAccessException || LogIsVolatile)) this.RecordWriteFailure("A checkpoint", exception);
             (_signals as IWriteAdmissionSignals)?.FenceUncertain();
             return true;
         }

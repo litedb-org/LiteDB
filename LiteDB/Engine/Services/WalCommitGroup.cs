@@ -18,7 +18,7 @@ namespace LiteDB.Engine
         private readonly object _sync = new object();
         private long _appended;
         private long _durable;
-        private long _checkpointSynced;
+        private long _writerSynced;
         private bool _syncFailed;
         private int _appendedVersion;
         private int _readVersionLimit = int.MaxValue;
@@ -95,11 +95,11 @@ namespace LiteDB.Engine
         }
 
         /// <summary>
-        /// A checkpoint synced the log with everything appended so far. Only a stopped engine asks for that: while
+        /// The log's writer synced the log, and its name, with everything appended so far. Only a stopped engine asks for that: while
         /// it runs, every commit completes through its own barrier, which also moves the readers' limit.
         /// Caller holds the WAL writer monitor.
         /// </summary>
-        internal void SyncedByCheckpoint() => Interlocked.Exchange(ref _checkpointSynced, _appended);
+        internal void LogSynced() => Interlocked.Exchange(ref _writerSynced, _appended);
 
         /// <summary>
         /// For an exception filter: a sync of this group failed. The system reports lost writes once per open
@@ -118,7 +118,7 @@ namespace LiteDB.Engine
         /// </summary>
         private bool Saved(long ticket) => _state.Stopped
             ? !EngineState.ShowsDamage(_state.Failure) &&
-                (_durable >= ticket || (!_syncFailed && Interlocked.Read(ref _checkpointSynced) >= ticket))
+                (_durable >= ticket || (!_syncFailed && Interlocked.Read(ref _writerSynced) >= ticket))
             : _durable >= ticket;
 
         internal void EnsureDurable(long ticket)

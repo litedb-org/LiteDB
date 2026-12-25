@@ -94,7 +94,7 @@ namespace LiteDB.Client.Shared
             {
                 // Queued at the turnstile within the sampled budget; slices only notice a Dispose or a caller that gave up.
                 if (!block) return _turnstile.TryWait(_mutex);
-                _turnstile.WaitCancellable(_mutex, _commandTimeout, CancellationToken.None, _giveUp);
+                _turnstile.WaitCancellable(_mutex, _commandTimeout, CancellationToken.None, _giveUp, _commandLimit);
                 return true;
             }
             catch (AbandonedMutexException)

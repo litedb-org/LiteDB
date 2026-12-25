@@ -104,7 +104,7 @@ namespace LiteDB.Internals
         internal void WriteIsFree(bool abandonedOwner)
         {
             using var probe = new SharedRangeLocks(SharedMemoryAuthority.PathFor(Filename));
-            probe.EnterWrite(abandonedOwner);
+            probe.EnterWrite(wait: abandonedOwner);
             probe.ExitWrite();
         }
         public void Dispose() => WindowsFileRelease.DeleteDirectory(_directory);

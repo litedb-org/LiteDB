@@ -232,6 +232,7 @@ namespace LiteDB.Engine
             // leaves the transaction to this call: it completes, and its success is reported.
             transaction.ThrowIfCutOff();
             var changed = transaction.HasChanges;
+            var pages = transaction.Pages;
             if (changed) this.RequireAdmittedFile();
 
             var state = _state;
@@ -264,16 +265,18 @@ namespace LiteDB.Engine
 
             try
             {
-                this.CheckpointAfterCommit(state, changed);
+                this.CheckpointAfterCommit(state, changed, pages.UnsavedCommit);
             }
             catch (Exception ex)
             {
                 // An error here would say that nothing was saved, and a retry would save it twice (#2821).
                 // The log keeps the commit until a checkpoint succeeds. A failure that stopped the engine
                 // is thrown by its next call.
-                if (state.CommitInDoubt(ex, changed))
+                if (state.CommitInDoubt(ex, changed, pages.UnsavedCommit))
                 {
                     if (context != null) context.Outcome = LiteTransactionState.Indeterminate;
+                    // Another thread's failure took a file or lock away from this checkpoint: name that failure.
+                    if (ex is ObjectDisposedException) state.ThrowCommitInDoubt(ex);
                     throw;
                 }
                 // A close that began meanwhile takes the files from this checkpoint and does its own, unless a
@@ -290,7 +293,7 @@ namespace LiteDB.Engine
             }
         }
 
-        private void CheckpointAfterCommit(EngineState state, bool changed)
+        private void CheckpointAfterCommit(EngineState state, bool changed, long unsaved)
         {
             // After another thread's failure stopped the engine, or recorded a failure whose stop is
             // still in progress, nothing more may be written or synced on its handles.
@@ -298,7 +301,7 @@ namespace LiteDB.Engine
             if (state.Stopped || state.WriteFailure != null || state.Disposed)
             {
                 // That failure, or one of the close's checkpoint, can also have taken this commit with it.
-                if (changed && state.CommitInDoubt(state.Failure, changed)) state.ThrowCommitInDoubt();
+                if (changed && state.CommitInDoubt(state.Failure, changed, unsaved)) state.ThrowCommitInDoubt();
                 return;
             }
 

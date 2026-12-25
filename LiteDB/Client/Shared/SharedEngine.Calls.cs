@@ -218,7 +218,7 @@ namespace LiteDB
         /// that owns the mutex: the next owner waits for the turn, so whoever took it first and then waited
         /// for the mutex would block every writer. True if this call took it, and has to give it back.
         /// </summary>
-        private bool EnterMappedWriter(bool abandonedOwner = false)
+        private bool EnterMappedWriter()
         {
 #if NET8_0_OR_GREATER
             if (!_settings.SharedOneFile) return false;
@@ -230,7 +230,7 @@ namespace LiteDB
             }
             if (!(_readers is SharedMemoryReaders mapped))
                 throw new InvalidOperationException("SharedOneFile has no mapped participant.");
-            mapped.Table.EnterWriter(abandonedOwner);
+            mapped.Table.EnterWriter();
             _mappedWriterHeld = true;
             return true;
 #else
