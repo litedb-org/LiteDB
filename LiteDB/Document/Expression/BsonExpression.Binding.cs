@@ -36,6 +36,20 @@ namespace LiteDB
             };
         }
 
+        // A copy of an expression must run the original function. Compiling a copy
+        // with the same Source would publish a wrapper under the text that it itself calls.
+        internal void TakeFunction(BsonExpression original)
+        {
+            _funcScalar = original._funcScalar;
+            _funcEnumerable = original._funcEnumerable;
+        }
+
+#if DEBUG || TESTING
+        internal bool HasFunctionOf(BsonExpression other) =>
+            (_funcScalar != null || _funcEnumerable != null) &&
+            ReferenceEquals(_funcScalar, other._funcScalar) && ReferenceEquals(_funcEnumerable, other._funcEnumerable);
+#endif
+
         // Compose already compiled expressions in a new construction context. The
         // delegate accepts parameter values at execution time, including nested lambdas.
         internal Expression Invoke(ExpressionContext context)

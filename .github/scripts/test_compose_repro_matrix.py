@@ -49,6 +49,7 @@ class ReproMatrixTests(unittest.TestCase):
         platforms = json.loads((ROOT / ".github/os-matrix.json").read_text())
         active = [repro for repro in self.inventory() if repro["name"] not in retired]
         self.assertEqual({"Issue_2561_TransactionMonitor", "Issue_2722_MapperCloneAttributes",
+                          "Issue_2981_DeepDocument",
                           "Issue_3082_AllocationPublication",
                           "Issue_3094_SharedRetryWriterRelease", "Issue_3099_TimeoutAfterWalRestore",
                           "Issue_3124_LinqLiftedNulls", "Issue_3124_LinqSignedZero",
@@ -56,13 +57,13 @@ class ReproMatrixTests(unittest.TestCase):
                           "Issue_3194_MovedRowsUpdatedAgain", "Issue_3197_MultikeyChangeStopsScan",
                           "Issue_3141_HnswConnectivity", "Issue_3142_DeferredAnn", "Issue_3142_AsymmetricDelete",
                           "Issue_3141_IncomingOnlyDelete", "Issue_3141_DisconnectedDrop", "Issue_3142_ForeignPageCensus",
+                          "Issue_3198_NestedOrAndOverflow", "Issue_3198_RebuiltFilterText",
                           "Issue_3202_SystemCollectionStopsEngine",
                           "Issue_3137_TornPromotionJournal", "Issue_3137_DamagedPrimaryIdentity",
                           "Issue_3137_PreparedJournalSuffix", "Issue_3137_MultifieldHeaderTear",
                           "SharedSymlinkedTmpfsCoordination",
                           "Issue_3135_WarmAbandonedReader", "Issue_3135_OffThreadCursorRemoval",
                           "Issue_3124_ConvertedWalClearedMarker", "Issue_3213_SharedLostRelease",
-                          "Issue_2981_DeepDocument",
                           "CallerErrorStopsEngine", "FileStorageLosesFile",
                           "CoordinatorSourceErrors"},
                          {repro["name"] for repro in active})
