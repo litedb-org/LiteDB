@@ -41,7 +41,7 @@ namespace LiteDB.Tests.Expressions
             ["dateInterval"] = new BsonValue[] { BsonValue.Null, "year", "M", "day", "hour", "minute", "second", "other" }
         };
 
-        // These need an expression, a name or a CLR array, so the Excluded_member tests cover them.
+        // These need an expression, a name or a CLR array, so expression rows below cover them.
         private static readonly string[] _excludedOperators =
         {
             "PARAMETER_PATH", "MEMBER_PATH", "ARRAY_INDEX", "ARRAY_FILTER", "DOCUMENT_INIT", "ARRAY_INIT"
@@ -174,6 +174,15 @@ namespace LiteDB.Tests.Expressions
 
             Assert.NotNull((object)value);
             value.IsNull.Should().BeFalse();
+        }
+
+        [Fact]
+        public void Supplied_parameters_give_their_value()
+        {
+            var parameters = new BsonDocument { ["one"] = 1, ["none"] = null };
+
+            BsonExpression.Create("@one", parameters).ExecuteScalar(new BsonDocument()).AsInt32.Should().Be(1);
+            Assert.Same(BsonValue.Null, BsonExpression.Create("@none", parameters).ExecuteScalar(new BsonDocument()));
         }
 
         private static bool IsSupported(Type type) =>
